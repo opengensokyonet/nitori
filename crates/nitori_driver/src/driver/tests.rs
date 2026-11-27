@@ -15,6 +15,7 @@ use super::{Core, Driver, Phase};
 use crate::call::Composition;
 
 mod args;
+mod contributed;
 mod deep;
 mod edit;
 mod ending;

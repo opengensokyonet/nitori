@@ -96,9 +96,9 @@ where
 }
 /// The pack of the kinds `L` of `Q`; [`composition!`](crate::composition!)
 /// defines the opaque pack with it. Every item of the composition's list of
-/// contributions names one of its parts, every part has a number, and every part's piece for a
-/// family is written once or not at all, whether or not a need takes the
-/// family.
+/// contributions names one of its parts, every part has a number, and every
+/// part's contribution to a family is written once or not at all, whether or
+/// not a need takes the family.
 pub fn prove<Q: Composition, L: Prove<Q, I> + KindsOnce, I>() -> PhantomData<L::Out>
 where
     Q::Contributions: ListedKnown<PartsOf<Q>, Q::Contributions>,

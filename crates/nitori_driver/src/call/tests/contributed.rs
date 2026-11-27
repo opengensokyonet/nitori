@@ -1,5 +1,5 @@
 //! A contributed capability used by a call generic over the structure,
-//! through what a bound of the composition says of the pieces: frames
+//! through what a bound of the composition says of the contributions: frames
 //! dispatched by the sum of every part's, two parts with frames and one
 //! without.
 use alloc::format;
@@ -15,7 +15,7 @@ use nitori_call::{LentAccess, call};
 use super::{Q1, Q2, cx, host, noop};
 use crate::{
     call::{CallFamily, CallKind, Composition, LoanNeeds, PartsOf, poll_call, start_calls},
-    capability::{Contribute, Contributed, DispatchRun, DispatchSum, PieceList},
+    capability::{Contribute, Contributed, DispatchRun, DispatchSum},
     frunk_core::hlist,
     id::Numbered,
     lend::tests::{
@@ -29,7 +29,7 @@ use crate::{
     structure::NodeKind,
 };
 
-/// The family: frames, each dispatched to its part's piece.
+/// The family: frames, each dispatched to its part.
 #[derive(Numbered)]
 pub struct WireFrames;
 /// The core's frame: an acknowledgement.
@@ -93,57 +93,41 @@ impl<H: FramePart, T: FrameSet> FrameSet for HCons<H, T> {
 /// The frames of the parts of `Q`.
 pub type FramesOf<Q> = <PartsOf<Q> as FrameSet>::Sum;
 
-/// The core's piece: the link's core, which counts what is acknowledged.
-pub struct AckPiece<'t>(&'t mut LinkCore);
-impl DispatchRun<WireFrames, Ack, (), u32> for AckPiece<'_> {
-    fn dispatch_run(&mut self, ack: Ack, _: ()) -> u32 {
-        self.0.rx += ack.0;
-        self.0.rx
-    }
-}
-/// The loss part's piece: the sent records, which count what is lost.
-pub struct LostPiece<'t>(&'t mut SentRecords);
-impl DispatchRun<WireFrames, Lost, (), u32> for LostPiece<'_> {
-    fn dispatch_run(&mut self, lost: Lost, _: ()) -> u32 {
-        self.0.acked += lost.0;
-        self.0.acked
-    }
-}
-/// The core's contribution, in its own list.
+/// The core's contribution: count what is acknowledged.
 pub struct CoreFrames;
 impl Contribute<WireFrames> for CoreFrames {
     type Needs = HList![Mut<LinkCore>];
-    type Piece<'t> = AckPiece<'t>;
-    fn assemble<'t, P: Pos>(view: View<'t, Self::Needs, P>) -> AckPiece<'t> {
-        let hlist_pat![core] = view;
-        AckPiece(core)
+}
+impl DispatchRun<WireFrames, Ack, (), u32> for CoreFrames {
+    fn dispatch_run<P: Pos>(hlist_pat![core]: View<'_, Self::Needs, P>, ack: Ack, _: ()) -> u32 {
+        core.rx += ack.0;
+        core.rx
     }
 }
-/// The loss part's contribution, in its own list.
+/// The loss part's contribution: count what is lost.
 pub struct LossFrames;
 impl Contribute<WireFrames> for LossFrames {
     type Needs = HList![Mut<SentRecords>];
-    type Piece<'t> = LostPiece<'t>;
-    fn assemble<'t, P: Pos>(view: View<'t, Self::Needs, P>) -> LostPiece<'t> {
-        let hlist_pat![sent] = view;
-        LostPiece(sent)
+}
+impl DispatchRun<WireFrames, Lost, (), u32> for LossFrames {
+    fn dispatch_run<P: Pos>(hlist_pat![sent]: View<'_, Self::Needs, P>, lost: Lost, _: ()) -> u32 {
+        sent.acked += lost.0;
+        sent.acked
     }
 }
 
 /// What a call that dispatches frames asks of the composition.
 pub trait DispatchesFrames:
-    Composition<Parts: FrameSet<Sum: Decode>>
-    + for<'w> PieceList<WireFrames, Pieces<'w>: DispatchSum<WireFrames, FramesOf<Self>, (), u32>>
+    Composition<Parts: FrameSet<Sum: Decode>> + DispatchSum<WireFrames, FramesOf<Self>, (), u32>
 {
 }
 impl<Q> DispatchesFrames for Q where
-    Q: Composition<Parts: FrameSet<Sum: Decode>>
-        + for<'w> PieceList<WireFrames, Pieces<'w>: DispatchSum<WireFrames, FramesOf<Q>, (), u32>>
+    Q: Composition<Parts: FrameSet<Sum: Decode>> + DispatchSum<WireFrames, FramesOf<Q>, (), u32>
 {
 }
 
-/// A receive: every frame read, dispatched by the sum to its part's piece,
-/// and what the piece answered noted; a type byte no part has is noted as
+/// A receive: every frame read, dispatched by the sum to its part,
+/// and what the contribution answered noted; a type byte no part has is noted as
 /// unknown.
 impl<Q: DispatchesFrames, K: NodeKind> CallKind<Q, K> for Receiving {
     type Needs = HList![Contributed<WireFrames, Q>];
@@ -157,10 +141,14 @@ pub async fn receiving<W: CallFamily<C = Receiving, Q: DispatchesFrames>>(
     host: &mut impl LentAccess<Family = W>,
 ) {
     host.with(|mut view| {
-        let hlist_pat![pieces] = view.needs();
+        let hlist_pat![receivers] = view.needs();
         for raw in [(0, 5), (1, 2), (9, 9), (0, 3), (1, 4)] {
             match FramesOf::<W::Q>::decode(raw) {
-                Some(frame) => log(format!("{} -> {}", raw.0, pieces.dispatch_sum(frame, ()))),
+                Some(frame) => log(format!(
+                    "{} -> {}",
+                    raw.0,
+                    receivers.dispatch_sum(frame, ())
+                )),
                 None => log(format!("{} unknown", raw.0)),
             }
         }

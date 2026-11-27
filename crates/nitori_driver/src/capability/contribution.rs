@@ -1,6 +1,6 @@
-//! Where a part's contribution to a family is written, and the pieces of
-//! every part put together: the part's own list and the composition's,
-//! searched by the numbers of the part and the family.
+//! Find each part's contribution to a family in the part's list or in
+//! the composition's list, by the numbers of the part and family. Collect
+//! their needs in part order for the branches of a contributed capability.
 use core::marker::PhantomData;
 
 use frunk_core::hlist::{HCons, HNil};
@@ -10,7 +10,7 @@ use crate::{
     call::{__pack::AnyIs, Composition},
     component::Part,
     id::{False, NumberEq, Numbered, True},
-    need::{Need, Pos, View},
+    need::{Branches, Need},
 };
 
 /// An item of a part's [`Contributions`](Part::Contributions): the
@@ -33,79 +33,48 @@ pub struct Contribution<F, C>(PhantomData<fn() -> (F, C)>);
 #[allow(clippy::type_complexity)]
 pub struct PartContribution<O, F, C>(PhantomData<fn() -> (O, F, C)>);
 
-/// The lists the pieces of a composition are found in: its parts and its
-/// own list of contributions. Every [`Composition`] has them; not for use
-/// otherwise.
+/// The composition's parts and its own list of contributions.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a composition",
-    note = "`Contributed<F, Q>` takes the composition `Q` the need is lent under, whose parts and list of contributions give every part's piece"
+    note = "`Contributed<F, Q>` takes the composition `Q` the need is lent under"
 )]
-pub trait PieceLists: 'static {
+pub trait ContributionLists: 'static {
     /// The parts.
     type Parts;
     /// The composition's own list of contributions.
     type Contributions;
 }
-impl<Q: Composition> PieceLists for Q {
+impl<Q: Composition> ContributionLists for Q {
     type Parts = Q::Parts;
     type Contributions = Q::Contributions;
 }
 
-/// The pieces of the composition `Self` for the family `F`, one per
-/// part, in the order of the parts.
-///
-/// Every composition has them where every part's piece is written once or
-/// not at all; code generic over the composition bounds it, saying what
-/// it does with the pieces.
-pub trait PieceList<F>: 'static {
-    /// Every part's needs, one list per part.
-    type Needs: Need;
-    /// Every part's piece.
-    type Pieces<'t>;
-    /// Put every piece together from the view of every part's needs.
-    fn assemble<'t, P: Pos>(view: View<'t, Self::Needs, P>) -> Self::Pieces<'t>;
+/// The needs of every part's contribution to the family `F`, one branch
+/// per part of the composition `Self`, in part order: what
+/// [`Contributed<F, Self>`](super::Contributed) takes.
+pub trait ContributionNeeds<F>: 'static {
+    /// Every part's needs.
+    type Needs: Need + Branches;
 }
-impl<F, Q: PieceLists> PieceList<F> for Q
+impl<F, Q: ContributionLists> ContributionNeeds<F> for Q
 where
-    Q::Parts: PartPieces<F, Q>,
+    Q::Parts: PartBranches<F, Q>,
 {
-    type Needs = <Q::Parts as PartPieces<F, Q>>::Needs;
-    type Pieces<'t> = <Q::Parts as PartPieces<F, Q>>::Pieces<'t>;
-    fn assemble<'t, P: Pos>(view: View<'t, Self::Needs, P>) -> Self::Pieces<'t> {
-        <Q::Parts as PartPieces<F, Q>>::assemble::<P>(view)
-    }
+    type Needs = <Q::Parts as PartBranches<F, Q>>::Needs;
 }
-/// The pieces of the composition `Q` for the family `F`, lent for `'t`.
-pub type PiecesOf<'t, Q, F> = <Q as PieceList<F>>::Pieces<'t>;
 
-/// The pieces of a list of parts `Self` of the composition `Q` for the
-/// family `F`.
+/// The branches of needs of the parts `Self` of `Q` for the family `F`.
 #[doc(hidden)]
-pub trait PartPieces<F, Q> {
-    /// Every part's needs, one list per part.
-    type Needs: Need;
-    /// Every part's piece.
-    type Pieces<'t>;
-    /// Put every piece together.
-    fn assemble<'t, P: Pos>(view: View<'t, Self::Needs, P>) -> Self::Pieces<'t>;
+pub trait PartBranches<F, Q> {
+    /// Every part's needs.
+    type Needs: Need + Branches;
 }
-impl<F, Q> PartPieces<F, Q> for HNil {
+impl<F, Q> PartBranches<F, Q> for HNil {
     type Needs = HNil;
-    type Pieces<'t> = HNil;
-    fn assemble<'t, P: Pos>(_: View<'t, Self::Needs, P>) -> Self::Pieces<'t> {
-        HNil
-    }
 }
-impl<F, Q, O: ContributionTo<F, Q>, T: PartPieces<F, Q>> PartPieces<F, Q> for HCons<O, T> {
+impl<F, Q, O: ContributionTo<F, Q>, T: PartBranches<F, Q>> PartBranches<F, Q> for HCons<O, T> {
     type Needs = HCons<<O::Contribution as Contribute<F>>::Needs, T::Needs>;
-    type Pieces<'t> = HCons<<O::Contribution as Contribute<F>>::Piece<'t>, T::Pieces<'t>>;
-    fn assemble<'t, P: Pos>(view: View<'t, Self::Needs, P>) -> Self::Pieces<'t> {
-        HCons {
-            head: <O::Contribution as Contribute<F>>::assemble::<P::Head>(view.head),
-            tail: T::assemble::<P::Tail>(view.tail),
-        }
-    }
 }
 
 /// The contribution of the part `Self` of the composition `Q` to the
@@ -113,14 +82,14 @@ impl<F, Q, O: ContributionTo<F, Q>, T: PartPieces<F, Q>> PartPieces<F, Q> for HC
 /// or `()`.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "the piece of the part `{Self}` for the family `{F}` is not found in `{Q}`",
-    note = "a part's piece is found by the numbers of the part and the family: the family is `#[derive(Numbered)]`, and so is every part of the composition"
+    message = "the contribution of the part `{Self}` for the family `{F}` is not found in `{Q}`",
+    note = "a part's contribution is found by the numbers of the part and the family: the family is `#[derive(Numbered)]`, and so is every part of the composition"
 )]
 pub trait ContributionTo<F, Q> {
     /// The contribution.
     type Contribution: Contribute<F>;
 }
-impl<F, Q: PieceLists, O: Part<Q::Parts>> ContributionTo<F, Q> for O
+impl<F, Q: ContributionLists, O: Part<Q::Parts>> ContributionTo<F, Q> for O
 where
     O::Contributions: FindOwn<F>,
     Q::Contributions: FindListed<O, F>,
@@ -258,7 +227,7 @@ impl<B> Join<B> for ListedTwice {
 /// one.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "the piece of the part `{O}` for the family `{F}` is written in more than one place",
+    message = "the contribution of the part `{O}` for the family `{F}` is written in more than one place",
     note = "a part's contribution to a family is written once: in the part's own `Contributions` or in the composition's, not both, and once in each list, the lists spliced into the composition's counted"
 )]
 pub trait Settle<O, F, G> {
@@ -276,7 +245,7 @@ impl<O, F, C: Contribute<F>> Settle<O, F, Listed<C>> for Unlisted {
 }
 
 /// Every item of a composition's list `Self` names one of its parts
-/// `Parts`, by number, and is the one place the piece of that part for
+/// `Parts`, by number, and is the one place the contribution of that part for
 /// that family is written: not in the part's own list as well, nor twice
 /// in `All`, the composition's whole list; the lists spliced in too.
 #[doc(hidden)]
@@ -302,7 +271,7 @@ where
 }
 impl<Parts, All, T: ListedKnown<Parts, All>> ListedKnown<Parts, All> for HCons<HNil, T> {}
 
-/// The piece of the part `O` for the family `F`, listed in the
+/// The contribution of the part `O` for the family `F`, listed in the
 /// composition's whole list `All`, is written there once and not in the
 /// part's own list: checked when `O` is one of the parts `Parts` (`Self`
 /// is [`True`]); when it is not, [`PartOfComposition`] says so.
@@ -352,7 +321,7 @@ where
 /// is written, whether or not a need takes the family.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "the piece of the part `{O}` for the family `{F}` is written in more than one place",
+    message = "the contribution of the part `{O}` for the family `{F}` is written in more than one place",
     note = "a part's contribution to a family is written once: in the part's own `Contributions` or in the composition's, not both, and once in each list, the lists spliced into the composition's counted"
 )]
 pub trait WrittenOnce<O, F, G> {}
@@ -362,7 +331,7 @@ impl<O, F, C> WrittenOnce<O, F, Unlisted> for Listed<C> {}
 /// only.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "the composition lists a piece of `{O}`, which is not one of its parts",
+    message = "the composition lists a contribution of `{O}`, which is not one of its parts",
     label = "`{O}` is not among the parts",
     note = "an item `PartContribution<O, F, C>` of a composition's `Contributions`, or of a list spliced in, names a part of the composition; a contribution of a part it does not have is left out of the list"
 )]

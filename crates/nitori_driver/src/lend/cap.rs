@@ -1,5 +1,5 @@
 //! Capabilities lent: a composed capability's needs, put together into
-//! its object, and every part's piece of a contributed one.
+//! its object, and a contributed capability with separately lent branches.
 use core::marker::PhantomData;
 
 use super::{
@@ -9,8 +9,11 @@ use super::{
     tree::Ctx,
 };
 use crate::{
-    capability::{Capability, Contributed, PieceList, contribution::PieceLists},
-    need::{Cap, Pos},
+    capability::{
+        Capability, Contributed, ContributedView, ContributionNeeds,
+        contribution::ContributionLists,
+    },
+    need::{Cap, Plus, Pos},
 };
 
 /// The position of a [`Cap`]: its needs at `P`.
@@ -45,50 +48,53 @@ where
     type Out = <X::Needs as TakesExclusive>::Out;
 }
 
-/// The position of a [`Contributed`]: the pieces' needs at `Ps`.
+/// The position of a [`Contributed`]: the `+` of the parts' needs at
+/// `Ps`.
 pub struct ContribPos<Ps>(PhantomData<fn() -> Ps>);
 impl<Ps: Pos> Pos for ContribPos<Ps> {
     type Inner = Ps;
 }
 
-impl<C: Ctx, F: 'static, Q: PieceList<F>, Ps: Pos> Lend<C, ContribPos<Ps>> for Contributed<F, Q>
+/// Lent as the `+` whose branches are the parts' needs.
+impl<C: Ctx, F: 'static, Q: ContributionNeeds<F>, Ps: Pos> Lend<C, ContribPos<Ps>>
+    for Contributed<F, Q>
 where
-    Q::Needs: Lend<C, Ps>,
+    Plus<Q::Needs>: Lend<C, Ps>,
 {
-    type Cols = <Q::Needs as Lend<C, Ps>>::Cols;
-    fn build<'a>(hs: <Self::Cols as Plan>::Hs<'a>, at: &C::Fk) -> Q::Pieces<'a>
+    type Cols = <Plus<Q::Needs> as Lend<C, Ps>>::Cols;
+    fn build<'a>(hs: <Self::Cols as Plan>::Hs<'a>, at: &C::Fk) -> ContributedView<'a, F, Q, Ps>
     where
         Self: 'a,
     {
-        Q::assemble::<Ps>(<Q::Needs as Lend<C, Ps>>::build(hs, at))
+        ContributedView::new(<Plus<Q::Needs> as Lend<C, Ps>>::build(hs, at))
     }
 }
 impl<C, F, Q, Ps> Check<C, ContribPos<Ps>> for Contributed<F, Q>
 where
     C: Ctx,
-    Q: PieceList<F> + PieceLists,
-    Q::Needs: Check<C, Ps>,
-    C::Parts: LentUnder<Q, <Q as PieceLists>::Parts>,
+    Q: ContributionNeeds<F> + ContributionLists,
+    Plus<Q::Needs>: Check<C, Ps>,
+    C::Parts: LentUnder<Q, <Q as ContributionLists>::Parts>,
 {
 }
-impl<C, F, Q: PieceList<F>, Ps> Takes<C, ContribPos<Ps>> for Contributed<F, Q>
+impl<C, F, Q: ContributionNeeds<F>, Ps> Takes<C, ContribPos<Ps>> for Contributed<F, Q>
 where
-    Q::Needs: Takes<C, Ps>,
+    Plus<Q::Needs>: Takes<C, Ps>,
 {
-    type Touches = <Q::Needs as Takes<C, Ps>>::Touches;
+    type Touches = <Plus<Q::Needs> as Takes<C, Ps>>::Touches;
 }
-impl<F, Q: PieceList<F>> TakesExclusive for Contributed<F, Q>
+impl<F, Q: ContributionNeeds<F>> TakesExclusive for Contributed<F, Q>
 where
-    Q::Needs: TakesExclusive,
+    Plus<Q::Needs>: TakesExclusive,
 {
-    type Out = <Q::Needs as TakesExclusive>::Out;
+    type Out = <Plus<Q::Needs> as TakesExclusive>::Out;
 }
 
 /// The parts `Self` of the structure a [`Contributed`] is lent in are
 /// those of its composition `Q`, `P`.
 #[diagnostic::on_unimplemented(
     message = "`Contributed<_, {Q}>` is lent in a structure whose parts are not those of `{Q}`",
-    note = "the pieces are those of the parts of the composition the need names: in a call, take `Contributed<F, Q>` of the composition `Q` the call is lent under"
+    note = "the contributions are those of the parts of the composition the need names: in a call, take `Contributed<F, Q>` of the composition `Q` the call is lent under"
 )]
 pub trait LentUnder<Q, P> {}
 impl<Q, P> LentUnder<Q, P> for P {}

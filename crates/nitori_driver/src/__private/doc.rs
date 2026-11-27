@@ -9,7 +9,7 @@
 use core::marker::PhantomData;
 
 use crate::{
-    capability::{Capability, contribution::PieceLists},
+    capability::{Capability, contribution::ContributionLists},
     component::Part,
     frunk_core::{HList, hlist::HNil, hlist_pat},
     id::Numbered,
@@ -97,7 +97,7 @@ pub type Parts = HList![V1];
 /// composition of [`Parts`] whose own list of contributions is `C`. A
 /// stand-in, as [`Conn`] is not composed (its points chain into cycles).
 pub struct Composed<C = HNil>(PhantomData<fn() -> C>);
-impl<C: 'static> PieceLists for Composed<C> {
+impl<C: 'static> ContributionLists for Composed<C> {
     type Parts = Parts;
     type Contributions = C;
 }

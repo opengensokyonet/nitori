@@ -7,11 +7,11 @@ mod common;
 use std::{future::Future, pin::Pin, task::Context};
 
 use nitori_driver::{
-    capability::{Contribute, PartContribution, PiecesOf},
+    capability::{Contribute, Contributed, EachRun, PartContribution},
     component::{ArgsOf, Build, Component, FindArgs, Part, PartList, part_args},
     composition,
     driver::Driver,
-    frunk_core::{HList, hlist, hlist::HNil},
+    frunk_core::{HList, hlist, hlist::HNil, hlist_pat},
     id::Numbered,
     need::{Pos, Ref, Requests, View},
     request::NodeRequest,
@@ -53,13 +53,13 @@ impl<L: PartList<L> + FindArgs<Other, L>> Component<Base, L, Leaf> for Reads {}
 /// A family, and what the composition's list gives for `Other`.
 #[derive(Numbered)]
 pub struct Tally;
-pub struct Mark;
 pub struct OtherTally;
 impl Contribute<Tally> for OtherTally {
     type Needs = HNil;
-    type Piece<'t> = Mark;
-    fn assemble<'t, P: Pos>(_: View<'t, Self::Needs, P>) -> Self::Piece<'t> {
-        Mark
+}
+impl EachRun<Tally, u32> for OtherTally {
+    fn each_run<P: Pos>(_: View<'_, Self::Needs, P>, count: &mut u32) {
+        *count += 1;
     }
 }
 
@@ -71,11 +71,6 @@ composition!(
     Level,
     HList![PartContribution<Other, Tally, OtherTally>],
 );
-
-/// The pieces of the family, in the order of the parts.
-fn _lined_up<'t>(pieces: PiecesOf<'t, Q, Tally>) -> HList![(), Mark, ()] {
-    pieces
-}
 
 #[test]
 fn timer_part_with_part_args_and_listed_contributions() {
@@ -97,4 +92,15 @@ fn timer_part_with_part_args_and_listed_contributions() {
         .unwrap()
         .unwrap();
     assert_eq!(read, (7, Some(9)));
+    let tally = d
+        .operate::<Top, HList![Contributed<Tally, Q>], _, _, _>(
+            &KeyAddress::here(),
+            |hlist_pat![mut parts]| {
+                let mut count = 0;
+                parts.each_part(&mut count);
+                count
+            },
+        )
+        .unwrap();
+    assert_eq!(tally, Some(1));
 }

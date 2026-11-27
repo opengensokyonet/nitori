@@ -14,7 +14,7 @@ use super::{
     this::This,
 };
 use crate::{
-    capability::{Capability, Contributed, PieceList},
+    capability::{Capability, Contributed, ContributionNeeds},
     id::{False, NumberEq},
     need::{
         At, Clock, Mut, OneAtATime, OwnAddress, OwnKey, Plus, Ref, Requests, Under, WakerOf, Wakes,
@@ -87,18 +87,21 @@ impl<Rt, Pt, S, X> NoCycle<Rt, Pt, S> for crate::need::Cap<X> where X: CapNoCycl
 )]
 pub trait CapNoCycle<Rt, Pt, Seen> {}
 impl<Rt, Pt, S, X: Capability> CapNoCycle<Rt, Pt, S> for X where X::Needs: NoCycle<Rt, Pt, S> {}
-impl<Rt, Pt, S, F, Q> NoCycle<Rt, Pt, S> for Contributed<F, Q> where Q: PiecesNoCycle<F, Rt, Pt, S> {}
-/// The pieces of the composition `Self` for the family `F` fire no point
-/// that the chain `Seen` went through. Its own bound, so that pieces that
-/// cannot be put together are reported as such rather than as a cycle.
+impl<Rt, Pt, S, F, Q> NoCycle<Rt, Pt, S> for Contributed<F, Q> where
+    Q: ContributionsNoCycle<F, Rt, Pt, S>
+{
+}
+/// The contributions of the composition `Self` for the family `F` fire no point
+/// that the chain `Seen` went through. Its own bound, so that an invalid contribution is
+/// reported as such.
 #[diagnostic::on_unimplemented(
-    message = "the pieces of `{Self}` for the family `{F}` cannot be put together",
+    message = "the contributions of `{Self}` for the family `{F}` cannot be resolved",
     note = "`Contributed<{F}, Q>` takes the composition `Q`; every part's contribution to `{F}` is written once, in the part's `Contributions` or in the composition's, or not at all, and implements `Contribute<{F}>`"
 )]
-pub trait PiecesNoCycle<F, Rt, Pt, Seen> {}
-impl<Rt, Pt, S, F, Q> PiecesNoCycle<F, Rt, Pt, S> for Q
+pub trait ContributionsNoCycle<F, Rt, Pt, Seen> {}
+impl<Rt, Pt, S, F, Q> ContributionsNoCycle<F, Rt, Pt, S> for Q
 where
-    Q: PieceList<F>,
+    Q: ContributionNeeds<F>,
     Q::Needs: NoCycle<Rt, Pt, S>,
 {
 }

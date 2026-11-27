@@ -14,8 +14,8 @@ use frunk_core::{
 use super::fixtures::{lend, *};
 use crate::{
     capability::{
-        Capability, Contribute, Contributed, DispatchRun, DispatchSum, EachPiece, EachRun,
-        PartContribution, contribution::PieceLists,
+        Capability, Contribute, Contributed, DispatchRun, EachRun, PartContribution,
+        contribution::ContributionLists,
     },
     id::Numbered,
     lend::{Visit, lend_visit},
@@ -141,34 +141,24 @@ fn composed() {
 /// the sent records, the watch gives nothing.
 #[derive(Numbered)]
 pub struct Counts;
-pub struct LinkPiece<'t>(&'t LinkCore);
-impl EachRun<Counts, u32> for LinkPiece<'_> {
-    fn each_run(&mut self, n: &mut u32) {
-        *n += self.0.rx + 1;
-    }
-}
-pub struct RecordsPiece<'t>(&'t SentRecords);
-impl EachRun<Counts, u32> for RecordsPiece<'_> {
-    fn each_run(&mut self, n: &mut u32) {
-        *n = *n * 10 + u32::try_from(self.0.sent.len()).unwrap_or(u32::MAX);
-    }
-}
 /// The core's contribution to the counts, in its own list.
 pub struct CountsOfCore;
 impl Contribute<Counts> for CountsOfCore {
     type Needs = HList![Ref<LinkCore>];
-    type Piece<'t> = LinkPiece<'t>;
-    fn assemble<'t, P: Pos>(view: View<'t, Self::Needs, P>) -> LinkPiece<'t> {
-        LinkPiece(view.head)
+}
+impl EachRun<Counts, u32> for CountsOfCore {
+    fn each_run<P: Pos>(hlist_pat![core]: View<'_, Self::Needs, P>, n: &mut u32) {
+        *n += core.rx + 1;
     }
 }
 /// The loss part's contribution to the counts, in the composition's list.
 pub struct CountsOfLoss;
 impl Contribute<Counts> for CountsOfLoss {
     type Needs = HList![Ref<SentRecords>];
-    type Piece<'t> = RecordsPiece<'t>;
-    fn assemble<'t, P: Pos>(view: View<'t, Self::Needs, P>) -> RecordsPiece<'t> {
-        RecordsPiece(view.head)
+}
+impl EachRun<Counts, u32> for CountsOfLoss {
+    fn each_run<P: Pos>(hlist_pat![records]: View<'_, Self::Needs, P>, n: &mut u32) {
+        *n = *n * 10 + u32::try_from(records.sent.len()).unwrap_or(u32::MAX);
     }
 }
 
@@ -179,36 +169,35 @@ pub struct Frames;
 struct CoreFrame(u32);
 struct LossFrame(u64);
 type FrameSum = Coproduct<CoreFrame, Coproduct<LossFrame, Coproduct<CNil, CNil>>>;
-pub struct CoreFrames<'t>(&'t mut LinkCore);
-impl DispatchRun<Frames, CoreFrame, u32, u64> for CoreFrames<'_> {
-    fn dispatch_run(&mut self, frame: CoreFrame, by: u32) -> u64 {
-        self.0.rx += frame.0 * by;
-        u64::from(self.0.rx)
-    }
-}
-pub struct LossFrames<'t>(&'t mut SentRecords);
-impl DispatchRun<Frames, LossFrame, u32, u64> for LossFrames<'_> {
-    fn dispatch_run(&mut self, frame: LossFrame, by: u32) -> u64 {
-        self.0.sent.push(frame.0 * u64::from(by));
-        self.0.sent.len() as u64
-    }
-}
+
 /// The core's contribution to the frames, in its own list.
 pub struct FramesOfCore;
 impl Contribute<Frames> for FramesOfCore {
     type Needs = HList![Mut<LinkCore>];
-    type Piece<'t> = CoreFrames<'t>;
-    fn assemble<'t, P: Pos>(view: View<'t, Self::Needs, P>) -> CoreFrames<'t> {
-        CoreFrames(view.head)
+}
+impl DispatchRun<Frames, CoreFrame, u32, u64> for FramesOfCore {
+    fn dispatch_run<P: Pos>(
+        hlist_pat![core]: View<'_, Self::Needs, P>,
+        frame: CoreFrame,
+        by: u32,
+    ) -> u64 {
+        core.rx += frame.0 * by;
+        u64::from(core.rx)
     }
 }
 /// The loss part's contribution to the frames, in the composition's list.
 pub struct FramesOfLoss;
 impl Contribute<Frames> for FramesOfLoss {
     type Needs = HList![Mut<SentRecords>];
-    type Piece<'t> = LossFrames<'t>;
-    fn assemble<'t, P: Pos>(view: View<'t, Self::Needs, P>) -> LossFrames<'t> {
-        LossFrames(view.head)
+}
+impl DispatchRun<Frames, LossFrame, u32, u64> for FramesOfLoss {
+    fn dispatch_run<P: Pos>(
+        hlist_pat![records]: View<'_, Self::Needs, P>,
+        frame: LossFrame,
+        by: u32,
+    ) -> u64 {
+        records.sent.push(frame.0 * u64::from(by));
+        records.sent.len() as u64
     }
 }
 
@@ -216,7 +205,7 @@ impl Contribute<Frames> for FramesOfLoss {
 /// contributions is `C`: a stand-in, lent with `lend!` as the structures
 /// are.
 struct Listing<C>(PhantomData<fn() -> C>);
-impl<C: 'static> PieceLists for Listing<C> {
+impl<C: 'static> ContributionLists for Listing<C> {
     type Parts = Parts;
     type Contributions = C;
 }
@@ -252,9 +241,9 @@ macro_rules! contributions {
                     LinkPath,
                     HList![Contributed<Counts, $q>],
                     $at,
-                    |hlist_pat![mut pieces]| {
+                    |hlist_pat![mut parts]| {
                         let mut n = 0;
-                        EachPiece::<Counts, u32>::each_piece(&mut pieces, &mut n);
+                        parts.each_part(&mut n);
                         n
                     }
                 )
@@ -266,9 +255,9 @@ macro_rules! contributions {
             LinkPath,
             HList![Contributed<Frames, $q>],
             $at,
-            |hlist_pat![mut pieces]| {
+            |hlist_pat![mut parts]| {
                 let mut take = |frame: FrameSum, by| {
-                    DispatchSum::<Frames, FrameSum, u32, u64>::dispatch_sum(&mut pieces, frame, by)
+                    parts.dispatch_sum(frame, by)
                 };
                 (
                     take(Coproduct::Inl(CoreFrame(2)), 3),
@@ -285,7 +274,7 @@ macro_rules! contributions {
 #[test]
 fn contributed() {
     let mut root = tree_one_as_two();
-    // The core's pieces from its own list, the loss part's from the
+    // The core's contributions from its own list, the loss part's from the
     // composition's (written out on the one structure, spliced in on the
     // other), the watch's `()`.
     let one = contributions!(
