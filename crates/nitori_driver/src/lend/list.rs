@@ -279,18 +279,6 @@ impl<MF, LF> IsOwnBranch<MF, LF> for False {
     }
 }
 
-/// The position of the first [`True`] in a list of answers, `Rest` being
-/// the position after this one.
-pub trait FirstTrue<Rest> {
-    /// [`Here`] or [`There`].
-    type Out;
-}
-impl<Rest> FirstTrue<Rest> for True {
-    type Out = Here;
-}
-impl<Rest> FirstTrue<Rest> for False {
-    type Out = There<Rest>;
-}
 /// No position: what a search through a list that lacks the item gives.
 pub struct Nowhere;
 

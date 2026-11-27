@@ -85,6 +85,47 @@ use super::{Need, Pos};
 ///     HList![Under<ConnCore, At<Congestion, needs![(Mut<Congestion> + Mut<SentRecords>)]>>]
 /// );
 /// ```
+///
+/// A `Plus` inside a branch counts the same way, however deep: a need
+/// beside the outer `Plus` that reads what an inner branch only reads does
+/// not overlap it,
+///
+/// ```
+/// # use nitori_driver::{__private::doc::*, frunk_core::HList, need::*};
+/// lends!(
+///     LinkPath,
+///     HList![
+///         Ref<Planner>,
+///         Plus<HList![Plus<HList![Ref<Planner>, Ref<LinkCore>]>, Ref<LinkCore>]>,
+///     ]
+/// );
+/// ```
+///
+/// but one beside it that reads what an inner branch takes exclusive does,
+///
+/// ```compile_fail,E0277
+/// # use nitori_driver::{__private::doc::*, frunk_core::HList, need::*};
+/// lends!(
+///     LinkPath,
+///     HList![
+///         Ref<Planner>,
+///         Plus<HList![Plus<HList![Mut<Planner>, Ref<LinkCore>]>, Ref<LinkCore>]>,
+///     ]
+/// );
+/// ```
+///
+/// and so does a need of the same branch beside the inner `Plus`:
+///
+/// ```compile_fail,E0277
+/// # use nitori_driver::{__private::doc::*, frunk_core::HList, need::*};
+/// lends!(
+///     LinkPath,
+///     HList![Plus<HList![
+///         HList![Mut<LinkCore>, Plus<HList![Ref<LinkCore>, Ref<Planner>]>],
+///         Ref<Planner>,
+///     ]>]
+/// );
+/// ```
 pub struct Plus<Bs>(PhantomData<fn() -> Bs>);
 impl<Bs: Branches> Need for Plus<Bs> {
     type View<'t, P: Pos> = PlusView<'t, Bs, P>;

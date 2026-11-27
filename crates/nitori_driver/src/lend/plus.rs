@@ -16,10 +16,10 @@ use frunk_core::{
 
 use super::{
     Lend,
-    check::{Check, Deep, Disjoint, Takes, TakesExclusive, Touch},
+    check::{Check, Deep, Disjoint, Takes, TakesExclusive, Touch, Uniq},
     context::LendContext,
     line::{Inside, LineAt},
-    list::{And, Append, FirstTrue, IndexEq, Nowhere, Or, RouteEq},
+    list::{And, Append, IndexEq, Nowhere, Or, RouteEq},
     plan::{Anchored, Copied, ExCol, NodeSet, PartPlan, Plan, Rebor, Run, ShCol, Shared},
     rows::{Rows, Span},
     table::KindTab,
@@ -185,11 +185,23 @@ pub trait IndexOf<X> {
 impl<X> IndexOf<X> for HNil {
     type I = Nowhere;
 }
-impl<X, H: SameItem<X>, T: IndexOf<X>> IndexOf<X> for HCons<H, T>
+impl<X, H: SameItem<X>, T> IndexOf<X> for HCons<H, T>
 where
-    H::Out: FirstTrue<T::I>,
+    H::Out: IndexAfter<X, T>,
 {
-    type I = <H::Out as FirstTrue<T::I>>::Out;
+    type I = <H::Out as IndexAfter<X, T>>::I;
+}
+/// [`IndexOf`] at the item before `T`, by whether it is `X`: the rest
+/// of the list is searched only when it is not.
+pub trait IndexAfter<X, T> {
+    /// [`Here`], [`There`] or, missing, [`Nowhere`].
+    type I;
+}
+impl<X, T> IndexAfter<X, T> for True {
+    type I = Here;
+}
+impl<X, T: IndexOf<X>> IndexAfter<X, T> for False {
+    type I = There<T::I>;
 }
 
 // ------------------------------------------------------------------ lending the union again
@@ -315,21 +327,13 @@ impl<H: Item, T: Union> Union for HCons<H, T> {
 
 /// The column of the components `X` of nodes with full keys `F` is in the
 /// union at `I`.
-pub trait ColAt<I>: Union {
-    /// The nodes' full keys.
-    type F: Clone + 'static;
-    /// The component.
-    type X: 'static;
+pub trait ColAt<I, F, X>: Union {
     /// The column, exclusive, taken out of the slots.
-    fn ex<'b, 'c: 'b>(
-        slots: &mut Self::Slots<'b, 'c>,
-    ) -> &'b mut Rows<(Self::F, &'c mut Self::X, Span)>;
+    fn ex<'b, 'c: 'b>(slots: &mut Self::Slots<'b, 'c>) -> &'b mut Rows<(F, &'c mut X, Span)>;
 }
-impl<Rt: 'static, J: 'static, F: Clone + 'static, X: 'static, T: Union> ColAt<Here>
+impl<Rt: 'static, J: 'static, F: Clone + 'static, X: 'static, T: Union> ColAt<Here, F, X>
     for HCons<ExCol<Rt, J, F, X>, T>
 {
-    type F = F;
-    type X = X;
     fn ex<'b, 'c: 'b>(slots: &mut Self::Slots<'b, 'c>) -> &'b mut Rows<(F, &'c mut X, Span)> {
         // Invariant: a branch's needs were checked not to overlap, so it
         // takes a column exclusive once.
@@ -339,29 +343,21 @@ impl<Rt: 'static, J: 'static, F: Clone + 'static, X: 'static, T: Union> ColAt<He
             .expect("a branch takes a column exclusive once")
     }
 }
-impl<H: Item, T: ColAt<I>, I> ColAt<There<I>> for HCons<H, T> {
-    type F = T::F;
-    type X = T::X;
-    fn ex<'b, 'c: 'b>(slots: &mut Self::Slots<'b, 'c>) -> &'b mut Rows<(T::F, &'c mut T::X, Span)> {
+impl<H: Item, T: ColAt<I, F, X>, I, F, X> ColAt<There<I>, F, X> for HCons<H, T> {
+    fn ex<'b, 'c: 'b>(slots: &mut Self::Slots<'b, 'c>) -> &'b mut Rows<(F, &'c mut X, Span)> {
         T::ex(&mut slots.tail)
     }
 }
 
 /// The column of the components `X` of nodes with full keys `F` is in the
 /// union at `I`, exclusive or shared, and is read there.
-pub trait ReadAt<I>: Union {
-    /// The nodes' full keys.
-    type F: 'static;
-    /// The component.
-    type X: 'static;
+pub trait ReadAt<I, F, X>: Union {
     /// The column, read through.
-    fn read<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> Shared<'b, Self::F, Self::X>;
+    fn read<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> Shared<'b, F, X>;
 }
-impl<Rt: 'static, J: 'static, F: 'static, X: 'static, T: Union> ReadAt<Here>
+impl<Rt: 'static, J: 'static, F: 'static, X: 'static, T: Union> ReadAt<Here, F, X>
     for HCons<ExCol<Rt, J, F, X>, T>
 {
-    type F = F;
-    type X = X;
     fn read<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> Shared<'b, F, X> {
         // Invariant: a branch's needs were checked not to overlap, so a
         // branch does not take a column both exclusive and shared.
@@ -371,39 +367,31 @@ impl<Rt: 'static, J: 'static, F: 'static, X: 'static, T: Union> ReadAt<Here>
         )
     }
 }
-impl<Rt: 'static, J: 'static, F: 'static, X: 'static, T: Union> ReadAt<Here>
+impl<Rt: 'static, J: 'static, F: 'static, X: 'static, T: Union> ReadAt<Here, F, X>
     for HCons<ShCol<Rt, J, F, X>, T>
 {
-    type F = F;
-    type X = X;
     fn read<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> Shared<'b, F, X> {
         seen.head
     }
 }
-impl<H: Item, T: ReadAt<I>, I> ReadAt<There<I>> for HCons<H, T> {
-    type F = T::F;
-    type X = T::X;
-    fn read<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> Shared<'b, T::F, T::X> {
+impl<H: Item, T: ReadAt<I, F, X>, I, F, X> ReadAt<There<I>, F, X> for HCons<H, T> {
+    fn read<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> Shared<'b, F, X> {
         T::read(seen.tail)
     }
 }
 
 /// The full keys of the nodes of one kind, `F`, are in the union at `I`.
-pub trait SetAt<I>: Union {
-    /// The nodes' full keys.
-    type F: 'static;
+pub trait SetAt<I, F>: Union {
     /// The full keys.
-    fn set<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> &'b [(&'c Self::F, Span)];
+    fn set<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> &'b [(&'c F, Span)];
 }
-impl<Rt: 'static, F: 'static, A: 'static, T: Union> SetAt<Here> for HCons<NodeSet<Rt, F, A>, T> {
-    type F = F;
+impl<Rt: 'static, F: 'static, A: 'static, T: Union> SetAt<Here, F> for HCons<NodeSet<Rt, F, A>, T> {
     fn set<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> &'b [(&'c F, Span)] {
         seen.head
     }
 }
-impl<H: Item, T: SetAt<I>, I> SetAt<There<I>> for HCons<H, T> {
-    type F = T::F;
-    fn set<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> &'b [(&'c T::F, Span)] {
+impl<H: Item, T: SetAt<I, F>, I, F> SetAt<There<I>, F> for HCons<H, T> {
+    fn set<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> &'b [(&'c F, Span)] {
         T::set(seen.tail)
     }
 }
@@ -459,11 +447,11 @@ impl<U: Union, A: Pick<U>, B: Pick<U>> Pick<U> for HCons<A, B> {
 }
 impl<U, Rt: 'static, J: 'static, F: Clone + 'static, X: 'static> Pick<U> for ExCol<Rt, J, F, X>
 where
-    U: IndexOf<ExCol<Rt, J, F, X>> + ColAt<<U as IndexOf<ExCol<Rt, J, F, X>>>::I, F = F, X = X>,
+    U: IndexOf<ExCol<Rt, J, F, X>> + ColAt<<U as IndexOf<ExCol<Rt, J, F, X>>>::I, F, X>,
 {
     type Ex<'b> = Rows<(F, &'b mut X, Span)>;
     fn ex<'b, 'c: 'b>(slots: &mut U::Slots<'b, 'c>) -> Rows<(F, &'b mut X, Span)> {
-        <U as ColAt<_>>::ex(slots)
+        <U as ColAt<_, F, X>>::ex(slots)
             .iter_mut()
             .map(|(f, x, s)| (f.clone(), &mut **x, *s))
             .collect()
@@ -477,22 +465,22 @@ where
 }
 impl<U, Rt: 'static, J: 'static, F: Clone + 'static, X: 'static> Pick<U> for ShCol<Rt, J, F, X>
 where
-    U: IndexOf<ShCol<Rt, J, F, X>> + ReadAt<<U as IndexOf<ShCol<Rt, J, F, X>>>::I, F = F, X = X>,
+    U: IndexOf<ShCol<Rt, J, F, X>> + ReadAt<<U as IndexOf<ShCol<Rt, J, F, X>>>::I, F, X>,
 {
     type Ex<'b> = ();
     fn ex<'b, 'c: 'b>(_: &mut U::Slots<'b, 'c>) {}
     fn pick<'b, 'c: 'b>(_: (), seen: U::Seen<'b, 'c>) -> Shared<'b, F, X> {
-        <U as ReadAt<_>>::read(seen)
+        <U as ReadAt<_, F, X>>::read(seen)
     }
 }
 impl<U, Rt: 'static, F: 'static, A: 'static> Pick<U> for NodeSet<Rt, F, A>
 where
-    U: IndexOf<NodeSet<Rt, F, A>> + SetAt<<U as IndexOf<NodeSet<Rt, F, A>>>::I, F = F>,
+    U: IndexOf<NodeSet<Rt, F, A>> + SetAt<<U as IndexOf<NodeSet<Rt, F, A>>>::I, F>,
 {
     type Ex<'b> = ();
     fn ex<'b, 'c: 'b>(_: &mut U::Slots<'b, 'c>) {}
     fn pick<'b, 'c: 'b>(_: (), seen: U::Seen<'b, 'c>) -> &'b [(&'b F, Span)] {
-        <U as SetAt<_>>::set(seen)
+        <U as SetAt<_, F>>::set(seen)
     }
 }
 
@@ -771,19 +759,132 @@ impl<R, X, E1: Or<E2>, R2, X2, E2> MergeTaking<Touch<R2, X2, E2>> for Touch<R, X
 }
 
 /// A list of takings with one taking of each thing, exclusive when any of
-/// its takings is.
+/// its takings is. What is taken exclusive up the chain ([`Deep`]) is not
+/// merged: it is kept apart, after the takings, so that the takings are
+/// compared only with one another.
 pub trait OneEach {
     /// The takings.
     type Out;
 }
-impl OneEach for HNil {
+impl<L: SplitDeep> OneEach for L
+where
+    L::Touches: OneEachTouch,
+{
+    type Out = HCons<Uniq<<L::Touches as OneEachTouch>::Out>, L::Deeps>;
+}
+/// A list of takings as its [`Touch`]es and its [`Deep`]s, each in order.
+pub trait SplitDeep {
+    /// The `Touch`es.
+    type Touches;
+    /// The `Deep`s.
+    type Deeps;
+}
+impl SplitDeep for HNil {
+    type Touches = HNil;
+    type Deeps = HNil;
+}
+impl<R, X, E, T: SplitDeep> SplitDeep for HCons<Touch<R, X, E>, T> {
+    type Touches = HCons<Touch<R, X, E>, T::Touches>;
+    type Deeps = T::Deeps;
+}
+impl<I, Sd, W, T: SplitDeep> SplitDeep for HCons<Deep<I, Sd, W>, T> {
+    type Touches = T::Touches;
+    type Deeps = HCons<Deep<I, Sd, W>, T::Deeps>;
+}
+impl<L, T: SplitDeep> SplitDeep for HCons<Uniq<L>, T> {
+    type Touches = HCons<Uniq<L>, T::Touches>;
+    type Deeps = T::Deeps;
+}
+/// A list of [`Touch`]es with one of each thing, exclusive when any of
+/// its takings is.
+pub trait OneEachTouch {
+    /// The takings.
+    type Out;
+}
+impl OneEachTouch for HNil {
     type Out = HNil;
 }
-impl<H, T: OneEach> OneEach for HCons<H, T>
+impl<R, X, E, T: OneEachTouch> OneEachTouch for HCons<Touch<R, X, E>, T>
 where
-    T::Out: AddTaking<H>,
+    T::Out: AddTaking<Touch<R, X, E>>,
 {
-    type Out = <T::Out as AddTaking<H>>::Out;
+    type Out = <T::Out as AddTaking<Touch<R, X, E>>>::Out;
+}
+/// The takings of a [`Uniq`] are merged with the others only: they are
+/// not compared with one another.
+impl<L, T: OneEachTouch> OneEachTouch for HCons<Uniq<L>, T>
+where
+    L: MergeUniq<T::Out>,
+    <L as MergeUniq<T::Out>>::Acc: Append<<L as MergeUniq<T::Out>>::New>,
+{
+    type Out = <<L as MergeUniq<T::Out>>::Acc as Append<<L as MergeUniq<T::Out>>::New>>::Out;
+}
+/// The takings `Self`, one of each thing, merged into `Acc`: `Acc` with
+/// those of the same things merged, and those of other things.
+pub trait MergeUniq<Acc> {
+    /// `Acc`, merged.
+    type Acc;
+    /// The takings of things `Acc` lacks.
+    type New;
+}
+impl<Acc> MergeUniq<Acc> for HNil {
+    type Acc = Acc;
+    type New = HNil;
+}
+impl<H, T: MergeUniq<Acc>, Acc> MergeUniq<Acc> for HCons<H, T>
+where
+    T::Acc: FindMerge<H>,
+    <T::Acc as FindMerge<H>>::Found: KeepNew<H, T::New>,
+{
+    type Acc = <T::Acc as FindMerge<H>>::Out;
+    type New = <<T::Acc as FindMerge<H>>::Found as KeepNew<H, T::New>>::Out;
+}
+/// The taking `H` among the new ones `N` unless `Self` says it was
+/// merged.
+pub trait KeepNew<H, N> {
+    /// The new ones.
+    type Out;
+}
+impl<H, N> KeepNew<H, N> for True {
+    type Out = N;
+}
+impl<H, N> KeepNew<H, N> for False {
+    type Out = HCons<H, N>;
+}
+/// The list `Self` with `X` merged into the taking of the same thing,
+/// and whether there was one.
+pub trait FindMerge<X> {
+    /// [`True`] or [`False`].
+    type Found;
+    /// The list.
+    type Out;
+}
+impl<X> FindMerge<X> for HNil {
+    type Found = False;
+    type Out = HNil;
+}
+impl<X: SameTaking<H>, H, T> FindMerge<X> for HCons<H, T>
+where
+    X::Out: FindMergeAt<X, H, T>,
+{
+    type Found = <X::Out as FindMergeAt<X, H, T>>::Found;
+    type Out = <X::Out as FindMergeAt<X, H, T>>::Out;
+}
+/// [`FindMerge`] at the taking `H` before `T`, by whether `X` is of
+/// the same thing as `H`.
+pub trait FindMergeAt<X, H, T> {
+    /// [`True`] or [`False`].
+    type Found;
+    /// The list.
+    type Out;
+}
+impl<X: MergeTaking<H>, H, T> FindMergeAt<X, H, T> for True {
+    type Found = True;
+    type Out = HCons<X::Out, T>;
+}
+impl<X, H, T: FindMerge<X>> FindMergeAt<X, H, T> for False {
+    type Found = T::Found;
+    type Out = HCons<H, T::Out>;
 }
 /// A list of takings with one taking of each thing, with `X` put in:
 /// merged with the taking of the same thing, or added at the end.

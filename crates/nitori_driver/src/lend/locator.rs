@@ -184,6 +184,7 @@ pub trait OnlyReads {}
 impl OnlyReads for HNil {}
 impl<Rt, X, E: InputReads<X>, T: OnlyReads> OnlyReads for HCons<Touch<Rt, X, E>, T> {}
 impl<I, Sd, W, T: OnlyReads> OnlyReads for HCons<Deep<I, Sd, W>, T> {}
+impl<L: OnlyReads, T: OnlyReads> OnlyReads for HCons<super::check::Uniq<L>, T> {}
 /// A taking by the input of a locator of `X` that only reads.
 #[diagnostic::on_unimplemented(
     message = "the input of a locator takes `{X}` exclusive; it may only read",

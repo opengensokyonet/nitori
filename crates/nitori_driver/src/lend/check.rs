@@ -212,17 +212,45 @@ where
     >>::Out;
 }
 
-/// No two takings of a list clash.
+/// No two takings of a list clash. Only its [`Touch`]es are compared:
+/// what is taken exclusive up the chain ([`Deep`]) clashes with nothing.
 pub trait Disjoint {}
-impl Disjoint for HNil {}
-impl<H, T: DisjointFrom<H> + Disjoint> Disjoint for HCons<H, T> {}
+impl<L: super::plus::SplitDeep> Disjoint for L where L::Touches: DisjointTouches {}
+/// No two [`Touch`]es of a list clash.
+pub trait DisjointTouches {}
+impl DisjointTouches for HNil {}
+impl<R, X, E, T> DisjointTouches for HCons<Touch<R, X, E>, T> where
+    T: DisjointFrom<Touch<R, X, E>> + DisjointTouches
+{
+}
+/// The takings of a [`Uniq`] are compared only with those after it: no two
+/// of its own clash.
+impl<L: DisjointFromEach<T>, T: DisjointTouches> DisjointTouches for HCons<Uniq<L>, T> {}
+/// No taking of the list `T` clashes with any of `Self`.
+pub trait DisjointFromEach<T> {}
+impl<T> DisjointFromEach<T> for HNil {}
+impl<H, L: DisjointFromEach<T>, T: DisjointFrom<H>> DisjointFromEach<T> for HCons<H, L> {}
+
+/// Takings with one taking of each thing, merged ([`OneEach`](super::plus::OneEach)): no two of them
+/// clash, so they are not compared with one another again.
+pub struct Uniq<L>(PhantomData<fn() -> L>);
 /// No taking of a list clashes with `E`.
 pub trait DisjointFrom<E> {}
 impl<E> DisjointFrom<E> for HNil {}
-impl<R1, X1, E1, H, T> DisjointFrom<Touch<R1, X1, E1>> for HCons<H, T>
+impl<R1, X1, E1, R2, X2, E2, T> DisjointFrom<Touch<R1, X1, E1>> for HCons<Touch<R2, X2, E2>, T>
 where
-    Touch<R1, X1, E1>: Clash<H>,
-    <Touch<R1, X1, E1> as Clash<H>>::Out: Apart<X1>,
+    Touch<R1, X1, E1>: Clash<Touch<R2, X2, E2>>,
+    <Touch<R1, X1, E1> as Clash<Touch<R2, X2, E2>>>::Out: Apart<X1>,
+    T: DisjointFrom<Touch<R1, X1, E1>>,
+{
+}
+impl<R1, X1, E1, I, Sd, W, T> DisjointFrom<Touch<R1, X1, E1>> for HCons<Deep<I, Sd, W>, T> where
+    T: DisjointFrom<Touch<R1, X1, E1>>
+{
+}
+impl<R1, X1, E1, L, T> DisjointFrom<Touch<R1, X1, E1>> for HCons<Uniq<L>, T>
+where
+    L: DisjointFrom<Touch<R1, X1, E1>>,
     T: DisjointFrom<Touch<R1, X1, E1>>,
 {
 }
@@ -380,6 +408,7 @@ pub trait DeepEnoughAll {}
 impl DeepEnoughAll for HNil {}
 impl<R, X, E, T: DeepEnoughAll> DeepEnoughAll for HCons<Touch<R, X, E>, T> {}
 impl<I: DeepAt<W, Sd>, Sd, W, T: DeepEnoughAll> DeepEnoughAll for HCons<Deep<I, Sd, W>, T> {}
+impl<L, T: DeepEnoughAll> DeepEnoughAll for HCons<Uniq<L>, T> {}
 
 impl<R, X, E, I, Sd, W> Clash<Deep<I, Sd, W>> for Touch<R, X, E> {
     type Out = False;
