@@ -6,7 +6,7 @@ use frunk_core::{HList, hlist, hlist_pat};
 use super::fixtures::{lend, *};
 use crate::{
     lend::{Visit, lend_visit},
-    need::{At, KeyedView, Members, Mut, Pos, Ref, Take, Under, View},
+    need::{At, KeyedView, Members, Mut, Plus, Pos, Ref, Take, Under, View},
     needs,
 };
 
@@ -139,4 +139,27 @@ fn branches_that_only_read_beside_a_read() {
         }
     );
     assert_eq!(got, Some((200, 400)));
+}
+
+/// A `+` inside a branch that takes exclusive what the other branch reads.
+type Nested = HList![Plus<HList![Plus<HList![Mut<LinkCore>, Ref<Planner>]>, Ref<LinkCore>]>];
+
+#[test]
+fn an_inner_branch_and_an_outer_one_take_the_same_component() {
+    let mut root = tree_one();
+    let got = lend!(
+        &mut root,
+        LinkPath,
+        Nested,
+        hlist![PathKey(10), LinkId(2)],
+        |hlist_pat![mut outer]| {
+            {
+                let mut inner = outer.take::<Plus<HList![Mut<LinkCore>, Ref<Planner>]>, _>();
+                let next = inner.take::<Ref<Planner>, _>().next_pn;
+                inner.take::<Mut<LinkCore>, _>().rx = next as u32 + 1;
+            }
+            outer.take::<Ref<LinkCore>, _>().rx
+        }
+    );
+    assert_eq!(got, Some(201));
 }

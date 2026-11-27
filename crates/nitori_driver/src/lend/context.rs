@@ -310,6 +310,9 @@ impl<I: 'static, Pc: Piece> Copied for CxCol<I, Pc> {
 impl<I, Pc> Norm for CxCol<I, Pc> {
     type Out = HCons<CxCol<I, Pc>, HNil>;
 }
+super::plus::union_item! {
+    [I, Pc] CxCol<I, Pc>;
+}
 impl<I1: IndexEq<I2>, P1, I2, P2> SameItem<CxCol<I2, P2>> for CxCol<I1, P1> {
     type Out = I1::Out;
 }

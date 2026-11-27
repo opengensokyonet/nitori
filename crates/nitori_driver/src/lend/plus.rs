@@ -143,11 +143,94 @@ pub trait Dedup {
 impl Dedup for HNil {
     type Out = HNil;
 }
-impl<H, T: Dedup> Dedup for HCons<H, T>
+impl<H: AddTo<T::Out>, T: Dedup> Dedup for HCons<H, T> {
+    type Out = H::Out;
+}
+/// An item of a flat plan, or a [`Block`] of them, put into the flat
+/// plan `Acc` with every item once.
+pub trait AddTo<Acc> {
+    /// The plan.
+    type Out;
+}
+/// An item is put in by [`Insert`].
+macro_rules! union_item {
+    ($([$($g:ident),*] $item:ty;)*) => {$(
+        impl<Acc: $crate::lend::plus::Insert<$item>, $($g),*> $crate::lend::plus::AddTo<Acc> for $item {
+            type Out = <Acc as $crate::lend::plus::Insert<$item>>::Out;
+        }
+    )*};
+}
+pub(super) use union_item;
+union_item! {
+    [Rt, J, F, X] ExCol<Rt, J, F, X>;
+    [Rt, J, F, X] ShCol<Rt, J, F, X>;
+    [Rt, F, A] NodeSet<Rt, F, A>;
+}
+/// The union of a `+` inside a branch of another: its items, each once
+/// already.
+pub struct Block<U>(PhantomData<fn() -> U>);
+/// The items of a block are merged with those of `Acc` only: they are not
+/// compared with one another.
+impl<L: InsertAll<Acc>, Acc> AddTo<Acc> for Block<L>
 where
-    T::Out: Insert<H>,
+    L::Acc: Append<L::New>,
 {
-    type Out = <T::Out as Insert<H>>::Out;
+    type Out = <L::Acc as Append<L::New>>::Out;
+}
+/// The items `Self`, each once, put into the flat plan `Acc`, each once:
+/// `Acc` with the same items merged, and the items `Acc` lacks.
+pub trait InsertAll<Acc> {
+    /// `Acc`, merged.
+    type Acc;
+    /// The items `Acc` lacks.
+    type New;
+}
+impl<Acc> InsertAll<Acc> for HNil {
+    type Acc = Acc;
+    type New = HNil;
+}
+impl<H, T: InsertAll<Acc>, Acc> InsertAll<Acc> for HCons<H, T>
+where
+    T::Acc: MergeItem<H>,
+    <T::Acc as MergeItem<H>>::Found: KeepNew<H, T::New>,
+{
+    type Acc = <T::Acc as MergeItem<H>>::Out;
+    type New = <<T::Acc as MergeItem<H>>::Found as KeepNew<H, T::New>>::Out;
+}
+/// The flat plan `Self` with `X` merged into the same item, and whether
+/// there was one.
+pub trait MergeItem<X> {
+    /// [`True`] or [`False`].
+    type Found;
+    /// The plan.
+    type Out;
+}
+impl<X> MergeItem<X> for HNil {
+    type Found = False;
+    type Out = HNil;
+}
+impl<X: SameItem<H>, H, T> MergeItem<X> for HCons<H, T>
+where
+    X::Out: MergeItemAt<X, H, T>,
+{
+    type Found = <X::Out as MergeItemAt<X, H, T>>::Found;
+    type Out = <X::Out as MergeItemAt<X, H, T>>::Out;
+}
+/// [`MergeItem`] at the item `H` before `T`, by whether `X` is the
+/// same item as `H`.
+pub trait MergeItemAt<X, H, T> {
+    /// [`True`] or [`False`].
+    type Found;
+    /// The plan.
+    type Out;
+}
+impl<X: Merge<H>, H, T> MergeItemAt<X, H, T> for True {
+    type Found = True;
+    type Out = HCons<X::Out, T>;
+}
+impl<X, H, T: MergeItem<X>> MergeItemAt<X, H, T> for False {
+    type Found = T::Found;
+    type Out = HCons<H, T::Out>;
 }
 /// A flat plan with every item once, with the item `X` put in: merged
 /// with the same item, or added at the end.
@@ -663,8 +746,8 @@ impl<U: Copied> Copied for Whole<U> {
         U::shortened(hs)
     }
 }
-impl<U: Norm> Norm for Whole<U> {
-    type Out = U::Out;
+impl<U> Norm for Whole<U> {
+    type Out = HCons<Block<U>, HNil>;
 }
 impl<V: Union, U: Pick<V>> Pick<V> for Whole<U> {
     type Ex<'b> = U::Ex<'b>;

@@ -109,6 +109,9 @@ impl<Rt: 'static, F: 'static> Copied for IdentCol<Rt, F> {
 impl<Rt, F> Norm for IdentCol<Rt, F> {
     type Out = HCons<IdentCol<Rt, F>, HNil>;
 }
+super::plus::union_item! {
+    [Rt, F] IdentCol<Rt, F>;
+}
 impl<R1: RouteEq<R2>, F1, R2, F2> SameItem<IdentCol<R2, F2>> for IdentCol<R1, F1> {
     type Out = R1::Out;
 }
