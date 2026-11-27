@@ -41,10 +41,12 @@ impl<Q: Composition> TablesAt<Q, Tables<Q>> for AllTables {
         tables
     }
 }
-/// The tables after the first of those `L` that `A` reaches.
-pub struct TailTables<A, L>(PhantomData<fn() -> (A, L)>);
+/// The tables after the first, `H`, of those that `A` reaches. Only the
+/// first is named, so a walk down the tables does not name the rest again
+/// at each step.
+pub struct TailTables<A, H>(PhantomData<fn() -> (A, H)>);
 impl<Q: Composition, A: TablesAt<Q, HCons<H, T>>, H: 'static, T: 'static> TablesAt<Q, T>
-    for TailTables<A, HCons<H, T>>
+    for TailTables<A, H>
 {
     fn get(tables: &mut Tables<Q>) -> &mut T {
         &mut A::get(tables).tail
@@ -64,10 +66,11 @@ impl<Q: Composition> ListsAt<Q, RequestListsOf<Q>> for AllLists {
         request_lists::<Q>(cx)
     }
 }
-/// The request lists after the first of those `L` that `A` reaches.
-pub struct TailLists<A, L>(PhantomData<fn() -> (A, L)>);
+/// The request lists after the first, `H`, of those that `A` reaches;
+/// only the first is named, as in [`TailTables`].
+pub struct TailLists<A, H>(PhantomData<fn() -> (A, H)>);
 impl<Q: Composition, A: ListsAt<Q, HCons<H, T>>, H: 'static, T: 'static> ListsAt<Q, T>
-    for TailLists<A, HCons<H, T>>
+    for TailLists<A, H>
 {
     fn get(cx: &mut ContextOf<Q>) -> &mut T {
         &mut A::get(cx).tail

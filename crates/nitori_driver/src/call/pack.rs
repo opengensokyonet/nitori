@@ -29,8 +29,10 @@ use crate::{
     lend::{
         PointCx, PointFk,
         build::{NewPointCx, NewPointFk},
+        context::RequestList,
         tree::{Ctx, InKid, IsSelf, Locate},
     },
+    request::NodeRequest,
     structure::{KindFor, MoveError, NoChild, NodeIdent, NodeKind, resolve_ident},
 };
 
@@ -262,11 +264,11 @@ where
         core: &mut Core<Q>,
         kind: usize,
     ) {
-        type Lists<Q, K, T> = <HCons<K, T> as RequestLists<RootOf<Q>>>::Lists;
         if let Some(rest) = kind.checked_sub(1) {
-            PT::handle_first::<TailTables<A, Self::Tables>, TailLists<LA, Lists<Q, K, T>>>(
-                core, rest,
-            );
+            PT::handle_first::<
+                TailTables<A, TableOf<Q, Desc<K>, P>>,
+                TailLists<LA, RequestList<NodeRequest<RootOf<Q>, K>>>,
+            >(core, rest);
             return;
         }
         let Some((_, request)) = LA::get(&mut core.cx).head.pop() else {
