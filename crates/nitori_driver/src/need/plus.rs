@@ -126,6 +126,26 @@ use super::{Need, Pos};
 ///     ]>]
 /// );
 /// ```
+///
+/// Two `Plus` side by side are checked against each other through their
+/// inner branches: one that takes exclusive what the other's inner branch
+/// reads overlaps it,
+///
+/// ```compile_fail,E0277
+/// # use nitori_driver::{__private::doc::*, frunk_core::HList, need::*};
+/// type Left = Plus<HList![Plus<HList![Ref<Planner>, Ref<LinkCore>]>, Ref<LinkCore>]>;
+/// type Right = Plus<HList![Ref<LinkCore>, Plus<HList![Mut<Planner>]>]>;
+/// lends!(LinkPath, HList![Left, Right]);
+/// ```
+///
+/// and one that only reads it does not.
+///
+/// ```
+/// # use nitori_driver::{__private::doc::*, frunk_core::HList, need::*};
+/// type Left = Plus<HList![Plus<HList![Ref<Planner>, Ref<LinkCore>]>, Ref<LinkCore>]>;
+/// type Right = Plus<HList![Ref<LinkCore>, Plus<HList![Ref<Planner>]>]>;
+/// lends!(LinkPath, HList![Left, Right]);
+/// ```
 pub struct Plus<Bs>(PhantomData<fn() -> Bs>);
 impl<Bs: Branches> Need for Plus<Bs> {
     type View<'t, P: Pos> = PlusView<'t, Bs, P>;

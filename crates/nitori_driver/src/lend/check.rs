@@ -223,16 +223,20 @@ impl<R, X, E, T> DisjointTouches for HCons<Touch<R, X, E>, T> where
     T: DisjointFrom<Touch<R, X, E>> + DisjointTouches
 {
 }
-/// The takings of a [`Uniq`] are compared only with those after it: no two
-/// of its own clash.
+/// Compare a group's takings only with those outside the group. Its
+/// branches have already been checked separately.
 impl<L: DisjointFromEach<T>, T: DisjointTouches> DisjointTouches for HCons<Uniq<L>, T> {}
 /// No taking of the list `T` clashes with any of `Self`.
 pub trait DisjointFromEach<T> {}
 impl<T> DisjointFromEach<T> for HNil {}
-impl<H, L: DisjointFromEach<T>, T: DisjointFrom<H>> DisjointFromEach<T> for HCons<H, L> {}
+impl<R, X, E, L: DisjointFromEach<T>, T: DisjointFrom<Touch<R, X, E>>> DisjointFromEach<T>
+    for HCons<Touch<R, X, E>, L>
+{
+}
+impl<M: DisjointFromEach<T>, L: DisjointFromEach<T>, T> DisjointFromEach<T> for HCons<Uniq<M>, L> {}
 
-/// Takings with one taking of each thing, merged ([`OneEach`](super::plus::OneEach)): no two of them
-/// clash, so they are not compared with one another again.
+/// Takings of branches already checked separately. Compare them only
+/// with takings outside the group.
 pub struct Uniq<L>(PhantomData<fn() -> L>);
 /// No taking of a list clashes with `E`.
 pub trait DisjointFrom<E> {}

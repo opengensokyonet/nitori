@@ -22,7 +22,7 @@ use super::{
     check::{Check, Deep, Disjoint, Takes, TakesExclusive, Touch, Uniq},
     context::LendContext,
     line::{Inside, LineAt},
-    list::{And, Append, IndexEq, Nowhere, Or, RouteEq},
+    list::{And, Append, IndexEq, Nowhere, RouteEq},
     plan::{
         Anchored, Copied, ExCol, NodeSet, PartPlan, Plan, Rebor, Run, ShCol, Shared, UnionPart,
     },
@@ -31,7 +31,7 @@ use super::{
     tree::Ctx,
 };
 use crate::{
-    id::{False, NumberEq, Numbered, True},
+    id::{False, True},
     ix,
     need::{Branches, Plus, PlusView, Pos},
 };
@@ -168,7 +168,10 @@ union_item! {
 pub struct Block<U>(PhantomData<fn() -> U>);
 /// The items of a block are merged with those of `Acc` only: they are not
 /// compared with one another.
-impl<L: InsertAll<Acc>, Acc> AddTo<Acc> for Block<L>
+impl<L> AddTo<()> for Block<L> {
+    type Out = L;
+}
+impl<L: InsertAll<(H, T)>, H, T> AddTo<(H, T)> for Block<L>
 where
     L::Acc: Append<L::New>,
 {
@@ -189,23 +192,26 @@ impl<Acc> InsertAll<Acc> for () {
 impl<H, T: InsertAll<Acc>, Acc> InsertAll<Acc> for (H, T)
 where
     T::Acc: MergeItem<H>,
-    <T::Acc as MergeItem<H>>::Found: KeepNewItem<H, T::New>,
+    <T::Acc as MergeItem<H>>::Found: InsertBlockItem<T::Acc, H, T::New>,
 {
-    type Acc = <T::Acc as MergeItem<H>>::Out;
-    type New = <<T::Acc as MergeItem<H>>::Found as KeepNewItem<H, T::New>>::Out;
+    type Acc = <<T::Acc as MergeItem<H>>::Found as InsertBlockItem<T::Acc, H, T::New>>::Acc;
+    type New = <<T::Acc as MergeItem<H>>::Found as InsertBlockItem<T::Acc, H, T::New>>::New;
 }
-/// The item `H` among the new items `N` unless it was merged.
-pub trait KeepNewItem<H, N> {
-    /// The new items.
-    type Out;
+/// Keep a missing item separately. Only a hit needs the merged plan.
+pub trait InsertBlockItem<Acc, X, New> {
+    /// The plan.
+    type Acc;
+    /// The block items not in the plan.
+    type New;
 }
-impl<H, N> KeepNewItem<H, N> for True {
-    type Out = N;
+impl<Acc, X, New> InsertBlockItem<Acc, X, New> for False {
+    type Acc = Acc;
+    type New = (X, New);
 }
-impl<H, N> KeepNewItem<H, N> for False {
-    type Out = (H, N);
+impl<Acc: MergeItem<X>, X, New> InsertBlockItem<Acc, X, New> for True {
+    type Acc = Acc::Out;
+    type New = New;
 }
-
 /// The flat plan `Self` with `X` merged into the same item, and whether
 /// there was one.
 pub trait MergeItem<X> {
@@ -785,48 +791,14 @@ where
     type Touches = <Bs::Touches as OneEach>::Out;
 }
 
-/// Whether two takings are of the same thing: one component of one kind.
-pub trait SameTaking<B> {
-    /// [`True`] or [`False`].
-    type Out;
-}
-impl<R1, X1: Numbered, E1, R2, X2: Numbered, E2> SameTaking<Touch<R2, X2, E2>> for Touch<R1, X1, E1>
-where
-    R1: RouteEq<R2>,
-    X1::Number: NumberEq<X2::Number>,
-    R1::Out: And<<X1::Number as NumberEq<X2::Number>>::Out>,
-{
-    type Out = <R1::Out as And<<X1::Number as NumberEq<X2::Number>>::Out>>::Out;
-}
-impl<R1, X1, E1, I, Sd, W> SameTaking<Deep<I, Sd, W>> for Touch<R1, X1, E1> {
-    type Out = False;
-}
-impl<I, Sd, W, B> SameTaking<B> for Deep<I, Sd, W> {
-    type Out = False;
-}
-
-/// One taking for two of the same thing: exclusive when either is.
-pub trait MergeTaking<B> {
-    /// The taking.
-    type Out;
-}
-impl<R, X, E1: Or<E2>, R2, X2, E2> MergeTaking<Touch<R2, X2, E2>> for Touch<R, X, E1> {
-    type Out = Touch<R, X, E1::Out>;
-}
-
-/// A list of takings with one taking of each thing, exclusive when any of
-/// its takings is. What is taken exclusive up the chain ([`Deep`]) is not
-/// merged: it is kept apart, after the takings, so that the takings are
-/// compared only with one another.
+/// A group's takings are alternatives. Keep them together so overlap checks
+/// only compare with other needs. Pass depth checks on to the enclosing lend.
 pub trait OneEach {
     /// The takings.
     type Out;
 }
-impl<L: SplitDeep> OneEach for L
-where
-    L::Touches: OneEachTouch,
-{
-    type Out = HCons<Uniq<<L::Touches as OneEachTouch>::Out>, L::Deeps>;
+impl<L: SplitDeep> OneEach for L {
+    type Out = HCons<Uniq<L::Touches>, L::Deeps>;
 }
 /// A list of takings as its [`Touch`]es and its [`Deep`]s, each in order.
 pub trait SplitDeep {
@@ -850,122 +822,4 @@ impl<I, Sd, W, T: SplitDeep> SplitDeep for HCons<Deep<I, Sd, W>, T> {
 impl<L, T: SplitDeep> SplitDeep for HCons<Uniq<L>, T> {
     type Touches = HCons<Uniq<L>, T::Touches>;
     type Deeps = T::Deeps;
-}
-/// A list of [`Touch`]es with one of each thing, exclusive when any of
-/// its takings is.
-pub trait OneEachTouch {
-    /// The takings.
-    type Out;
-}
-impl OneEachTouch for HNil {
-    type Out = HNil;
-}
-impl<R, X, E, T: OneEachTouch> OneEachTouch for HCons<Touch<R, X, E>, T>
-where
-    T::Out: AddTaking<Touch<R, X, E>>,
-{
-    type Out = <T::Out as AddTaking<Touch<R, X, E>>>::Out;
-}
-/// The takings of a [`Uniq`] are merged with the others only: they are
-/// not compared with one another.
-impl<L, T: OneEachTouch> OneEachTouch for HCons<Uniq<L>, T>
-where
-    L: MergeUniq<T::Out>,
-    <L as MergeUniq<T::Out>>::Acc: Append<<L as MergeUniq<T::Out>>::New>,
-{
-    type Out = <<L as MergeUniq<T::Out>>::Acc as Append<<L as MergeUniq<T::Out>>::New>>::Out;
-}
-/// The takings `Self`, one of each thing, merged into `Acc`: `Acc` with
-/// those of the same things merged, and those of other things.
-pub trait MergeUniq<Acc> {
-    /// `Acc`, merged.
-    type Acc;
-    /// The takings of things `Acc` lacks.
-    type New;
-}
-impl<Acc> MergeUniq<Acc> for HNil {
-    type Acc = Acc;
-    type New = HNil;
-}
-impl<H, T: MergeUniq<Acc>, Acc> MergeUniq<Acc> for HCons<H, T>
-where
-    T::Acc: FindMerge<H>,
-    <T::Acc as FindMerge<H>>::Found: KeepNew<H, T::New>,
-{
-    type Acc = <T::Acc as FindMerge<H>>::Out;
-    type New = <<T::Acc as FindMerge<H>>::Found as KeepNew<H, T::New>>::Out;
-}
-/// The taking `H` among the new ones `N` unless `Self` says it was
-/// merged.
-pub trait KeepNew<H, N> {
-    /// The new ones.
-    type Out;
-}
-impl<H, N> KeepNew<H, N> for True {
-    type Out = N;
-}
-impl<H, N> KeepNew<H, N> for False {
-    type Out = HCons<H, N>;
-}
-/// The list `Self` with `X` merged into the taking of the same thing,
-/// and whether there was one.
-pub trait FindMerge<X> {
-    /// [`True`] or [`False`].
-    type Found;
-    /// The list.
-    type Out;
-}
-impl<X> FindMerge<X> for HNil {
-    type Found = False;
-    type Out = HNil;
-}
-impl<X: SameTaking<H>, H, T> FindMerge<X> for HCons<H, T>
-where
-    X::Out: FindMergeAt<X, H, T>,
-{
-    type Found = <X::Out as FindMergeAt<X, H, T>>::Found;
-    type Out = <X::Out as FindMergeAt<X, H, T>>::Out;
-}
-/// [`FindMerge`] at the taking `H` before `T`, by whether `X` is of
-/// the same thing as `H`.
-pub trait FindMergeAt<X, H, T> {
-    /// [`True`] or [`False`].
-    type Found;
-    /// The list.
-    type Out;
-}
-impl<X: MergeTaking<H>, H, T> FindMergeAt<X, H, T> for True {
-    type Found = True;
-    type Out = HCons<X::Out, T>;
-}
-impl<X, H, T: FindMerge<X>> FindMergeAt<X, H, T> for False {
-    type Found = T::Found;
-    type Out = HCons<H, T::Out>;
-}
-/// A list of takings with one taking of each thing, with `X` put in:
-/// merged with the taking of the same thing, or added at the end.
-pub trait AddTaking<X> {
-    /// The takings.
-    type Out;
-}
-impl<X> AddTaking<X> for HNil {
-    type Out = HCons<X, HNil>;
-}
-impl<X: SameTaking<H>, H, T> AddTaking<X> for HCons<H, T>
-where
-    X::Out: AddTakingAt<X, H, T>,
-{
-    type Out = <X::Out as AddTakingAt<X, H, T>>::Out;
-}
-/// [`AddTaking`] at the taking `H` before `T`, by whether `X` is of
-/// the same thing as `H`.
-pub trait AddTakingAt<X, H, T> {
-    /// The takings.
-    type Out;
-}
-impl<X: MergeTaking<H>, H, T> AddTakingAt<X, H, T> for True {
-    type Out = HCons<X::Out, T>;
-}
-impl<X, H, T: AddTaking<X>> AddTakingAt<X, H, T> for False {
-    type Out = HCons<H, T::Out>;
 }
