@@ -77,7 +77,7 @@ impl<N> IncIf<N> for False {
     type Out = N;
 }
 
-/// A type-level list with `B` after it.
+/// A type-level list with `B` after it, in the same representation.
 pub trait Append<B> {
     /// The longer list.
     type Out;
@@ -87,6 +87,13 @@ impl<B> Append<B> for HNil {
 }
 impl<H, T: Append<B>, B> Append<B> for HCons<H, T> {
     type Out = HCons<H, T::Out>;
+}
+
+impl<B> Append<B> for () {
+    type Out = B;
+}
+impl<H, T: Append<B>, B> Append<B> for (H, T) {
+    type Out = (H, T::Out);
 }
 
 /// A route (a list of positions among children, from the root down) with
@@ -115,6 +122,19 @@ impl<I> IndexEq<Here> for There<I> {
     type Out = False;
 }
 impl<I: IndexEq<J>, J> IndexEq<There<J>> for There<I> {
+    type Out = I::Out;
+}
+
+impl IndexEq<crate::ix::H> for crate::ix::H {
+    type Out = True;
+}
+impl<J> IndexEq<crate::ix::T<J>> for crate::ix::H {
+    type Out = False;
+}
+impl<I> IndexEq<crate::ix::H> for crate::ix::T<I> {
+    type Out = False;
+}
+impl<I: IndexEq<J>, J> IndexEq<crate::ix::T<J>> for crate::ix::T<I> {
     type Out = I::Out;
 }
 

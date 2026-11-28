@@ -2,7 +2,9 @@
 //! a branch picked out of it each time the branch is taken.
 //!
 //! The union is a flat list of columns and node sets, each once ([`Norm`],
-//! [`Dedup`]); a column some branch takes exclusive is in it exclusive, one
+//! [`Dedup`]). The list uses right-nested pairs `(head, tail)` ending in
+//! `()` to keep the union proof compact in symbols and debug names. A
+//! column some branch takes exclusive is in it exclusive, one
 //! every branch only reads is in it shared. Taking a branch borrows the
 //! union again: first the branch's exclusive columns, each lent again for
 //! the branch, then the rest read through for its shared columns and node
@@ -13,10 +15,7 @@ pub(super) use access::{access_skips, prefixed_index, prefixed_list};
 
 use core::marker::PhantomData;
 
-use frunk_core::{
-    hlist::{HCons, HNil},
-    indices::{Here, There},
-};
+use frunk_core::hlist::{HCons, HNil};
 
 use super::{
     Lend,
@@ -24,13 +23,16 @@ use super::{
     context::LendContext,
     line::{Inside, LineAt},
     list::{And, Append, IndexEq, Nowhere, Or, RouteEq},
-    plan::{Anchored, Copied, ExCol, NodeSet, PartPlan, Plan, Rebor, Run, ShCol, Shared},
+    plan::{
+        Anchored, Copied, ExCol, NodeSet, PartPlan, Plan, Rebor, Run, ShCol, Shared, UnionPart,
+    },
     rows::{Rows, Span},
     table::KindTab,
     tree::Ctx,
 };
 use crate::{
     id::{False, NumberEq, Numbered, True},
+    ix,
     need::{Branches, Plus, PlusView, Pos},
 };
 
@@ -42,7 +44,7 @@ pub trait Norm {
     type Out;
 }
 impl Norm for () {
-    type Out = HNil;
+    type Out = ();
 }
 impl<A: Norm, B: Norm> Norm for (A, B)
 where
@@ -50,23 +52,14 @@ where
 {
     type Out = <A::Out as Append<B::Out>>::Out;
 }
-impl Norm for HNil {
-    type Out = HNil;
-}
-impl<A: Norm, B: Norm> Norm for HCons<A, B>
-where
-    A::Out: Append<B::Out>,
-{
-    type Out = <A::Out as Append<B::Out>>::Out;
-}
 impl<Rt, J, F, X> Norm for ExCol<Rt, J, F, X> {
-    type Out = HCons<ExCol<Rt, J, F, X>, HNil>;
+    type Out = (ExCol<Rt, J, F, X>, ());
 }
 impl<Rt, J, F, X> Norm for ShCol<Rt, J, F, X> {
-    type Out = HCons<ShCol<Rt, J, F, X>, HNil>;
+    type Out = (ShCol<Rt, J, F, X>, ());
 }
 impl<Rt, F, A> Norm for NodeSet<Rt, F, A> {
-    type Out = HCons<NodeSet<Rt, F, A>, HNil>;
+    type Out = (NodeSet<Rt, F, A>, ());
 }
 impl<A, P: Norm> Norm for Anchored<A, P> {
     type Out = P::Out;
@@ -144,10 +137,10 @@ pub trait Dedup {
     /// The plan.
     type Out;
 }
-impl Dedup for HNil {
-    type Out = HNil;
+impl Dedup for () {
+    type Out = ();
 }
-impl<H: AddTo<T::Out>, T: Dedup> Dedup for HCons<H, T> {
+impl<H: AddTo<T::Out>, T: Dedup> Dedup for (H, T) {
     type Out = H::Out;
 }
 /// An item of a flat plan, or a [`Block`] of them, put into the flat
@@ -189,18 +182,30 @@ pub trait InsertAll<Acc> {
     /// The items `Acc` lacks.
     type New;
 }
-impl<Acc> InsertAll<Acc> for HNil {
+impl<Acc> InsertAll<Acc> for () {
     type Acc = Acc;
-    type New = HNil;
+    type New = ();
 }
-impl<H, T: InsertAll<Acc>, Acc> InsertAll<Acc> for HCons<H, T>
+impl<H, T: InsertAll<Acc>, Acc> InsertAll<Acc> for (H, T)
 where
     T::Acc: MergeItem<H>,
-    <T::Acc as MergeItem<H>>::Found: KeepNew<H, T::New>,
+    <T::Acc as MergeItem<H>>::Found: KeepNewItem<H, T::New>,
 {
     type Acc = <T::Acc as MergeItem<H>>::Out;
-    type New = <<T::Acc as MergeItem<H>>::Found as KeepNew<H, T::New>>::Out;
+    type New = <<T::Acc as MergeItem<H>>::Found as KeepNewItem<H, T::New>>::Out;
 }
+/// The item `H` among the new items `N` unless it was merged.
+pub trait KeepNewItem<H, N> {
+    /// The new items.
+    type Out;
+}
+impl<H, N> KeepNewItem<H, N> for True {
+    type Out = N;
+}
+impl<H, N> KeepNewItem<H, N> for False {
+    type Out = (H, N);
+}
+
 /// The flat plan `Self` with `X` merged into the same item, and whether
 /// there was one.
 pub trait MergeItem<X> {
@@ -209,11 +214,11 @@ pub trait MergeItem<X> {
     /// The plan.
     type Out;
 }
-impl<X> MergeItem<X> for HNil {
+impl<X> MergeItem<X> for () {
     type Found = False;
-    type Out = HNil;
+    type Out = ();
 }
-impl<X: SameItem<H>, H, T> MergeItem<X> for HCons<H, T>
+impl<X: SameItem<H>, H, T> MergeItem<X> for (H, T)
 where
     X::Out: MergeItemAt<X, H, T>,
 {
@@ -230,11 +235,11 @@ pub trait MergeItemAt<X, H, T> {
 }
 impl<X: Merge<H>, H, T> MergeItemAt<X, H, T> for True {
     type Found = True;
-    type Out = HCons<X::Out, T>;
+    type Out = (X::Out, T);
 }
 impl<X, H, T: MergeItem<X>> MergeItemAt<X, H, T> for False {
     type Found = T::Found;
-    type Out = HCons<H, T::Out>;
+    type Out = (H, T::Out);
 }
 /// A flat plan with every item once, with the item `X` put in: merged
 /// with the same item, or added at the end.
@@ -242,10 +247,10 @@ pub trait Insert<X> {
     /// The plan.
     type Out;
 }
-impl<X> Insert<X> for HNil {
-    type Out = HCons<X, HNil>;
+impl<X> Insert<X> for () {
+    type Out = (X, ());
 }
-impl<X: SameItem<H>, H, T> Insert<X> for HCons<H, T>
+impl<X: SameItem<H>, H, T> Insert<X> for (H, T)
 where
     X::Out: InsertAt<X, H, T>,
 {
@@ -258,21 +263,21 @@ pub trait InsertAt<X, H, T> {
     type Out;
 }
 impl<X: Merge<H>, H, T> InsertAt<X, H, T> for True {
-    type Out = HCons<X::Out, T>;
+    type Out = (X::Out, T);
 }
 impl<X, H, T: Insert<X>> InsertAt<X, H, T> for False {
-    type Out = HCons<H, T::Out>;
+    type Out = (H, T::Out);
 }
 
 /// The position of the item `X` in a flat plan.
 pub trait IndexOf<X> {
-    /// [`Here`], [`There`] or, missing, [`Nowhere`].
+    /// [`ix::H`], [`ix::T`] or, missing, [`Nowhere`].
     type I;
 }
-impl<X> IndexOf<X> for HNil {
+impl<X> IndexOf<X> for () {
     type I = Nowhere;
 }
-impl<X, H: SameItem<X>, T> IndexOf<X> for HCons<H, T>
+impl<X, H: SameItem<X>, T> IndexOf<X> for (H, T)
 where
     H::Out: IndexAfter<X, T>,
 {
@@ -281,14 +286,14 @@ where
 /// [`IndexOf`] at the item before `T`, by whether it is `X`: the rest
 /// of the list is searched only when it is not.
 pub trait IndexAfter<X, T> {
-    /// [`Here`], [`There`] or, missing, [`Nowhere`].
+    /// [`ix::H`], [`ix::T`] or, missing, [`Nowhere`].
     type I;
 }
 impl<X, T> IndexAfter<X, T> for True {
-    type I = Here;
+    type I = ix::H;
 }
 impl<X, T: IndexOf<X>> IndexAfter<X, T> for False {
-    type I = There<T::I>;
+    type I = ix::T<T::I>;
 }
 
 // ------------------------------------------------------------------ lending the union again
@@ -373,42 +378,32 @@ pub trait Union: Plan {
     /// What is left.
     fn seen<'b, 'c: 'b>(slots: Self::Slots<'b, 'c>) -> Self::Seen<'b, 'c>;
 }
-impl Union for HNil {
+impl Union for () {
     type Slots<'b, 'c>
-        = HNil
+        = ()
     where
         'c: 'b;
     type Seen<'b, 'c>
-        = HNil
+        = ()
     where
         'c: 'b;
-    fn slots<'b, 'c: 'b>(_: &'b mut HNil) -> HNil {
-        HNil
-    }
-    fn seen<'b, 'c: 'b>(_: HNil) -> HNil {
-        HNil
-    }
+    fn slots<'b, 'c: 'b>(_: &'b mut ()) {}
+    fn seen<'b, 'c: 'b>(_: ()) {}
 }
-impl<H: Item, T: Union> Union for HCons<H, T> {
+impl<H: Item, T: Union> Union for (H, T) {
     type Slots<'b, 'c>
-        = HCons<H::Slot<'b, 'c>, T::Slots<'b, 'c>>
+        = (H::Slot<'b, 'c>, T::Slots<'b, 'c>)
     where
         'c: 'b;
     type Seen<'b, 'c>
-        = HCons<H::Seen<'b, 'c>, T::Seen<'b, 'c>>
+        = (H::Seen<'b, 'c>, T::Seen<'b, 'c>)
     where
         'c: 'b;
     fn slots<'b, 'c: 'b>(hs: &'b mut Self::Hs<'c>) -> Self::Slots<'b, 'c> {
-        HCons {
-            head: H::slot(&mut hs.head),
-            tail: T::slots(&mut hs.tail),
-        }
+        (H::slot(&mut hs.0), T::slots(&mut hs.1))
     }
     fn seen<'b, 'c: 'b>(slots: Self::Slots<'b, 'c>) -> Self::Seen<'b, 'c> {
-        HCons {
-            head: H::seen(slots.head),
-            tail: T::seen(slots.tail),
-        }
+        (H::seen(slots.0), T::seen(slots.1))
     }
 }
 
@@ -418,14 +413,14 @@ pub trait ColAt<I, F, X>: Union {
     /// The column, exclusive, taken out of the slots.
     fn ex<'b, 'c: 'b>(slots: &mut Self::Slots<'b, 'c>) -> &'b mut Rows<(F, &'c mut X, Span)>;
 }
-impl<Rt: 'static, J: 'static, F: Clone + 'static, X: 'static, T: Union> ColAt<Here, F, X>
-    for HCons<ExCol<Rt, J, F, X>, T>
+impl<Rt: 'static, J: 'static, F: Clone + 'static, X: 'static, T: Union> ColAt<ix::H, F, X>
+    for (ExCol<Rt, J, F, X>, T)
 {
     fn ex<'b, 'c: 'b>(slots: &mut Self::Slots<'b, 'c>) -> &'b mut Rows<(F, &'c mut X, Span)> {
         // Invariant: a branch's needs were checked not to overlap, so it
         // takes a column exclusive once.
         slots
-            .head
+            .0
             .take()
             .expect("a branch takes a column exclusive once")
     }
@@ -442,23 +437,23 @@ pub trait ReadAt<I, F, X>: Union {
     /// The column, read through.
     fn read<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> Shared<'b, F, X>;
 }
-impl<Rt: 'static, J: 'static, F: 'static, X: 'static, T: Union> ReadAt<Here, F, X>
-    for HCons<ExCol<Rt, J, F, X>, T>
+impl<Rt: 'static, J: 'static, F: 'static, X: 'static, T: Union> ReadAt<ix::H, F, X>
+    for (ExCol<Rt, J, F, X>, T)
 {
     fn read<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> Shared<'b, F, X> {
         // Invariant: a branch's needs were checked not to overlap, so a
         // branch does not take a column both exclusive and shared.
         Shared::Held(
-            seen.head
+            seen.0
                 .expect("a branch does not take a column both exclusive and shared"),
         )
     }
 }
-impl<Rt: 'static, J: 'static, F: 'static, X: 'static, T: Union> ReadAt<Here, F, X>
-    for HCons<ShCol<Rt, J, F, X>, T>
+impl<Rt: 'static, J: 'static, F: 'static, X: 'static, T: Union> ReadAt<ix::H, F, X>
+    for (ShCol<Rt, J, F, X>, T)
 {
     fn read<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> Shared<'b, F, X> {
-        seen.head
+        seen.0
     }
 }
 access_skips! {
@@ -471,9 +466,9 @@ pub trait SetAt<I, F>: Union {
     /// The full keys.
     fn set<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> &'b [(&'c F, Span)];
 }
-impl<Rt: 'static, F: 'static, A: 'static, T: Union> SetAt<Here, F> for HCons<NodeSet<Rt, F, A>, T> {
+impl<Rt: 'static, F: 'static, A: 'static, T: Union> SetAt<ix::H, F> for (NodeSet<Rt, F, A>, T) {
     fn set<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> &'b [(&'c F, Span)] {
-        seen.head
+        seen.0
     }
 }
 access_skips! {
@@ -503,31 +498,6 @@ impl<U: Union, A: Pick<U>, B: Pick<U>> Pick<U> for (A, B) {
     }
     fn pick<'b, 'c: 'b>((a, b): Self::Ex<'b>, seen: U::Seen<'b, 'c>) -> Self::Hs<'b> {
         (A::pick(a, seen), B::pick(b, seen))
-    }
-}
-impl<U: Union> Pick<U> for HNil {
-    type Ex<'b> = HNil;
-    fn ex<'b, 'c: 'b>(_: &mut U::Slots<'b, 'c>) -> HNil {
-        HNil
-    }
-    fn pick<'b, 'c: 'b>(_: HNil, _: U::Seen<'b, 'c>) -> HNil {
-        HNil
-    }
-}
-impl<U: Union, A: Pick<U>, B: Pick<U>> Pick<U> for HCons<A, B> {
-    type Ex<'b> = HCons<A::Ex<'b>, B::Ex<'b>>;
-    fn ex<'b, 'c: 'b>(slots: &mut U::Slots<'b, 'c>) -> Self::Ex<'b> {
-        let head = A::ex(slots);
-        HCons {
-            head,
-            tail: B::ex(slots),
-        }
-    }
-    fn pick<'b, 'c: 'b>(ex: Self::Ex<'b>, seen: U::Seen<'b, 'c>) -> Self::Hs<'b> {
-        HCons {
-            head: A::pick(ex.head, seen),
-            tail: B::pick(ex.tail, seen),
-        }
     }
 }
 impl<U, Rt: 'static, J: 'static, F: Clone + 'static, X: 'static> Pick<U> for ExCol<Rt, J, F, X>
@@ -624,7 +594,7 @@ pub trait CatCols<C, Ps> {
     type Cat;
 }
 impl<C> CatCols<C, HNil> for HNil {
-    type Cat = HNil;
+    type Cat = ();
 }
 impl<C: Ctx, B, T, PB: Pos, PT> CatCols<C, HCons<PB, PT>> for HCons<B, T>
 where
@@ -714,7 +684,7 @@ impl<R: KindTab<Pt, HNil>, Pt: 'static, X: LendContext, U: Run<R, Pt, X>> Run<R,
         U::handles(ex, store)
     }
 }
-impl<MRt, U: PartPlan<MRt>> PartPlan<MRt> for Whole<U> {
+impl<MRt, U: UnionPart<MRt>> PartPlan<MRt> for Whole<U> {
     type Left<'a>
         = U::Left<'a>
     where
@@ -733,8 +703,9 @@ impl<MRt, U: PartPlan<MRt>> PartPlan<MRt> for Whole<U> {
     }
 }
 impl<MRt, U: Rebor<MRt>> Rebor<MRt> for Whole<U> {
-    fn rebor<'b, 'c: 'b>(hs: &'b mut U::Hs<'c>, member: Span) -> U::Hs<'b> {
-        U::rebor(hs, member)
+    fn rebor<'b, 'c: 'b>(hs: &'b mut U::Hs<'c>, _: Span) -> U::Hs<'b> {
+        // The union no longer records the anchor of each branch.
+        Self::rebor_all(hs)
     }
     fn rebor_all<'b, 'c: 'b>(hs: &'b mut U::Hs<'c>) -> U::Hs<'b> {
         U::rebor_all(hs)
@@ -749,7 +720,7 @@ impl<U: Copied> Copied for Whole<U> {
     }
 }
 impl<U> Norm for Whole<U> {
-    type Out = HCons<Block<U>, HNil>;
+    type Out = (Block<U>, ());
 }
 impl<V: Union, U: Pick<V>> Pick<V> for Whole<U> {
     type Ex<'b> = U::Ex<'b>;

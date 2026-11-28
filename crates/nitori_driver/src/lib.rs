@@ -19,6 +19,7 @@ pub mod component;
 pub mod driver;
 mod explain;
 pub mod id;
+mod ix;
 pub(crate) mod lend;
 pub mod need;
 pub mod react;

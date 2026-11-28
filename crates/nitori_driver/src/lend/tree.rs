@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 
 use frunk_core::{
     hlist::{HCons, HNil},
-    indices::{Here, There},
+    indices::Here,
 };
 
 use super::{
@@ -93,8 +93,8 @@ pub type Comps<K, Pt> = <<Pt as Shares<K>>::Data as FlatData>::Flat;
 /// A component `X` is in a list of components at the position `J`
 /// (inferred).
 pub trait Elem<X, J> {}
-impl<X, T> Elem<X, Here> for HCons<X, T> {}
-impl<X, H, T: Elem<X, J>, J> Elem<X, There<J>> for HCons<H, T> {}
+impl<X, T> Elem<X, crate::ix::H> for HCons<X, T> {}
+impl<X, H, T: Elem<X, J>, J> Elem<X, crate::ix::T<J>> for HCons<H, T> {}
 
 /// A kind whose components are `Cs` has `Self`, a component or all the
 /// components of a list ([`AllOf`](super::members::AllOf)), at the

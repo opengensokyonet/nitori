@@ -311,7 +311,7 @@ impl<I: 'static, Pc: Piece> Copied for CxCol<I, Pc> {
 // ------------------------------------------------------------------ in a `Plus`
 
 impl<I, Pc> Norm for CxCol<I, Pc> {
-    type Out = HCons<CxCol<I, Pc>, HNil>;
+    type Out = (CxCol<I, Pc>, ());
 }
 super::plus::union_item! {
     [I, Pc] CxCol<I, Pc>;
@@ -362,10 +362,10 @@ pub trait CxAt<I>: Union {
     /// What a need is given of it, from the slots.
     fn cx<'b, 'c: 'b>(slots: &mut Self::Slots<'b, 'c>) -> <Self::Pc as Piece>::Hs<'b>;
 }
-impl<J: 'static, Pc: Piece, T: Union> CxAt<Here> for HCons<CxCol<J, Pc>, T> {
+impl<J: 'static, Pc: Piece, T: Union> CxAt<crate::ix::H> for (CxCol<J, Pc>, T) {
     type Pc = Pc;
     fn cx<'b, 'c: 'b>(slots: &mut Self::Slots<'b, 'c>) -> Pc::Hs<'b> {
-        slots.head
+        slots.0
     }
 }
 access_skips! {

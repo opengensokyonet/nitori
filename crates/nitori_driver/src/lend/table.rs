@@ -527,7 +527,7 @@ pub trait SlotAt<J>: RowFam {
     /// The slot, exclusive.
     fn slot_mut<'a: 'b, 'b>(row: &'b mut Self::Row<'a>) -> &'b mut Option<&'a mut Self::C>;
 }
-impl<C: 'static, T: RowFam> SlotAt<Here> for HCons<C, T> {
+impl<C: 'static, T: RowFam> SlotAt<crate::ix::H> for HCons<C, T> {
     type C = C;
     fn slot<'a: 'b, 'b>(row: &'b Self::Row<'a>) -> &'b Option<&'a mut C> {
         &row.head
@@ -536,7 +536,7 @@ impl<C: 'static, T: RowFam> SlotAt<Here> for HCons<C, T> {
         &mut row.head
     }
 }
-impl<H: 'static, T: SlotAt<J>, J> SlotAt<There<J>> for HCons<H, T> {
+impl<H: 'static, T: SlotAt<J>, J> SlotAt<crate::ix::T<J>> for HCons<H, T> {
     type C = T::C;
     fn slot<'a: 'b, 'b>(row: &'b Self::Row<'a>) -> &'b Option<&'a mut T::C> {
         T::slot(&row.tail)

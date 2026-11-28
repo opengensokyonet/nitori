@@ -19,7 +19,7 @@
 //! ([`PartPlan`]).
 use core::marker::PhantomData;
 
-use frunk_core::hlist::{HCons, HNil};
+use frunk_core::hlist::HNil;
 
 use super::{
     context::LendContext,
@@ -63,12 +63,6 @@ impl<Rt: 'static, J: 'static, F: 'static, X: 'static> Plan for ExCol<Rt, J, F, X
 }
 impl<Rt: 'static, J: 'static, F: 'static, X: 'static> Plan for ShCol<Rt, J, F, X> {
     type Hs<'a> = Shared<'a, F, X>;
-}
-impl Plan for HNil {
-    type Hs<'a> = HNil;
-}
-impl<A: Plan, B: Plan> Plan for HCons<A, B> {
-    type Hs<'a> = HCons<A::Hs<'a>, B::Hs<'a>>;
 }
 
 /// The handle of a shared column: the entries gathered from the rows, or
@@ -161,69 +155,6 @@ impl<R: KindTab<Pt, HNil>, Pt: 'static, X: LendContext> Run<R, Pt, X> for () {
     where
         Self: 'a,
     {
-    }
-}
-impl<R: KindTab<Pt, HNil>, Pt: 'static, X: LendContext> Run<R, Pt, X> for HNil {
-    type Ex<'a> = HNil;
-    type Store<'b> = HNil;
-    fn mark(_: &mut R::Table<'_>) {}
-    fn take<'a, Ln: LineAt>(_: &mut R::Table<'a>, _: &mut X::Row<'a>) -> HNil
-    where
-        Self: 'a,
-    {
-        HNil
-    }
-    fn gather<'a: 'b, 'b, Ln: LineAt>(_: &'b R::Table<'a>) -> HNil
-    where
-        Self: 'a,
-    {
-        HNil
-    }
-    fn handles<'a: 'c, 'b: 'c, 'c>(_: HNil, _: &'c HNil) -> HNil
-    where
-        Self: 'a,
-    {
-        HNil
-    }
-}
-impl<R: KindTab<Pt, HNil>, Pt: 'static, X: LendContext, A, B> Run<R, Pt, X> for HCons<A, B>
-where
-    A: Run<R, Pt, X>,
-    B: Run<R, Pt, X>,
-{
-    type Ex<'a> = HCons<A::Ex<'a>, B::Ex<'a>>;
-    type Store<'b> = HCons<A::Store<'b>, B::Store<'b>>;
-    fn mark(tab: &mut R::Table<'_>) {
-        A::mark(tab);
-        B::mark(tab);
-    }
-    fn take<'a, Ln: LineAt>(tab: &mut R::Table<'a>, cx: &mut X::Row<'a>) -> Self::Ex<'a>
-    where
-        Self: 'a,
-    {
-        let head = A::take::<Ln>(tab, cx);
-        HCons {
-            head,
-            tail: B::take::<Ln>(tab, cx),
-        }
-    }
-    fn gather<'a: 'b, 'b, Ln: LineAt>(tab: &'b R::Table<'a>) -> Self::Store<'b>
-    where
-        Self: 'a,
-    {
-        HCons {
-            head: A::gather::<Ln>(tab),
-            tail: B::gather::<Ln>(tab),
-        }
-    }
-    fn handles<'a: 'c, 'b: 'c, 'c>(ex: Self::Ex<'a>, store: &'c Self::Store<'b>) -> Self::Hs<'c>
-    where
-        Self: 'a,
-    {
-        HCons {
-            head: A::handles(ex.head, &store.head),
-            tail: B::handles(ex.tail, &store.tail),
-        }
     }
 }
 impl<R: KindTab<Pt, HNil>, Pt: 'static, X: LendContext, A, B> Run<R, Pt, X> for (A, B)
@@ -428,48 +359,6 @@ impl<MRt> PartPlan<MRt> for () {
     {
     }
 }
-impl<MRt> PartPlan<MRt> for HNil {
-    type Left<'a> = HNil;
-    fn left<'a>(_: HNil) -> HNil
-    where
-        Self: 'a,
-    {
-        HNil
-    }
-    fn part<'a>(_: &mut HNil, _: Span) -> HNil
-    where
-        Self: 'a,
-    {
-        HNil
-    }
-}
-/// A list of items is the union of a `+` ([`Norm`](super::plus::Norm)),
-/// whose items no longer say which anchor they are below
-/// ([`UnionPart`]).
-impl<MRt, A: UnionPart<MRt>, B: PartPlan<MRt>> PartPlan<MRt> for HCons<A, B> {
-    type Left<'a>
-        = HCons<A::Left<'a>, B::Left<'a>>
-    where
-        Self: 'a;
-    fn left<'a>(hs: Self::Hs<'a>) -> Self::Left<'a>
-    where
-        Self: 'a,
-    {
-        HCons {
-            head: A::left(hs.head),
-            tail: B::left(hs.tail),
-        }
-    }
-    fn part<'a>(left: &mut Self::Left<'a>, member: Span) -> Self::Hs<'a>
-    where
-        Self: 'a,
-    {
-        HCons {
-            head: A::part(&mut left.head, member),
-            tail: B::part(&mut left.tail, member),
-        }
-    }
-}
 impl<MRt, A: PartPlan<MRt>, B: PartPlan<MRt>> PartPlan<MRt> for (A, B) {
     type Left<'a>
         = (A::Left<'a>, B::Left<'a>)
@@ -559,27 +448,6 @@ impl<MRt, A: Rebor<MRt>, B: Rebor<MRt>> Rebor<MRt> for (A, B) {
     }
     fn rebor_all<'b, 'c: 'b>((a, b): &'b mut Self::Hs<'c>) -> Self::Hs<'b> {
         (A::rebor_all(a), B::rebor_all(b))
-    }
-}
-impl<MRt> Rebor<MRt> for HNil {
-    fn rebor<'b, 'c: 'b>(_: &'b mut HNil, _: Span) -> HNil {
-        HNil
-    }
-    fn rebor_all<'b, 'c: 'b>(_: &'b mut HNil) -> HNil {
-        HNil
-    }
-}
-/// A list of items is the union of a `+`, whose items no longer say which
-/// anchor they are below: every member is lent all of it.
-impl<MRt, A: Rebor<MRt>, B: Rebor<MRt>> Rebor<MRt> for HCons<A, B> {
-    fn rebor<'b, 'c: 'b>(hs: &'b mut Self::Hs<'c>, _: Span) -> Self::Hs<'b> {
-        Self::rebor_all(hs)
-    }
-    fn rebor_all<'b, 'c: 'b>(hs: &'b mut Self::Hs<'c>) -> Self::Hs<'b> {
-        HCons {
-            head: A::rebor_all(&mut hs.head),
-            tail: B::rebor_all(&mut hs.tail),
-        }
     }
 }
 impl<MRt, Rt: 'static, J: 'static, F: Clone + 'static, X: 'static> Rebor<MRt>
@@ -753,10 +621,9 @@ impl ReborBy for False {
     }
 }
 
-/// An item of the union of a `+` handed out to the members of an `Under`:
-/// an exclusive column by member, at or below each, the checks refusing
-/// one above them; what is read, all of it, since the item no longer says
-/// which anchor it is below.
+/// A flat union or one of its items, handed out to the members of an `Under`.
+/// An exclusive column is split by member. Each member reads the whole of
+/// a shared item, since the union has lost the branch's anchor.
 pub trait UnionPart<MRt>: Plan {
     /// What is left to hand out.
     type Left<'a>
@@ -786,6 +653,25 @@ impl<MRt, Rt: 'static, J: 'static, F: 'static, X: 'static> UnionPart<MRt> for Ex
         <Self as PartPlan<MRt>>::part(left, member)
     }
 }
+impl<MRt, H: UnionPart<MRt>, T: UnionPart<MRt>> UnionPart<MRt> for (H, T) {
+    type Left<'a>
+        = (H::Left<'a>, T::Left<'a>)
+    where
+        Self: 'a;
+    fn left<'a>((head, tail): Self::Hs<'a>) -> Self::Left<'a>
+    where
+        Self: 'a,
+    {
+        (H::left(head), T::left(tail))
+    }
+    fn part<'a>((head, tail): &mut Self::Left<'a>, member: Span) -> Self::Hs<'a>
+    where
+        Self: 'a,
+    {
+        (H::part(head, member), T::part(tail, member))
+    }
+}
+
 /// What is read: all of it, to every member.
 macro_rules! union_read_whole {
     ($([$($g:tt)*] $item:ty;)*) => {$(
@@ -813,6 +699,7 @@ macro_rules! union_read_whole {
 }
 pub(super) use union_read_whole;
 union_read_whole! {
+    [] ();
     [Rt: 'static, J: 'static, F: 'static, X: 'static] ShCol<Rt, J, F, X>;
     [Rt: 'static, F: 'static, A: 'static] NodeSet<Rt, F, A>;
 }
@@ -828,34 +715,12 @@ impl Copied for () {
     fn copied<'b, 'c: 'b>(_: &'b ()) {}
     fn shortened<'b, 'c: 'b>(_: &'b ()) {}
 }
-impl Copied for HNil {
-    fn copied<'b, 'c: 'b>(_: &'b HNil) -> HNil {
-        HNil
-    }
-    fn shortened<'b, 'c: 'b>(_: &'b HNil) -> HNil {
-        HNil
-    }
-}
 impl<A: Copied, B: Copied> Copied for (A, B) {
     fn copied<'b, 'c: 'b>((a, b): &'b Self::Hs<'c>) -> Self::Hs<'c> {
         (A::copied(a), B::copied(b))
     }
     fn shortened<'b, 'c: 'b>((a, b): &'b Self::Hs<'c>) -> Self::Hs<'b> {
         (A::shortened(a), B::shortened(b))
-    }
-}
-impl<A: Copied, B: Copied> Copied for HCons<A, B> {
-    fn copied<'b, 'c: 'b>(hs: &'b Self::Hs<'c>) -> Self::Hs<'c> {
-        HCons {
-            head: A::copied(&hs.head),
-            tail: B::copied(&hs.tail),
-        }
-    }
-    fn shortened<'b, 'c: 'b>(hs: &'b Self::Hs<'c>) -> Self::Hs<'b> {
-        HCons {
-            head: A::shortened(&hs.head),
-            tail: B::shortened(&hs.tail),
-        }
     }
 }
 impl<Rt: 'static, J: 'static, F: 'static, X: 'static> Copied for ShCol<Rt, J, F, X> {

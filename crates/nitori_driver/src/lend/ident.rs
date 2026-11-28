@@ -6,10 +6,7 @@
 //! `Under` and to every branch of a `+`, overlapping nothing.
 use core::marker::PhantomData;
 
-use frunk_core::{
-    hlist::{HCons, HNil},
-    indices::{Here, There},
-};
+use frunk_core::hlist::HNil;
 
 use super::{
     context::{CxCol, LendContext},
@@ -110,7 +107,7 @@ impl<Rt: 'static, F: 'static> Copied for IdentCol<Rt, F> {
 // ------------------------------------------------------------------ in a `Plus`
 
 impl<Rt, F> Norm for IdentCol<Rt, F> {
-    type Out = HCons<IdentCol<Rt, F>, HNil>;
+    type Out = (IdentCol<Rt, F>, ());
 }
 super::plus::union_item! {
     [Rt, F] IdentCol<Rt, F>;
@@ -162,10 +159,10 @@ pub trait IdentsAt<I>: Union {
     /// The identities.
     fn idents<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> &'b [(&'c Self::F, NodeIdent, Span)];
 }
-impl<Rt: 'static, F: 'static, T: Union> IdentsAt<Here> for HCons<IdentCol<Rt, F>, T> {
+impl<Rt: 'static, F: 'static, T: Union> IdentsAt<crate::ix::H> for (IdentCol<Rt, F>, T) {
     type F = F;
     fn idents<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> &'b [(&'c F, NodeIdent, Span)] {
-        seen.head
+        seen.0
     }
 }
 access_skips! {
