@@ -7,6 +7,10 @@
 //! union again: first the branch's exclusive columns, each lent again for
 //! the branch, then the rest read through for its shared columns and node
 //! sets ([`Pick`]).
+mod access;
+
+pub(super) use access::{access_skips, prefixed_index, prefixed_list};
+
 use core::marker::PhantomData;
 
 use frunk_core::{
@@ -426,10 +430,10 @@ impl<Rt: 'static, J: 'static, F: Clone + 'static, X: 'static, T: Union> ColAt<He
             .expect("a branch takes a column exclusive once")
     }
 }
-impl<H: Item, T: ColAt<I, F, X>, I, F, X> ColAt<There<I>, F, X> for HCons<H, T> {
-    fn ex<'b, 'c: 'b>(slots: &mut Self::Slots<'b, 'c>) -> &'b mut Rows<(F, &'c mut X, Span)> {
-        T::ex(&mut slots.tail)
-    }
+access_skips! {
+    ColAt [F, X], T;
+    fn ex<'b, 'c>(slots: &mut Self::Slots<'b, 'c>) -> &'b mut Rows<(F, &'c mut X, Span)>;
+    &mut
 }
 
 /// The column of the components `X` of nodes with full keys `F` is in the
@@ -457,10 +461,9 @@ impl<Rt: 'static, J: 'static, F: 'static, X: 'static, T: Union> ReadAt<Here, F, 
         seen.head
     }
 }
-impl<H: Item, T: ReadAt<I, F, X>, I, F, X> ReadAt<There<I>, F, X> for HCons<H, T> {
-    fn read<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> Shared<'b, F, X> {
-        T::read(seen.tail)
-    }
+access_skips! {
+    ReadAt [F, X], T;
+    fn read<'b, 'c>(seen: Self::Seen<'b, 'c>) -> Shared<'b, F, X>;
 }
 
 /// The full keys of the nodes of one kind, `F`, are in the union at `I`.
@@ -473,10 +476,9 @@ impl<Rt: 'static, F: 'static, A: 'static, T: Union> SetAt<Here, F> for HCons<Nod
         seen.head
     }
 }
-impl<H: Item, T: SetAt<I, F>, I, F> SetAt<There<I>, F> for HCons<H, T> {
-    fn set<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> &'b [(&'c F, Span)] {
-        T::set(seen.tail)
-    }
+access_skips! {
+    SetAt [F], T;
+    fn set<'b, 'c>(seen: Self::Seen<'b, 'c>) -> &'b [(&'c F, Span)];
 }
 
 /// A branch's plan, its handles picked out of the union `U`.

@@ -16,7 +16,10 @@ use super::{
     line::{LineAt, RouteDepth, route_rows},
     list::RouteEq,
     plan::{Copied, ExCol, NodeSet, PartPlan, Plan, Rebor, Run, ShCol},
-    plus::{IndexOf, Item, Merge, Norm, Pick, SameItem, Union},
+    plus::{
+        IndexOf, Item, Merge, Norm, Pick, SameItem, Union, access_skips, prefixed_index,
+        prefixed_list,
+    },
     rows::{self, Rows, Span},
     table::TabAt,
 };
@@ -165,11 +168,10 @@ impl<Rt: 'static, F: 'static, T: Union> IdentsAt<Here> for HCons<IdentCol<Rt, F>
         seen.head
     }
 }
-impl<H: Item, T: IdentsAt<I>, I> IdentsAt<There<I>> for HCons<H, T> {
-    type F = T::F;
-    fn idents<'b, 'c: 'b>(seen: Self::Seen<'b, 'c>) -> &'b [(&'c T::F, NodeIdent, Span)] {
-        T::idents(seen.tail)
-    }
+access_skips! {
+    IdentsAt [], T;
+    type F;
+    fn idents<'b, 'c>(seen: Self::Seen<'b, 'c>) -> &'b [(&'c T::F, NodeIdent, Span)];
 }
 impl<U, Rt: 'static, F: 'static> Pick<U> for IdentCol<Rt, F>
 where

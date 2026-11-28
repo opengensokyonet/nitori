@@ -22,7 +22,10 @@ use super::{
     line::LineAt,
     list::IndexEq,
     plan::{Copied, ExCol, NodeSet, PartPlan, Plan, Rebor, Run, ShCol},
-    plus::{IndexOf, Item, Merge, Norm, Pick, SameItem, Union},
+    plus::{
+        IndexOf, Item, Merge, Norm, Pick, SameItem, Union, access_skips, prefixed_index,
+        prefixed_list,
+    },
     rows::Span,
     table::KindTab,
     tree::Ctx,
@@ -365,11 +368,11 @@ impl<J: 'static, Pc: Piece, T: Union> CxAt<Here> for HCons<CxCol<J, Pc>, T> {
         slots.head
     }
 }
-impl<H: Item, T: CxAt<I>, I> CxAt<There<I>> for HCons<H, T> {
-    type Pc = T::Pc;
-    fn cx<'b, 'c: 'b>(slots: &mut Self::Slots<'b, 'c>) -> <T::Pc as Piece>::Hs<'b> {
-        T::cx(&mut slots.tail)
-    }
+access_skips! {
+    CxAt [], T;
+    type Pc;
+    fn cx<'b, 'c>(slots: &mut Self::Slots<'b, 'c>) -> <T::Pc as Piece>::Hs<'b>;
+    &mut
 }
 impl<U, J: 'static, Pc: Piece> Pick<U> for CxCol<J, Pc>
 where
