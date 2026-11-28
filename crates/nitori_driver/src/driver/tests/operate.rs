@@ -61,6 +61,29 @@ fn it_wakes_the_driver_when_something_is_ready() {
 }
 
 #[test]
+fn ending_the_root_in_operate_wakes_the_pending_driver() {
+    notes();
+    let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);
+    let (count, waker) = outer();
+    assert!(poll(&mut d, &waker).is_pending());
+    let before = count.0.load(Ordering::SeqCst);
+
+    let out = d.operate::<Top, HList![Requests<NodeRequest<Top, Top>>], _, _, _>(
+        &KeyAddress::here(),
+        |hlist_pat![requests]| requests.push(NodeRequest::new(KeyAddress::here(), TopAsk::EndSelf)),
+    );
+    assert_eq!(out, Ok(Some(())));
+    assert_eq!(notes(), ["top EndSelf", "end top Reason(())"]);
+    let after_operate = count.0.load(Ordering::SeqCst);
+    assert!(poll(&mut d, &waker).is_ready());
+    assert_eq!(
+        after_operate - before,
+        1,
+        "wake required before the next poll"
+    );
+}
+
+#[test]
 fn after_a_panic_it_is_refused() {
     notes();
     let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);

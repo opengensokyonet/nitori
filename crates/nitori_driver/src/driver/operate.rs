@@ -31,7 +31,7 @@ impl<Q: Composition> Driver<Q> {
     /// as a call is lent its needs; the positions `I` and `P` are
     /// inferred. The requests and wakes put in are handled after it, as
     /// after a call's poll, and the driver's waker is woken when anything
-    /// is ready to run. `None` when no node is at `at`.
+    /// is ready to run or the root ended. `None` when no node is at `at`.
     #[allow(private_bounds)]
     pub fn operate<K, N, I, P, O>(
         &mut self,
@@ -73,13 +73,19 @@ impl<Q: Composition> Driver<Q> {
             <N as Lends<_, _, K, _, _, P>>::lend_to(root, &fk, cx, f)
         });
         core.after_lend();
+        if core.root_ended {
+            let outer = core.outer.take();
+            self.leave();
+            if let Some(waker) = outer {
+                waker.wake();
+            }
+            return Ok(out);
+        }
         if !core.ready.is_empty()
             && let Some(w) = &core.outer
         {
             w.wake_by_ref();
         }
-        // The root may have ended in what the lending put in: the driver
-        // is done then, and its next poll is ready.
         self.leave();
         Ok(out)
     }
