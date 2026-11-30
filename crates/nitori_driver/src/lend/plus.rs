@@ -26,7 +26,7 @@ use super::{
     plan::{
         Anchored, Copied, ExCol, NodeSet, PartPlan, Plan, Rebor, Run, ShCol, Shared, UnionPart,
     },
-    rows::{Rows, Span},
+    rows::{Rows, Span, reborrow_exclusive},
     table::KindTab,
     tree::Ctx,
 };
@@ -512,10 +512,7 @@ where
 {
     type Ex<'b> = Rows<(F, &'b mut X, Span)>;
     fn ex<'b, 'c: 'b>(slots: &mut U::Slots<'b, 'c>) -> Rows<(F, &'b mut X, Span)> {
-        <U as ColAt<_, F, X>>::ex(slots)
-            .iter_mut()
-            .map(|(f, x, s)| (f.clone(), &mut **x, *s))
-            .collect()
+        reborrow_exclusive(<U as ColAt<_, F, X>>::ex(slots))
     }
     fn pick<'b, 'c: 'b>(
         ex: Rows<(F, &'b mut X, Span)>,

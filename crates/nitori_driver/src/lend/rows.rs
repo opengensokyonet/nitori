@@ -50,6 +50,24 @@ impl<T> Rows<T> {
         }
     }
 }
+/// Reborrow an exclusive column without depending on its plan or union.
+pub(super) fn reborrow_exclusive<'b, 'c: 'b, F: Clone, X>(
+    rows: &'b mut [(F, &'c mut X, Span)],
+) -> Rows<(F, &'b mut X, Span)> {
+    rows.iter_mut()
+        .map(|(key, component, span)| (key.clone(), &mut **component, *span))
+        .collect()
+}
+
+/// Reborrow only the rows at or under a member, including an ancestor row.
+pub(super) fn reborrow_exclusive_member<'b, 'c: 'b, F: Clone, X>(
+    rows: &'b mut [(F, &'c mut X, Span)],
+    member: Span,
+) -> Rows<(F, &'b mut X, Span)> {
+    let part = member_rows_of(rows, |row| row.2, member);
+    reborrow_exclusive(&mut rows[part])
+}
+
 impl<T> Deref for Rows<T> {
     type Target = [T];
     fn deref(&self) -> &[T] {

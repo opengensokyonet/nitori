@@ -457,16 +457,10 @@ impl<MRt, Rt: 'static, J: 'static, F: Clone + 'static, X: 'static> Rebor<MRt>
         hs: &'b mut Rows<(F, &'c mut X, Span)>,
         member: Span,
     ) -> Rows<(F, &'b mut X, Span)> {
-        let part = rows::member_rows_of(hs, |e| e.2, member);
-        hs[part]
-            .iter_mut()
-            .map(|(f, x, s)| (f.clone(), &mut **x, *s))
-            .collect()
+        rows::reborrow_exclusive_member(hs, member)
     }
     fn rebor_all<'b, 'c: 'b>(hs: &'b mut Rows<(F, &'c mut X, Span)>) -> Rows<(F, &'b mut X, Span)> {
-        hs.iter_mut()
-            .map(|(f, x, s)| (f.clone(), &mut **x, *s))
-            .collect()
+        rows::reborrow_exclusive(hs)
     }
 }
 impl<MRt, Rt: 'static, J: 'static, F: 'static, X: 'static> Rebor<MRt> for ShCol<Rt, J, F, X> {

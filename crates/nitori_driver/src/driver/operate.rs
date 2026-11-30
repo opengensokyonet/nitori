@@ -56,17 +56,8 @@ impl<Q: Composition> Driver<Q> {
             });
         };
         let found = resolve_ident(&core.root, at.route())
-            .filter(|i| {
-                core.nodes
-                    .live(i.number)
-                    .is_some_and(|n| n.serial == i.serial)
-            })
-            .and_then(|i| {
-                ix_table::<Q, I>(&mut core.tables)
-                    .nodes
-                    .get(&i.number)
-                    .map(|e| e.fk.clone())
-            });
+            .filter(|&ident| core.nodes.has_ident(ident))
+            .and_then(|i| ix_table::<Q, I>(&mut core.tables).clone_key(i.number));
         let out = found.and_then(|fk| {
             core.read_clock();
             let super::Core { root, cx, .. } = &mut *core;

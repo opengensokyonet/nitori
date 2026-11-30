@@ -67,6 +67,11 @@ impl<P> Nodes<P> {
             _ => None,
         }
     }
+    /// Whether the node number is live with the given serial.
+    pub(crate) fn has_ident(&self, ident: crate::structure::NodeIdent) -> bool {
+        matches!(self.live(ident.number), Some(node) if node.serial == ident.serial)
+    }
+
     /// The node kept under `number`, exclusive.
     pub(crate) fn live_mut(&mut self, number: u32) -> Option<&mut LiveNode<P>> {
         match self.slots.get_mut(usize::try_from(number).ok()?)? {

@@ -278,19 +278,10 @@ where
         let Some(ident) = resolve_ident(&core.root, request.at.route()) else {
             return;
         };
-        if core
-            .nodes
-            .live(ident.number)
-            .is_none_or(|n| n.serial != ident.serial)
-        {
+        if !core.nodes.has_ident(ident) {
             return;
         }
-        let Some(fk) = A::get(&mut core.tables)
-            .head
-            .nodes
-            .get(&ident.number)
-            .map(|e| e.fk.clone())
-        else {
+        let Some(fk) = A::get(&mut core.tables).head.clone_key(ident.number) else {
             return;
         };
         P::handle(core, ident.number, fk, request.request);

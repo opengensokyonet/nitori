@@ -105,11 +105,7 @@ impl<Q: Composition> Core<Q> {
     /// `reason`: the nodes below it first, for [`EndCause::Above`], then
     /// the node itself, for [`EndCause::Reason`].
     pub(crate) fn end_at<I: PackIndex>(&mut self, number: u32, reason: &IxEndReason<Q, I>) {
-        let Some(fk) = ix_table::<Q, I>(&mut self.tables)
-            .nodes
-            .get(&number)
-            .map(|e| e.fk.clone())
-        else {
+        let Some(fk) = ix_table::<Q, I>(&mut self.tables).clone_key(number) else {
             return;
         };
         self.end_with::<IxDesc<Q, I>, IxOps<Q, I>>(number, &fk, EndCause::Reason(reason));
