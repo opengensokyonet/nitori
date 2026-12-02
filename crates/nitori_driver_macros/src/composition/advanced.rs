@@ -121,6 +121,11 @@ pub(super) fn request_kind(model: &Model<'_>, target: &Type) -> Option<usize> {
 
 pub(super) fn uses_tree(model: &Model<'_>, origin: usize, needs: &Needs) -> bool {
     fn needs_tree(model: &Model<'_>, origin: usize, ty: &Type) -> bool {
+        // Treat a nested canonical list as one item in its enclosing list.
+        // The tree projector preserves that shape even for local fields.
+        if resolve::list_type(ty) {
+            return true;
+        }
         type_word(ty).is_ok_and(|(word, args)| match (word.as_str(), args.as_slice()) {
             ("At" | "Under" | "OwnAddress" | "EachChild" | "SequentialNeeds" | "Fire", _) => true,
             ("Requests", [target]) => request_kind(model, target)

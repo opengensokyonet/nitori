@@ -43,7 +43,8 @@ impl Needs {
             .map(|(index, need)| {
                 let Field { mode, path, ty } = field(model, node, node, &need.resolved, None)
                     .map_err(|error| diagnostic(&need.declared, error))?;
-                let binding = format_ident!("need_{index}");
+                let span = diagnostic_span(&need.declared);
+                let binding = format_ident!("need_{index}", span = span);
                 Ok(quote!(#mode #path as #binding: #ty))
             })
             .collect()
@@ -163,6 +164,27 @@ pub(super) fn lifecycle_point(point: &Type) -> Result<Option<(usize, String)>> {
     }
 }
 
+pub(super) fn part_spelling(model: &Model<'_>, part: &Type) -> Result<String> {
+    let requested = spelling(part);
+    let registered = model
+        .composition
+        .parts
+        .iter()
+        .map(spelling)
+        .collect::<Vec<_>>();
+    if registered.contains(&requested) {
+        Ok(requested)
+    } else {
+        Err(Error::new_spanned(
+            part,
+            format!(
+                "FromPart names an unregistered part `{requested}`; registered part spellings: `{}`",
+                registered.join("`, `"),
+            ),
+        ))
+    }
+}
+
 pub(super) fn component<'a>(
     model: &'a Model<'_>,
     at: usize,
@@ -170,7 +192,7 @@ pub(super) fn component<'a>(
     owner: Option<&Type>,
 ) -> Result<(usize, &'a Component<'a>)> {
     let key = spelling(ty);
-    let requested_owner = owner.map(spelling);
+    let requested_owner = owner.map(|part| part_spelling(model, part)).transpose()?;
     let visible = model
         .chain(at)
         .flat_map(|node| {
@@ -223,10 +245,19 @@ pub(super) fn component<'a>(
                     format!("`{part}` on `{kind}`")
                 })
                 .collect::<Vec<_>>();
+            let mut owners = std::collections::HashSet::new();
+            let by_part = candidates
+                .iter()
+                .all(|(_, component)| owners.insert(component.owner));
+            let hint = if by_part {
+                "; qualify the need with FromPart<Part, …>"
+            } else {
+                "; identifying the part cannot distinguish registrations of that part on different nodes"
+            };
             Err(Error::new_spanned(
                 ty,
                 format!(
-                    "ambiguous component `{key}` registered by {}; qualify the need with FromPart<Part, …>",
+                    "ambiguous component `{key}` registered by {}{hint}",
                     origins.join(", ")
                 ),
             ))

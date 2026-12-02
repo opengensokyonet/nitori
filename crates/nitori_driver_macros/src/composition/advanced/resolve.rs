@@ -10,7 +10,7 @@ use super::{Locator, Model, kind_index, request_kind};
 use crate::composition::{
     Component,
     declarations::spelling,
-    needs::{Needs, component, diagnostic, diagnostic_span, items, type_word},
+    needs::{Needs, component, diagnostic, diagnostic_span, items, part_spelling, type_word},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -107,7 +107,10 @@ impl<'a> Plan<'a> {
         }
         let (word, args) = type_word(ty)?;
         match (word.as_str(), args.as_slice()) {
-            ("FromPart", [owner, inner]) => self.resolve(model, at, inner, members, Some(owner)),
+            ("FromPart", [owner, inner]) => {
+                part_spelling(model, owner)?;
+                self.resolve(model, at, inner, members, Some(owner))
+            }
             ("Ref" | "Mut" | "WakerOf", [component_type]) => {
                 let (kind, field) = component(model, at, component_type, owner)?;
                 let column = column(model, kind, field);
@@ -149,7 +152,7 @@ impl<'a> Plan<'a> {
                 let (anchor, _) = component(model, at, anchor_type, None)?;
                 let mut direct = Vec::new();
                 let mut nested = Vec::new();
-                subjects(inner, None, &mut direct, &mut nested)?;
+                subjects(model, inner, None, &mut direct, &mut nested)?;
                 let subjects = if direct.is_empty() { nested } else { direct };
                 if subjects.is_empty() {
                     return Err(Error::new_spanned(
@@ -295,13 +298,14 @@ fn check_scope(
     Ok(())
 }
 
-fn list_type(ty: &Type) -> bool {
+pub(super) fn list_type(ty: &Type) -> bool {
     matches!(ty, Type::Macro(mac) if mac.mac.path.segments.last().is_some_and(|name| name.ident == "List"))
 }
 
 type Subject = (String, Option<String>);
 
 fn subjects(
+    model: &Model<'_>,
     ty: &Type,
     owner: Option<&Type>,
     direct: &mut Vec<Subject>,
@@ -309,7 +313,7 @@ fn subjects(
 ) -> Result<()> {
     if list_type(ty) {
         for item in items(ty)? {
-            subjects(&item, owner, direct, nested)?;
+            subjects(model, &item, owner, direct, nested)?;
         }
         return Ok(());
     }
@@ -321,7 +325,10 @@ fn subjects(
         ("Under" | "At", [component, _]) => {
             nested.push((spelling(component), owner.map(spelling)));
         }
-        ("FromPart", [owner, inner]) => subjects(inner, Some(owner), direct, nested)?,
+        ("FromPart", [owner, inner]) => {
+            part_spelling(model, owner)?;
+            subjects(model, inner, Some(owner), direct, nested)?;
+        }
         _ => {}
     }
     Ok(())

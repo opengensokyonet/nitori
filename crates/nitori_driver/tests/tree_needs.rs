@@ -213,6 +213,9 @@ composition! {
         optional [ReadOptional] on [Root] needs [Under<RootMark, Ref<OptionalValue>>];
         nested_optional [ReadNested] on [Root]
             needs [Under<RootMark, Under<OptionalValue, Ref<OptionalValue>>>];
+        local_nested [LocalNested] on [Leaf] needs [
+            List![Mut<LeafValue>, List![Ref<RootMark>, OwnKey<u32>]]
+        ];
         below_key [BelowKey] on [Leaf] needs [
             List![Under<RootMark, Ref<OptionalValue>>, OwnKey<u32>, OwnAddress<KeyAddress<Root, Leaf>>]
         ];
@@ -429,4 +432,20 @@ fn selector_panic_names_the_locator_plan_and_kind() {
     let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
     add(&mut driver, Add::Leaf(9, 90));
     let _ = driver.operate_named().located_leaf(&leaf_at(9), |_| ());
+}
+
+#[test]
+fn nested_needs_keep_the_list_shape_for_local_fields() {
+    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    add(&mut driver, Add::Leaf(3, 30));
+    assert_eq!(
+        without_allocations(|| driver.operate_named().local_nested(
+            &leaf_at(3),
+            |list_pat![leaf, list_pat![root, key]]| {
+                leaf.0 += root.0 + key;
+                leaf.0
+            }
+        )),
+        Ok(Some(74)),
+    );
 }
