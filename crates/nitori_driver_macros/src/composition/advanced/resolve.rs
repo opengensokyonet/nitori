@@ -162,6 +162,19 @@ impl<'a> Plan<'a> {
                 let (kind, field) = component(model, at, component_type, owner)?;
                 let column = column(model, kind, field);
                 if word == "WakerOf" {
+                    if model.legacy
+                        && model.nodes[kind]
+                            .components
+                            .iter()
+                            .filter(|component| spelling(component.ty) == spelling(component_type))
+                            .nth(1)
+                            .is_some()
+                    {
+                        return Err(Error::new_spanned(
+                            ty,
+                            "a legacy view cannot wake one of several components of this type on the same node",
+                        ));
+                    }
                     self.wakers.insert(column);
                     return Ok(Selection::Waker(column));
                 }

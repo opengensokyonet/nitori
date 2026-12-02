@@ -306,8 +306,8 @@ fn borrowed_rows(model: &Model<'_>, plan: &Plan<'_>, kind: usize) -> TokenStream
         .filter(|column| column.kind == kind)
         .map(|&col| {
             let target = column_name(col, "waker");
-            let slot = col.slot;
-            quote!(#target.push(::nitori_driver::driver::waker_source(&_node).component_at(#slot));)
+            let value = waker(model, col, &format_ident!("_node"));
+            quote!(#target.push(#value);)
         });
     let descendants = children(model, kind)
         .filter(|&child| {
@@ -543,4 +543,17 @@ pub(super) fn assemble(
 ) -> TokenStream {
     let position = position(model, selection);
     quote!(<#ty as ::nitori_driver::capability::Capability>::assemble::<#position>(#value))
+}
+
+pub(super) fn waker(model: &Model<'_>, column: Column, node: &Ident) -> TokenStream {
+    let source = quote!(::nitori_driver::driver::waker_source(&#node));
+    if model.legacy {
+        let component = &model.nodes[column.kind].components[column.slot];
+        let field = &component.field;
+        let ty = component.ty;
+        quote!(#source.component::<#ty>(&#node.data.#field))
+    } else {
+        let slot = column.slot;
+        quote!(#source.component_at(#slot))
+    }
 }

@@ -244,6 +244,7 @@ impl Constructor {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Shares {
     pub contributions: Option<Type>,
     pub components: Vec<KindItems<Type>>,

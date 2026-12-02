@@ -1,5 +1,7 @@
 //! Match exported needs against the named fields of a migrating composition.
 
+mod tree;
+
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
 use syn::{
@@ -292,6 +294,10 @@ fn value(
 }
 
 pub(crate) fn lend(input: TokenStream) -> Result<TokenStream> {
+    if matches!(input.clone().into_iter().next(), Some(proc_macro2::TokenTree::Ident(word)) if word == "tree")
+    {
+        return tree::lend(input);
+    }
     let request: Request = syn::parse2(input)?;
     let fields = request.fields()?;
     let view = Ident::new("__migration_view", Span::mixed_site());

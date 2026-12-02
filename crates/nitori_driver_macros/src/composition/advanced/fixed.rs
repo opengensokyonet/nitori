@@ -9,7 +9,7 @@ use super::{
     Model,
     emit::{
         assemble, children, column_name, edge_storage, kind_context, lent_clock, locator_label,
-        member_route, wake_box,
+        member_route, wake_box, waker,
     },
     resolve::{Borrow, Column, Plan, Selection},
     selector_name, sequence,
@@ -248,8 +248,8 @@ fn rows(
             let name = column_name(column, "waker");
             bindings.push(quote!(#name));
             values.push((quote!(Some(#name)), quote!(None)));
-            let slot = column.slot;
-            quote!(let #name = ::nitori_driver::driver::waker_source(&_row).component_at(#slot);)
+            let value = waker(model, column, &format_ident!("_row"));
+            quote!(let #name = #value;)
         })
         .collect::<Vec<_>>();
     let descendants = children(model, kind)

@@ -156,6 +156,11 @@ pub fn __migration_bind_loan(input: TokenStream) -> TokenStream {
 }
 
 /// Migration compatibility. Remove at the end of phase 3.
+///
+/// The `tree { ... }` form supplies the concrete old topology and named
+/// storage fields, plus either inline needs or a call's exported needs.
+/// Declare it in the module that owns the old named storage. It generates a
+/// binding without replacing the composition or the other legacy bindings.
 #[doc(hidden)]
 #[proc_macro]
 pub fn __migration_lend(input: TokenStream) -> TokenStream {
