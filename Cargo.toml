@@ -15,6 +15,7 @@ members = [
     "crates/nitori_id",
     "crates/nitori_io",
     "crates/nitori_sync",
+    "crates/nitori_hetero",
     "examples/data-frame-codec",
 ]
 resolver = "3"
@@ -35,6 +36,7 @@ nitori_crypto_ring = { path = "crates/nitori_crypto_ring" }
 nitori_driver = { path = "crates/nitori_driver", default-features = false }
 nitori_driver_macros = { path = "crates/nitori_driver_macros" }
 nitori_io = { path = "crates/nitori_io", default-features = false }
+nitori_hetero = { path = "crates/nitori_hetero" }
 pin-project-lite = "0.2.17"
 proc-macro2 = "1.0.107"
 quote = "1.0.47"
