@@ -6,9 +6,9 @@ use proc_macro2::{Span, TokenStream};
 use quote::ToTokens;
 use syn::{Error, Result, Type};
 
-use super::{Locator, Model, locator, request_kind};
+use super::{Answers, Locator, Model, contribution, locator, request_kind};
 use crate::composition::{
-    Component,
+    Component, NeedsFor, answer,
     declarations::spelling,
     needs::{Needs, component, diagnostic, diagnostic_span, items, part_spelling, type_word},
 };
@@ -34,6 +34,10 @@ pub(super) enum Selection<'a> {
     Clock(TokenStream),
     Wakes(TokenStream),
     List(Vec<Selection<'a>>),
+    Capability {
+        ty: TokenStream,
+        need: Box<Selection<'a>>,
+    },
     Under {
         span: Span,
         anchor: usize,
@@ -52,7 +56,9 @@ impl Selection<'_> {
     pub fn is_exclusive(&self) -> bool {
         match self {
             Self::Component(_, Borrow::Exclusive) => true,
-            Self::Under { need, .. } | Self::At { need, .. } => need.is_exclusive(),
+            Self::Under { need, .. } | Self::At { need, .. } | Self::Capability { need, .. } => {
+                need.is_exclusive()
+            }
             Self::List(items) => items.iter().any(Self::is_exclusive),
             _ => false,
         }
@@ -60,6 +66,9 @@ impl Selection<'_> {
 }
 
 pub(super) struct Plan<'a> {
+    answers: &'a Answers,
+    expanding: Vec<String>,
+    has_contribution: bool,
     pub needs: Vec<Selection<'a>>,
     pub fields: BTreeMap<Column, Borrow>,
     pub wakers: BTreeSet<Column>,
@@ -68,11 +77,15 @@ pub(super) struct Plan<'a> {
 impl<'a> Plan<'a> {
     pub fn new(
         model: &'a Model<'a>,
+        answers: &'a Answers,
         origin: usize,
         needs: &Needs,
         state: Option<Column>,
     ) -> Result<Self> {
         let mut result = Self {
+            answers,
+            expanding: Vec::new(),
+            has_contribution: false,
             needs: Vec::new(),
             fields: state
                 .into_iter()
@@ -87,6 +100,40 @@ impl<'a> Plan<'a> {
             result.needs.push(selected);
         }
         Ok(result)
+    }
+
+    fn expand(
+        &mut self,
+        model: &'a Model<'a>,
+        at: usize,
+        source: &Type,
+        binding: NeedsFor<'_>,
+        members: &[usize],
+    ) -> Result<Selection<'a>> {
+        let key = spelling(source);
+        if self.expanding.contains(&key) {
+            return Err(Error::new_spanned(
+                source,
+                format!("cyclic needs of `{key}`"),
+            ));
+        }
+        let needs = answer(model, self.answers, source, binding)?;
+        self.expanding.push(key);
+        let result = needs
+            .items
+            .iter()
+            .map(|need| {
+                self.resolve(model, at, &need.resolved, members, None)
+                    .map_err(|error| diagnostic(&need.declared, error))
+            })
+            .collect::<Result<Vec<_>>>();
+        self.expanding.pop();
+        let mut result = result?;
+        if needs.list {
+            Ok(Selection::List(result))
+        } else {
+            Ok(result.remove(0))
+        }
     }
 
     fn resolve(
@@ -215,6 +262,36 @@ impl<'a> Plan<'a> {
                     selector,
                     need: Box::new(need),
                 })
+            }
+            ("List0", []) => Ok(Selection::List(Vec::new())),
+            ("Cap", [capability]) => {
+                let need = self.expand(model, at, capability, NeedsFor::Capability, members)?;
+                Ok(Selection::Capability {
+                    ty: capability.to_token_stream(),
+                    need: Box::new(need),
+                })
+            }
+            ("PartNeeds", [family, composition, part]) => {
+                let q = &model.composition.name;
+                if spelling(composition) != quote::quote!(#q).to_string() {
+                    return Err(Error::new_spanned(
+                        composition,
+                        "PartNeeds must name this composition",
+                    ));
+                }
+                match contribution::find(model, part, family)? {
+                    Some(source) => {
+                        if self.has_contribution {
+                            return Err(Error::new_spanned(
+                                ty,
+                                "one loan can take only one contribution; lend the contributions in separate short branches",
+                            ));
+                        }
+                        self.has_contribution = true;
+                        self.expand(model, at, &source, NeedsFor::Contribute(family), members)
+                    }
+                    None => Ok(Selection::List(Vec::new())),
+                }
             }
             ("EachChild" | "SequentialNeeds" | "Fire", _) => Err(Error::new_spanned(
                 ty,

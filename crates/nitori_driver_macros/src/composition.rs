@@ -9,7 +9,10 @@ mod needs;
 mod scoped;
 mod substitution;
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+};
 
 use declarations::{Constructor, ReactsTo, Shares, at, bracket_list, callback_path, kw, spelling};
 use proc_macro2::TokenStream;
@@ -206,7 +209,7 @@ pub(crate) fn collect_needs(input: TokenStream) -> Result<TokenStream> {
         let paths = model.callbacks()?;
         Ok(quote! {
             ::nitori_driver::__collect_declarations! {
-                [::nitori_driver::__composition_finish] [[#header] [#part_tokens]] [];
+                [::nitori_driver::__composition_finish] [[#header] [#part_tokens] [#(#paths),*]] [];
                 #([#paths])*
             }
         })
@@ -216,16 +219,28 @@ pub(crate) fn collect_needs(input: TokenStream) -> Result<TokenStream> {
 
 pub(crate) fn finish(input: TokenStream) -> Result<TokenStream> {
     fn parse(input: ParseStream<'_>) -> Result<TokenStream> {
-        let composition = syn::parse2(group(input)?)?;
-        let parts = parts(&composition, group(input)?)?;
-        let answers = parse_answers::<Exported<NeedDeclaration>>(group(input)?)?;
+        let header = group(input)?;
+        let part_tokens = group(input)?;
+        let paths: Vec<Path> = bracket_list(input)?;
+        let tokens = group(input)?;
+        let composition: Composition = syn::parse2(header.clone())?;
+        let parts = parts(&composition, part_tokens.clone())?;
         let model = Model::new(&composition, &parts)?;
-        let callbacks = model.callbacks()?;
-        if callbacks.len() != answers.len() {
+        let answers = parse_answers::<Exported<NeedDeclaration>>(tokens.clone())?;
+        if paths.len() != answers.len() {
             return Err(input.error("callback returned the wrong number of needs declarations"));
         }
-        let needs = callbacks.iter().map(path_spelling).zip(answers).collect();
-        generate::composition(&model, &needs)
+        let answers = Answers::from_declarations(&paths, answers);
+        let generated = generate::composition(&model, &answers);
+        if let Some(next) = answers.requested.into_inner() {
+            return Ok(quote! {
+                ::nitori_driver::__collect_declarations! {
+                    [::nitori_driver::__composition_finish] [[#header] [#part_tokens] [#(#paths,)* #next]] [#tokens];
+                    [#next]
+                }
+            });
+        }
+        generated
     }
     parse.parse2(input)
 }
@@ -272,6 +287,10 @@ fn parts(composition: &Composition, tokens: TokenStream) -> Result<Vec<Shares>> 
             let mut substitute =
                 Substitution::for_receiver(&exported.parameters, &exported.receiver, actual);
             let mut shares = exported.declaration;
+            shares.contributions = shares
+                .contributions
+                .as_ref()
+                .map(|ty| substitute.resolve(ty));
             for row in shares.components.iter_mut().chain(&mut shares.calls) {
                 row.kind = composition.share_kind(substitute.resolve(&row.kind));
                 for ty in &mut row.items {
@@ -587,9 +606,25 @@ enum NeedsFor<'a> {
     Call(&'a Type),
     Handler(&'a Type),
     Reaction(&'a Type),
+    Capability,
+    Contribute(&'a Type),
 }
 
-type Answers = HashMap<String, Exported<NeedDeclaration>>;
+#[derive(Default)]
+struct Answers {
+    declarations: HashMap<String, Exported<NeedDeclaration>>,
+    // Capabilities and contributions are discovered in the instantiated needs.
+    requested: RefCell<Option<Path>>,
+}
+
+impl Answers {
+    fn from_declarations(paths: &[Path], declarations: Vec<Exported<NeedDeclaration>>) -> Self {
+        Self {
+            declarations: paths.iter().map(path_spelling).zip(declarations).collect(),
+            requested: RefCell::new(None),
+        }
+    }
+}
 fn answer(
     model: &Model<'_>,
     answers: &Answers,
@@ -619,11 +654,17 @@ fn answer(
             vec![kind.clone(), model.composition.priority.clone()],
         ),
         NeedsFor::Reaction(point) => ("Reaction", vec![point.clone()]),
+        NeedsFor::Capability => ("Capability", Vec::new()),
+        NeedsFor::Contribute(family) => ("Contribute", vec![family.clone()]),
     };
-    let key = path_spelling(&callback_path(ty, role)?);
-    let export = answers
-        .get(&key)
-        .ok_or_else(|| Error::new_spanned(ty, "missing needs callback response"))?;
+    let path = callback_path(ty, role)?;
+    let key = path_spelling(&path);
+    let export = answers.declarations.get(&key).ok_or_else(|| {
+        if matches!(binding, NeedsFor::Capability | NeedsFor::Contribute(_)) {
+            *answers.requested.borrow_mut() = Some(path);
+        }
+        Error::new_spanned(ty, "missing needs callback response")
+    })?;
     let mut substitute = Substitution::for_receiver(&export.parameters, &export.receiver, ty);
     substitute.bind_arguments(
         &export.parameters,

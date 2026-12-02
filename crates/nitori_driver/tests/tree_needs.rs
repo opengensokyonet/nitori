@@ -16,12 +16,18 @@ use std::{
 
 use nitori_driver::{
     __private::calls::StillClock,
+    capability::{
+        Capability, Contribute, Contribution, ContributionOf, EachRun, PartContribution, PartNeeds,
+    },
     component::{ArgsOf, Build, Component, ComponentView, Part, PartList},
     composition,
-    driver::{Driver, Edit, HandlerFor, ViewField},
+    driver::{Driver, Edit, HandlerFor, ShortContribution, ViewField, child_key_step},
     export_needs,
     id::Numbered,
-    need::{At, EachChild, Members, Mut, OwnAddress, OwnKey, Pos, Ref, SingleView, Under, View},
+    need::{
+        At, Cap, EachChild, Members, Mut, OwnAddress, OwnKey, Pos, Ref, SequentialNeeds,
+        SingleView, Under, View,
+    },
     nitori_hetero::{List, list, list_pat},
     part,
     request::{HandleRequest, NodeRequest, UndeliveredReason},
@@ -122,7 +128,8 @@ struct Fields;
 part! {
     impl<L> Part<L> for Fields {
         type Args = ();
-        components [Root: [RootMark], OptionalChild: [OptionalValue], Leaf: [LeafValue]];
+        type Contributions = List![Contribution<Family, Increase>];
+        components [Root: [RootMark], OptionalChild: [OptionalValue], Leaf: [LeafValue, LocalLeaf]];
     }
 }
 
@@ -181,6 +188,68 @@ impl<L: PartList<L>> Component<Fields, L, Leaf> for LeafValue {
     }
 }
 
+#[derive(Numbered)]
+struct LocalLeaf;
+
+#[export_needs]
+impl<L: PartList<L>> Build<Fields, L, Leaf> for LocalLeaf {
+    fn build<P: Pos>(_: &mut u32, _: &(), _: &ArgsOf<L>, _: View<'_, Self::BuildNeeds, P>) -> Self {
+        Self
+    }
+}
+
+#[export_needs]
+impl<L: PartList<L>> Component<Fields, L, Leaf> for LocalLeaf {}
+
+struct AddRootValue;
+struct LeafWriter<'a>(&'a RootMark, &'a mut LeafValue);
+
+#[export_needs]
+impl Capability for AddRootValue {
+    type Needs = List![Ref<RootMark>, Mut<LeafValue>];
+    type Object<'a, P: Pos> = LeafWriter<'a>;
+
+    fn assemble<'a, P: Pos>(
+        list_pat![root, leaf]: View<'a, Self::Needs, P>,
+    ) -> Self::Object<'a, P> {
+        LeafWriter(root, leaf)
+    }
+}
+
+#[derive(Numbered)]
+struct Family;
+struct Increase;
+struct Double;
+
+#[export_needs]
+impl Contribute<Family> for Increase {
+    type Needs = List![Mut<LeafValue>];
+}
+impl EachRun<Family, ()> for Increase {
+    fn each_run<P: Pos>(list_pat![leaf]: View<'_, Self::Needs, P>, _: &mut ()) {
+        leaf.0 += 1;
+    }
+}
+
+#[export_needs]
+impl Contribute<Family> for Double {
+    type Needs = List![Mut<LeafValue>];
+}
+impl EachRun<Family, ()> for Double {
+    fn each_run<P: Pos>(list_pat![leaf]: View<'_, Self::Needs, P>, _: &mut ()) {
+        leaf.0 *= 2;
+    }
+}
+
+#[derive(Numbered)]
+struct Added;
+part! {
+    impl<L> Part<L> for Added {
+        type Args = ();
+        components [];
+    }
+}
+
 struct Q;
 
 fn leaf_at(key: u32) -> KeyAddress<Root, Leaf> {
@@ -194,8 +263,8 @@ fn select_leaf(
     leaf_at(3)
 }
 composition! {
-    impl for Q: Root, StillClock, u8;
-    parts [Fields];
+    impl for Q: Root, StillClock, u8, List![List![PartContribution<Added, Family, Double>]];
+    parts [Fields, Added];
     views {
         RootView for Root;
         OptionalView for OptionalChild under Root;
@@ -205,8 +274,16 @@ composition! {
     locators {
         [RootMark] on [Root] => |_root, _from| KeyAddress::here();
         [LeafValue] on [Leaf] => select_leaf;
+        [LocalLeaf] on [Leaf] => |_, from| {
+            let leaf = child_key_step::<Root, Leaf, _>(from).unwrap();
+            leaf_at(*leaf.key)
+        };
     }
     scoped {
+        writers [Writers] on [Root] needs [Under<RootMark, At<LocalLeaf, Cap<AddRootValue>>>];
+        contributed [Contributed] on [Leaf] needs [
+            SequentialNeeds<List![PartNeeds<Family, Q, Fields>, PartNeeds<Family, Q, Added>]>
+        ];
         shapes [Shapes] on [Root]
             needs [List![Under<RootMark, Ref<RootMark>>, Under<RootMark, Ref<OptionalValue>>]];
         single [ReadSingle] on [Root] needs [Under<RootMark, Ref<RootMark>>];
@@ -251,7 +328,7 @@ fn read_shapes(
 
 #[test]
 fn zero_edge_and_unkeyed_routes_have_distinct_shapes() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
     assert_eq!(
         driver
             .operate_named()
@@ -269,7 +346,7 @@ fn zero_edge_and_unkeyed_routes_have_distinct_shapes() {
 
 #[test]
 fn keyed_members_split_own_branch_and_share_a_reused_at_target() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
     add(&mut driver, Add::Leaf(9, 90));
     add(&mut driver, Add::Leaf(3, 30));
     let at = KeyAddress::<Root, Root>::child::<Leaf, _>(3);
@@ -308,7 +385,7 @@ fn keyed_members_split_own_branch_and_share_a_reused_at_target() {
 
 #[test]
 fn single_and_optional_paths_do_not_allocate() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
     let root = KeyAddress::here();
 
     assert_eq!(
@@ -342,7 +419,7 @@ fn single_and_optional_paths_do_not_allocate() {
 
 #[test]
 fn loans_below_a_key_and_at_a_selected_sibling_do_not_allocate() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
     add(&mut driver, Add::Leaf(9, 90));
     add(&mut driver, Add::Leaf(3, 30));
     add(&mut driver, Add::Optional(17));
@@ -370,7 +447,7 @@ fn loans_below_a_key_and_at_a_selected_sibling_do_not_allocate() {
 
 #[test]
 fn each_child_fixed_projection_does_not_allocate() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
     add(&mut driver, Add::Leaf(9, 90));
     add(&mut driver, Add::Leaf(3, 30));
     add(&mut driver, Add::Optional(17));
@@ -402,7 +479,7 @@ impl Wake for TestWaker {
 
 #[test]
 fn component_projection_below_a_key_does_not_allocate() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
     add(&mut driver, Add::Leaf(9, 90));
     add(&mut driver, Add::Optional(17));
     let at = leaf_at(9);
@@ -429,14 +506,14 @@ fn component_projection_below_a_key_does_not_allocate() {
     expected = "At selector `select_leaf` plan `tree_needs::LocatedLeaf` for kind `tree_needs::Leaf`"
 )]
 fn selector_panic_names_the_locator_plan_and_kind() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
     add(&mut driver, Add::Leaf(9, 90));
     let _ = driver.operate_named().located_leaf(&leaf_at(9), |_| ());
 }
 
 #[test]
 fn nested_needs_keep_the_list_shape_for_local_fields() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
     add(&mut driver, Add::Leaf(3, 30));
     assert_eq!(
         without_allocations(|| driver.operate_named().local_nested(
@@ -447,5 +524,49 @@ fn nested_needs_keep_the_list_shape_for_local_fields() {
             }
         )),
         Ok(Some(74)),
+    );
+}
+
+#[test]
+fn a_capability_assembles_at_each_selected_member() {
+    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
+    add(&mut driver, Add::Leaf(3, 30));
+    add(&mut driver, Add::Leaf(8, 80));
+    assert_eq!(
+        driver
+            .operate_named()
+            .writers(&KeyAddress::here(), |mut writers| {
+                let mut total = 0;
+                for (_, LeafWriter(root, leaf)) in writers.iter_mut() {
+                    leaf.0 += root.0;
+                    total += leaf.0;
+                }
+                total
+            }),
+        Ok(Some(192))
+    );
+}
+
+#[test]
+fn contribution_branches_borrow_the_same_field_in_turn() {
+    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
+    add(&mut driver, Add::Leaf(3, 30));
+    let at = leaf_at(3);
+    assert_eq!(
+        driver.operate_named().contributed(&at, |branches| {
+            let (_, branches) = branches.next(|fields| {
+                ShortContribution::<Family, ContributionOf<Fields, Family, Q>>::HANDLE
+                    .each(fields, &mut ());
+            });
+            branches.next(|fields| {
+                ShortContribution::<Family, ContributionOf<Added, Family, Q>>::HANDLE
+                    .each(fields, &mut ());
+            });
+        }),
+        Ok(Some(()))
+    );
+    assert_eq!(
+        driver.operate(&at, |view| ViewField::<LeafValue>::field(&view).0),
+        Ok(Some(62))
     );
 }

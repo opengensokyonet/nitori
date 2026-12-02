@@ -12,6 +12,7 @@ use syn::{
 pub(super) mod kw {
     syn::custom_keyword!(components);
     syn::custom_keyword!(constructors);
+    syn::custom_keyword!(contributions);
     syn::custom_keyword!(scoped);
     syn::custom_keyword!(locators);
     syn::custom_keyword!(on);
@@ -119,7 +120,9 @@ pub(crate) fn export_needs(attr: TokenStream, item: ItemImpl) -> Result<TokenStr
         .ident;
     let assoc = match role.to_string().as_str() {
         "Build" => "BuildNeeds",
-        "CallKind" | "Component" | "Reaction" | "HandleRequest" => "Needs",
+        "CallKind" | "Component" | "Reaction" | "HandleRequest" | "Capability" | "Contribute" => {
+            "Needs"
+        }
         _ => {
             return Err(Error::new_spanned(
                 implemented,
@@ -242,6 +245,7 @@ impl Constructor {
 }
 
 pub(super) struct Shares {
+    pub contributions: Option<Type>,
     pub components: Vec<KindItems<Type>>,
     pub constructors: Vec<KindItems<Constructor>>,
     pub calls: Vec<KindItems<Type>>,
@@ -281,7 +285,16 @@ impl Parse for Shares {
         } else {
             Vec::new()
         };
+        let contributions = if input.peek(kw::contributions) {
+            input.parse::<kw::contributions>()?;
+            let ty = input.parse()?;
+            input.parse::<Token![;]>()?;
+            Some(ty)
+        } else {
+            None
+        };
         Ok(Self {
+            contributions,
             components,
             constructors,
             calls,
@@ -312,7 +325,14 @@ pub(crate) fn part(input: TokenStream) -> Result<TokenStream> {
             }
             items.push(item);
         }
-        let shares: Shares = body.parse()?;
+        let mut shares: Shares = body.parse()?;
+        if shares.contributions.is_some() {
+            return Err(body.error("declare contributions with `type Contributions`"));
+        }
+        shares.contributions = items
+            .iter()
+            .find(|item| item.ident == "Contributions")
+            .map(|item| item.ty.clone());
         if !body.is_empty() {
             return Err(body.error("unexpected tokens in the part declaration"));
         }
@@ -321,6 +341,7 @@ pub(crate) fn part(input: TokenStream) -> Result<TokenStream> {
             constructors,
             calls,
             reactions,
+            ..
         } = &shares;
         let mut kinds = Vec::<&Type>::new();
         for kind in components
@@ -406,7 +427,11 @@ fn input_tokens(shares: &Shares) -> TokenStream {
             .map(|ReactsTo { point, reaction }| quote!(#point => #reaction));
         quote!(#kind: [#(#items),*])
     });
-    quote!(components [#(#components),*]; constructors [#(#constructors),*]; calls [#(#calls),*]; reactions [#(#reactions),*];)
+    let contributions = shares
+        .contributions
+        .as_ref()
+        .map(|ty| quote!(contributions #ty;));
+    quote!(components [#(#components),*]; constructors [#(#constructors),*]; calls [#(#calls),*]; reactions [#(#reactions),*]; #contributions)
 }
 
 fn rows_at<'a, T>(rows: &'a [KindItems<T>], kind: &Type) -> impl Iterator<Item = &'a KindItems<T>> {

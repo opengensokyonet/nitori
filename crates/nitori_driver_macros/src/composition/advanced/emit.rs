@@ -55,7 +55,9 @@ pub(super) fn check_keyed_members(model: &Model<'_>, selections: &[Selection<'_>
                 routes.push(keyed);
                 visit(model, need, earlier, checks);
             }
-            Selection::At { need, .. } => visit(model, need, earlier, checks),
+            Selection::At { need, .. } | Selection::Capability { need, .. } => {
+                visit(model, need, earlier, checks)
+            }
             Selection::List(items) => {
                 for item in items {
                     visit(model, item, earlier, checks);
@@ -88,7 +90,7 @@ fn position(model: &Model<'_>, selection: &Selection<'_>) -> TokenStream {
                 <#route as ::nitori_driver::need::MemberRoute>::Shape, #inside
             >)
         }
-        Selection::At { need, .. } => {
+        Selection::At { need, .. } | Selection::Capability { need, .. } => {
             let inside = position(model, need);
             quote!(::nitori_driver::need::TreePosition<::nitori_driver::need::Single, #inside>)
         }
@@ -367,6 +369,7 @@ fn select(
                 .map(|item| select(model, item, origin, index, members));
             quote!((#(#values,)*))
         }
+        Selection::Capability { need, .. } => select(model, need, origin, index, members),
         Selection::At {
             from,
             target,
@@ -490,6 +493,9 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>, index: &Ident) -> TokenS
             })
         }
         Selection::At { need, .. } => materialize(model, need, index),
+        Selection::Capability { ty, need } => {
+            assemble(model, ty, need, materialize(model, need, index))
+        }
         Selection::Under {
             anchor,
             member,
@@ -527,4 +533,14 @@ pub(super) fn locator_label(locator: &super::Locator) -> TokenStream {
         ::core::stringify!(#select),
         "`"
     ))
+}
+
+pub(super) fn assemble(
+    model: &Model<'_>,
+    ty: &TokenStream,
+    selection: &Selection<'_>,
+    value: TokenStream,
+) -> TokenStream {
+    let position = position(model, selection);
+    quote!(<#ty as ::nitori_driver::capability::Capability>::assemble::<#position>(#value))
 }

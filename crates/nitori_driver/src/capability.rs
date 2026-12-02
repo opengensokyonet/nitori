@@ -75,6 +75,12 @@ impl<F> Contribute<F> for () {
 }
 
 /// The needs of a part for a family in a composition.
+///
+/// In a generated loan, use one branch of
+/// [`SequentialNeeds`](crate::need::SequentialNeeds) per part. Annotate the
+/// contribution's implementation with [`export_needs`](crate::export_needs)
+/// so the composition can read its declaration. The generated plan reads
+/// visible `List!` declarations from the part and the composition.
 pub type PartNeeds<F, Q, O> = <ContributionOf<O, F, Q> as Contribute<F>>::Needs;
 
 /// What the contribution `Self` to the family `F` does with `R`, its

@@ -33,7 +33,8 @@ use syn::{DeriveInput, GenericParam, parse_macro_input, parse_quote};
 mod composition;
 mod loans;
 
-/// Exports the declared needs of a call, component, reaction, handler or constructor.
+/// Exports the declared needs of a call, component, reaction, handler,
+/// constructor, capability or contribution.
 /// This preserves the impl and exposes its `Needs` or `BuildNeeds` to a
 /// composition. The callback is available at the receiver's module path.
 /// Pass `export` to make that callback accessible to downstream crates.

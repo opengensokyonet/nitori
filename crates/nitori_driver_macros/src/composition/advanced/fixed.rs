@@ -8,8 +8,8 @@ use quote::{format_ident, quote};
 use super::{
     Model,
     emit::{
-        children, column_name, edge_storage, kind_context, lent_clock, locator_label, member_route,
-        wake_box,
+        assemble, children, column_name, edge_storage, kind_context, lent_clock, locator_label,
+        member_route, wake_box,
     },
     resolve::{Borrow, Column, Plan, Selection},
     selector_name, sequence,
@@ -175,6 +175,7 @@ fn fixed(
 ) -> bool {
     match selection {
         Selection::At { .. } => false,
+        Selection::Capability { need, .. } => fixed(model, need, routes, keys),
         Selection::Key(kind, _) => {
             keys.insert(*kind);
             true
@@ -348,6 +349,7 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>) -> TokenStream {
             })
         }
         Selection::At { need, .. } => materialize(model, need),
+        Selection::Capability { ty, need } => assemble(model, ty, need, materialize(model, need)),
         Selection::Requests(kind) => {
             let cx = kind_context(*kind);
             quote!(#cx.requests)

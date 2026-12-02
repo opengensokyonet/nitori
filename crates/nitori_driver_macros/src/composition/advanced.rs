@@ -1,6 +1,7 @@
 //! Resolve a tree projection and generate the borrows of its selected rows.
 
 mod branches;
+mod contribution;
 mod emit;
 mod fixed;
 mod resolve;
@@ -144,7 +145,11 @@ pub(super) fn uses_tree(model: &Model<'_>, origin: usize, needs: &Needs) -> bool
             return true;
         }
         type_word(ty).is_ok_and(|(word, args)| match (word.as_str(), args.as_slice()) {
-            ("At" | "Under" | "OwnAddress" | "EachChild" | "SequentialNeeds" | "Fire", _) => true,
+            (
+                "At" | "Under" | "OwnAddress" | "EachChild" | "SequentialNeeds" | "Fire" | "Cap"
+                | "PartNeeds",
+                _,
+            ) => true,
             ("Requests", [target]) => request_kind(model, target)
                 .is_some_and(|kind| !model.chain(origin).any(|ancestor| ancestor == kind)),
             ("FromPart", [_, inner]) => needs_tree(model, origin, inner),
@@ -299,7 +304,7 @@ fn project_with_state(
     {
         return Ok(projected);
     }
-    let resolved = resolve::Plan::new(model, origin, needs, state)?;
+    let resolved = resolve::Plan::new(model, answers, origin, needs, state)?;
     if state.is_none() && !uses_tree(model, origin, needs) {
         return flat_projection(model, origin, needs);
     }
