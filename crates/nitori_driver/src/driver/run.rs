@@ -13,7 +13,7 @@ use super::{
     nodes::NodeSlot,
     ready::{Item, Target},
     visit::{PollCall, WakeComponent},
-    wake::{CallWaker, NOT_NOTIFIED},
+    wake::{CallWaker, OuterCell},
 };
 use crate::call::{
     __pack::{HandleRequests, PackList, RequestQueues, SlotPoll},
@@ -26,16 +26,18 @@ impl<Q: Composition> Core<Q> {
     /// One poll with the outer waker `waker`: at most [`ITEMS_PER_POLL`]
     /// items, the highest priority first; ready once the root ended.
     pub(super) fn poll_round(&mut self, waker: &Waker) -> Poll<()> {
-        if self.outer.as_ref().is_none_or(|w| !w.will_wake(waker)) {
-            // A waker of the old outer waker would wake only that one:
-            // every call is polled again, with a waker of the new one.
-            self.epoch += 1;
-            self.outer = Some(waker.clone());
-            for (_, n) in self.nodes.iter_live() {
-                self.shared.mark(&n.head, n.all_calls(), None);
+        match &self.outer {
+            Some(outer) if outer.waker.will_wake(waker) => {
+                outer.notified.store(false, SeqCst);
+            }
+            _ => {
+                // Re-poll every call so it gets a waker for the new outer waker.
+                self.outer = Some(Arc::new(OuterCell::new(waker)));
+                for (_, n) in self.nodes.iter_live() {
+                    self.shared.mark(&n.head, n.all_calls(), None);
+                }
             }
         }
-        self.shared.notified.store(NOT_NOTIFIED, SeqCst);
         let mut handled = 0;
         loop {
             self.take_marks();
@@ -99,24 +101,22 @@ impl<Q: Composition> Core<Q> {
     /// The waker of the call `j` of the node `number`, made with the
     /// current outer waker.
     fn call_waker(&mut self, number: u32, j: u32) -> Option<Waker> {
-        let epoch = self.epoch;
+        let outer = self.outer.as_ref()?;
         let n = self.nodes.live_mut(number)?;
         let slot = n.wakers.get_mut(j as usize)?;
-        if let Some((e, w)) = slot
-            && *e == epoch
+        if let Some(cached) = slot
+            && Arc::ptr_eq(&cached.outer, outer)
         {
-            return Some(w.clone());
+            return Some(Waker::from(cached.clone()));
         }
-        let outer = self.outer.clone().unwrap_or_else(|| Waker::noop().clone());
-        let w = Waker::from(Arc::new(CallWaker {
+        let waker = Arc::new(CallWaker {
             shared: self.shared.clone(),
             head: n.head.clone(),
             bit: 1 << j,
-            outer,
-            epoch,
-        }));
-        *slot = Some((epoch, w.clone()));
-        Some(w)
+            outer: outer.clone(),
+        });
+        *slot = Some(waker.clone());
+        Some(Waker::from(waker))
     }
 
     /// Handle one item: poll the call, or wake the component.
@@ -232,6 +232,7 @@ impl<Q: Composition> Core<Q> {
                 break;
             }
         }
+        self.cx.order = 0;
         self.order = order;
         self.wakes = wakes;
         let mut settles = core::mem::take(&mut self.settles);

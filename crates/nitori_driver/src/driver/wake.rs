@@ -5,15 +5,14 @@
 //! were empty goes on the ready stack, a list linked through the nodes'
 //! heads by node number, pushed with a compare-and-swap and taken whole
 //! with a swap. Then the outer waker the waker was made with is woken,
-//! unless the outer waker woken last since the poll began is the same one.
+//! once per poll with that outer waker.
 //!
 //! The outer waker is not kept where wakers on other threads read it: a
 //! call's waker holds the outer waker of the poll it was made in, and the
 //! driver makes them again, and marks every call once, when it is polled
-//! with another outer waker. Which outer waker was woken is kept by its
-//! number (its epoch): a resource may still wake a waker of an older outer
-//! waker, which wakes that one and leaves the current one to be woken by
-//! its own wakers. Nothing here needs a lock or `unsafe`.
+//! with another outer waker. Each outer waker has its own notification
+//! flag, so an older call waker can wake its outer waker without changing
+//! the current flag. Nothing here needs a lock or `unsafe`.
 //!
 //! A node's number is not given to another node while a waker of the old
 //! one is alive or the old one is on the stack: its head stays in the
@@ -29,19 +28,12 @@ use core::{
     task::Waker,
 };
 
-/// [`Shared::notified`] when no outer waker was woken since the poll
-/// began.
-pub(crate) const NOT_NOTIFIED: u64 = u64::MAX;
-
 /// What every waker of a driver shares.
 #[derive(Debug)]
 pub(crate) struct Shared {
     /// The ready stack: the number of the node on top, plus one; 0 when
     /// empty.
     top: AtomicUsize,
-    /// The epoch of the outer waker woken last since this poll began;
-    /// [`NOT_NOTIFIED`] when none was.
-    pub(crate) notified: AtomicU64,
     /// The driver ended: wakes do nothing.
     pub(crate) closed: AtomicBool,
 }
@@ -49,18 +41,24 @@ impl Default for Shared {
     fn default() -> Self {
         Self {
             top: AtomicUsize::new(0),
-            notified: AtomicU64::new(NOT_NOTIFIED),
             closed: AtomicBool::new(false),
         }
     }
 }
 
-/// An outer waker and its epoch: the driver's count of the outer wakers it
-/// was polled with, when it was polled with this one.
-#[derive(Clone, Copy)]
-pub(crate) struct Outer<'w> {
-    pub(crate) waker: &'w Waker,
-    pub(crate) epoch: u64,
+/// A waker the driver was polled with and its notification flag.
+pub(crate) struct OuterCell {
+    pub(crate) waker: Waker,
+    pub(crate) notified: AtomicBool,
+}
+
+impl OuterCell {
+    pub(crate) fn new(waker: &Waker) -> Self {
+        Self {
+            waker: waker.clone(),
+            notified: AtomicBool::new(false),
+        }
+    }
 }
 
 /// The head of a node: the marks of its calls, the calls that wait in a
@@ -103,13 +101,8 @@ impl NodeHead {
 
 impl Shared {
     /// Mark `bits` of `head`'s node; a node whose marks were empty goes on
-    /// the stack. Then wake `outer`, unless the outer waker woken last
-    /// since the poll began is of the same epoch.
-    ///
-    /// A wake through an older outer waker does not keep the current one
-    /// from being woken: it puts its own epoch, so the next wake through
-    /// the current one sees another epoch and wakes again.
-    pub(crate) fn mark(&self, head: &NodeHead, bits: u64, outer: Option<Outer<'_>>) {
+    /// the stack. Then wake `outer` once until its flag is reset.
+    pub(crate) fn mark(&self, head: &NodeHead, bits: u64, outer: Option<&OuterCell>) {
         if self.closed.load(SeqCst) || head.dead.load(SeqCst) || bits == 0 {
             return;
         }
@@ -127,7 +120,7 @@ impl Shared {
             }
         }
         if let Some(outer) = outer
-            && self.notified.swap(outer.epoch, SeqCst) != outer.epoch
+            && !outer.notified.swap(true, SeqCst)
         {
             outer.waker.wake_by_ref();
         }
@@ -158,22 +151,13 @@ pub(crate) struct CallWaker {
     pub(crate) shared: Arc<Shared>,
     pub(crate) head: Arc<NodeHead>,
     pub(crate) bit: u64,
-    pub(crate) outer: Waker,
-    /// The epoch of `outer`.
-    pub(crate) epoch: u64,
+    pub(crate) outer: Arc<OuterCell>,
 }
 impl Wake for CallWaker {
     fn wake(self: Arc<Self>) {
         self.wake_by_ref();
     }
     fn wake_by_ref(self: &Arc<Self>) {
-        self.shared.mark(
-            &self.head,
-            self.bit,
-            Some(Outer {
-                waker: &self.outer,
-                epoch: self.epoch,
-            }),
-        );
+        self.shared.mark(&self.head, self.bit, Some(&self.outer));
     }
 }

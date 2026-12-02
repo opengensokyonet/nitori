@@ -1,9 +1,8 @@
 //! The nodes a driver keeps, by number: their kind, their head, their
 //! place among the others, and what the driver keeps of their calls.
 use alloc::{sync::Arc, vec::Vec};
-use core::task::Waker;
 
-use super::wake::NodeHead;
+use super::wake::{CallWaker, NodeHead};
 use crate::call::CallHost;
 
 /// A node the driver keeps.
@@ -17,8 +16,8 @@ pub(crate) struct LiveNode<P> {
     pub(crate) children: Vec<u32>,
     /// What the driver keeps of each of its calls, by place.
     pub(crate) hosts: Vec<CallHost<P>>,
-    /// The waker of each of its calls, with the epoch it was made in.
-    pub(crate) wakers: Vec<Option<(u64, Waker)>>,
+    /// The waker of each of its calls, with the outer waker it was made for.
+    pub(crate) wakers: Vec<Option<Arc<CallWaker>>>,
 }
 impl<P> LiveNode<P> {
     /// The bits of every call.

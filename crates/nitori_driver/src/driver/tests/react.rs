@@ -554,10 +554,9 @@ fn a_reaction_enqueues_between_two_phases_of_one_batch() {
     });
     assert_eq!(result, Ok(Some(())));
     assert_eq!(notes(), ["top Note(1)", "top Note(2)", "top Note(3)"]);
-    // The earlier Add request used order zero.
     assert_eq!(
         core(&mut d).trace,
-        [(1, 0, true), (2, 0, true), (3, 0, true)]
+        [(0, 0, true), (1, 0, true), (2, 0, true)]
     );
 }
 

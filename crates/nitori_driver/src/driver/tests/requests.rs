@@ -44,3 +44,20 @@ fn in_the_order_put_in_across_the_kinds() {
         ]
     );
 }
+
+#[test]
+fn request_order_restarts_after_a_batch_near_the_limit() {
+    use crate::{call::RootOf, request::NodeRequest, structure::KeyAddress};
+
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
+    core(&mut d).cx.order = u64::MAX - 1;
+    let root = KeyAddress::<RootOf<QT>, RootOf<QT>>::here();
+    for note in [1, 2] {
+        d.operate(&root, |view| {
+            view.requests
+                .push(NodeRequest::new(root.clone(), TopAsk::Note(note)));
+        })
+        .unwrap();
+    }
+    assert_eq!(core(&mut d).trace, [(u64::MAX - 1, 0, true), (0, 0, true)]);
+}

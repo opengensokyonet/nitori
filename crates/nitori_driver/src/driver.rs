@@ -28,7 +28,7 @@ use core::{
     future::Future,
     pin::Pin,
     sync::atomic::Ordering::SeqCst,
-    task::{Context, Poll, Waker},
+    task::{Context, Poll},
 };
 
 use nitori_clock::MonotonicClock;
@@ -115,7 +115,7 @@ pub(crate) use wake::NodeHead;
 
 use nodes::Nodes;
 use ready::{Item, ReadyQueue};
-use wake::Shared;
+use wake::{OuterCell, Shared};
 
 /// The most items one poll handles: past them the driver wakes its waker
 /// and gives way, and the next poll goes on by priority.
@@ -187,9 +187,7 @@ pub struct Core<Q: Composition> {
     pub(crate) marked: Vec<usize>,
     pub(crate) shared: Arc<Shared>,
     /// The waker of the last poll.
-    pub(crate) outer: Option<Waker>,
-    /// How many outer wakers the driver was polled with.
-    pub(crate) epoch: u64,
+    pub(crate) outer: Option<Arc<OuterCell>>,
     /// The requests handled: each one's place in the order, its kind, and
     /// whether its node was there.
     #[cfg(test)]
@@ -224,7 +222,6 @@ impl<Q: Composition> Driver<Q> {
             marked: Vec::new(),
             shared: Arc::new(Shared::default()),
             outer: None,
-            epoch: 0,
             #[cfg(test)]
             trace: Vec::new(),
         });

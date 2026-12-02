@@ -46,16 +46,37 @@ impl<P: Ord + Copy> ReadyQueue<P> {
             }
             self.order.remove(&(Reverse(was), seq));
         }
+        self.reset_if_empty();
+        if self.next == u64::MAX {
+            self.renumber();
+        }
         let seq = self.next;
-        // A count of the wakes of one driver: 2⁶⁴ of them are not reached.
         self.next += 1;
         self.order.insert((Reverse(p), seq), item);
         self.items.insert(item, (p, seq));
     }
+    /// Keep the order within each priority when starting the sequence over.
+    fn renumber(&mut self) {
+        let order = core::mem::take(&mut self.order);
+        self.next = 0;
+        for ((Reverse(p), _), item) in order {
+            self.order.insert((Reverse(p), self.next), item);
+            self.items.insert(item, (p, self.next));
+            self.next += 1;
+        }
+    }
+
+    fn reset_if_empty(&mut self) {
+        if self.order.is_empty() {
+            self.next = 0;
+        }
+    }
+
     /// The item to handle next, taken off the queue, with its priority.
     pub(crate) fn pop(&mut self) -> Option<(Item, P)> {
         let ((Reverse(p), _), item) = self.order.pop_first()?;
         self.items.remove(&item);
+        self.reset_if_empty();
         Some((item, p))
     }
     /// Whether nothing is queued.
@@ -81,10 +102,39 @@ impl<P: Ord + Copy> ReadyQueue<P> {
             self.items.remove(&item);
             self.order.remove(&(Reverse(p), seq));
         }
+        self.reset_if_empty();
     }
     /// Take everything off the queue.
     pub(crate) fn clear(&mut self) {
         self.order.clear();
         self.items.clear();
+        self.next = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Item, ReadyQueue, Target};
+
+    #[test]
+    fn renumber_preserves_priority_fifo_and_item_lookup() {
+        let mut queue = ReadyQueue::new();
+        let item = |node| Item {
+            node,
+            target: Target::Call(0),
+        };
+        queue.wake(item(1), 1);
+        queue.next = u64::MAX - 1;
+        queue.wake(item(2), 1);
+        queue.wake(item(3), 2);
+        queue.wake(item(2), 2);
+        queue.wake(item(4), 1);
+        queue.remove_node(4);
+
+        assert_eq!(queue.pop(), Some((item(3), 2)));
+        assert_eq!(queue.pop(), Some((item(2), 2)));
+        assert_eq!(queue.pop(), Some((item(1), 1)));
+        assert!(queue.is_empty());
+        assert_eq!(queue.next, 0);
     }
 }

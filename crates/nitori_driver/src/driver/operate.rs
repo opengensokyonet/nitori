@@ -119,15 +119,15 @@ impl<Q: Composition> Driver<Q> {
         if core.root_ended {
             let outer = core.outer.take();
             self.leave();
-            if let Some(waker) = outer {
-                waker.wake();
+            if let Some(outer) = outer {
+                outer.waker.wake_by_ref();
             }
             return Ok(out);
         }
         if !core.ready.is_empty()
-            && let Some(w) = &core.outer
+            && let Some(outer) = &core.outer
         {
-            w.wake_by_ref();
+            outer.waker.wake_by_ref();
         }
         self.leave();
         Ok(out)

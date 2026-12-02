@@ -109,3 +109,64 @@ fn an_old_waker_woken_first_leaves_the_new_outer_waker_to_be_woken() {
     let _ = poll(&mut d, &w2);
     assert_eq!(notes(), ["call 1 #3"]);
 }
+
+#[test]
+fn outer_wakers_keep_notifying_across_the_old_epoch_limit() {
+    use core::sync::atomic::Ordering::SeqCst;
+
+    notes();
+    let mut driver = Driver::<QT>::new(clock(), (), list![()], Level::Low);
+    core(&mut driver)
+        .add::<Leaf, _>(
+            list![1],
+            vec![
+                Step::Hand(Level::Low),
+                Step::Hand(Level::Low),
+                Step::Hand(Level::Low),
+                Step::Hand(Level::Low),
+                Step::Hand(Level::Low),
+            ],
+            Level::Low,
+        )
+        .unwrap();
+
+    // Start the old epoch count near its limit. The driver now uses
+    // separate cells, so these numbers only label the old failure cases.
+    let mut old_epoch = u64::MAX - 1;
+    let (ancient_count, ancient_outer) = outer();
+    let _ = poll(&mut driver, &ancient_outer);
+    let ancient = take_wakers(1).remove(0);
+    // The ancient waker was made at epoch zero, before this boundary.
+    let (_, preceding_outer) = outer();
+    let _ = poll(&mut driver, &preceding_outer);
+    take_wakers(1);
+    old_epoch = old_epoch.wrapping_add(1);
+    assert_eq!(old_epoch, u64::MAX);
+
+    let (last_count, last_outer) = outer();
+    let _ = poll(&mut driver, &last_outer);
+    let last = take_wakers(1).remove(0);
+    last.wake_by_ref();
+    assert_eq!(last_count.0.load(SeqCst), 1);
+
+    old_epoch = old_epoch.wrapping_add(1);
+    assert_eq!(old_epoch, 0);
+    let (current_count, current_outer) = outer();
+    let _ = poll(&mut driver, &current_outer);
+    let current = take_wakers(1).remove(0);
+    assert!(!current.will_wake(&ancient));
+    assert!(!current.will_wake(&last));
+
+    ancient.wake_by_ref();
+    current.wake_by_ref();
+    last.wake_by_ref();
+    current.wake_by_ref();
+    assert_eq!(ancient_count.0.load(SeqCst), 1);
+    assert_eq!(last_count.0.load(SeqCst), 1);
+    assert_eq!(current_count.0.load(SeqCst), 1);
+    let _ = poll(&mut driver, &current_outer);
+    let repolled = take_wakers(1).remove(0);
+    assert!(current.will_wake(&repolled));
+    repolled.wake_by_ref();
+    assert_eq!(current_count.0.load(SeqCst), 2);
+}
