@@ -143,12 +143,12 @@ fn a_spinning_call_gives_way_at_the_budget() {
     let (count, w) = outer();
     assert!(poll(&mut d, &w).is_pending());
     let first = notes();
-    assert_eq!(first.len(), crate::driver::ITEMS_PER_POLL);
+    assert_eq!(first.len(), 128);
     assert_eq!(first[..2], ["call 1 #1", "call 2 #1"]);
     assert!(count.0.load(core::sync::atomic::Ordering::SeqCst) >= 1);
     assert!(poll(&mut d, &w).is_pending());
     let second = notes();
-    assert_eq!(second.len(), crate::driver::ITEMS_PER_POLL);
+    assert_eq!(second.len(), 128);
     assert!(second.iter().all(|n| n.starts_with("call 1 #")));
 }
 
@@ -177,6 +177,15 @@ fn edits_inherit_the_priority_of_the_ready_item() {
         .filter(|note| note.starts_with("call "))
         .collect();
     assert_eq!(calls, ["call 1 #1", "call 3 #1", "call 4 #1", "call 2 #1"]);
+    assert_eq!(
+        core(&mut d).poll_work,
+        crate::driver::PollWork {
+            items: 4,
+            requests: 2,
+            nodes_added: 2,
+            nodes_ended: 1,
+        },
+    );
 }
 
 #[test]

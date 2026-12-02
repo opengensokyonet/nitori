@@ -49,6 +49,7 @@ impl<Q: Composition> Core<Q> {
         let Some(node) = self.nodes.retire(number) else {
             return;
         };
+        self.poll_work.nodes_ended = self.poll_work.nodes_ended.saturating_add(1);
         match node.parent {
             Some(parent) => {
                 if let Some(parent) = self.nodes.live_mut(parent) {

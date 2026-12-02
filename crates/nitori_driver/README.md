@@ -55,7 +55,9 @@ and what each kind of node can be asked.
 - `driver`: `Driver::new` builds the root; the driver is a future that
   handles what was woken, the highest priority first, until the root
   ended. After each lending it handles the requests put in, in order,
-  before anything else runs.
+  before anything else runs. A poll gives way after 128 ready items by
+  default. A composition can use `budget [Type]` to decide between items
+  using the next priority, the clock and the work already done.
   `Driver::operate` borrows the selected kind's named view, with the components and handles of the selected node and its ancestors.
   `Driver::operate_named` runs a cross-node loan declared by a part.
   Dropping the driver ends every node, the nodes below first; after a

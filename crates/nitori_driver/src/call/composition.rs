@@ -17,7 +17,10 @@ use nitori_hetero::list::List0;
 use crate::{
     component::construction::{BuildRootShares, build_root},
     component::{ArgsOf, PartList},
-    driver::context::{DriverContext, WakeList},
+    driver::{
+        ItemLimit, PollBudget,
+        context::{DriverContext, WakeList},
+    },
     need::LentClock,
     structure::{ChildAddresses, KindFor, Node, NodeKind, RootBorrow},
 };
@@ -41,6 +44,8 @@ pub trait Composition: 'static + Sized {
     /// What a waking is ranked by, the highest handled first; its levels
     /// are the user's.
     type Priority: Ord + Copy + 'static;
+    /// How much work a poll does before giving way to the executor.
+    type Budget: PollBudget<Self> = ItemLimit<128>;
     /// The composition's own list of contributions to the families of
     /// contributed capabilities: a
     /// [`PartContribution`](crate::capability::PartContribution) for a part
@@ -181,6 +186,8 @@ pub(crate) fn set_now<Q: Composition>(
 /// and parent's view. A view `from` generated component storage
 /// borrows those fields directly. Each `kind_tables` entry chooses the
 /// constructors, reactions and other operations for its kind.
+/// Use `budget [Type]` after the tables and optional root build to set
+/// the poll budget.
 ///
 /// See the [call example](crate::call) for a complete composition.
 ///
@@ -221,6 +228,7 @@ macro_rules! composition {
         $(component_rows $layout_vis:vis $row_layout:ident { $($storages:tt)* })?
         kind_tables $table_vis:vis $named_pack:ident, $named_tables:ident { $($table_fields:tt)* }
         $(root_build [$root_plan:ty])?
+        $(budget [$budget:ty])?
     ) => {
         $crate::composition!(@named_tables
             [$q; root [$($root_plan)?]] [$table_vis $named_pack, $named_tables { $($table_fields)* }]
@@ -228,7 +236,7 @@ macro_rules! composition {
         $crate::composition!(@base
             [$q; $root; $crate::composition!(@parts [$parts] [$($row_layout)?]);
              $clock; $priority; $crate::composition!(@contributions [$($contributions)?])]
-            [$named_pack] [$($root_plan)?]
+            [$named_pack] [$($root_plan)?] [$($budget)?]
         );
         $crate::__compose_root_view!(
             @collect [$q; $root; $vis $view; $wakers; [$($root_storage)?]] [];
@@ -290,12 +298,13 @@ macro_rules! composition {
     (@request_boxes [$pack:ident]) => {
         type RequestBoxes = $pack!(@requests);
     };
-    (@base [$q:ty; $root:ty; $parts:ty; $clock:ty; $priority:ty; $contributions:ty] $pack:tt $root_plan:tt) => {
+    (@base [$q:ty; $root:ty; $parts:ty; $clock:ty; $priority:ty; $contributions:ty] $pack:tt $root_plan:tt [$($budget:ty)?]) => {
         impl $crate::call::Composition for $q {
             type Root = $root;
             type Parts = $parts;
             type Clock = $clock;
             type Priority = $priority;
+            $(type Budget = $budget;)?
             type Contributions = $contributions;
             type Tables = impl ::core::marker::Sized + 'static;
             type Pack = impl $crate::call::__pack::HandleRequests<

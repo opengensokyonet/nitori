@@ -9,7 +9,7 @@ use core::{
 use nitori_clock::MonotonicClock;
 
 use super::{
-    Core, ITEMS_PER_POLL,
+    Core, PollBudget, PollWork,
     nodes::NodeSlot,
     ready::{Item, Target},
     visit::{PollCall, WakeComponent},
@@ -23,8 +23,8 @@ use crate::call::{
 use crate::structure::resolve_node;
 
 impl<Q: Composition> Core<Q> {
-    /// One poll with the outer waker `waker`: at most [`ITEMS_PER_POLL`]
-    /// items, the highest priority first; ready once the root ended.
+    /// One poll with the outer waker `waker`: process work in priority
+    /// order until the queue, the budget or the root is done.
     pub(super) fn poll_round(&mut self, waker: &Waker) -> Poll<()> {
         match &self.outer {
             Some(outer) if outer.waker.will_wake(waker) => {
@@ -39,25 +39,28 @@ impl<Q: Composition> Core<Q> {
             }
         }
         let outside_priority = self.edit_priority;
-        let mut handled = 0;
+        self.poll_work = PollWork::default();
         loop {
             self.take_marks();
-            if self.ready.is_empty() {
+            let Some(priority) = self.ready.next_priority() else {
                 return Poll::Pending;
-            }
-            if handled == ITEMS_PER_POLL {
+            };
+            let now = self.clock.now();
+            if self.poll_work.items == 0 {
+                self.budget.begin(now);
+            } else if !self.budget.go_on(priority, now, &self.poll_work) {
                 waker.wake_by_ref();
                 return Poll::Pending;
             }
             let Some((item, priority)) = self.ready.pop() else {
                 return Poll::Pending;
             };
-            handled += 1;
-            self.read_clock();
+            set_now::<Q>(&mut self.cx, now);
             self.edit_priority = priority;
             self.handle(item);
             self.after_lend();
             self.edit_priority = outside_priority;
+            self.poll_work.items = self.poll_work.items.saturating_add(1);
             if self.root_ended {
                 return Poll::Ready(());
             }
@@ -204,6 +207,7 @@ impl<Q: Composition> Core<Q> {
             order.sort_unstable();
             let mut any = !order.is_empty();
             for &(_place, kind) in &order {
+                self.poll_work.requests = self.poll_work.requests.saturating_add(1);
                 #[cfg(test)]
                 {
                     let there = request_lists::<Q>(&mut self.cx)

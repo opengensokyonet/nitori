@@ -43,6 +43,7 @@ use crate::{
 };
 
 mod add;
+mod budget;
 mod component_plan;
 mod construction_plan;
 pub(crate) mod context;
@@ -68,6 +69,7 @@ mod tests;
 pub(crate) use tests::core as test_core;
 
 pub(crate) use add::AddRefused;
+pub use budget::{ItemLimit, PollBudget, PollWork};
 #[doc(hidden)]
 pub use construction_plan::{BuildChild, BuildRoot};
 #[doc(hidden)]
@@ -117,17 +119,6 @@ use nodes::Nodes;
 use ready::{Item, ReadyQueue};
 use wake::{OuterCell, Shared};
 
-/// The most items one poll handles: past them the driver wakes its waker
-/// and gives way, and the next poll goes on by priority.
-///
-/// It keeps a call that wakes itself on every poll, or a burst of wakes
-/// that keeps coming, from holding the executor's thread: about 128 items
-/// stay a short time, while a poll still handles a usual burst of wakes
-/// (an item per packet or per stream of one read) without giving way in
-/// the middle of it. Requests are not counted: they are handled after the
-/// item that put them in, within its turn.
-pub const ITEMS_PER_POLL: usize = 128;
-
 /// What the driver of a composition `Q` keeps tables of: what was proved
 /// of every kind.
 pub(crate) type Tables<Q> = <Q as Composition>::Tables;
@@ -176,6 +167,8 @@ pub struct Core<Q: Composition> {
     pub(crate) ready: ReadyQueue<PriorityOf<Q>>,
     /// The priority inherited by edits in the current batch.
     pub(crate) edit_priority: PriorityOf<Q>,
+    pub(crate) budget: Q::Budget,
+    pub(crate) poll_work: PollWork,
     /// The calls that settled in the lending being handled, at their
     /// priorities.
     pub(crate) settles: Vec<(Item, PriorityOf<Q>)>,
@@ -219,6 +212,8 @@ impl<Q: Composition> Driver<Q> {
             nodes: Nodes::new(),
             ready: ReadyQueue::new(),
             edit_priority: p,
+            budget: Q::Budget::default(),
+            poll_work: PollWork::default(),
             settles: Vec::new(),
             order: Vec::new(),
             wakes: Vec::new(),
@@ -273,9 +268,9 @@ impl<Q: Composition> Driver<Q> {
 
 impl<Q: Composition> Future for Driver<Q> {
     type Output = ();
-    /// Handle what was woken, the highest priority first, at most
-    /// [`ITEMS_PER_POLL`] items; ready once the root ended, or after a
-    /// panic through an entry.
+    /// Handle what was woken, the highest priority first, subject to
+    /// the composition's [`PollBudget`]. Ready once the root ended or
+    /// after a panic through an entry.
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         let this = self.get_mut();
         let Some(core) = this.enter() else {

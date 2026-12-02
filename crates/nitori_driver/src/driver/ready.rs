@@ -72,6 +72,11 @@ impl<P: Ord + Copy> ReadyQueue<P> {
         }
     }
 
+    /// The priority of the next item, leaving it in the queue.
+    pub(crate) fn next_priority(&self) -> Option<P> {
+        self.order.first_key_value().map(|(&(Reverse(p), _), _)| p)
+    }
+
     /// The item to handle next, taken off the queue, with its priority.
     pub(crate) fn pop(&mut self) -> Option<(Item, P)> {
         let ((Reverse(p), _), item) = self.order.pop_first()?;

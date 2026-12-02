@@ -59,6 +59,7 @@ impl<Q: Composition> Core<Q> {
                 wakers: vec![None; count as usize],
             },
         );
+        self.poll_work.nodes_added = self.poll_work.nodes_added.saturating_add(1);
         if let Some(parent) = parent.and_then(|n| self.nodes.live_mut(n)) {
             parent.children.push(number);
         }
