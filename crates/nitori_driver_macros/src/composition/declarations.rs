@@ -3,8 +3,8 @@
 use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote};
 use syn::{
-    Error, GenericArgument, GenericParam, Generics, Ident, ImplItem, ImplItemType, ItemImpl, Path,
-    PathArguments, Result, Token, Type, braced, bracketed,
+    Error, GenericArgument, Generics, Ident, ImplItem, ImplItemType, ItemImpl, Path, PathArguments,
+    Result, Token, Type, braced, bracketed,
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
 };
@@ -83,6 +83,7 @@ fn callback(name: &Ident, export: bool, value: TokenStream) -> TokenStream {
         #export_attribute
         #[doc(hidden)]
         #[allow(unused_macros, reason = "a composition may use only some of the exported declarations")]
+        #[allow(clippy::crate_in_macro_def, reason = "the callback forwards declaration tokens to the composition")]
         macro_rules! #internal {
             ([$($next:tt)+] [$($state:tt)*]) => {
                 $($next)+! { $($state)* [#value] }
@@ -143,20 +144,18 @@ pub(crate) fn export_needs(attr: TokenStream, item: ItemImpl) -> Result<TokenStr
     };
     let receiver = &item.self_ty;
     let params = &item.generics.params;
-    let composition_parameter = if role == "CallKind"
-        && let PathArguments::AngleBracketed(arguments) =
-            &implemented.segments.last().unwrap().arguments
-        && let Some(GenericArgument::Type(Type::Path(path))) = arguments.args.first()
-        && let Some(name) = path.path.get_ident()
-        && params
+    let trait_arguments = match &implemented.segments.last().unwrap().arguments {
+        PathArguments::AngleBracketed(arguments) => arguments
+            .args
             .iter()
-            .any(|param| matches!(param, GenericParam::Type(ty) if ty.ident == *name))
-    {
-        Some(name)
-    } else {
-        None
+            .filter_map(|arg| match arg {
+                GenericArgument::Type(ty) => Some(ty),
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+        _ => Vec::new(),
     };
-    let declaration = quote!([#params] [#receiver] [#composition_parameter] #needs);
+    let declaration = quote!([#params] [#receiver] [#(#trait_arguments),*] #needs);
     let callback = callback_path(&item.self_ty, &role.to_string())?;
     let name = &callback
         .segments

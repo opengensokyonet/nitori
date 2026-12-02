@@ -94,17 +94,18 @@ fn branches(
     let mut positions = Vec::new();
     let mut table = quote!(());
     let reborrow = reborrow();
-    for branch in items(list)?.iter().rev() {
+    for (index, branch) in items(list)?.iter().enumerate().rev() {
         let needs = Needs::parse(branch, Type::clone)?;
         let Projection { position, body } =
             project_with_state(model, answers, origin, &needs, None, firing)?;
         positions.push(position);
         table = quote!((
-            |state, use_branch| {
+            |state| {
                 #reborrow
                 let project = move || { let context = context; #body };
-                let view = project().expect("a short loan starts at the live lending point");
-                use_branch(view);
+                ::nitori_driver::driver::expect_live_plan::<#kind, __NitoriPlan, _>(
+                    project(), ::core::concat!("short loan branch ", ::core::stringify!(#index))
+                )
             },
             #table,
         ));
@@ -147,13 +148,21 @@ fn fire(
     };
     let mut run = Vec::new();
     for reaction in &reactions {
-        let needs = answer(model, answers, reaction, "Reaction")?;
+        let needs = answer(
+            model,
+            answers,
+            reaction,
+            super::super::NeedsFor::Reaction(point),
+        )?;
         let Projection { position, body } =
             project_with_state(model, answers, origin, &needs, None, &firing)?;
         run.push(quote! {{
+            type __NitoriPlan = #reaction;
             #reborrow
             let project = move || { let context = context; #body };
-            let view = project().expect("a reaction starts at the live lending point");
+            let view = ::nitori_driver::driver::expect_live_plan::<#kind, __NitoriPlan, _>(
+                project(), ::core::concat!("reaction to `", ::core::stringify!(#point), "`")
+            );
             <#reaction as ::nitori_driver::react::Reaction<#point>>::run::<#position>(view, _payload);
         }});
     }

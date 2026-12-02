@@ -77,7 +77,7 @@ type Key<P> = <<P as Pos>::Scope as ScopeSource>::Key;
 type State<'t, P> = <<P as Pos>::Scope as ScopeSource>::State<'t>;
 type NextKey<'t, P> = for<'s> fn(&'s State<'t, P>, &mut usize) -> Option<&'s Key<P>>;
 type LendChild<'t, N, P> =
-    fn(&mut State<'t, P>, &Key<P>, &mut dyn for<'m> FnMut(&Key<P>, View<'m, N, <P as Pos>::Inner>));
+    for<'s> fn(&'s mut State<'t, P>, &Key<P>) -> View<'s, N, <P as Pos>::Inner>;
 
 /// The children borrowed in storage order, one at a time.
 ///
@@ -111,7 +111,7 @@ impl<'t, N: Need, P: Pos> Scope<'t, N, P> {
     pub fn for_each_mut(&mut self, mut f: impl for<'m> FnMut(&Key<P>, View<'m, N, P::Inner>)) {
         let mut cursor = 0;
         while let Some(key) = (self.next_key)(&self.state, &mut cursor).cloned() {
-            (self.lend)(&mut self.state, &key, &mut f);
+            f(&key, (self.lend)(&mut self.state, &key));
         }
     }
 }

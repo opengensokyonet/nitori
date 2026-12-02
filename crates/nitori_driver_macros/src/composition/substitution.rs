@@ -20,15 +20,8 @@ impl<'a> Substitution<'a> {
         declared: &Type,
         actual: &'a Type,
     ) -> Self {
-        let parameters = parameters
-            .iter()
-            .filter_map(|param| match param {
-                GenericParam::Type(param) => Some(&param.ident),
-                _ => None,
-            })
-            .collect();
         let mut substitute = Self::default();
-        substitute.bind(&parameters, declared, actual);
+        substitute.bind(&Self::type_parameters(parameters), declared, actual);
         substitute
             .types
             .insert(Ident::new("Self", actual.span()), actual);
@@ -39,17 +32,53 @@ impl<'a> Substitution<'a> {
         self.types.insert(parameter, ty);
     }
 
+    pub fn bind_arguments(
+        &mut self,
+        parameters: &Punctuated<GenericParam, Token![,]>,
+        declared: &[Type],
+        actual: &'a [Type],
+    ) {
+        let parameters = Self::type_parameters(parameters);
+        for (declared, actual) in declared.iter().zip(actual) {
+            self.bind(&parameters, declared, actual);
+        }
+    }
+
+    fn type_parameters(parameters: &Punctuated<GenericParam, Token![,]>) -> HashSet<&Ident> {
+        parameters
+            .iter()
+            .filter_map(|param| match param {
+                GenericParam::Type(param) => Some(&param.ident),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn bind(&mut self, parameters: &HashSet<&Ident>, declared: &Type, actual: &'a Type) {
-        let (Type::Path(declared), Type::Path(actual_path)) = (declared, actual) else {
+        if let (Type::Tuple(declared), Type::Tuple(actual)) = (declared, actual) {
+            if declared.elems.len() == actual.elems.len() {
+                for (declared, actual) in declared.elems.iter().zip(&actual.elems) {
+                    self.bind(parameters, declared, actual);
+                }
+            }
+            return;
+        }
+        let Type::Path(declared) = declared else {
             return;
         };
-        if declared.qself.is_some() || actual_path.qself.is_some() {
+        if declared.qself.is_some() {
             return;
         }
         if let Some(name) = declared.path.get_ident()
             && parameters.contains(name)
         {
             self.types.insert(name.clone(), actual);
+            return;
+        }
+        let Type::Path(actual_path) = actual else {
+            return;
+        };
+        if actual_path.qself.is_some() {
             return;
         }
         let (Some(declared), Some(actual)) = (

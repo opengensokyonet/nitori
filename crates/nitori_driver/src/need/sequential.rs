@@ -69,8 +69,7 @@ impl<Q: Composition, K: NodeKind, P: Pos> BranchSource for BranchPosition<Q, K, 
     }
 }
 
-type Binding<N, P, S> =
-    for<'t> fn(&mut <S as BranchSource>::State<'t>, &mut dyn for<'a> FnMut(View<'a, N, P>));
+type Binding<N, P, S> = for<'s, 't> fn(&'s mut <S as BranchSource>::State<'t>) -> View<'s, N, P>;
 
 /// The generated borrow for each branch of a canonical list.
 #[doc(hidden)]
@@ -162,18 +161,8 @@ impl<'t, L: NonEmptyBranches, P: Pos, S: BranchSource> Sequential<'t, L, P, S> {
         f: impl for<'a> FnOnce(View<'a, L::Head, P::Head>) -> R,
     ) -> (R, Sequential<'t, L::Tail, P::Tail, S>) {
         let (lend, tail) = L::split::<P, S>(self.table);
-        let mut callback = Some(f);
-        let mut result = None;
-        lend(&mut self.state, &mut |view| {
-            let f = callback
-                .take()
-                .expect("a generated branch lends exactly once");
-            result = Some(f(view));
-        });
-        (
-            result.expect("a generated branch lends at its live node"),
-            Sequential::new(self.state, tail),
-        )
+        let result = f(lend(&mut self.state));
+        (result, Sequential::new(self.state, tail))
     }
 
     /// Advances past the first remaining branch without borrowing its inputs.

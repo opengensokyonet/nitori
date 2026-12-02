@@ -64,7 +64,7 @@ pub(super) fn generate(model: &Model<'_>, answers: &Answers) -> Result<Plans> {
             })?;
         let inputs = Needs::parse(needs, Type::clone)?;
         let advanced::Projection { position, body } =
-            advanced::project(model, answers, node, &inputs)?;
+            advanced::project(model, answers, node, &inputs, &quote!(#name))?;
         let view = quote!(::nitori_driver::need::View<'a, #needs, #position>);
         helpers.push(quote! {
             impl ::nitori_driver::call::BindLoan<#composition, #kind, #needs> for #name {

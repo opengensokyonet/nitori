@@ -568,33 +568,67 @@ impl<'a> Model<'a> {
 }
 
 struct NeedDeclaration {
-    composition_parameter: Option<Ident>,
+    trait_arguments: Vec<Type>,
     needs: Type,
 }
 
 impl Parse for NeedDeclaration {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
-        let parameter = group(input)?;
         Ok(Self {
-            composition_parameter: (!parameter.is_empty())
-                .then(|| syn::parse2(parameter))
-                .transpose()?,
+            trait_arguments: bracket_list(input)?,
             needs: input.parse()?,
         })
     }
 }
 
+enum NeedsFor<'a> {
+    Build { owner: &'a Type, kind: &'a Type },
+    Component { owner: &'a Type, kind: &'a Type },
+    Call(&'a Type),
+    Handler(&'a Type),
+    Reaction(&'a Type),
+}
+
 type Answers = HashMap<String, Exported<NeedDeclaration>>;
-fn answer(model: &Model<'_>, answers: &Answers, ty: &Type, role: &str) -> Result<needs::Needs> {
+fn answer(
+    model: &Model<'_>,
+    answers: &Answers,
+    ty: &Type,
+    binding: NeedsFor<'_>,
+) -> Result<needs::Needs> {
+    let q = &model.composition.name;
+    let (role, arguments) = match binding {
+        NeedsFor::Build { owner, kind } | NeedsFor::Component { owner, kind } => {
+            let role = if matches!(binding, NeedsFor::Build { .. }) {
+                "Build"
+            } else {
+                "Component"
+            };
+            (
+                role,
+                vec![
+                    owner.clone(),
+                    syn::parse_quote!(::nitori_driver::call::PartsOf<#q>),
+                    kind.clone(),
+                ],
+            )
+        }
+        NeedsFor::Call(kind) => ("CallKind", vec![syn::parse_quote!(#q), kind.clone()]),
+        NeedsFor::Handler(kind) => (
+            "HandleRequest",
+            vec![kind.clone(), model.composition.priority.clone()],
+        ),
+        NeedsFor::Reaction(point) => ("Reaction", vec![point.clone()]),
+    };
     let key = path_spelling(&callback_path(ty, role)?);
     let export = answers
         .get(&key)
         .ok_or_else(|| Error::new_spanned(ty, "missing needs callback response"))?;
     let mut substitute = Substitution::for_receiver(&export.parameters, &export.receiver, ty);
-    let name = &model.composition.name;
-    let composition: Type = syn::parse_quote!(#name);
-    if let Some(name) = &export.declaration.composition_parameter {
-        substitute.set_type(name.clone(), &composition);
-    }
+    substitute.bind_arguments(
+        &export.parameters,
+        &export.declaration.trait_arguments,
+        &arguments,
+    );
     needs::Needs::parse(&export.declaration.needs, |need| substitute.resolve(need))
 }

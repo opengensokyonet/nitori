@@ -65,11 +65,7 @@ impl Needs {
                         .as_ref()
                         .and_then(|child| child.key.as_ref())
                     {
-                        Some(key) if spelling(ty) == spelling(key) => Ok(None),
-                        Some(key) => Err(Error::new_spanned(
-                            ty,
-                            format!("the new node's key is registered as `{}`", spelling(key)),
-                        )),
+                        Some(_) => Ok(None),
                         None => Err(Error::new_spanned(ty, "the new node has no declared key")),
                     };
                 }

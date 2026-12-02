@@ -95,20 +95,23 @@ fn build(
                 ::nitori_driver::driver::child_storage_ref::<#anchor_kind, #child_kind, _, _>(_node)
                     .next_key(slot)
             },
-            |state, key, f| {
+            |state, key| {
                 let address = || {
                     let _route = state.anchor.route();
                     #extract_anchor
                     let #child_key = key;
                     Some(#child_address)
                 };
-                let at = address().expect("a child scope retains its anchor");
+                let at = ::nitori_driver::driver::expect_live_plan::<#anchor_kind, __NitoriPlan, _>(
+                    address(), "child scope anchor"
+                );
                 let at = &at;
                 let root = state.root.reborrow();
                 let context = &mut *state.context;
                 let project = || { #inner_body };
-                let inputs = project().expect("a child scope only visits live children");
-                f(key, inputs);
+                ::nitori_driver::driver::expect_live_plan::<#child_kind, __NitoriPlan, _>(
+                    project(), "child scope member"
+                )
             },
         );
         Some(::nitori_driver::need::LoanValues::into_view(

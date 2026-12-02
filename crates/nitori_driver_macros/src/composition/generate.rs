@@ -5,7 +5,7 @@ use quote::{format_ident, quote};
 use syn::{Ident, Result, Type};
 
 use super::{
-    Answers, BuiltFields, Model, advanced, answer,
+    Answers, BuiltFields, Model, NeedsFor, advanced, answer,
     declarations::spelling,
     needs::{BuildNeeds, Needs, prefix},
     scoped,
@@ -204,7 +204,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
         let plan = &component.plan;
         let union = format_ident!("{plan}Loan");
         let branch = format_ident!("{plan}Fields");
-        let needs = answer(model, answers, ty, "Component")?;
+        let needs = answer(model, answers, ty, NeedsFor::Component { owner, kind })?;
         if advanced::uses_tree(model, index, &needs) {
             let advanced::Projection { position, body } =
                 advanced::project_component(model, answers, index, &needs, slot)?;
@@ -238,7 +238,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
     }
     for (slot, call) in node.calls.iter().enumerate() {
         let prefix = format_ident!("{view}Call{slot}");
-        let needs = answer(model, answers, call, "CallKind")?;
+        let needs = answer(model, answers, call, NeedsFor::Call(kind))?;
         let base = quote!(<#call as ::nitori_driver::call::CallKind<#q, #kind>>::Needs);
         if advanced::uses_tree(model, index, &needs) {
             helpers.push(advanced::binding(
@@ -255,7 +255,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
     }
     if let Some(handler) = node.handler {
         let prefix = format_ident!("{view}Handler");
-        let needs = answer(model, answers, handler, "HandleRequest")?;
+        let needs = answer(model, answers, handler, NeedsFor::Handler(kind))?;
         let priority = &model.composition.priority;
         let base =
             quote!(<#handler as ::nitori_driver::request::HandleRequest<#kind, #priority>>::Needs);
@@ -282,19 +282,20 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
         let when = format_ident!("{point}");
         let runner = format_ident!("{view}Lifecycle{edge}");
         let union = format_ident!("{runner}Loan");
+        let point = if edge == 0 {
+            format_ident!("NodeStarted")
+        } else {
+            format_ident!("NodeEnding")
+        };
+        let point_type = syn::parse_quote!(::nitori_driver::react::#point<#kind>);
         let inputs = reactions
             .iter()
-            .map(|reaction| answer(model, answers, reaction, "Reaction"))
+            .map(|reaction| answer(model, answers, reaction, NeedsFor::Reaction(&point_type)))
             .collect::<Result<Vec<_>>>()?;
         if inputs
             .iter()
             .any(|needs| advanced::uses_tree(model, index, needs))
         {
-            let point = if edge == 0 {
-                format_ident!("NodeStarted")
-            } else {
-                format_ident!("NodeEnding")
-            };
             let mut branches = Vec::new();
             for (slot, (reaction, needs)) in reactions.iter().zip(inputs).enumerate() {
                 let marker = format_ident!("{runner}Binding{slot}");
@@ -316,7 +317,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
         for (slot, reaction) in reactions.iter().enumerate() {
             let name = format_ident!("{runner}Fields{slot}");
             let method = format_ident!("lend_{slot}");
-            let needs = answer(model, answers, reaction, "Reaction")?;
+            let needs = answer(model, answers, reaction, NeedsFor::Reaction(&point_type))?;
             let fields = needs.fields(model, index)?;
             branches.push(quote!([#reaction] #method #name { #(#fields),* }));
         }
@@ -386,7 +387,7 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
             values,
             uses_key: key,
             borrows_parent: parent,
-        } = answer(model, answers, ty, "Build")?.build(model, index)?;
+        } = answer(model, answers, ty, NeedsFor::Build { owner, kind })?.build(model, index)?;
         uses_key |= key;
         borrows_parent |= parent;
         let constructor = quote! {

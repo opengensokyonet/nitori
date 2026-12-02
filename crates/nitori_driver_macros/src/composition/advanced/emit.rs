@@ -180,7 +180,7 @@ pub(super) fn projection(
         && plan.needs.iter().all(|need| {
             matches!(
                 need,
-                Selection::Requests(_) | Selection::Clock | Selection::Wakes
+                Selection::Requests(_) | Selection::Clock(_) | Selection::Wakes(_)
             )
         });
     let values = quote!(::nitori_driver::need::LoanValues::into_view(
@@ -219,8 +219,11 @@ pub(super) fn projection(
     let result = match state {
         Some(state) => {
             let name = column_name(state, "field");
+            let kind = &model.nodes[state.kind].view.kind;
             quote!(::nitori_driver::component::ComponentView {
-                state: #name[#origin_index].take().expect("tree projection proved disjoint component loans"),
+                state: ::nitori_driver::driver::expect_live_plan::<#kind, __NitoriPlan, _>(
+                    #name[#origin_index].take(), "component state projection"
+                ),
                 needs: #values,
             })
         }
@@ -354,8 +357,8 @@ fn select(
             let kind = column.kind;
             quote!(#current[#index].1[#kind])
         }
-        Selection::Key(_) | Selection::Address(_) => quote!(#index),
-        Selection::Requests(_) | Selection::Clock | Selection::Wakes => quote!(()),
+        Selection::Key(..) | Selection::Address(_) => quote!(#index),
+        Selection::Requests(_) | Selection::Clock(_) | Selection::Wakes(_) => quote!(()),
         Selection::List(items) => {
             let values = items
                 .iter()
@@ -371,19 +374,25 @@ fn select(
             let current = points(*from);
             let targets = points(*target);
             let at = format_ident!("_at_{}", members.len() + 1);
+            let target_kind = &model.nodes[*target].view.kind;
+            let locator = locator_label(selector);
             let selector = selector_name(model, selector);
             let inside = select(model, need, *target, &at, members);
             let guards = if need.is_exclusive() {
                 members.iter().map(|(kind, member)| quote! {
-                    assert_eq!(#targets[#at].1[#kind], #member, "At selector left an Under member's subtree");
+                    assert_eq!(#targets[#at].1[#kind], #member,
+                        "{} in plan `{}` for kind `{}` left an Under member's subtree",
+                        #locator, ::core::any::type_name::<__NitoriPlan>(), ::core::any::type_name::<#target_kind>(),
+                    );
                 }).collect::<Vec<_>>()
             } else {
                 Vec::new()
             };
             quote! {{
                 let address = #selector(&root, #current[#index].0.route());
-                let #at = #targets.iter().position(|point| point.0 == address)
-                    .expect("At selector must return a live node");
+                let #at = ::nitori_driver::driver::expect_live_plan::<#target_kind, __NitoriPlan, _>(
+                    #targets.iter().position(|point| point.0 == address), #locator
+                );
                 #(#guards)*
                 #inside
             }}
@@ -436,7 +445,11 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>, index: &Ident) -> TokenS
             match mode {
                 Borrow::Shared => quote!(#name[#index]),
                 Borrow::Exclusive => {
-                    quote!(#name[#index].take().expect("tree projection proved disjoint component loans"))
+                    let kind = &model.nodes[column.kind].view.kind;
+                    let component = model.nodes[column.kind].components[column.slot].ty;
+                    quote!(::nitori_driver::driver::expect_live_plan::<#kind, __NitoriPlan, _>(
+                        #name[#index].take(), ::core::concat!("exclusive projection of `", ::core::stringify!(#component), "`")
+                    ))
                 }
             }
         }
@@ -444,9 +457,12 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>, index: &Ident) -> TokenS
             let name = column_name(*column, "waker");
             quote!(#name[#index])
         }
-        Selection::Key(kind) => {
+        Selection::Key(kind, key) => {
             let name = points(*kind);
-            quote!(::core::clone::Clone::clone(&#name[#index].2))
+            quote!({
+                let key: #key = ::core::clone::Clone::clone(&#name[#index].2);
+                key
+            })
         }
         Selection::Address(kind) => {
             let name = points(*kind);
@@ -456,8 +472,8 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>, index: &Ident) -> TokenS
             let cx = kind_context(*kind);
             quote!(#cx.requests)
         }
-        Selection::Clock => quote!(_context_0.clock),
-        Selection::Wakes => quote!(_context_0.wakes),
+        Selection::Clock(clock) => lent_clock(clock),
+        Selection::Wakes(priority) => wake_box(priority),
         Selection::List(items) => {
             let fields = (0..items.len())
                 .map(|i| format_ident!("_field_{i}"))
@@ -486,4 +502,27 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>, index: &Ident) -> TokenS
             ))
         }
     }
+}
+
+pub(super) fn lent_clock(clock: &TokenStream) -> TokenStream {
+    quote!({
+        let clock: &::nitori_driver::need::LentClock<#clock> = _context_0.clock;
+        clock
+    })
+}
+
+pub(super) fn wake_box(priority: &TokenStream) -> TokenStream {
+    quote!({
+        let wakes: ::nitori_driver::need::WakeBox<'_, #priority> = _context_0.wakes;
+        wakes
+    })
+}
+
+pub(super) fn locator_label(locator: &super::Locator) -> TokenStream {
+    let select = &locator.select;
+    quote!(::core::concat!(
+        "At selector `",
+        ::core::stringify!(#select),
+        "`"
+    ))
 }

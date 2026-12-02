@@ -2,7 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use proc_macro2::Span;
+use proc_macro2::{Span, TokenStream};
+use quote::ToTokens;
 use syn::{Error, Result, Type};
 
 use super::{Locator, Model, kind_index, request_kind};
@@ -27,11 +28,11 @@ pub(super) struct Column {
 pub(super) enum Selection<'a> {
     Component(Column, Borrow),
     Waker(Column),
-    Key(usize),
+    Key(usize, TokenStream),
     Address(usize),
     Requests(usize),
-    Clock,
-    Wakes,
+    Clock(TokenStream),
+    Wakes(TokenStream),
     List(Vec<Selection<'a>>),
     Under {
         span: Span,
@@ -232,10 +233,9 @@ impl<'a> Plan<'a> {
                     .view
                     .child
                     .as_ref()
-                    .and_then(|child| child.key.as_ref())
-                    .is_some_and(|actual| spelling(actual) == spelling(key)) =>
+                    .is_some_and(|child| child.key.is_some()) =>
             {
-                Ok(Selection::Key(at))
+                Ok(Selection::Key(at, key.to_token_stream()))
             }
             ("OwnAddress", []) => Ok(Selection::Address(at)),
             ("OwnAddress", [address]) => {
@@ -258,14 +258,8 @@ impl<'a> Plan<'a> {
                     ))
                 }
             }
-            ("Clock", [clock]) if spelling(clock) == spelling(&model.composition.clock) => {
-                Ok(Selection::Clock)
-            }
-            ("Wakes", [priority])
-                if spelling(priority) == spelling(&model.composition.priority) =>
-            {
-                Ok(Selection::Wakes)
-            }
+            ("Clock", [clock]) => Ok(Selection::Clock(clock.to_token_stream())),
+            ("Wakes", [priority]) => Ok(Selection::Wakes(priority.to_token_stream())),
             ("Requests", [target]) => request_kind(model, target)
                 .map(Selection::Requests)
                 .ok_or_else(|| {

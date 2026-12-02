@@ -7,7 +7,7 @@ use quote::{format_ident, quote};
 
 use super::{
     Model,
-    emit::{children, column_name, edge_storage, kind_context, member_route},
+    emit::{children, column_name, edge_storage, kind_context, lent_clock, member_route, wake_box},
     resolve::{Borrow, Column, Plan, Selection},
 };
 
@@ -78,7 +78,7 @@ pub(super) fn projection(
 
 fn fixed(selection: &Selection<'_>, routes: &mut BTreeSet<(usize, usize)>) -> bool {
     match selection {
-        Selection::At { .. } | Selection::Key(_) | Selection::Address(_) => false,
+        Selection::At { .. } | Selection::Key(..) | Selection::Address(_) => false,
         Selection::Under {
             anchor,
             member,
@@ -208,8 +208,8 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>) -> TokenStream {
             let cx = kind_context(*kind);
             quote!(#cx.requests)
         }
-        Selection::Clock => quote!(_context_0.clock),
-        Selection::Wakes => quote!(_context_0.wakes),
+        Selection::Clock(clock) => lent_clock(clock),
+        Selection::Wakes(priority) => wake_box(priority),
         Selection::List(items) => {
             let values = items.iter().map(|item| materialize(model, item));
             quote!(::nitori_driver::nitori_hetero::list![#(#values),*])

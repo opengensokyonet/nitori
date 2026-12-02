@@ -145,8 +145,21 @@ pub(super) fn project(
     answers: &Answers,
     origin: usize,
     needs: &Needs,
+    marker: &TokenStream,
 ) -> Result<Projection> {
-    project_with_state(model, answers, origin, needs, None, &[])
+    let projected = project_with_state(model, answers, origin, needs, None, &[])?;
+    Ok(with_marker(projected, marker))
+}
+
+fn with_marker(Projection { position, body }: Projection, marker: &TokenStream) -> Projection {
+    Projection {
+        position,
+        body: quote! {
+            type __NitoriPlan = #marker;
+            let _ = ::core::marker::PhantomData::<__NitoriPlan>;
+            #body
+        },
+    }
 }
 
 pub(super) fn project_component(
@@ -156,14 +169,16 @@ pub(super) fn project_component(
     needs: &Needs,
     slot: usize,
 ) -> Result<Projection> {
-    project_with_state(
+    let marker = &model.nodes[origin].components[slot].plan;
+    let projected = project_with_state(
         model,
         answers,
         origin,
         needs,
         Some(resolve::Column { kind: origin, slot }),
         &[],
-    )
+    )?;
+    Ok(with_marker(projected, &quote!(#marker)))
 }
 
 fn project_with_state(
@@ -230,7 +245,7 @@ pub(super) fn binding(
     base: &TokenStream,
     marker: &TokenStream,
 ) -> Result<TokenStream> {
-    let Projection { position, body } = project(model, answers, origin, needs)?;
+    let Projection { position, body } = project(model, answers, origin, needs, marker)?;
     let q = &model.composition.name;
     let kind = &model.nodes[origin].view.kind;
     Ok(quote! {
