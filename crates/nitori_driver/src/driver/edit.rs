@@ -250,23 +250,22 @@ impl<'e, K: NodeKind, P: EditPos<K>> Edit<'e, K, P> {
         let fk = <ChildOp<K, P, I> as ChildOps<_, _, CK, _>>::fk(&self.fk, key);
         <ChildOp<K, P, I> as AddChild<_, _, CK, _>>::try_add(self.core, fk, start, p).map(|_| ())
     }
-    /// End the child of the kind `CK` kept under `key`, with the nodes
-    /// below it, for `reason`. Refused when none is there.
-    pub fn end<CK: NodeKind, I>(
-        &mut self,
-        key: &KeyAt<K::Children, I>,
-        reason: CK::EndReason,
-    ) -> Result<(), NoChildError>
+    /// Ensure no child of the kind `CK` is kept under `key`. If a child is
+    /// there, end its descendants first and then end it for `reason`.
+    /// If the key is already vacant, this does nothing.
+    ///
+    /// To check whether the child was present, call [`child`](Self::child)
+    /// and check `is_some()` before ending it.
+    pub fn end<CK: NodeKind, I>(&mut self, key: &KeyAt<K::Children, I>, reason: CK::EndReason)
     where
         K::Children: ChildOfKind<CK, I>,
         P::Children: NthChildOps<P::Q, P::Fk, K::Children, I>,
         ChildOp<K, P, I>: ChildOps<P::Q, P::Fk, CK, StorageAt<K::Children, I>>,
     {
         let fk = <ChildOp<K, P, I> as ChildOps<_, _, CK, _>>::fk(&self.fk, key.clone());
-        let number = <ChildOp<K, P, I> as ChildOps<_, _, CK, _>>::number(self.core, &fk)
-            .ok_or(NoChildError)?;
-        <ChildOp<K, P, I> as ChildOps<_, _, CK, _>>::end(self.core, number, &reason);
-        Ok(())
+        if let Some(number) = <ChildOp<K, P, I> as ChildOps<_, _, CK, _>>::number(self.core, &fk) {
+            <ChildOp<K, P, I> as ChildOps<_, _, CK, _>>::end(self.core, number, &reason);
+        }
     }
     /// End the child of the kind `CK` kept under `key` for `reason`, as
     /// [`end`](Edit::end) does, and add a new one under the key from
@@ -391,7 +390,7 @@ impl<K: NodeKind, P: EditPos<K>> fmt::Debug for Edit<'_, K, P> {
     }
 }
 
-/// No child of this kind is kept under the key.
+/// No child of this kind is kept under the key to be replaced.
 #[derive(Debug, snafu::Snafu, PartialEq, Eq, Clone, Copy)]
 #[snafu(display("no child of this kind under this key"))]
 pub struct NoChildError;

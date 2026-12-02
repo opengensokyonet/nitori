@@ -258,14 +258,10 @@ fn moved_a_twig_is_the_same_node_under_another_leaf() {
     ask(&mut d, vec![TopAsk::End(2, 3)]);
     assert_eq!(
         notes(),
-        [
-            "top End(2, 3)",
-            "end twig 7 Above",
-            "end 2 Reason(3)",
-            "top: Ok(())"
-        ]
+        ["top End(2, 3)", "end twig 7 Above", "end 2 Reason(3)"]
     );
     assert_eq!(at(&mut d, 1).map(|_| ()), Some(()));
+    assert_eq!(at(&mut d, 2), None);
 }
 
 #[test]

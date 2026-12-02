@@ -54,7 +54,7 @@ impl HandleRequest<Root, u8> for Changing {
                 let _ = edit.add::<Leaf, _>(key, start);
             }
             Change::End(key, reason) => {
-                let _ = edit.end::<Leaf, _>(&key, reason);
+                edit.end::<Leaf, _>(&key, reason);
             }
         }
     }

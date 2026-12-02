@@ -164,7 +164,7 @@ impl HandleRequest<Top, Level> for Adding {
     type Needs = List![];
     fn handle<P: HandlerFor<Top, Self, Level>>(mut edit: Edit<'_, Top, P>, key: u32) {
         if key >= 1000 {
-            let _ = edit.end::<Leaf, _>(&(key - 1000), ());
+            edit.end::<Leaf, _>(&(key - 1000), ());
         } else {
             let _ = edit.add::<Leaf, _>(key, ());
         }

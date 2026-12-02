@@ -138,7 +138,10 @@ impl HandleRequest<Top, Level> for TopHandler {
             TopAsk::Note(_) => return,
             TopAsk::Add(k, script, p) => format!("{:?}", edit.add_at::<Leaf, _>(k, script, p)),
             TopAsk::AddInherited(k, script) => format!("{:?}", edit.add::<Leaf, _>(k, script)),
-            TopAsk::End(k, code) => format!("{:?}", edit.end::<Leaf, _>(&k, code)),
+            TopAsk::End(k, code) => {
+                edit.end::<Leaf, _>(&k, code);
+                return;
+            }
             TopAsk::Replace(k, script, code, p) => {
                 format!("{:?}", edit.replace_at::<Leaf, _>(k, script, code, p))
             }

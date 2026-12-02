@@ -504,7 +504,7 @@ fn a_subtree_ends_children_first_each_ending_then_call_then_end() {
     let (_, w) = outer();
     let _ = poll(&mut d, &w);
     notes();
-    ask(&mut d, vec![TopAsk::End(1, 7)]);
+    ask(&mut d, vec![TopAsk::End(1, 7), TopAsk::End(1, 8)]);
     assert_eq!(
         notes(),
         [
@@ -517,9 +517,11 @@ fn a_subtree_ends_children_first_each_ending_then_call_then_end() {
             "ending leaf here 1",
             "drop call 1",
             "end 1 Reason(7)",
-            "top: Ok(())",
+            "top End(1, 8)",
         ]
     );
+    let leaf = KeyAddress::<Top, Top>::child::<Leaf, _>(1);
+    assert_eq!(d.operate(&leaf, |_| ()), Ok(None));
 }
 
 #[test]
