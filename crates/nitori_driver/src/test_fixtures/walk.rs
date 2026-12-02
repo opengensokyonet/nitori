@@ -11,12 +11,6 @@ use nitori_hetero::{List, list, list_pat};
 
 use super::{fixtures::*, parts::*};
 use crate::{
-    call::tests::{
-        __nitori_CallKind_BudgetA, __nitori_CallKind_BudgetB, __nitori_CallKind_Closing,
-        __nitori_CallKind_Sending, __nitori_CallKind_Waiting, BudgetA, BudgetB, Closing, Sending,
-        Waiting,
-        contributed::{__nitori_CallKind_Receiving, Receiving},
-    },
     component::Held,
     composition,
     driver::{Driver, ViewField, child_key_step, child_storage_ref, test_core},

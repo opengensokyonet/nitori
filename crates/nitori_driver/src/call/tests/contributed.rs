@@ -297,5 +297,3 @@ fn dispatched_through_the_bound() {
         ),
     );
 }
-
-pub(crate) use __nitori_CallKind_Receiving;

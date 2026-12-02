@@ -577,14 +577,6 @@ async fn once_pending() {
     .await;
 }
 
-// Make the shared fixture's declarations available to the reaction tests.
-pub(super) use {
-    __nitori_Build_Ctl, __nitori_Build_Hub, __nitori_Build_Tip, __nitori_CallKind_Script,
-    __nitori_CallKind_Tidy, __nitori_Component_Ctl, __nitori_Component_Hub, __nitori_Component_Tip,
-    __nitori_HandleRequest_LeafHandler, __nitori_HandleRequest_TopHandler,
-    __nitori_HandleRequest_TwigHandler, __nitori_part_Run,
-};
-
 /// The structure composed.
 pub struct QT;
 

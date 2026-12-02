@@ -167,8 +167,3 @@ pub async fn closing<W: CallFamily<C = Closing, Q: ClosesConn, K = LinkPath>>(
         closes.push(NodeRequest::new(KeyAddress::here(), CloseConn(own.0 + 100)));
     });
 }
-
-pub(crate) use {
-    __nitori_CallKind_BudgetA, __nitori_CallKind_BudgetB, __nitori_CallKind_Closing,
-    __nitori_CallKind_Sending, __nitori_CallKind_Waiting,
-};

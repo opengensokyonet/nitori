@@ -113,10 +113,15 @@ mod table;
 #[doc(hidden)]
 pub use nitori_driver as __driver;
 
-#[doc(hidden)]
-pub use fire::TimerNeeds;
 pub use fire::{FireTimers, TimerCallPriority};
 pub use part::Part;
+
+#[doc(hidden)]
+pub use fire::__nitori_CallKind_FireTimers;
+#[doc(hidden)]
+pub use part::__nitori_part_Part;
+#[doc(hidden)]
+pub use table::{__nitori_Build_TimerTable, __nitori_Component_TimerTable};
 
 pub use table::TimerTable;
 #[doc(hidden)]

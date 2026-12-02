@@ -35,7 +35,12 @@ mod loans;
 
 /// Exports the declared needs of a call, component, reaction, handler or constructor.
 /// This preserves the impl and exposes its `Needs` or `BuildNeeds` to a
-/// composition. Pass `export` to publish the callback at the crate root.
+/// composition. The callback is available at the receiver's module path.
+/// Pass `export` to make that callback accessible to downstream crates.
+/// A module can only declare one callback per trait and receiver type name,
+/// including when several impls would specialize the same generic type.
+/// Use the receiver's definition path or its original name in its module
+/// or a scope that imports the module's contents. Renamed imports are unsupported.
 #[proc_macro_attribute]
 pub fn export_needs(attr: TokenStream, item: TokenStream) -> TokenStream {
     let item = parse_macro_input!(item as syn::ItemImpl);
@@ -57,7 +62,10 @@ pub fn export_needs(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// must agree with the builder's `Build::Output`. Export the builder's
 /// needs with `#[export_needs]` just as for a single component.
 ///
-/// Use `pub impl` to publish the declaration callback at the crate root.
+/// Use `pub impl` to make the declaration callback in the part's module
+/// accessible to downstream crates. Refer to the part by its definition
+/// path or by its original name in its module or a scope that imports the
+/// module's contents. Renamed imports are unsupported.
 #[proc_macro]
 pub fn part(input: TokenStream) -> TokenStream {
     composition::part(input.into())
@@ -80,7 +88,7 @@ pub fn part(input: TokenStream) -> TokenStream {
 /// needs. The caller advances through the branches in order and can fire
 /// a reaction point by naming `Fire<Point>` as a branch's input.
 ///
-////// A tree loan can use `Under<A, T>` to borrow the members below the unique
+/// A tree loan can use `Under<A, T>` to borrow the members below the unique
 /// ancestor (or the current node) carrying `A`. The kind carrying all of the
 /// member needs must be unique. The path's storage determines whether the
 /// loan is single, optional or keyed.
@@ -97,8 +105,14 @@ pub fn part(input: TokenStream) -> TokenStream {
 /// typed key address for a live node of the declared kind carrying `B`.
 /// Every `At<Hub, _>` in the composition uses that selector.
 ///
-////// Needs for local loans match the registered component spelling after
+/// Needs for local loans match the registered component spelling after
 /// type substitution. Access components in the generated views by type.
+///
+/// Write callback-bearing types at their definition paths or by their
+/// original names where both their types and callbacks are in scope, such
+/// as the defining module or after a glob import. Renamed imports are
+/// unsupported. A facade that re-exports a type can re-export its module's
+/// declarations together so the same path works for the type and callback.
 #[proc_macro]
 pub fn composition(input: TokenStream) -> TokenStream {
     composition::collect_parts(input.into())

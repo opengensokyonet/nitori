@@ -12,10 +12,7 @@ use nitori_hetero::{List, list};
 
 use super::{core, outer, poll};
 use crate::{
-    __private::calls::{
-        __nitori_Build_Count, __nitori_Build_Total, __nitori_Component_Count,
-        __nitori_Component_Total, Count, Total,
-    },
+    __private::calls::*,
     component::Part,
     composition,
     driver::{Driver, PollBudget, PollWork, ViewField},

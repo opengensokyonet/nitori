@@ -26,11 +26,10 @@ use crate::{
         parts::*,
     },
 };
-use contributed::{__nitori_CallKind_Receiving, Receiving};
 use link::{LinkFields, LinkLoans};
 use nitori_hetero::list_pat;
 
-mod calls;
+pub(crate) mod calls;
 pub(crate) mod contributed;
 mod entries;
 mod generic;
@@ -179,12 +178,6 @@ pub(crate) mod two {
     }
 }
 pub use two::{ConnTwoView, Q2};
-
-pub(crate) use calls::{
-    __nitori_CallKind_BudgetA, __nitori_CallKind_BudgetB, __nitori_CallKind_Closing,
-    __nitori_CallKind_Sending, __nitori_CallKind_Waiting, BudgetA, BudgetB, Closing, Sending,
-    Waiting,
-};
 
 /// The context of a lending under `Q`, read at one second, with empty
 /// boxes.

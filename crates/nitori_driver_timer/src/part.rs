@@ -54,10 +54,11 @@ part! {
     }
 }
 
-/// Publishes the timer call's named borrowing plan.
+/// The timer call's named borrowing plan for migration.
+/// Remove at the end of phase 3.
 #[doc(hidden)]
 #[macro_export]
-macro_rules! __timer_operations {
+macro_rules! __migration_timer_operations {
     (operations [$($callback:tt)+] ($($state:tt)*) ($composition:ty)) => {
         $($callback)+! {
             $($state)* => [
@@ -65,10 +66,15 @@ macro_rules! __timer_operations {
                     $crate::__driver::call::ClockOf<$composition>,
                     $crate::__driver::call::PriorityOf<$composition>,
                 >] [TimerPollLoan]
-                    needs [$crate::TimerNeeds<
-                        $crate::__driver::call::ClockOf<$composition>,
-                        $crate::__driver::call::PriorityOf<$composition>
-                    >]
+                    needs [<
+                        $crate::FireTimers<
+                            $crate::__driver::call::ClockOf<$composition>,
+                            $crate::__driver::call::PriorityOf<$composition>,
+                        > as $crate::__driver::call::CallKind<
+                            $composition,
+                            $crate::__driver::call::RootOf<$composition>,
+                        >
+                    >::Needs]
                     on [$crate::__driver::call::RootOf<$composition>]
                     from_root output [list] {
                         poll TimerPollView {
@@ -89,10 +95,11 @@ macro_rules! __timer_operations {
     };
 }
 
-/// Publishes the timer part's root component name and type.
+/// The timer part's root component name and type for migration.
+/// Remove at the end of phase 3.
 #[doc(hidden)]
 #[macro_export]
-macro_rules! __timer_root_view {
+macro_rules! __migration_timer_root_view {
     ([$($callback:tt)+] ($($state:tt)*) ($composition:ty)) => {
         $($callback)+! {
             $($state)* => [

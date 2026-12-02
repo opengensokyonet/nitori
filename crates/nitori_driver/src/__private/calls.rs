@@ -50,11 +50,6 @@ macro_rules! from_default {
 }
 from_default!(Total, Count);
 
-#[cfg(test)]
-pub(crate) use {
-    __nitori_Build_Count, __nitori_Build_Total, __nitori_Component_Count, __nitori_Component_Total,
-};
-
 /// A clock that stands still at zero.
 #[derive(Clone, Debug)]
 pub struct StillClock;

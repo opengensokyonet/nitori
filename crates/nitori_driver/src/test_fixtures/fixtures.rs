@@ -122,16 +122,6 @@ impl<K: NodeKind<Request = CloseConn, EndReason = ()>, Pr> crate::request::Handl
     fn undelivered(_: CloseConn, _: crate::request::UndeliveredReason) {}
 }
 
-#[allow(
-    unused_imports,
-    reason = "shared by compositions of the two fixture roots"
-)]
-#[allow(
-    clippy::single_component_path_imports,
-    reason = "other fixture modules need the macro callbacks"
-)]
-pub(crate) use __nitori_HandleRequest_Closing;
-
 /// The part with the connection's, the links' and the entries' state.
 #[derive(Numbered)]
 pub struct Core;

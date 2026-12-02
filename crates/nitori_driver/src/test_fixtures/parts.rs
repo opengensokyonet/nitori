@@ -10,9 +10,8 @@ use core::cell::RefCell;
 use nitori_hetero::{List, list_pat};
 
 use super::fixtures::*;
-use crate::call::tests::contributed::Receiving;
 use crate::{
-    call::tests::{BudgetA, BudgetB, Closing, Sending, Waiting, contributed as wire},
+    call::tests::contributed as wire,
     capability::Contribution,
     component::{
         ArgsOf, Build, Component, ComponentView, EndCause, FindArgs, Held, Part, PartList,
@@ -52,7 +51,7 @@ crate::part! {
         type Args = CoreArgs;
         type Contributions = List![Contribution<wire::WireFrames, wire::CoreFrames>];
         components [Conn1: [ConnCore, Keys], Conn2: [ConnCore, Keys], Entry: [Credit, LinkLimit], LinkPath: [LinkCore, Planner]];
-        calls [LinkPath: [Sending, BudgetA, Waiting, Closing, Receiving]];
+        calls [LinkPath: [crate::call::tests::calls::Sending, crate::call::tests::calls::BudgetA, crate::call::tests::calls::Waiting, crate::call::tests::calls::Closing, crate::call::tests::contributed::Receiving]];
         reactions [
             Conn1: [NodeStarted<LinkPath> => StartedAtConn, NodeEnding<LinkPath> => EndingAtConn],
             Conn2: [NodeStarted<LinkPath> => StartedAtConn, NodeEnding<LinkPath> => EndingAtConn],
@@ -65,7 +64,7 @@ crate::part! {
         type Args = LossArgs;
         type Contributions = List![Contribution<wire::WireFrames, wire::LossFrames>];
         components [Conn1: [RecoveryFactory], Conn2: [SentRecords, RecoveryFactory], LogicalPath: [SentRecords], LinkPath: [], Recovery: [Congestion]];
-        calls [LinkPath: [BudgetB]];
+        calls [LinkPath: [crate::call::tests::calls::BudgetB]];
         reactions [Conn1: [PacketsSent => RA2], Conn2: [PacketsSent => RA2]];
     }
 }
@@ -316,23 +315,3 @@ impl Reaction<NodeEnding<LinkPath>> for EndingAtLink {
         log(format!("ending@link {}", planner.next_pn));
     }
 }
-
-#[allow(
-    unused_imports,
-    reason = "shared by compositions of the same fixture parts"
-)]
-#[allow(
-    clippy::single_component_path_imports,
-    reason = "other fixture modules need the macro callbacks"
-)]
-pub(crate) use {
-    __nitori_Build_Congestion, __nitori_Build_ConnCore, __nitori_Build_Credit, __nitori_Build_Held,
-    __nitori_Build_Keys, __nitori_Build_LinkCore, __nitori_Build_LinkLimit, __nitori_Build_Planner,
-    __nitori_Build_RecoveryFactory, __nitori_Build_SentRecords, __nitori_Component_Congestion,
-    __nitori_Component_ConnCore, __nitori_Component_Credit, __nitori_Component_Held,
-    __nitori_Component_Keys, __nitori_Component_LinkCore, __nitori_Component_LinkLimit,
-    __nitori_Component_Planner, __nitori_Component_RecoveryFactory, __nitori_Component_SentRecords,
-    __nitori_Reaction_EndingAtConn, __nitori_Reaction_EndingAtLink, __nitori_Reaction_RA1,
-    __nitori_Reaction_RA2, __nitori_Reaction_StartedAtConn, __nitori_Reaction_StartedAtLink,
-    __nitori_part_Core, __nitori_part_Loss, __nitori_part_Watch,
-};

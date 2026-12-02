@@ -17,18 +17,7 @@ use alloc::{format, vec, vec::Vec};
 
 use nitori_hetero::{List, list, list_pat};
 
-use super::{
-    core,
-    fixture::{
-        __nitori_Build_Ctl, __nitori_Build_Hub, __nitori_Build_Tip, __nitori_CallKind_Script,
-        __nitori_CallKind_Tidy, __nitori_Component_Ctl, __nitori_Component_Hub,
-        __nitori_Component_Tip, __nitori_HandleRequest_LeafHandler,
-        __nitori_HandleRequest_TopHandler, __nitori_HandleRequest_TwigHandler, __nitori_part_Run,
-        Ctl, Hub, Leaf, LeafHandler, Level, Run, Script, Step, Tidy, Tip, Top, TopAsk, TopHandler,
-        Twig, TwigHandler, clock, note, notes,
-    },
-    outer, poll,
-};
+use super::{core, fixture::*, outer, poll};
 use crate::{
     component::Part,
     composition,

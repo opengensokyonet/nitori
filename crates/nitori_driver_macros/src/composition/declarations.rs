@@ -70,16 +70,28 @@ pub(super) fn callback_path(ty: &Type, role: &str) -> Result<Path> {
 }
 
 fn callback(name: &Ident, export: bool, value: TokenStream) -> TokenStream {
-    let visibility = export.then(|| quote!(#[macro_export]));
+    let suffix = crate::mix(crate::fnv1a(&crate::place("", name)));
+    let internal = format_ident!("{name}_{suffix:016x}");
+    let (export_attribute, visibility) = if export {
+        (quote!(#[macro_export]), quote!(pub))
+    } else {
+        (TokenStream::new(), quote!(pub(crate)))
+    };
+    // The alias is unique within its module. Rust diagnoses competing impls
+    // of the same role for one type head at their two alias declarations.
     quote! {
-        #visibility
+        #export_attribute
         #[doc(hidden)]
         #[allow(unused_macros, reason = "a composition may use only some of the exported declarations")]
-        macro_rules! #name {
+        macro_rules! #internal {
             ([$($next:tt)+] [$($state:tt)*]) => {
                 $($next)+! { $($state)* [#value] }
             };
         }
+
+        #[doc(hidden)]
+        #[allow(unused_imports, reason = "a composition may use only some of the exported declarations")]
+        #visibility use #internal as #name;
     }
 }
 

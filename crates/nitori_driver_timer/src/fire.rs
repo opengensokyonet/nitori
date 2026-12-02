@@ -16,8 +16,6 @@ use nitori_driver::{
     structure::NodeKind,
 };
 
-use crate::TimerTable;
-
 /// The priority the timer call is woken at, given by the composition's
 /// priority type.
 ///
@@ -35,10 +33,6 @@ pub trait TimerCallPriority: Ord + Copy + 'static {
     /// The priority the timer call is woken at.
     const TIMER_CALL: Self;
 }
-
-/// The normalized list of timer fields lent by the named plan.
-#[doc(hidden)]
-pub type TimerNeeds<Ck, Pr> = List![Mut<TimerTable<Ck, Pr>>, Clock<Ck>, Wakes<Pr>];
 
 /// The timer call at the root, for the clock `Ck` and the priority `Pr`
 /// of the composition: it wakes what is due, and sleeps until the next
