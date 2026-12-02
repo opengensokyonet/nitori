@@ -277,11 +277,12 @@ impl Reaction<NodeEnding<LinkPath>> for EndingAtConn {
         log(format!("ending@conn {}", link.rx));
     }
 }
-/// The core, at the link path itself, to it ending: not taken.
+/// The core, at the link path itself, to it ending.
 pub struct EndingAtLink;
 impl Reaction<NodeEnding<LinkPath>> for EndingAtLink {
-    type Needs = List![];
-    fn run<Q: Pos>(_: View<'_, Self::Needs, Q>, _: ()) {
-        log("ending@link".into());
+    type Needs = List![Ref<Planner>];
+    fn run<Q: Pos>(view: View<'_, Self::Needs, Q>, _: ()) {
+        let list_pat![planner] = view;
+        log(format!("ending@link {}", planner.next_pn));
     }
 }

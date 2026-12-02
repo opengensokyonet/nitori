@@ -14,7 +14,8 @@ mod write;
 use super::{
     fixtures::*,
     parts::{
-        CoreArgs, EndingAtConn, LossArgs, Rtt, StartedAtConn, StartedAtLink, WatchArgs, take_log,
+        CoreArgs, EndingAtConn, EndingAtLink, LossArgs, Rtt, StartedAtConn, StartedAtLink,
+        WatchArgs, take_log,
     },
 };
 use crate::{

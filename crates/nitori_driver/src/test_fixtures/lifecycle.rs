@@ -15,8 +15,8 @@ fn lines(lines: &[&str]) -> Vec<String> {
     lines.iter().map(|s| String::from(*s)).collect()
 }
 
-/// The driver's points at link 2: started takes the reactions of the
-/// connection and of the link path, ending only the connection's.
+/// Starting and ending link 2 both run the reactions of the connection
+/// and the link path.
 #[test]
 fn started_and_ending() {
     let mut root = tree_one_as_two();
@@ -51,7 +51,12 @@ fn started_and_ending() {
             Some(()),
             Some(()),
             None,
-            lines(&["started@conn 2", "started@link 200", "ending@conn 0"]),
+            lines(&[
+                "started@conn 2",
+                "started@link 200",
+                "ending@conn 0",
+                "ending@link 200",
+            ]),
             Some(101),
         ),
     );

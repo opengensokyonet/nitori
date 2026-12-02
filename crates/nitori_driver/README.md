@@ -36,8 +36,10 @@ and what each kind of node can be asked.
 - `capability` and `react`: capabilities put together from needs, or
   contributed by the parts, each part's contribution to a family listed
   in the part or in the composition; reaction points that the other parts react
-  to where an action happens, among them the driver's `NodeStarted` and
-  `NodeEnding`.
+  to where an action happens. The driver's `NodeStarted` and `NodeEnding`
+  both collect reactions from the node's own kind and its ancestors.
+  When a node ends, its reactions run before its calls are dropped, its
+  components end and the node is removed.
 - `call`: kinds of calls (`CallKind`, written with `nitori_call`'s
   `#[call]`), lent their needs on every poll; a call sets the priority its
   standard waker wakes it at, and `settle`s to wait for the requests it

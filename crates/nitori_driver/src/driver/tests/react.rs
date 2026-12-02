@@ -59,6 +59,7 @@ impl<L> Part<L> for Watch {
             List![],
             List![],
             List![
+                ReactsTo<NodeEnding<Leaf>, LeafEndingHere>,
                 ReactsTo<NodeStarted<Twig>, TwigStarted>,
                 ReactsTo<NodeEnding<Twig>, TwigEnding>,
                 ReactsTo<InspectLeaf, WatchFromLeaf>,
@@ -94,6 +95,16 @@ impl Reaction<NodeEnding<Leaf>> for LeafEnding {
         let nitori_hetero::list_pat![key, ctl] = view;
         assert_eq!(key, ctl.key);
         note(format!("ending leaf {key}"));
+    }
+}
+/// At the leaf itself, before its components end.
+pub struct LeafEndingHere;
+impl Reaction<NodeEnding<Leaf>> for LeafEndingHere {
+    type Needs = <LeafEnding as Reaction<NodeEnding<Leaf>>>::Needs;
+    fn run<P: Pos>(view: View<'_, Self::Needs, P>, _: ()) {
+        let list_pat![key, ctl] = view;
+        assert_eq!(key, ctl.key);
+        note(format!("ending leaf here {key}"));
     }
 }
 /// At a leaf, to a twig added.
@@ -317,6 +328,7 @@ macro_rules! watch_share {
                     }
                 lifecycle ending [EndLeaf] [EndLeafLoan] on [Leaf] from_scoped {
                     [LeafEnding] with [EndingLeafFields]
+                    [LeafEndingHere] with [EndingLeafFields]
                 }
                 scoped [LeafCount] [usize] on [Top] {
                     |root, _at, _context| {
@@ -590,9 +602,8 @@ fn a_node_added_fires_started_once() {
     assert_eq!(notes(), ["call 1 #1"]);
 }
 
-/// a: a subtree ends from the nodes below: each node's `NodeEnding`, then
-/// its calls dropped, then its components' `end`; the node's own
-/// `NodeEnding` is taken by the kinds above it only.
+/// A subtree ends from the nodes below. At each node the reactions run
+/// before its calls are dropped and its components end.
 #[test]
 fn a_subtree_ends_children_first_each_ending_then_call_then_end() {
     let mut d = watched();
@@ -617,6 +628,7 @@ fn a_subtree_ends_children_first_each_ending_then_call_then_end() {
             "ending twig 11",
             "end twig 11 Above",
             "ending leaf 1",
+            "ending leaf here 1",
             "drop call 1",
             "end 1 Reason(7)",
             "top: Ok(())",
@@ -669,6 +681,7 @@ fn replace_fires_ending_and_started() {
         [
             "top Replace(1, [], 5, Low)",
             "ending leaf 1",
+            "ending leaf here 1",
             "drop call 1",
             "end 1 Reason(5)",
             "started leaf 1",

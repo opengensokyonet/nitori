@@ -116,6 +116,7 @@ fn started_woken_ended() {
                 "started@link 705",
                 "end Reason(3) pn=705 rx=4",
                 "ending@conn 4",
+                "ending@link 705",
             ]
             .map(String::from)
             .to_vec(),

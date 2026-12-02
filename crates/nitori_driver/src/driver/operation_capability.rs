@@ -128,7 +128,7 @@ impl<K: NodeKind> LifecyclePoint<K> for NodeEnding<K>
 where
     Self: for<'a> Point<Payload<'a> = ()>,
 {
-    type Scope = AboveLendPoint;
+    type Scope = WithLendPoint;
 }
 
 /// A lifecycle firing compiled from named fields.

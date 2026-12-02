@@ -8,7 +8,8 @@
 //! Two successive reactions can reborrow the same field.
 //!
 //! The driver fires [`NodeStarted`] after addition and [`NodeEnding`]
-//! before removal. A `NodeEnding` firing reads only ancestors' shares.
+//! before removal. Both points collect reactions from the node's own
+//! kind and from its ancestors' kinds.
 
 use core::marker::PhantomData;
 
@@ -87,8 +88,9 @@ where
 }
 
 /// A node of the kind `K` is to end: the driver fires it at the node,
-/// still in the tree, with the reactions of the kinds above `K` only.
-/// Only the driver fires it: it is not a capability.
+/// with the reactions of `K` and of the kinds above it. The reactions
+/// run while the node is still in the tree, before its calls are dropped
+/// and its components end. Only the driver fires this point.
 #[derive(Numbered)]
 pub struct NodeEnding<K>(PhantomData<fn() -> K>);
 impl<K: NodeKind> Point for NodeEnding<K>

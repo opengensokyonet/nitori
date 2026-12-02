@@ -23,7 +23,7 @@ use crate::{
             LinkLimit, LinkPath, LogicalPath, Loss, Parts, Planner, Recovery, RecoveryFactory,
             SentRecords, TestClock, Watch,
         },
-        parts::{EndingAtConn, Rtt, StartedAtConn, StartedAtLink},
+        parts::{EndingAtConn, EndingAtLink, Rtt, StartedAtConn, StartedAtLink},
     },
 };
 use construct::{BuildEntry, BuildLink, BuildPath, BuildRecovery};
@@ -121,6 +121,7 @@ macro_rules! connection_fields {
                 [EndingAtConn] report EndedConnFields {
                     ref link_core: LinkCore, mut $($above).+.conn_core: ConnCore,
                 }
+                [EndingAtLink] report_local EndedLinkFields { ref planner: Planner }
             }
         ] }
     };
