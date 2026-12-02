@@ -114,16 +114,16 @@ pub trait MemberNeed: Need {
     type Collected<'t, P: Pos>;
 }
 impl<X: 'static> MemberNeed for Mut<X> {
-    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self::View<'t, P::Inner>>;
+    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<'t, Self::View<'t, P::Inner>>;
 }
 impl<X: 'static> MemberNeed for Ref<X> {
-    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self::View<'t, P::Inner>>;
+    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<'t, Self::View<'t, P::Inner>>;
 }
 impl<B: AtTarget + 'static, T: Need> MemberNeed for At<B, T> {
-    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self::View<'t, P::Inner>>;
+    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<'t, Self::View<'t, P::Inner>>;
 }
 impl<A: 'static, T: MemberNeed> MemberNeed for Under<A, T> {
-    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self::View<'t, P::Inner>>;
+    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<'t, Self::View<'t, P::Inner>>;
 }
 
 /// `T` taken at the node the declared plan selects for the component `B`.
@@ -175,23 +175,23 @@ impl<P: 'static, N: Need> Need for FromPart<P, N> {
 }
 
 impl<P: 'static, N: MemberNeed> MemberNeed for FromPart<P, N> {
-    type Collected<'t, Posn: Pos> = <Posn::Shape as Shape>::Out<Self::View<'t, Posn::Inner>>;
+    type Collected<'t, Posn: Pos> = <Posn::Shape as Shape>::Out<'t, Self::View<'t, Posn::Inner>>;
 }
 
 impl<K: 'static> MemberNeed for OwnKey<K> {
-    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self::View<'t, P::Inner>>;
+    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<'t, Self::View<'t, P::Inner>>;
 }
 impl<A: AddressForm> MemberNeed for OwnAddress<A> {
-    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self::View<'t, P::Inner>>;
+    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<'t, Self::View<'t, P::Inner>>;
 }
 impl<C: nitori_clock::MonotonicClock + 'static> MemberNeed for Clock<C> {
-    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self::View<'t, P::Inner>>;
+    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<'t, Self::View<'t, P::Inner>>;
 }
 impl<R: 'static> MemberNeed for Requests<R> {
-    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self::View<'t, P::Inner>>;
+    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<'t, Self::View<'t, P::Inner>>;
 }
 impl<Pr: 'static> MemberNeed for Wakes<Pr> {
-    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self::View<'t, P::Inner>>;
+    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<'t, Self::View<'t, P::Inner>>;
 }
 
 /// Shapes the fields of a plan into the view its needs expect.

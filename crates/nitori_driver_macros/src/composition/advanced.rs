@@ -1,6 +1,7 @@
 //! Resolve a tree projection and generate the borrows of its selected rows.
 
 mod emit;
+mod fixed;
 mod resolve;
 
 use std::collections::HashSet;
@@ -164,6 +165,11 @@ fn project_with_state(
     let resolved = resolve::Plan::new(model, origin, needs, state)?;
     let position = emit::top_position(model, &resolved.needs, needs.list);
     let body = emit::projection(model, origin, &resolved, state);
+    let body = if let Some((keyed, direct)) = fixed::projection(model, origin, &resolved, state) {
+        quote!(if !(#keyed) { #direct } else { #body })
+    } else {
+        body
+    };
     Ok(Projection { position, body })
 }
 

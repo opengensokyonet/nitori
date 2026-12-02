@@ -135,7 +135,7 @@ impl ScopedOperation<Q, Source> for MatchSource {
             at,
             context,
             |list_pat![key, local, mut batches]| {
-                let batches: &mut KeyedView<u16, KeyedView<u32, &mut State>> = &mut batches;
+                let batches: &mut KeyedView<'_, u16, KeyedView<'_, u32, &mut State>> = &mut batches;
                 let peers = batches
                     .iter_mut()
                     .filter_map(|(_, claims)| matched_claim(claims, key))

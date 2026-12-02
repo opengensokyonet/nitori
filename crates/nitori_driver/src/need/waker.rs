@@ -10,7 +10,7 @@ impl<X: 'static> Need for WakerOf<X> {
     type View<'t, P: Pos> = ComponentWaker;
 }
 impl<X: 'static> MemberNeed for WakerOf<X> {
-    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self::View<'t, P::Inner>>;
+    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<'t, Self::View<'t, P::Inner>>;
 }
 
 /// What [`WakerOf`]`<X>` is lent as: the waker of the component `X` of

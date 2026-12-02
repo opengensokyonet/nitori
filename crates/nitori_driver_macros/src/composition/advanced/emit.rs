@@ -57,7 +57,10 @@ fn address_type(model: &Model<'_>, kind: usize) -> TokenStream {
     quote!(::nitori_driver::structure::KeyAddress<#root, #kind>)
 }
 
-fn children<'a>(model: &'a Model<'_>, parent: usize) -> impl Iterator<Item = usize> + 'a {
+pub(super) fn children<'a>(
+    model: &'a Model<'_>,
+    parent: usize,
+) -> impl Iterator<Item = usize> + 'a {
     model
         .nodes
         .iter()
@@ -65,13 +68,13 @@ fn children<'a>(model: &'a Model<'_>, parent: usize) -> impl Iterator<Item = usi
         .filter_map(move |(kind, node)| (node.parent == Some(parent)).then_some(kind))
 }
 
-fn edge_storage(model: &Model<'_>, parent: usize, child: usize) -> TokenStream {
+pub(super) fn edge_storage(model: &Model<'_>, parent: usize, child: usize) -> TokenStream {
     let parent = &model.nodes[parent].view.kind;
     let child = &model.nodes[child].view.kind;
     quote!(<#parent as ::nitori_driver::need::MemberStorage<#child>>::Storage)
 }
 
-fn member_route(model: &Model<'_>, anchor: usize, member: usize) -> TokenStream {
+pub(super) fn member_route(model: &Model<'_>, anchor: usize, member: usize) -> TokenStream {
     let route = model
         .chain(member)
         .take_while(|&index| index != anchor)
@@ -91,11 +94,11 @@ fn points(kind: usize) -> Ident {
     format_ident!("_points_{kind}")
 }
 
-fn column_name(column: Column, prefix: &str) -> Ident {
+pub(super) fn column_name(column: Column, prefix: &str) -> Ident {
     format_ident!("_{prefix}_{}_{}", column.kind, column.slot)
 }
 
-fn kind_context(kind: usize) -> Ident {
+pub(super) fn kind_context(kind: usize) -> Ident {
     format_ident!("_context_{kind}")
 }
 

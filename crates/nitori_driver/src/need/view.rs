@@ -68,7 +68,7 @@ macro_rules! list_need {
         }
 
         impl MemberNeed for $empty {
-            type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self>;
+            type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<'t, Self>;
         }
 
         impl FullListNeed for $empty {
@@ -101,7 +101,7 @@ macro_rules! list_need {
         impl<$($item: Need,)+ $r: FullListNeed> MemberNeed for
             $krate::list::$shape<$($item,)+ $r>
         {
-            type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self::View<'t, P::Inner>>;
+            type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<'t, Self::View<'t, P::Inner>>;
         }
 
         list_need!(@full [$krate::list::$shape] [$r] [$($item)+]);
@@ -136,14 +136,14 @@ pub trait Shape: 'static {
     /// What tells the members apart.
     type Key: Clone + PartialEq + 'static;
     /// The result, made of one `V` for each member.
-    type Out<V>: Members<V, Key = Self::Key>;
+    type Out<'t, V>: Members<V, Key = Self::Key>;
 }
 
 /// The members are the anchor itself: the result is a [`SingleView`].
 pub struct Single;
 impl Shape for Single {
     type Key = ();
-    type Out<V> = SingleView<V>;
+    type Out<'t, V> = SingleView<V>;
 }
 
 /// The result of a [`Single`] shape: the one member's own value.
@@ -179,14 +179,14 @@ impl<V> core::ops::DerefMut for SingleView<V> {
 pub struct Optional;
 impl Shape for Optional {
     type Key = ();
-    type Out<V> = Option<V>;
+    type Out<'t, V> = Option<V>;
 }
 
 /// At least one level between the anchor and members keeps keyed children.
 pub struct Keyed<K>(PhantomData<fn() -> K>);
 impl<K: Clone + PartialEq + 'static> Shape for Keyed<K> {
     type Key = K;
-    type Out<V> = KeyedView<K, V>;
+    type Out<'t, V> = KeyedView<'t, K, V>;
 }
 
 /// The members of a result, one by one, whatever its shape: a single
@@ -269,12 +269,25 @@ impl<V> Members<V> for Option<V> {
 ///
 /// The members are in the order the driver keeps them; finding a key is
 /// linear, as it is in the stores.
-pub struct KeyedView<K, V> {
+///
+/// This view cannot outlive the loan that supplied it. To keep a
+/// copyable value, such as a component waker, copy the value out during
+/// the loan.
+///
+/// ```compile_fail
+/// use nitori_driver::need::{ComponentWaker, KeyedView};
+///
+/// fn escape(view: KeyedView<'_, u32, ComponentWaker>) -> KeyedView<'static, u32, ComponentWaker> {
+///     view
+/// }
+/// ```
+pub struct KeyedView<'t, K, V> {
     members: Vec<(K, V)>,
     /// For each member, whether it is in the lend point's own branch.
     own: Vec<bool>,
+    loan: PhantomData<&'t ()>,
 }
-impl<K, V> KeyedView<K, V> {
+impl<K, V> KeyedView<'_, K, V> {
     /// A view of `members`, none of them under the same key, each with
     /// whether it is in the lend point's own branch.
     pub(crate) fn new(members: Vec<(K, V, bool)>) -> Self {
@@ -283,7 +296,11 @@ impl<K, V> KeyedView<K, V> {
 
     fn from_members(members: impl IntoIterator<Item = (K, V, bool)>) -> Self {
         let (members, own) = members.into_iter().map(|(k, v, o)| ((k, v), o)).unzip();
-        Self { members, own }
+        Self {
+            members,
+            own,
+            loan: PhantomData,
+        }
     }
     /// The keys of the members.
     pub fn keys(&self) -> impl Iterator<Item = &K> {
@@ -314,7 +331,7 @@ impl<K, V> KeyedView<K, V> {
     /// The members of a kind beside the lend point's, which is neither, are
     /// none of them in the own branch, whatever their keys.
     #[allow(clippy::type_complexity)]
-    pub fn split_own(&mut self) -> (KeyedView<K, &mut V>, KeyedView<K, &V>)
+    pub fn split_own(&mut self) -> (KeyedView<'_, K, &mut V>, KeyedView<'_, K, &V>)
     where
         K: Clone,
     {
@@ -329,7 +346,7 @@ impl<K, V> KeyedView<K, V> {
         (KeyedView::new(own), KeyedView::new(rest))
     }
 }
-impl<K: PartialEq, V> KeyedView<K, V> {
+impl<K: PartialEq, V> KeyedView<'_, K, V> {
     /// The member under `key`.
     pub fn get(&self, key: &K) -> Option<&V> {
         self.members.iter().find(|(k, _)| k == key).map(|(_, v)| v)
@@ -342,7 +359,7 @@ impl<K: PartialEq, V> KeyedView<K, V> {
             .map(|(_, v)| v)
     }
 }
-impl<K: PartialEq, V> Members<V> for KeyedView<K, V> {
+impl<K: PartialEq, V> Members<V> for KeyedView<'_, K, V> {
     type Key = K;
     fn len(&self) -> usize {
         KeyedView::len(self)
@@ -396,21 +413,33 @@ pub struct Below<S, Tail>(PhantomData<fn() -> (S, Tail)>);
 /// The keys and output shape for a plan's route from an anchor to its members.
 #[doc(hidden)]
 pub trait MemberRoute {
+    /// Whether at least one edge keeps keyed members.
+    const HAS_KEYS: bool;
+    /// Forms the output of a fixed path with at most one member.
+    fn from_single<'t, V>(value: Option<V>) -> <Self::Shape as Shape>::Out<'t, V>;
     /// The keys of the route in anchor-to-member order, skipping unkeyed edges.
     type Keys: MemberKeys;
     /// The shape of the resulting view.
     type Shape: Shape;
     /// Wraps the traversed members in the route's output shape.
-    fn collect<V>(
+    fn collect<'t, V>(
         values: impl IntoIterator<Item = (Self::Keys, V, bool)>,
-    ) -> <Self::Shape as Shape>::Out<V>;
+    ) -> <Self::Shape as Shape>::Out<'t, V>;
 }
 
 impl MemberRoute for Here {
+    const HAS_KEYS: bool = false;
+
+    fn from_single<'t, V>(value: Option<V>) -> <Self::Shape as Shape>::Out<'t, V> {
+        SingleView::new(value.expect("the zero-edge route selects its anchor"))
+    }
+
     type Keys = List0;
     type Shape = Single;
 
-    fn collect<V>(values: impl IntoIterator<Item = (List0, V, bool)>) -> SingleView<V> {
+    fn collect<'t, V>(
+        values: impl IntoIterator<Item = (List0, V, bool)>,
+    ) -> <Self::Shape as Shape>::Out<'t, V> {
         let mut values = values.into_iter();
         // An empty route selects its live anchor.
         let (_, value, _) = values
@@ -422,12 +451,18 @@ impl MemberRoute for Here {
 }
 
 impl<S: MemberEdge<Tail>, Tail: MemberRoute> MemberRoute for Below<S, Tail> {
+    const HAS_KEYS: bool = Self::Keys::HAS_KEYS;
+
+    fn from_single<'t, V>(value: Option<V>) -> <Self::Shape as Shape>::Out<'t, V> {
+        Self::Keys::from_single(value)
+    }
+
     type Keys = S::Keys;
     type Shape = <Self::Keys as MemberKeys>::Shape;
 
-    fn collect<V>(
+    fn collect<'t, V>(
         values: impl IntoIterator<Item = (Self::Keys, V, bool)>,
-    ) -> <Self::Shape as Shape>::Out<V> {
+    ) -> <Self::Shape as Shape>::Out<'t, V> {
         Self::Keys::collect(values)
     }
 }
@@ -470,18 +505,33 @@ where
 /// A canonical list of the keys on a route below an anchor.
 #[doc(hidden)]
 pub trait MemberKeys: List {
+    /// Whether the route contains keys.
+    const HAS_KEYS: bool = true;
+    /// Forms the output of a fixed path, after the generated plan checks the shape.
+    fn from_single<'t, V>(_: Option<V>) -> <Self::Shape as Shape>::Out<'t, V> {
+        unreachable!("a keyed path must use its keyed projection")
+    }
+
     /// The output shape when this list describes a nonempty route.
     type Shape: Shape;
     /// Wraps the traversed members, using a bare key for a single keyed edge.
-    fn collect<V>(
+    fn collect<'t, V>(
         values: impl IntoIterator<Item = (Self, V, bool)>,
-    ) -> <Self::Shape as Shape>::Out<V>;
+    ) -> <Self::Shape as Shape>::Out<'t, V>;
 }
 
 impl MemberKeys for List0 {
+    const HAS_KEYS: bool = false;
+
     type Shape = Optional;
 
-    fn collect<V>(values: impl IntoIterator<Item = (Self, V, bool)>) -> Option<V> {
+    fn from_single<'t, V>(value: Option<V>) -> <Self::Shape as Shape>::Out<'t, V> {
+        value
+    }
+
+    fn collect<'t, V>(
+        values: impl IntoIterator<Item = (Self, V, bool)>,
+    ) -> <Self::Shape as Shape>::Out<'t, V> {
         let mut values = values.into_iter();
         let value = values.next().map(|(_, value, _)| value);
         debug_assert!(values.next().is_none());
@@ -492,7 +542,7 @@ impl MemberKeys for List0 {
 impl<K: Clone + PartialEq + 'static> MemberKeys for List1<K> {
     type Shape = Keyed<K>;
 
-    fn collect<V>(values: impl IntoIterator<Item = (Self, V, bool)>) -> KeyedView<K, V> {
+    fn collect<'t, V>(values: impl IntoIterator<Item = (Self, V, bool)>) -> KeyedView<'t, K, V> {
         KeyedView::from_members(
             values
                 .into_iter()
@@ -521,7 +571,7 @@ macro_rules! multiple_member_keys {
         {
             type Shape = Keyed<Self>;
 
-            fn collect<V>(values: impl IntoIterator<Item = (Self, V, bool)>) -> KeyedView<Self, V> {
+            fn collect<'t, V>(values: impl IntoIterator<Item = (Self, V, bool)>) -> KeyedView<'t, Self, V> {
                 KeyedView::from_members(values)
             }
         }

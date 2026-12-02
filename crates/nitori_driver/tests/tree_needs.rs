@@ -2,6 +2,11 @@
 #![feature(impl_trait_in_assoc_type)]
 #![allow(dead_code, reason = "the test exercises selected generated views")]
 
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    cell::Cell,
+};
+
 use nitori_driver::{
     __private::calls::StillClock,
     component::{ArgsOf, Build, Component, Part, PartList},
@@ -15,6 +20,53 @@ use nitori_driver::{
     request::{HandleRequest, NodeRequest, UndeliveredReason},
     structure::{AtMostOne, KeyAddress, NodeKind, SlotVec},
 };
+
+struct CountAllocations;
+
+thread_local! {
+    static ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+#[global_allocator]
+static ALLOCATOR: CountAllocations = CountAllocations;
+
+fn count_allocation() {
+    let _ = ALLOCATIONS.try_with(|count| count.set(count.get().map(|n| n + 1)));
+}
+
+// The wrapper preserves the system allocator's allocation contracts.
+unsafe impl GlobalAlloc for CountAllocations {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        count_allocation();
+        // SAFETY: the caller supplied the system allocator's required layout.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        count_allocation();
+        // SAFETY: the caller supplied the system allocator's required layout.
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: all allocations and layouts are forwarded to the same allocator.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        count_allocation();
+        // SAFETY: the system allocator allocated the original block.
+        unsafe { System.realloc(ptr, layout, size) }
+    }
+}
+
+fn without_allocations<T>(f: impl FnOnce() -> T) -> T {
+    ALLOCATIONS.set(Some(0));
+    let output = f();
+    let allocations = ALLOCATIONS.replace(None);
+    assert_eq!(allocations, Some(0));
+    output
+}
 
 #[derive(Numbered)]
 struct Root;
@@ -118,6 +170,10 @@ composition! {
     scoped {
         shapes [Shapes] on [Root]
             needs [List![Under<RootMark, Ref<RootMark>>, Under<RootMark, Ref<OptionalValue>>]];
+        single [ReadSingle] on [Root] needs [Under<RootMark, Ref<RootMark>>];
+        optional [ReadOptional] on [Root] needs [Under<RootMark, Ref<OptionalValue>>];
+        nested_optional [ReadNested] on [Root]
+            needs [Under<RootMark, Under<OptionalValue, Ref<OptionalValue>>>];
         leaves [Leaves] on [Leaf] needs [Under<RootMark, Mut<LeafValue>>];
         both [Both] on [Root]
             needs [List![Under<RootMark, Mut<LeafValue>>, Under<RootMark, Mut<OptionalValue>>]];
@@ -196,5 +252,39 @@ fn keyed_members_split_own_branch_and_share_a_reused_at_target() {
                 (first.0, core::ptr::eq(first, second))
             }),
         Ok(Some((41, true)))
+    );
+}
+
+#[test]
+fn single_and_optional_paths_do_not_allocate() {
+    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    let root = KeyAddress::here();
+
+    assert_eq!(
+        without_allocations(|| driver
+            .operate_named()
+            .single(&root, |view| view.into_inner().0)),
+        Ok(Some(41)),
+    );
+    assert_eq!(
+        without_allocations(|| driver
+            .operate_named()
+            .optional(&root, |view| view.map(|v| v.0))),
+        Ok(Some(None)),
+    );
+    add(&mut driver, Add::Optional(17));
+    assert_eq!(
+        without_allocations(|| driver
+            .operate_named()
+            .optional(&root, |view| view.map(|v| v.0))),
+        Ok(Some(Some(17))),
+    );
+    assert_eq!(
+        without_allocations(|| {
+            driver
+                .operate_named()
+                .nested_optional(&root, |view| view.map(|v| v.into_inner().0))
+        }),
+        Ok(Some(Some(17))),
     );
 }
