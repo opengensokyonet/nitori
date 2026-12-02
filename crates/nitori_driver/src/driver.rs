@@ -310,3 +310,7 @@ impl<Q: Composition> Drop for Driver<Q> {
         self.leave();
     }
 }
+
+/// The working collection used by generated tree projections.
+#[doc(hidden)]
+pub use alloc::vec::Vec as ProjectionVec;

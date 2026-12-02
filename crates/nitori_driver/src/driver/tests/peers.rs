@@ -1,17 +1,18 @@
 //! Named peer loans through segmented child storage.
 #![allow(dead_code)] // The fixture uses only the view fields and plans exercised here.
 
-use nitori_hetero::list;
-use nitori_hetero::{List, list::List0};
+use nitori_hetero::{List, list, list::List0, list_pat};
 
 use super::{Driver, core};
 use crate::{
-    __migration_composition,
     __private::calls::StillClock,
-    call::{ContextOf, NoNeeds, RootMut},
-    component::{Component, Part, PartList},
-    driver::{BuildChild, child_key_step, child_storage},
+    call::{ContextOf, RootMut},
+    component::{ArgsOf, Build, Component, Part, PartList},
+    composition,
+    driver::{MatchedPeers, OperateError, ScopedOperation, ViewField, check_reactions},
+    export_needs,
     id::Numbered,
+    need::{KeyedView, Members, Mut, OwnKey, Pos, Ref, Under, View},
     part,
     react::NodeStarted,
     structure::{KeyAddress, NodeKind, SlotVec},
@@ -48,104 +49,123 @@ struct PartWithStates;
 part! {
     impl<P> Part<P> for PartWithStates {
         type Args = ();
-        components [Source: [State], Claim: [State]];
+        components [Root: [RootAnchor], Source: [State], Batch: [BatchAnchor], Claim: [State]];
     }
 }
+
+macro_rules! anchor {
+    ($anchor:ident on $kind:ident) => {
+        #[derive(Numbered)]
+        struct $anchor;
+
+        #[export_needs]
+        impl<P: PartList<P>> Build<PartWithStates, P, $kind> for $anchor {
+            fn build<A: Pos>(
+                _: &mut (),
+                _: &(),
+                _: &ArgsOf<P>,
+                _: View<'_, Self::BuildNeeds, A>,
+            ) -> Self {
+                Self
+            }
+        }
+
+        #[export_needs]
+        impl<P: PartList<P>> Component<PartWithStates, P, $kind> for $anchor {}
+    };
+}
+anchor!(RootAnchor on Root);
+anchor!(BatchAnchor on Batch);
 
 #[derive(Numbered)]
 struct State(u32);
-impl<P: PartList<P>> Component<PartWithStates, P, Source> for State {}
-impl<P: PartList<P>> Component<PartWithStates, P, Claim> for State {}
-
-macro_rules! part_fields {
-    ([$($callback:tt)+] ($($ctx:tt)*) (empty)) => {
-        $($callback)+! { $($ctx)* => [] }
-    };
-    ([$($callback:tt)+] ($($ctx:tt)*) (state)) => {
-        $($callback)+! { $($ctx)* => [state: State] }
-    };
-    (operations [$($callback:tt)+] ($($ctx:tt)*) ()) => {
-        $($callback)+! { $($ctx)* => [
-            peers [MatchSource] on [Source] root [Root]
-                stores [sources, batches]
-                local [sources; state: State]
-                peer [batches; Batch => Claim; state: State]
-                point [NodeStarted<Source>] reactions []
-            scoped optional_claim [OptionalClaim] [Option<&'a mut State>] on [Batch] {
-                |root, at, _context| { claim_under_batch(root, at) }
-            }
-            scoped required_claim [RequiredClaim] [&'a mut State] on [Batch] {
-                |root, at, _context| {
-                    Some(claim_under_batch(root, at)?.expect("a claim must match the batch key"))
-                }
-            }
-            build child [BuildSource] on [Source] {
-                |_root, _at, start, _args, _ctx| { Some(SourceStorage::from_fields(State(*start))) }
-            }
-            build child [BuildClaim] on [Claim] {
-                |_root, _at, start, _args, _ctx| { Some(ClaimStorage::from_fields(State(*start))) }
-            }
-            component [SourcePlan] [SourceLoan] owner [PartWithStates] state [State]
-                on [Source] from [SourceView<'a>] { lend SourceFields { mut state: State } }
-            component [ClaimPlan] [ClaimLoan] owner [PartWithStates] state [State]
-                on [Claim] from [ClaimView<'a>] { lend ClaimFields { mut state: State } }
-        ] }
-    };
+#[export_needs]
+impl<P: PartList<P>, K: NodeKind<Start = u32>> Build<PartWithStates, P, K> for State {
+    fn build<A: Pos>(
+        start: &mut u32,
+        _: &(),
+        _: &ArgsOf<P>,
+        _: View<'_, Self::BuildNeeds, A>,
+    ) -> Self {
+        Self(*start)
+    }
 }
+
+#[export_needs]
+impl<P: PartList<P>, K: NodeKind> Component<PartWithStates, P, K> for State {}
 
 struct Q;
-__migration_composition! {
-    impl for Q: Root, List![PartWithStates], StillClock, u8;
-    root_view RootView, RootWakers from RootStorage { [part_fields](empty) }
-    operations Ops { [part_fields]() }
-    node_views {
-        SourceView, SourceWakers for [Source] from SourceStorage
-            via [[Root => Source; RootView]] { [part_fields](state) }
-        BatchView, BatchWakers for [Batch] from BatchStorage
-            via [[Root => Batch; RootView]] { [part_fields](empty) }
-        ClaimView, ClaimWakers for [Claim] from ClaimStorage
-            via [[Root => Batch; RootView] [Batch => Claim; BatchView]] { [part_fields](state) }
+composition! {
+    impl for Q: Root, StillClock, u8;
+    parts [PartWithStates];
+    views {
+        RootView for Root;
+        SourceView for Source under Root key u32;
+        BatchView for Batch under Root key u16;
+        ClaimView for Claim under Batch key u32;
     }
-    component_rows Rows {
-        RootStorage for [Root] { [part_fields](empty) }
-        SourceStorage for [Source] { [part_fields](state) }
-        BatchStorage for [Batch] { [part_fields](empty) }
-        ClaimStorage for [Claim] { [part_fields](state) }
-    }
-    kind_tables Pack, Tables {
-        root: Root [(), ()] handler [NoNeeds] components [],
-        source: Source [(), ()] handler [NoNeeds] components [SourcePlan] build [BuildSource],
-        batch: Batch [(), ()] handler [NoNeeds] components [] build [BuildBatch],
-        claim: Claim [(), ()] handler [NoNeeds] components [ClaimPlan] build [BuildClaim],
+    scoped {
+        [PeerInputs] on [Source]
+            needs [List![OwnKey<u32>, Ref<State>, Under<RootAnchor, Under<BatchAnchor, Mut<State>>>]];
+        claim_inputs [ClaimInputs] on [Batch]
+            needs [List![OwnKey<u16>, Under<BatchAnchor, Mut<State>>]];
     }
 }
 
-struct BuildBatch;
-impl BuildChild<Q, Batch> for BuildBatch {
-    fn construct(
-        _: RootMut<'_, Q>,
-        _: &KeyAddress<Root, Batch>,
-        _: &mut (),
-        _: &List![()],
-        _: &mut ContextOf<Q>,
-    ) -> Option<BatchStorage> {
-        Some(BatchStorage::from_fields())
+fn matched_claim<'a, 'value: 'a>(
+    claims: &'a mut impl Members<&'value mut State, Key = u32>,
+    key: u32,
+) -> Option<&'a mut State> {
+    claims.get_mut(&key).map(|state| &mut **state)
+}
+
+struct MatchSource;
+impl ScopedOperation<Q, Source> for MatchSource {
+    type View<'a> = MatchedPeers<'a, State, State>;
+
+    fn lend<R>(
+        root: RootMut<'_, Q>,
+        at: &KeyAddress<Root, Source>,
+        context: &mut ContextOf<Q>,
+        f: impl for<'a> FnOnce(Self::View<'a>) -> R,
+    ) -> Option<R> {
+        check_reactions::<Q, Source, NodeStarted<Source>, List0>();
+        <PeerInputs as ScopedOperation<Q, Source>>::lend(
+            root,
+            at,
+            context,
+            |list_pat![key, local, mut batches]| {
+                let batches: &mut KeyedView<u16, KeyedView<u32, &mut State>> = &mut batches;
+                let peers = batches
+                    .iter_mut()
+                    .filter_map(|(_, claims)| matched_claim(claims, key))
+                    .collect();
+                f(MatchedPeers { local, peers })
+            },
+        )
     }
 }
 
-/// A peer has a different key type and must also belong to this batch.
-fn claim_under_batch<'a>(
-    root: RootMut<'a, Q>,
-    at: &KeyAddress<Root, Batch>,
-) -> Option<Option<&'a mut State>> {
-    let batch_key = child_key_step::<Root, Batch, _>(at.route())?.key;
-    let batches = child_storage::<Root, Batch, _, _>(root.into_parts());
-    let batch = batches.get_key_mut(batch_key)?;
-    let claims = child_storage::<Batch, Claim, _, _>(batch);
-    let matched = claims
-        .find(&u32::from(*batch_key))
-        .and_then(|key| claims.get_mut(key));
-    Some(matched.map(|claim| &mut claim.data.state))
+impl QOperations<'_> {
+    fn optional_claim<R>(
+        &mut self,
+        at: &KeyAddress<Root, Batch>,
+        f: impl for<'a> FnOnce(Option<&'a mut State>) -> R,
+    ) -> Result<Option<R>, OperateError> {
+        self.claim_inputs(at, |list_pat![key, mut claims]| {
+            f(matched_claim(&mut claims, u32::from(key)))
+        })
+    }
+
+    fn required_claim<R>(
+        &mut self,
+        at: &KeyAddress<Root, Batch>,
+        f: impl for<'a> FnOnce(&'a mut State) -> R,
+    ) -> Result<Option<R>, OperateError> {
+        self.optional_claim(at, |claim| {
+            f(claim.expect("a claim must match the batch key"))
+        })
+    }
 }
 
 #[test]
@@ -182,10 +202,10 @@ fn segmented_peer_plan_borrows_only_claims_with_the_local_key() {
         )
     };
     let unmatched = claim_at(8);
-    let count = driver.operate(&unmatched, |view: ClaimView<'_>| view.state.0);
+    let count = driver.operate(&unmatched, |view| ViewField::<State>::field(&view).0);
     assert_eq!(count, Ok(Some(3)));
     let matched = claim_at(7);
-    let count = driver.operate(&matched, |view: ClaimView<'_>| view.state.0);
+    let count = driver.operate(&matched, |view| ViewField::<State>::field(&view).0);
     assert_eq!(count, Ok(Some(18)));
 }
 

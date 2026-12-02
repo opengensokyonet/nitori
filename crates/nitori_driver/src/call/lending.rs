@@ -23,13 +23,16 @@ pub struct Declared<Name>(PhantomData<fn() -> Name>);
 /// A declaration that gives the call its view by borrowing named fields.
 #[doc(hidden)]
 pub trait BindLoan<Q: Composition, K: NodeKind, N: Need> {
+    /// The position at which this declaration lends its inputs.
+    type Position: Pos = EmptyPos;
+
     /// Binds the view for one poll or callback. Only an absent anchor node
     /// gives `None`. Optional inputs belong in the view.
     fn bind<R>(
         root: RootMut<'_, Q>,
         at: &KeyAddress<RootOf<Q>, K>,
         context: &mut ContextOf<Q>,
-        f: impl for<'a> FnOnce(View<'a, N, EmptyPos>) -> R,
+        f: impl for<'a> FnOnce(View<'a, N, Self::Position>) -> R,
     ) -> Option<R>;
 }
 
@@ -53,21 +56,26 @@ impl<Q: Composition, K: NodeKind> BindLoan<Q, K, List0> for NoNeeds {
 }
 
 /// The lending selected for a call at its composition.
-pub(crate) trait LendCall<Q: Composition, K: NodeKind, N: Need, P: Pos>
+#[doc(hidden)]
+pub trait LendCall<Q: Composition, K: NodeKind, N: Need>
 where
     Desc<K>: KindDesc<Q>,
 {
+    /// The position selected by the declared binding.
+    type Position: Pos;
+
+    /// Lends the bound view at the node with the given full key.
     fn lend<R>(
         root: &mut RootNode<Q>,
         at: &FkOf<Q, K>,
         context: &mut ContextOf<Q>,
-        f: impl for<'a> FnOnce(View<'a, N, P>) -> R,
+        f: impl for<'a> FnOnce(View<'a, N, Self::Position>) -> R,
     ) -> Option<R>;
 }
 
 type RouteOf<Q, K> = <RootOf<Q> as Locate<K, IlOf<Q, K>>>::Route;
 
-impl<Q, K, N, Name> LendCall<Q, K, N, EmptyPos> for Declared<Name>
+impl<Q, K, N, Name> LendCall<Q, K, N> for Declared<Name>
 where
     Q: Composition,
     K: NodeKind,
@@ -77,11 +85,13 @@ where
     N: Need,
     Name: BindLoan<Q, K, N> + 'static,
 {
+    type Position = Name::Position;
+
     fn lend<R>(
         root: &mut RootNode<Q>,
         at: &FkOf<Q, K>,
         context: &mut ContextOf<Q>,
-        f: impl for<'a> FnOnce(View<'a, N, EmptyPos>) -> R,
+        f: impl for<'a> FnOnce(View<'a, N, Self::Position>) -> R,
     ) -> Option<R> {
         let address = <(RootOf<Q>, RouteOf<Q, K>) as AddressOf<_>>::address(at);
         let result = Name::bind(root.view_root_mut(), &address, context, f);

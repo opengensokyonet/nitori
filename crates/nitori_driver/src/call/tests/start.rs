@@ -14,7 +14,7 @@ use super::{
     noop,
 };
 use crate::{
-    call::{Composition, build, poll_call, start_calls},
+    call::{Composition, PartsOf, build, poll_call, start_calls},
     component::ArgsOf,
     structure::{End, Node, insert},
     test_fixtures::{
@@ -47,7 +47,7 @@ fn components_first_then_calls() {
         &mut root,
         End,
         PathKey(10),
-        Node::<LogicalPath, Parts>::new(data),
+        Node::<LogicalPath, PartsOf<Q1>>::new(data),
     )
     .ok()
     .expect("the key is free");
@@ -59,7 +59,7 @@ fn components_first_then_calls() {
         &mut root,
         path,
         LinkId(7),
-        Node::<LinkPath, Parts>::new(data),
+        Node::<LinkPath, PartsOf<Q1>>::new(data),
     )
     .ok()
     .expect("the key is free");
@@ -89,7 +89,7 @@ fn components_first_then_calls() {
         &mut root,
         End,
         LinkId(7),
-        Node::<LinkPath, Parts>::new(data),
+        Node::<LinkPath, PartsOf<Q2>>::new(data),
     )
     .ok()
     .expect("the key is free");

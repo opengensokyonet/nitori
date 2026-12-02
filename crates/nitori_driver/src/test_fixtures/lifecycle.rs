@@ -7,7 +7,7 @@ use crate::{
         node_ending, node_started,
         tests::{Q1, Q2, cx},
     },
-    driver::OperationView,
+    driver::{OperationView, ViewField},
     structure::KeyAddress,
 };
 
@@ -31,7 +31,7 @@ fn started_and_ending() {
     );
     let core =
         <Q1 as OperationView<Conn1>>::view(root.view_root_mut(), &KeyAddress::here(), &mut context)
-            .map(|view| view.conn_core.rx);
+            .map(|view| ViewField::<ConnCore>::field(&view).rx);
     let one = (started, ending, absent, take_log(), core);
     let mut root = tree_two();
     let mut context = cx::<Q2>();
@@ -42,7 +42,7 @@ fn started_and_ending() {
         node_started::<Q2, LinkPath, _>(&mut root, &nitori_hetero::list![LinkId(9)], &mut context);
     let core =
         <Q2 as OperationView<Conn2>>::view(root.view_root_mut(), &KeyAddress::here(), &mut context)
-            .map(|view| view.conn_core.rx);
+            .map(|view| ViewField::<ConnCore>::field(&view).rx);
     let two = (started, ending, absent, take_log(), core);
     same_on_both(
         one,

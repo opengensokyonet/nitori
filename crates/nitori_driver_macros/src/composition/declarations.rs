@@ -3,8 +3,8 @@
 use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote};
 use syn::{
-    Error, Generics, Ident, ImplItem, ImplItemType, ItemImpl, Path, PathArguments, Result, Token,
-    Type, braced, bracketed,
+    Error, GenericArgument, GenericParam, Generics, Ident, ImplItem, ImplItemType, ItemImpl, Path,
+    PathArguments, Result, Token, Type, braced, bracketed,
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
 };
@@ -13,6 +13,7 @@ pub(super) mod kw {
     syn::custom_keyword!(components);
     syn::custom_keyword!(constructors);
     syn::custom_keyword!(scoped);
+    syn::custom_keyword!(locators);
     syn::custom_keyword!(on);
     syn::custom_keyword!(needs);
     syn::custom_keyword!(parts);
@@ -130,7 +131,20 @@ pub(crate) fn export_needs(attr: TokenStream, item: ItemImpl) -> Result<TokenStr
     };
     let receiver = &item.self_ty;
     let params = &item.generics.params;
-    let declaration = quote!([#params] [#receiver] #needs);
+    let composition_parameter = if role == "CallKind"
+        && let PathArguments::AngleBracketed(arguments) =
+            &implemented.segments.last().unwrap().arguments
+        && let Some(GenericArgument::Type(Type::Path(path))) = arguments.args.first()
+        && let Some(name) = path.path.get_ident()
+        && params
+            .iter()
+            .any(|param| matches!(param, GenericParam::Type(ty) if ty.ident == *name))
+    {
+        Some(name)
+    } else {
+        None
+    };
+    let declaration = quote!([#params] [#receiver] [#composition_parameter] #needs);
     let callback = callback_path(&item.self_ty, &role.to_string())?;
     let name = &callback
         .segments

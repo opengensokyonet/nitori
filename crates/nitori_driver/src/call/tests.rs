@@ -11,23 +11,26 @@ use core::{
     time::Duration,
 };
 
-use super::{Composition, ContextOf, context};
+use super::{Composition, ContextOf, RootMut, context};
 use crate::component::Held;
 use crate::{
-    __migration_composition,
+    composition,
+    driver::operation_step,
+    structure::{KeyAddress, resolve_node},
     test_fixtures::{
         fixtures::{
-            Congestion, Conn1, Conn2, ConnCore, Core, Credit, Entry, Keys, LinkCore, LinkId,
-            LinkLimit, LinkPath, LogicalPath, Loss, Parts, Planner, Recovery, RecoveryFactory,
-            SentRecords, TestClock, Watch,
+            self as fixture_kinds, Congestion, Conn1, Conn2, ConnCore, Core, Credit, Entry, Keys,
+            LinkCore, LinkId, LinkLimit, LinkPath, LogicalPath, Loss, PathKey, Planner, Recovery,
+            RecoveryFactory, SentRecords, TestClock, Watch,
         },
-        parts::{EndingAtConn, EndingAtLink, Rtt, StartedAtConn, StartedAtLink},
+        parts::*,
     },
 };
-use construct::{BuildEntry, BuildLink, BuildPath, BuildRecovery};
+use contributed::{__nitori_CallKind_Receiving, Receiving};
+use link::{LinkFields, LinkLoans};
+use nitori_hetero::list_pat;
 
 mod calls;
-mod construct;
 pub(crate) mod contributed;
 mod entries;
 mod generic;
@@ -36,182 +39,152 @@ mod ready;
 mod requests;
 mod start;
 
-macro_rules! connection_fields {
-    ([$($callback:tt)+] ($($state:tt)*) (core)) => {
-        $($callback)+! { $($state)* => [conn_core: ConnCore, keys: Keys] }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (loss_one)) => {
-        $($callback)+! { $($state)* => [recovery_factory: RecoveryFactory] }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (loss_two)) => {
-        $($callback)+! { $($state)* => [sent_records: SentRecords, recovery_factory: RecoveryFactory] }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (link)) => {
-        $($callback)+! { $($state)* => [link_core: LinkCore, planner: Planner] }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (watch)) => {
-        $($callback)+! { $($state)* => [rtt: crate::component::Held<Rtt>] }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (entries)) => {
-        $($callback)+! { $($state)* => [credit: Credit, limit: LinkLimit] }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (sent)) => {
-        $($callback)+! { $($state)* => [sent_records: SentRecords] }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (recovery)) => {
-        $($callback)+! { $($state)* => [congestion: Congestion] }
-    };
-    (operations [$($callback:tt)+] ($($state:tt)*)
-        ($root:ty, $root_view:ident, $link_view:ident, [$($above:ident).+], $sent_kind:ty, $sent_view:ident)
-    ) => {
-        $($callback)+! { $($state)* => [
-            component [ConnState] [ConnLoan] owner [Core] state [ConnCore]
-                on [$root] from [$root_view<'a>] {
-                    lend ConnFields { mut conn_core: ConnCore }
-                }
-            component [KeysState] [KeysLoan] owner [Core] state [Keys]
-                on [$root] from [$root_view<'a>] {
-                    lend KeysFields { mut keys: Keys }
-                }
-            component [FactoryState] [FactoryLoan] owner [Loss] state [RecoveryFactory]
-                on [$root] from [$root_view<'a>] {
-                    lend FactoryFields { mut recovery_factory: RecoveryFactory }
-                }
-            component [SentState] [SentLoan] owner [Loss] state [SentRecords]
-                on [$sent_kind] from [$sent_view<'a>] {
-                    lend SentFields { mut sent_records: SentRecords }
-                }
-            component [CreditState] [CreditLoan] owner [Core] state [Credit]
-                on [Entry] from [EntryView<'a>] {
-                    lend CreditFields { mut credit: Credit }
-                }
-            component [LimitState] [LimitLoan] owner [Core] state [LinkLimit]
-                on [Entry] from [EntryView<'a>] {
-                    lend LimitFields { mut limit: LinkLimit }
-                }
-            component [CoreState] [CoreLoan] owner [Core] state [LinkCore]
-                on [LinkPath] from [$link_view<'a>] {
-                    lend CoreFields {
-                        mut link_core: LinkCore,
-                        ref $($above).+.keys: Keys,
-                        mut $($above).+.recovery_factory: RecoveryFactory,
-                    }
-                }
-            component [PlannerState] [PlannerLoan] owner [Core] state [Planner]
-                on [LinkPath] from [$link_view<'a>] {
-                    lend PlannerFields { mut planner: Planner, ref link_core: LinkCore }
-                }
-            component [RttState] [RttLoan] owner [Watch] state [Held<Rtt>]
-                on [LinkPath] from [$link_view<'a>] {
-                    lend RttFields { mut rtt: Held<Rtt> }
-                }
-            component [RecoveryState] [RecoveryLoan] owner [Loss] state [Congestion]
-                on [Recovery] from [RecoveryView<'a>] {
-                    lend RecoveryFields { mut congestion: Congestion }
-                }
-            lifecycle started [StartLink] [StartLinkLoan] on [LinkPath] from [$link_view<'a>] {
-                [StartedAtConn] report StartedConnFields {
-                    mut $($above).+.conn_core: ConnCore, copy key: LinkId,
-                }
-                [StartedAtLink] report_local StartedLinkFields { ref planner: Planner }
-            }
-            lifecycle ending [EndLink] [EndLinkLoan] on [LinkPath] from [$link_view<'a>] {
-                [EndingAtConn] report EndedConnFields {
-                    ref link_core: LinkCore, mut $($above).+.conn_core: ConnCore,
-                }
-                [EndingAtLink] report_local EndedLinkFields { ref planner: Planner }
-            }
-        ] }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (empty)) => {
-        $($callback)+! { $($state)* => [] }
-    };
-}
-
-pub(crate) use connection_fields;
-
-mod one {
+pub(crate) mod one {
     use super::*;
 
     /// Structure one, composed.
     pub struct Q1;
 
-    __migration_composition! {
-        impl for Q1: Conn1, Parts, TestClock, u8;
-        pub root_view ConnOneView, ConnOneWakers {
-            [connection_fields](core), [connection_fields](loss_one), [connection_fields](empty),
+    composition! {
+        impl for Q1: Conn1, TestClock, u8;
+        parts [Core, Loss, Watch];
+        views {
+            pub ConnOneView for Conn1;
+            pub PathView for LogicalPath under Conn1 key PathKey;
+            pub EntryView for Entry under LogicalPath key LinkId;
+            pub LinkView for LinkPath under LogicalPath key LinkId;
+            pub RecoveryView for Recovery under LinkPath key ();
         }
-        pub operations ConnOneOperations {
-            [connection_fields](Conn1, ConnOneView, LinkView, [parent.parent], LogicalPath, PathView),
+        handlers [Conn1: fixture_kinds::Closing];
+        scoped {
+            [PtoFields] on [LinkPath] needs [
+                nitori_hetero::List![
+                    crate::need::Clock<TestClock>,
+                    crate::need::Wakes<u8>,
+                    crate::need::Ref<RecoveryFactory>,
+                    crate::need::Under<LinkCore, nitori_hetero::List![
+                        crate::need::Mut<Congestion>,
+                        crate::need::WakerOf<Congestion>
+                    ]>
+                ]
+            ];
         }
-        node_views {
-            pub PathView, PathWakers for [LogicalPath] via [[Conn1 => LogicalPath; ConnOneView]] {
-                [connection_fields](empty), [connection_fields](sent), [connection_fields](empty),
-            }
-            pub EntryView, EntryWakers for [Entry]
-            via [[Conn1 => LogicalPath; ConnOneView] [LogicalPath => Entry; PathView]] {
-                [connection_fields](entries), [connection_fields](empty), [connection_fields](empty),
-            }
-            pub LinkView, LinkWakers for [LinkPath] key [LinkId]
-            via [[Conn1 => LogicalPath; ConnOneView] [LogicalPath => LinkPath; PathView]] {
-                [connection_fields](link), [connection_fields](empty), [connection_fields](watch),
-            }
-            pub RecoveryView, RecoveryWakers for [Recovery]
-            via [[Conn1 => LogicalPath; ConnOneView] [LogicalPath => LinkPath; PathView] [LinkPath => Recovery; LinkView]] {
-                [connection_fields](empty), [connection_fields](recovery), [connection_fields](empty),
-            }
+    }
+
+    impl LinkLoans for Q1 {
+        fn link_fields<'a>(
+            root: RootMut<'a, Self>,
+            at: &KeyAddress<Conn1, LinkPath>,
+        ) -> Option<LinkFields<'a>> {
+            let address = resolve_node(&root, at.route())?;
+            let path =
+                operation_step::<Conn1, LogicalPath, _, _>(root.into_parts(), address, false)?;
+            let link = operation_step::<LogicalPath, LinkPath, _, _>(path.child, path.below, true)?;
+            let list_pat![recovery] = link.child.children.into_mut();
+            Some(LinkFields {
+                planner: &mut link.child.data.component_1,
+                core: &mut link.child.data.component_0,
+                sent: &mut link.data.component_0,
+                congestion: recovery.as_mut().map(|node| &mut node.data.component_0),
+            })
         }
-        kind_tables pub Pack, Tables {
-            conn: Conn1 [(), ()] components [ConnState, KeysState, FactoryState],
-            path: LogicalPath [(), ()] components [SentState] build [BuildPath],
-            entry: Entry [(), ()] components [CreditState, LimitState] build [BuildEntry],
-            link: LinkPath [StartLink, EndLink]
-                components [CoreState, PlannerState, RttState] build [BuildLink],
-            recovery: Recovery [(), ()] components [RecoveryState] build [BuildRecovery],
-        }
+    }
+
+    pub(crate) fn factory_made(data: &ConnOneViewStorage<ConnCore, Keys, RecoveryFactory>) -> u32 {
+        data.component_2.made
+    }
+
+    pub(crate) fn link_counters(
+        data: &LinkViewStorage<LinkCore, Planner, Held<Rtt>>,
+    ) -> (u32, u64, u32) {
+        (
+            data.component_0.rx,
+            data.component_1.next_pn,
+            data.component_2.0.samples,
+        )
+    }
+
+    pub(crate) fn in_flight(data: &RecoveryViewStorage<Congestion>) -> u32 {
+        data.component_0.in_flight
     }
 }
 pub use one::{ConnOneView, Q1};
 
-mod two {
+pub(crate) mod two {
     use super::*;
 
     /// Structure two, composed.
     pub struct Q2;
 
-    __migration_composition! {
-        impl for Q2: Conn2, Parts, TestClock, u8;
-        pub root_view ConnTwoView, ConnTwoWakers {
-            [connection_fields](core), [connection_fields](loss_two), [connection_fields](empty),
+    composition! {
+        impl for Q2: Conn2, TestClock, u8;
+        parts [Core, Loss, Watch];
+        views {
+            pub ConnTwoView for Conn2;
+            pub EntryView for Entry under Conn2 key LinkId;
+            pub ConnTwoLinkView for LinkPath under Conn2 key LinkId;
+            pub RecoveryView for Recovery under LinkPath key ();
         }
-        pub operations ConnTwoOperations {
-            [connection_fields](Conn2, ConnTwoView, ConnTwoLinkView, [parent], Conn2, ConnTwoView),
-        }
-        node_views {
-            pub EntryView, EntryWakers for [Entry] via [[Conn2 => Entry; ConnTwoView]] {
-                [connection_fields](entries), [connection_fields](empty), [connection_fields](empty),
-            }
-            pub ConnTwoLinkView, ConnTwoLinkWakers for [LinkPath] key [LinkId]
-            via [[Conn2 => LinkPath; ConnTwoView]] {
-                [connection_fields](link), [connection_fields](empty), [connection_fields](watch),
-            }
-            pub RecoveryView, RecoveryWakers for [Recovery]
-            via [[Conn2 => LinkPath; ConnTwoView] [LinkPath => Recovery; ConnTwoLinkView]] {
-                [connection_fields](empty), [connection_fields](recovery), [connection_fields](empty),
-            }
-        }
-        kind_tables pub Pack, Tables {
-            conn: Conn2 [(), ()] components [ConnState, KeysState, SentState, FactoryState],
-            entry: Entry [(), ()] components [CreditState, LimitState] build [BuildEntry],
-            link: LinkPath [StartLink, EndLink]
-                components [CoreState, PlannerState, RttState] build [BuildLink],
-            recovery: Recovery [(), ()] components [RecoveryState] build [BuildRecovery],
+        handlers [Conn2: fixture_kinds::Closing];
+        scoped {
+            [PtoFields] on [LinkPath] needs [
+                nitori_hetero::List![
+                    crate::need::Clock<TestClock>,
+                    crate::need::Wakes<u8>,
+                    crate::need::Ref<RecoveryFactory>,
+                    crate::need::Under<LinkCore, nitori_hetero::List![
+                        crate::need::Mut<Congestion>,
+                        crate::need::WakerOf<Congestion>
+                    ]>
+                ]
+            ];
         }
     }
-}
-pub use two::{ConnTwoLinkView, ConnTwoView, Q2};
 
-pub(crate) use calls::{BudgetA, BudgetB, Closing, Sending, Waiting};
+    impl LinkLoans for Q2 {
+        fn link_fields<'a>(
+            root: RootMut<'a, Self>,
+            at: &KeyAddress<Conn2, LinkPath>,
+        ) -> Option<LinkFields<'a>> {
+            let address = resolve_node(&root, at.route())?;
+            let link = operation_step::<Conn2, LinkPath, _, _>(root.into_parts(), address, true)?;
+            let list_pat![recovery] = link.child.children.into_mut();
+            Some(LinkFields {
+                planner: &mut link.child.data.component_1,
+                core: &mut link.child.data.component_0,
+                sent: &mut link.data.component_2,
+                congestion: recovery.as_mut().map(|node| &mut node.data.component_0),
+            })
+        }
+    }
+
+    pub(crate) fn factory_made(
+        data: &ConnTwoViewStorage<ConnCore, Keys, SentRecords, RecoveryFactory>,
+    ) -> u32 {
+        data.component_3.made
+    }
+
+    pub(crate) fn link_counters(
+        data: &ConnTwoLinkViewStorage<LinkCore, Planner, Held<Rtt>>,
+    ) -> (u32, u64, u32) {
+        (
+            data.component_0.rx,
+            data.component_1.next_pn,
+            data.component_2.0.samples,
+        )
+    }
+
+    pub(crate) fn in_flight(data: &RecoveryViewStorage<Congestion>) -> u32 {
+        data.component_0.in_flight
+    }
+}
+pub use two::{ConnTwoView, Q2};
+
+pub(crate) use calls::{
+    __nitori_CallKind_BudgetA, __nitori_CallKind_BudgetB, __nitori_CallKind_Closing,
+    __nitori_CallKind_Sending, __nitori_CallKind_Waiting, BudgetA, BudgetB, Closing, Sending,
+    Waiting,
+};
 
 /// The context of a lending under `Q`, read at one second, with empty
 /// boxes.

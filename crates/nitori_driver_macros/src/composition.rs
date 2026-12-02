@@ -1,5 +1,6 @@
 //! Collect part shares and match needs before emitting the static loan plans.
 
+mod advanced;
 mod declarations;
 mod generate;
 pub(crate) mod migration;
@@ -32,6 +33,7 @@ struct Composition {
     views: Vec<View>,
     handlers: Vec<Handler>,
     scoped: Vec<scoped::Plan>,
+    locators: Vec<advanced::Locator>,
     operations: Option<Operations>,
     budget: Option<Type>,
 }
@@ -68,6 +70,18 @@ impl Parse for Composition {
             let handlers = bracket_list(input)?;
             input.parse::<Token![;]>()?;
             handlers
+        } else {
+            Vec::new()
+        };
+        let locators = if input.peek(kw::locators) {
+            input.parse::<kw::locators>()?;
+            let declarations;
+            braced!(declarations in input);
+            let mut locators = Vec::new();
+            while !declarations.is_empty() {
+                locators.push(declarations.parse()?);
+            }
+            locators
         } else {
             Vec::new()
         };
@@ -111,6 +125,7 @@ impl Parse for Composition {
             views: parsed,
             handlers,
             scoped,
+            locators,
             operations,
             budget,
         })
@@ -219,7 +234,7 @@ pub(crate) fn finish(input: TokenStream) -> Result<TokenStream> {
     fn parse(input: ParseStream<'_>) -> Result<TokenStream> {
         let composition = syn::parse2(group(input)?)?;
         let parts = parts(&composition, group(input)?)?;
-        let answers = parse_answers::<Exported<Type>>(group(input)?)?;
+        let answers = parse_answers::<Exported<NeedDeclaration>>(group(input)?)?;
         let model = Model::new(&composition, &parts)?;
         let callbacks = model.callbacks()?;
         if callbacks.len() != answers.len() {
@@ -307,13 +322,19 @@ fn parts(composition: &Composition, tokens: TokenStream) -> Result<Vec<Shares>> 
 
 impl Composition {
     fn share_kind(&self, kind: Type) -> Type {
-        let name = &self.name;
-        let root_of_composition: Type = syn::parse_quote!(nitori_driver::call::RootOf<#name>);
-        if spelling(&kind) == spelling(&root_of_composition) {
+        if self.is_root(&kind) {
             self.root.clone()
         } else {
             kind
         }
+    }
+
+    fn is_root(&self, kind: &Type) -> bool {
+        spelling(kind) == spelling(&self.root)
+            || needs::type_word(kind).is_ok_and(|(word, arguments)| {
+                let name = &self.name;
+                matches!(arguments.as_slice(), [q] if word == "RootOf" && spelling(q) == quote!(#name).to_string())
+            })
     }
 }
 
@@ -490,7 +511,9 @@ impl<'a> Model<'a> {
                 }
             }
         }
-        Ok(Self { composition, nodes })
+        let model = Self { composition, nodes };
+        advanced::validate_locators(&model)?;
+        Ok(model)
     }
 
     fn chain_from(nodes: &[Node<'a>], index: usize) -> impl DoubleEndedIterator<Item = usize> {
@@ -538,12 +561,34 @@ impl<'a> Model<'a> {
     }
 }
 
-type Answers = HashMap<String, Exported<Type>>;
-fn answer<'a>(answers: &'a Answers, ty: &'a Type, role: &str) -> Result<needs::Needs> {
+struct NeedDeclaration {
+    composition_parameter: Option<Ident>,
+    needs: Type,
+}
+
+impl Parse for NeedDeclaration {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let parameter = group(input)?;
+        Ok(Self {
+            composition_parameter: (!parameter.is_empty())
+                .then(|| syn::parse2(parameter))
+                .transpose()?,
+            needs: input.parse()?,
+        })
+    }
+}
+
+type Answers = HashMap<String, Exported<NeedDeclaration>>;
+fn answer(model: &Model<'_>, answers: &Answers, ty: &Type, role: &str) -> Result<needs::Needs> {
     let key = path_spelling(&callback_path(ty, role)?);
     let export = answers
         .get(&key)
         .ok_or_else(|| Error::new_spanned(ty, "missing needs callback response"))?;
     let mut substitute = Substitution::for_receiver(&export.parameters, &export.receiver, ty);
-    needs::Needs::parse(&export.declaration, |need| substitute.resolve(need))
+    let name = &model.composition.name;
+    let composition: Type = syn::parse_quote!(#name);
+    if let Some(name) = &export.declaration.composition_parameter {
+        substitute.set_type(name.clone(), &composition);
+    }
+    needs::Needs::parse(&export.declaration.needs, |need| substitute.resolve(need))
 }

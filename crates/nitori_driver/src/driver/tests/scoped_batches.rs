@@ -5,7 +5,7 @@ extern crate std;
 use core::{any::type_name, time::Duration};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use nitori_hetero::list;
+use nitori_hetero::{list, list_pat};
 
 use super::{
     core,
@@ -14,18 +14,15 @@ use super::{
 use crate::{
     call::{
         Composition, ContextOf, RootMut, RootNode, RootOf, take_wakes,
-        tests::{Q1, Q2, cx, link::LinkLoans},
+        tests::{Q1, Q2, cx, link::LinkLoans, one, two},
     },
-    driver::{
-        Driver, OperateError, ScopedOperation, child_storage, operation_step, root_context,
-        waker_source,
-    },
+    driver::{Driver, OperateError, Projection, ScopedOperation, ScopedProjection},
     need::{ComponentWaker, LentClock, WakeBox},
     request::NodeRequest,
-    structure::{KeyAddress, resolve_node},
+    structure::KeyAddress,
     test_fixtures::fixtures::{
-        Congestion, Conn1, Conn2, LinkId, LinkPath, LogicalPath, Parts, PathKey, Recovery,
-        TestClock, same_on_both, tree_one_as_two, tree_two,
+        Congestion, Conn1, Conn2, LinkId, LinkPath, LogicalPath, PathKey, TestClock, same_on_both,
+        tree_one_as_two, tree_two,
     },
 };
 
@@ -53,7 +50,7 @@ fn named_phases_share_the_clock_and_the_global_request_order() {
             (Duration::ZERO, Some(Duration::from_secs(3)), None),
         );
         assert_eq!(
-            batch.boxes(|(tops, leaves)| {
+            batch.boxes(|list_pat![tops, leaves]| {
                 let second_top = tops;
                 let second_leaf = leaves;
                 tops.push(NodeRequest::new(root.clone(), TopAsk::Note(1)));
@@ -68,7 +65,9 @@ fn named_phases_share_the_clock_and_the_global_request_order() {
             (),
         );
         assert_eq!(
-            batch.boxes(|(tops, _)| tops.push(NodeRequest::new(root.clone(), TopAsk::Note(6)))),
+            batch.boxes(
+                |list_pat![tops, _]| tops.push(NodeRequest::new(root.clone(), TopAsk::Note(6)))
+            ),
             (),
         );
         assert!(
@@ -147,55 +146,30 @@ pub(super) struct PtoLoan<'a> {
     recovery: Option<(&'a mut Congestion, ComponentWaker)>,
 }
 
-fn pto_loan<'a, Q>(
-    link: crate::structure::NodeMut<'a, LinkPath, Parts>,
-    made: u32,
-    context: &'a mut ContextOf<Q>,
-) -> PtoLoan<'a>
-where
-    Q: Composition<Clock = TestClock, Priority = u8>,
-{
-    let recovery = child_storage::<LinkPath, Recovery, _, _>(link)
-        .as_mut()
-        .map(|node| {
-            let source = waker_source(&node);
-            let congestion = &mut node.data.1.0;
-            let waker = source.component(congestion);
-            (congestion, waker)
-        });
-    let context = root_context::<Q>(context);
-    PtoLoan {
-        clock: context.clock,
-        wakes: context.wakes,
-        made,
-        recovery,
-    }
+macro_rules! pto_plan {
+    ($composition:ty, $plan:ident, $fields:ty) => {
+        crate::__compose_scoped_plan! {
+            [$composition; pub(super)] [$plan] [PtoLoan<'a>] on [LinkPath] {
+                |root, at, context| {
+                    let list_pat![clock, wakes, factory, recovery] =
+                        <$composition as ScopedProjection<LinkPath, $fields>>::project(
+                            Projection { root, at, context },
+                        )?;
+                    let recovery = recovery.map(|list_pat![congestion, waker]| (congestion, waker));
+                    Some(PtoLoan {
+                        clock,
+                        wakes,
+                        made: factory.made,
+                        recovery,
+                    })
+                }
+            }
+        }
+    };
 }
 
-crate::__compose_scoped_plan! {
-    [Q1; pub(super)] [PtoOne] [PtoLoan<'a>] on [LinkPath] {
-        |root, at, context| {
-            let _: Self = PtoOne;
-            let made = root.data().1.0.made;
-            let address = resolve_node(&root, at.route())?;
-            let path = operation_step::<Conn1, LogicalPath, _, _>(root.into_parts(), address, false)?;
-            let link =
-                operation_step::<LogicalPath, LinkPath, _, _>(path.child, path.below, false)?;
-            Some(pto_loan::<Q1>(link.child, made, context))
-        }
-    }
-}
-
-crate::__compose_scoped_plan! {
-    [Q2; pub(super)] [PtoTwo] [PtoLoan<'a>] on [LinkPath] {
-        |root, at, context| {
-            let made = root.data().1.1.made;
-            let address = resolve_node(&root, at.route())?;
-            let link = operation_step::<Conn2, LinkPath, _, _>(root.into_parts(), address, false)?;
-            Some(pto_loan::<Q2>(link.child, made, context))
-        }
-    }
-}
+pto_plan!(Q1, PtoOne, one::PtoFields);
+pto_plan!(Q2, PtoTwo, two::PtoFields);
 
 type PtoResult = (Duration, Option<(u32, Option<Duration>)>);
 

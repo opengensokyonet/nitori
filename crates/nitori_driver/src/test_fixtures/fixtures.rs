@@ -11,6 +11,10 @@ use nitori_hetero::{List, list};
 
 use super::parts::*;
 use crate::{
+    call::{
+        PartsOf, RootNode,
+        tests::{Q1, Q2, one, two},
+    },
     component::Held,
     id::Numbered,
     structure::{AtMostOne, End, Node, NodeKind, SlotVec, insert},
@@ -103,6 +107,7 @@ impl NodeKind for Conn2 {
 pub struct CloseConn(pub u32);
 /// A connection's handler: it ends the connection.
 pub struct Closing;
+#[crate::export_needs]
 impl<K: NodeKind<Request = CloseConn, EndReason = ()>, Pr> crate::request::HandleRequest<K, Pr>
     for Closing
 {
@@ -116,6 +121,16 @@ impl<K: NodeKind<Request = CloseConn, EndReason = ()>, Pr> crate::request::Handl
 
     fn undelivered(_: CloseConn, _: crate::request::UndeliveredReason) {}
 }
+
+#[allow(
+    unused_imports,
+    reason = "shared by compositions of the two fixture roots"
+)]
+#[allow(
+    clippy::single_component_path_imports,
+    reason = "other fixture modules need the macro callbacks"
+)]
+pub(crate) use __nitori_HandleRequest_Closing;
 
 /// The part with the connection's, the links' and the entries' state.
 #[derive(Numbered)]
@@ -196,42 +211,66 @@ pub fn tree_one() -> Node<Conn1, Parts> {
 /// Structure one holding what structure two does: logical path 10 with
 /// entries and links 1 and 2, recovery on 1, and the connection's state of
 /// structure two.
-pub fn tree_one_as_two() -> Node<Conn1, Parts> {
-    let mut root = Node::new(list![
-        nitori_hetero::list![ConnCore::default(), Keys { epoch: 3 }],
-        nitori_hetero::list![RecoveryFactory { made: 7 }],
-        nitori_hetero::list![]
-    ]);
+pub fn tree_one_as_two() -> RootNode<Q1> {
+    let mut root = Node::<Conn1, PartsOf<Q1>>::new(one::ConnOneViewStorage::from_fields(
+        ConnCore::default(),
+        Keys { epoch: 3 },
+        RecoveryFactory { made: 7 },
+    ));
     let path = insert(
         &mut root,
         End,
         PathKey(10),
-        Node::<LogicalPath, Parts>::new(list![
-            nitori_hetero::list![],
-            nitori_hetero::list![SentRecords::default()],
-            nitori_hetero::list![]
-        ]),
+        Node::<LogicalPath, PartsOf<Q1>>::new(one::PathViewStorage::from_fields(
+            SentRecords::default(),
+        )),
     )
     .ok()
     .expect("the parent is there and the key is free");
     for l in [1, 2] {
-        insert(&mut root, path, LinkId(l), entry(l))
-            .ok()
-            .expect("the parent is there and the key is free");
-        let link = insert(&mut root, path, LinkId(l), link_path(l))
-            .ok()
-            .expect("the parent is there and the key is free");
+        insert(
+            &mut root,
+            path,
+            LinkId(l),
+            Node::<Entry, PartsOf<Q1>>::new(one::EntryViewStorage::from_fields(
+                Credit { available: 10 * l },
+                LinkLimit { max: 100 * l },
+            )),
+        )
+        .ok()
+        .expect("the parent is there and the key is free");
+        let link = insert(
+            &mut root,
+            path,
+            LinkId(l),
+            Node::<LinkPath, PartsOf<Q1>>::new(one::LinkViewStorage::from_fields(
+                LinkCore::default(),
+                Planner {
+                    next_pn: 100 * u64::from(l),
+                },
+                Held(Rtt::default()),
+            )),
+        )
+        .ok()
+        .expect("the parent is there and the key is free");
         if l == 1 {
-            insert(&mut root, link, (), recovery())
-                .ok()
-                .expect("the parent is there and the key is free");
+            insert(
+                &mut root,
+                link,
+                (),
+                Node::<Recovery, PartsOf<Q1>>::new(one::RecoveryViewStorage::from_fields(
+                    Congestion::default(),
+                )),
+            )
+            .ok()
+            .expect("the parent is there and the key is free");
         }
     }
     root
 }
 
 /// Structure two: entries 1 and 2; link paths 1 and 2; recovery on 1.
-pub fn tree_two() -> Node<Conn2, Parts> {
+pub fn tree_two_raw() -> Node<Conn2, Parts> {
     let mut root = Node::new(list![
         nitori_hetero::list![ConnCore::default(), Keys { epoch: 3 }],
         nitori_hetero::list![SentRecords::default(), RecoveryFactory { made: 7 }],
@@ -248,6 +287,56 @@ pub fn tree_two() -> Node<Conn2, Parts> {
             insert(&mut root, link, (), recovery())
                 .ok()
                 .expect("the parent is there and the key is free");
+        }
+    }
+    root
+}
+
+/// Structure two under its declared composition.
+pub fn tree_two() -> RootNode<Q2> {
+    let mut root = Node::<Conn2, PartsOf<Q2>>::new(two::ConnTwoViewStorage::from_fields(
+        ConnCore::default(),
+        Keys { epoch: 3 },
+        SentRecords::default(),
+        RecoveryFactory { made: 7 },
+    ));
+    for l in [1, 2] {
+        insert(
+            &mut root,
+            End,
+            LinkId(l),
+            Node::<Entry, PartsOf<Q2>>::new(two::EntryViewStorage::from_fields(
+                Credit { available: 10 * l },
+                LinkLimit { max: 100 * l },
+            )),
+        )
+        .ok()
+        .expect("the parent is there and the key is free");
+        let link = insert(
+            &mut root,
+            End,
+            LinkId(l),
+            Node::<LinkPath, PartsOf<Q2>>::new(two::ConnTwoLinkViewStorage::from_fields(
+                LinkCore::default(),
+                Planner {
+                    next_pn: 100 * u64::from(l),
+                },
+                Held(Rtt::default()),
+            )),
+        )
+        .ok()
+        .expect("the parent is there and the key is free");
+        if l == 1 {
+            insert(
+                &mut root,
+                link,
+                (),
+                Node::<Recovery, PartsOf<Q2>>::new(two::RecoveryViewStorage::from_fields(
+                    Congestion::default(),
+                )),
+            )
+            .ok()
+            .expect("the parent is there and the key is free");
         }
     }
     root

@@ -370,6 +370,7 @@ composition! {
         StreamView for Stream under Conn key u32;
     }
     handlers [Conn: ConnHandler];
+    locators { [Hub] on [Conn] => |_root, _from| KeyAddress::here(); }
     scoped {
         stream_state [StreamState] on [Stream] needs [List![Mut<Flow>, Ref<Tally>, OwnKey<u32>]];
     }

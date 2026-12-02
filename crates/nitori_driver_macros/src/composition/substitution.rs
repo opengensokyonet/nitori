@@ -80,6 +80,24 @@ impl<'a> Substitution<'a> {
 
 impl VisitMut for Substitution<'_> {
     fn visit_type_mut(&mut self, ty: &mut Type) {
+        if let Type::Macro(mac) = ty
+            && mac
+                .mac
+                .path
+                .segments
+                .last()
+                .is_some_and(|name| name.ident == "List")
+            && let Ok(items) = mac
+                .mac
+                .parse_body_with(Punctuated::<Type, Token![,]>::parse_terminated)
+        {
+            let items = items
+                .iter()
+                .map(|item| self.resolve(item))
+                .collect::<Vec<_>>();
+            mac.mac.tokens = quote::quote!(#(#items),*);
+            return;
+        }
         visit_mut::visit_type_mut(self, ty);
         if let Type::Path(path) = ty
             && path.qself.is_none()

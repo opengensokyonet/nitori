@@ -3,20 +3,19 @@
 //! ending the driver, and the order of what a handler puts in.
 use alloc::{vec, vec::Vec};
 
-use nitori_hetero::{list, list::List0, position::In};
+use nitori_hetero::{list, list::List0, list_pat, position::In};
 
 use super::{
     core,
     fixture::{
-        Ask, FixtureRootView, FixtureTwigView, Leaf, Level, QT, Step, Top, TopAsk, Twig, clock,
-        notes,
+        Ask, Ctl, FixtureRootView, Leaf, Level, QT, Step, Tip, Top, TopAsk, Twig, clock, notes,
     },
     outer, poll,
 };
 use crate::{
     driver::{
         AddChildError, ChildEditAt, Driver, Edit, NoChildError, OperateError, ReplaceChildError,
-        SerialsExhaustedError,
+        SerialsExhaustedError, ViewField,
     },
     request::NodeRequest,
     structure::{KeyAddress, OccupiedError, with_test_serials},
@@ -189,7 +188,7 @@ fn moved_a_twig_is_the_same_node_under_another_leaf() {
     let mut d = with_leaves(&[1, 2]);
     ask(&mut d, vec![TopAsk::AddTwig(1, 7, false)]);
     let waker = d
-        .operate(&twig_at(1, 7), |FixtureTwigView { wakers, .. }| wakers.tip)
+        .operate(&twig_at(1, 7), |view| ViewField::<Tip>::waker(&view))
         .unwrap()
         .unwrap();
     notes();
@@ -226,7 +225,7 @@ fn moved_a_twig_is_the_same_node_under_another_leaf() {
         ]
     );
     let at = |d: &mut Driver<QT>, l| {
-        d.operate(&twig_at(l, 7), |FixtureTwigView { wakers, .. }| wakers.tip)
+        d.operate(&twig_at(l, 7), |view| ViewField::<Tip>::waker(&view))
             .unwrap()
     };
     assert_eq!(at(&mut d, 1), None);
@@ -305,7 +304,7 @@ fn a_call_for_any_structure_ends_its_own_node_by_its_address() {
     let (_, w) = outer();
     let _ = poll(&mut d, &w);
     assert_eq!(notes(), ["call 1 #1", "tidy 8", "end twig 8 Reason(())"]);
-    let gone = d.operate(&twig_at(1, 8), |FixtureTwigView { wakers, .. }| wakers.tip);
+    let gone = d.operate(&twig_at(1, 8), |view| ViewField::<Tip>::waker(&view));
     assert_eq!(gone, Ok(None));
 }
 
@@ -329,7 +328,7 @@ fn the_root_ended_the_driver_is_done() {
     let mut d = with_leaves(&[1]);
     let root = KeyAddress::here();
     let result = d.operate_named().request_batch(&root, |mut batch| {
-        batch.boxes(|(tops, leaves)| {
+        batch.boxes(|list_pat![tops, leaves]| {
             tops.push(NodeRequest::new(root.clone(), TopAsk::EndSelf));
             tops.push(NodeRequest::new(root.clone(), TopAsk::Note(1)));
             leaves.push(NodeRequest::new(leaf_at(1), 2));
@@ -387,8 +386,12 @@ fn adding_after_the_last_serial_leaves_the_tree_as_it_was() {
 fn replacing_without_a_serial_does_not_end_the_child_or_its_subtree() {
     let mut d = with_leaves(&[1]);
     ask(&mut d, vec![TopAsk::AddTwig(1, 8, false)]);
-    let leaf = d.operate(&leaf_at(1), |view| view.wakers.ctl).unwrap();
-    let twig = d.operate(&twig_at(1, 8), |view| view.wakers.tip).unwrap();
+    let leaf = d
+        .operate(&leaf_at(1), |view| ViewField::<Ctl>::waker(&view))
+        .unwrap();
+    let twig = d
+        .operate(&twig_at(1, 8), |view| ViewField::<Tip>::waker(&view))
+        .unwrap();
     notes();
 
     with_test_serials(u64::MAX, || {
@@ -412,6 +415,12 @@ fn replacing_without_a_serial_does_not_end_the_child_or_its_subtree() {
     });
 
     assert!(notes().is_empty());
-    assert_eq!(d.operate(&leaf_at(1), |view| view.wakers.ctl), Ok(leaf));
-    assert_eq!(d.operate(&twig_at(1, 8), |view| view.wakers.tip), Ok(twig));
+    assert_eq!(
+        d.operate(&leaf_at(1), |view| ViewField::<Ctl>::waker(&view)),
+        Ok(leaf)
+    );
+    assert_eq!(
+        d.operate(&twig_at(1, 8), |view| { ViewField::<Tip>::waker(&view) }),
+        Ok(twig)
+    );
 }

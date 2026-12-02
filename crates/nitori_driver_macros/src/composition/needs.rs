@@ -13,17 +13,19 @@ use super::{
 };
 
 pub(super) struct Needs {
-    items: Vec<Need>,
+    pub(super) items: Vec<Need>,
+    pub(super) list: bool,
 }
 
-struct Need {
-    declared: Type,
-    resolved: Type,
+pub(super) struct Need {
+    pub declared: Type,
+    pub resolved: Type,
 }
 
 impl Needs {
     pub fn parse(ty: &Type, mut resolve: impl FnMut(&Type) -> Type) -> Result<Self> {
         Ok(Self {
+            list: matches!(ty, Type::Macro(mac) if mac.mac.path.segments.last().is_some_and(|name| name.ident == "List")),
             items: items(ty)?
                 .into_iter()
                 .map(|declared| Need {
@@ -162,7 +164,7 @@ pub(super) fn lifecycle_point(point: &Type) -> Result<Option<(usize, String)>> {
     }
 }
 
-fn component<'a>(
+pub(super) fn component<'a>(
     model: &'a Model<'_>,
     at: usize,
     ty: &Type,
@@ -274,10 +276,6 @@ fn field(
                 ),
             }
         }
-        ("At", [anchor, inner]) if owner.is_none() => {
-            let (node, _) = component(model, at, anchor, None)?;
-            return field(model, start, node, inner, None);
-        }
         ("OwnKey", [ty])
             if owner.is_none()
                 && model.nodes[at]
@@ -302,12 +300,11 @@ fn field(
         ("Requests", [target]) if owner.is_none() => {
             let (word, args) = type_word(target)?;
             let node = match (word.as_str(), args.as_slice()) {
-                ("NodeRequest", [root, kind])
-                    if spelling(root) == spelling(&model.composition.root) =>
-                {
-                    model
-                        .chain(at)
-                        .find(|&node| spelling(kind) == spelling(&model.nodes[node].view.kind))
+                ("NodeRequest", [root, kind]) if model.composition.is_root(root) => {
+                    model.chain(at).find(|&node| {
+                        spelling(&model.composition.share_kind((*kind).clone()))
+                            == spelling(&model.nodes[node].view.kind)
+                    })
                 }
                 _ => None,
             }
@@ -318,10 +315,12 @@ fn field(
                 )
             })?;
             let prefix = prefix(model, start, node);
+            let root = &model.composition.root;
+            let kind = &model.nodes[node].view.kind;
             (
                 quote!(copy),
                 quote!(#prefix requests),
-                quote!(::nitori_driver::need::RequestBox<'a, #target>),
+                quote!(::nitori_driver::need::RequestBox<'a, ::nitori_driver::request::NodeRequest<#root, #kind>>),
             )
         }
         _ => {

@@ -8,7 +8,7 @@ use syn::{
 };
 
 use super::{
-    Model,
+    Model, advanced,
     declarations::{kw, spelling},
     group,
     needs::Needs,
@@ -62,12 +62,30 @@ pub(super) fn generate(model: &Model<'_>) -> Result<Plans> {
             .ok_or_else(|| {
                 Error::new_spanned(kind, "the scoped plan needs a declared node view")
             })?;
-        let source = &model.nodes[node].view.name;
-        let fields = Needs::parse(needs, Type::clone)?.fields(model, node)?;
-        let bindings = (0..fields.len()).map(|index| format_ident!("need_{index}"));
-        let view = quote!(::nitori_driver::need::View<'a, #needs, ::nitori_driver::need::EmptyPos>);
+        let inputs = Needs::parse(needs, Type::clone)?;
+        let (position, body) = if advanced::uses_tree(model, node, &inputs) {
+            let advanced::Projection { position, body } = advanced::project(model, node, &inputs)?;
+            (position, body)
+        } else {
+            let source = &model.nodes[node].view.name;
+            let fields = inputs.fields(model, node)?;
+            let bindings = (0..fields.len()).map(|index| format_ident!("need_{index}"));
+            let body = quote! {
+                ::nitori_driver::driver::compile_loans!(
+                    ScopedLoan [@project #source<'a>] { lend ScopedFields { #(#fields),* } }
+                );
+                let view = <#composition as ::nitori_driver::driver::OperationView<#kind>>::view(root, at, context)?;
+                let _fields = ScopedFields::__project_view(view);
+                Some(::nitori_driver::need::LoanValues::into_view(
+                    ::nitori_driver::nitori_hetero::list![#(_fields.#bindings),*]
+                ))
+            };
+            (quote!(::nitori_driver::need::EmptyPos), body)
+        };
+        let view = quote!(::nitori_driver::need::View<'a, #needs, #position>);
         helpers.push(quote! {
             impl ::nitori_driver::call::BindLoan<#composition, #kind, #needs> for #name {
+                type Position = #position;
                 fn bind<R>(
                     root: ::nitori_driver::call::RootMut<'_, #composition>,
                     at: &::nitori_driver::structure::KeyAddress<::nitori_driver::call::RootOf<#composition>, #kind>,
@@ -80,16 +98,7 @@ pub(super) fn generate(model: &Model<'_>) -> Result<Plans> {
         });
         declarations.push(quote! {
             scoped #method [#name] [#view] on [#kind] {
-                |root, at, context| {
-                    ::nitori_driver::driver::compile_loans!(
-                        ScopedLoan [@project #source<'a>] { lend ScopedFields { #(#fields),* } }
-                    );
-                    let view = <#composition as ::nitori_driver::driver::OperationView<#kind>>::view(root, at, context)?;
-                    let _fields = ScopedFields::__project_view(view);
-                    Some(::nitori_driver::need::LoanValues::into_view(
-                        ::nitori_driver::nitori_hetero::list![#(_fields.#bindings),*]
-                    ))
-                }
+                |root, at, context| { #body }
             }
         });
     }

@@ -8,7 +8,7 @@ use syn::{
 };
 
 use super::{
-    Exported,
+    Exported, NeedDeclaration,
     declarations::{KindItems, bracket_list, callback_path, spelling},
     group,
     needs::{diagnostic, items, type_word},
@@ -61,7 +61,7 @@ enum DeclaredNeeds {
     Inline(Type),
     Exported {
         consumer: Type,
-        answer: Box<Exported<Type>>,
+        answer: Box<Exported<NeedDeclaration>>,
     },
 }
 
@@ -298,7 +298,7 @@ pub(crate) fn lend(input: TokenStream) -> Result<TokenStream> {
     let (declared, mut substitute) = match &request.needs {
         DeclaredNeeds::Inline(ty) => (ty, Substitution::default()),
         DeclaredNeeds::Exported { consumer, answer } => (
-            &answer.declaration,
+            &answer.declaration.needs,
             Substitution::for_receiver(&answer.parameters, &answer.receiver, consumer),
         ),
     };

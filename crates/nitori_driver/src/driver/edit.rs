@@ -116,7 +116,7 @@ where
     O: KindOps<Q, Desc<K>>,
     NP: Pos,
     K::Handler: HandleRequest<K, PriorityOf<Q>>,
-    Plan: LendCall<Q, K, HandlerNeeds<Q, K>, NP>,
+    Plan: LendCall<Q, K, HandlerNeeds<Q, K>, Position = NP>,
 {
     type Needs = HandlerNeeds<Q, K>;
     type NeedsPos = NP;

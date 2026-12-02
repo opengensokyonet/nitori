@@ -1,0 +1,197 @@
+//! Resolve a tree projection and generate the borrows of its selected rows.
+
+mod emit;
+mod resolve;
+
+use std::collections::HashSet;
+
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+use syn::{
+    Error, Expr, Result, Token, Type,
+    parse::{Parse, ParseStream},
+};
+
+use super::{
+    Model,
+    declarations::{kw, spelling},
+    group,
+    needs::{Needs, type_word},
+};
+
+pub(super) struct Locator {
+    component: Type,
+    kind: Type,
+    select: Expr,
+}
+
+impl Parse for Locator {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let component = syn::parse2(group(input)?)?;
+        input.parse::<kw::on>()?;
+        let kind = syn::parse2(group(input)?)?;
+        input.parse::<Token![=>]>()?;
+        let select = input.parse()?;
+        input.parse::<Token![;]>()?;
+        Ok(Self {
+            component,
+            kind,
+            select,
+        })
+    }
+}
+
+pub(super) fn validate_locators(model: &Model<'_>) -> Result<()> {
+    let mut seen = HashSet::new();
+    for locator in &model.composition.locators {
+        if !seen.insert(spelling(&locator.component)) {
+            return Err(Error::new_spanned(
+                &locator.component,
+                "a component has only one At selector",
+            ));
+        }
+        let kind = kind_index(model, &locator.kind).ok_or_else(|| {
+            Error::new_spanned(&locator.kind, "the At selector needs a declared node kind")
+        })?;
+        if !model.nodes[kind]
+            .components
+            .iter()
+            .any(|component| spelling(component.ty) == spelling(&locator.component))
+        {
+            return Err(Error::new_spanned(
+                &locator.component,
+                "the At target kind must carry the component",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn selector_name(model: &Model<'_>, locator: &Locator) -> syn::Ident {
+    let index = model
+        .composition
+        .locators
+        .iter()
+        .position(|entry| core::ptr::eq(entry, locator))
+        .expect("registered locator");
+    let composition = &model.composition.name;
+    format_ident!("__nitori_{composition}_locate_{index}")
+}
+
+pub(super) fn locator_helpers(model: &Model<'_>) -> Vec<TokenStream> {
+    let q = &model.composition.name;
+    let root = &model.composition.root;
+    model.composition.locators.iter().map(|locator| {
+        let name = selector_name(model, locator);
+        let kind = &locator.kind;
+        let select = &locator.select;
+        quote! {
+            #[allow(non_snake_case)]
+            fn #name(
+                root: &::nitori_driver::call::RootMut<'_, #q>,
+                from: &::nitori_driver::structure::KeyRoute<#root>,
+            ) -> ::nitori_driver::structure::KeyAddress<#root, #kind> {
+                let select: fn(&::nitori_driver::call::RootMut<'_, #q>, &::nitori_driver::structure::KeyRoute<#root>)
+                    -> ::nitori_driver::structure::KeyAddress<#root, #kind> = #select;
+                select(root, from)
+            }
+        }
+    }).collect()
+}
+
+fn kind_index(model: &Model<'_>, kind: &Type) -> Option<usize> {
+    model
+        .nodes
+        .iter()
+        .position(|node| spelling(&node.view.kind) == spelling(kind))
+}
+
+pub(super) fn request_kind(model: &Model<'_>, target: &Type) -> Option<usize> {
+    let (word, args) = type_word(target).ok()?;
+    if let ("NodeRequest", [root, kind]) = (word.as_str(), args.as_slice())
+        && model.composition.is_root(root)
+    {
+        return kind_index(model, &model.composition.share_kind((*kind).clone()));
+    }
+    None
+}
+
+pub(super) fn uses_tree(model: &Model<'_>, origin: usize, needs: &Needs) -> bool {
+    fn needs_tree(model: &Model<'_>, origin: usize, ty: &Type) -> bool {
+        type_word(ty).is_ok_and(|(word, args)| match (word.as_str(), args.as_slice()) {
+            ("At" | "Under" | "OwnAddress", _) => true,
+            ("Requests", [target]) => request_kind(model, target)
+                .is_some_and(|kind| !model.chain(origin).any(|ancestor| ancestor == kind)),
+            ("FromPart", [_, inner]) => needs_tree(model, origin, inner),
+            _ => false,
+        })
+    }
+    needs
+        .items
+        .iter()
+        .any(|need| needs_tree(model, origin, &need.resolved))
+}
+
+pub(super) struct Projection {
+    pub position: TokenStream,
+    pub body: TokenStream,
+}
+
+pub(super) fn project(model: &Model<'_>, origin: usize, needs: &Needs) -> Result<Projection> {
+    project_with_state(model, origin, needs, None)
+}
+
+pub(super) fn project_component(
+    model: &Model<'_>,
+    origin: usize,
+    needs: &Needs,
+    slot: usize,
+) -> Result<Projection> {
+    project_with_state(
+        model,
+        origin,
+        needs,
+        Some(resolve::Column { kind: origin, slot }),
+    )
+}
+
+fn project_with_state(
+    model: &Model<'_>,
+    origin: usize,
+    needs: &Needs,
+    state: Option<resolve::Column>,
+) -> Result<Projection> {
+    let resolved = resolve::Plan::new(model, origin, needs, state)?;
+    let position = emit::top_position(model, &resolved.needs, needs.list);
+    let body = emit::projection(model, origin, &resolved, state);
+    Ok(Projection { position, body })
+}
+
+pub(super) fn binding(
+    model: &Model<'_>,
+    origin: usize,
+    needs: &Needs,
+    base: &TokenStream,
+    marker: &TokenStream,
+) -> Result<TokenStream> {
+    let Projection { position, body } = project(model, origin, needs)?;
+    let q = &model.composition.name;
+    let kind = &model.nodes[origin].view.kind;
+    Ok(quote! {
+        impl ::nitori_driver::driver::PlanDepth<#q, #kind> for #marker {
+            const DEPTH: usize = 0;
+        }
+        impl ::nitori_driver::call::BindLoan<#q, #kind, #base> for #marker {
+            type Position = #position;
+            fn bind<R>(
+                root: ::nitori_driver::call::RootMut<'_, #q>,
+                at: &::nitori_driver::structure::KeyAddress<::nitori_driver::call::RootOf<#q>, #kind>,
+                context: &mut ::nitori_driver::call::ContextOf<#q>,
+                f: impl for<'a> FnOnce(::nitori_driver::need::View<'a, #base, Self::Position>) -> R,
+            ) -> Option<R> {
+                let projected = { #body }?;
+                Some(f(projected))
+            }
+        }
+    })
+}

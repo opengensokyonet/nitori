@@ -5,7 +5,7 @@ use quote::{format_ident, quote};
 use syn::{Ident, Result, Type};
 
 use super::{
-    Answers, BuiltFields, Model, answer,
+    Answers, BuiltFields, Model, advanced, answer,
     declarations::spelling,
     needs::{BuildNeeds, Needs, prefix},
     scoped,
@@ -43,7 +43,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
     let pack = format_ident!("{q}Pack");
     let tables = format_ident!("{q}Tables");
 
-    let mut callbacks = Vec::new();
+    let mut callbacks = advanced::locator_helpers(model);
     let mut view_fields = Vec::new();
     let mut child_views = Vec::new();
     let mut rows = Vec::new();
@@ -103,9 +103,11 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
 
         let Ops {
             declarations,
+            helpers,
             started,
             ending,
         } = operations(model, answers, index)?;
+        callbacks.extend(helpers);
         let operation_callback = format_ident!("__nitori_{q}_{index}_operations");
         callbacks.push(quote! {
             #[allow(non_snake_case)]
@@ -192,6 +194,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
 
 struct Ops {
     declarations: Vec<TokenStream>,
+    helpers: Vec<TokenStream>,
     started: TokenStream,
     ending: TokenStream,
 }
@@ -200,16 +203,41 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
     let node = &model.nodes[index];
     let view = &node.view.name;
     let kind = &node.view.kind;
+    let q = &model.composition.name;
     let mut declarations = Vec::new();
+    let mut helpers = Vec::new();
 
-    for component in &node.components {
+    for (slot, component) in node.components.iter().enumerate() {
         let ty = component.ty;
         let owner = &model.composition.parts[component.owner];
         let field = &component.field;
         let plan = &component.plan;
         let union = format_ident!("{plan}Loan");
         let branch = format_ident!("{plan}Fields");
-        let needs = answer(answers, ty, "Component")?;
+        let needs = answer(model, answers, ty, "Component")?;
+        if advanced::uses_tree(model, index, &needs) {
+            let advanced::Projection { position, body } =
+                advanced::project_component(model, index, &needs, slot)?;
+            let vis = &model.nodes[0].view.visibility;
+            helpers.push(quote! {
+                /// Borrows the component state and its declared inputs.
+                #vis struct #plan;
+                impl ::nitori_driver::driver::GeneratedProjection for #plan {}
+                impl ::nitori_driver::call::ComponentProjection<#kind, #plan, #owner, #ty> for #q {
+                    type Needs = <#ty as ::nitori_driver::component::Component<
+                        #owner, ::nitori_driver::call::PartsOf<#q>, #kind
+                    >>::Needs;
+                    type Position = #position;
+                    fn project<'a>(
+                        ::nitori_driver::driver::Projection { root, at, context }:
+                            ::nitori_driver::driver::Projection<'a, '_, Self, #kind>,
+                    ) -> Option<::nitori_driver::component::ComponentView<'a, #ty, Self::Needs, Self::Position>> {
+                        #body
+                    }
+                }
+            });
+            continue;
+        }
         let fields = needs.fields(model, index)?;
         declarations.push(quote! {
             component [#plan] [#union] owner [#owner] state [#ty]
@@ -220,18 +248,37 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
     }
     for (slot, call) in node.calls.iter().enumerate() {
         let prefix = format_ident!("{view}Call{slot}");
-        let needs = answer(answers, call, "CallKind")?;
-        let q = &model.composition.name;
+        let needs = answer(model, answers, call, "CallKind")?;
         let base = quote!(<#call as ::nitori_driver::call::CallKind<#q, #kind>>::Needs);
-        declarations.push(binding(model, index, call, &prefix, &needs, base)?);
+        if advanced::uses_tree(model, index, &needs) {
+            helpers.push(advanced::binding(
+                model,
+                index,
+                &needs,
+                &base,
+                &quote!(#call),
+            )?);
+        } else {
+            declarations.push(binding(model, index, call, &prefix, &needs, base)?);
+        }
     }
     if let Some(handler) = node.handler {
         let prefix = format_ident!("{view}Handler");
-        let needs = answer(answers, handler, "HandleRequest")?;
+        let needs = answer(model, answers, handler, "HandleRequest")?;
         let priority = &model.composition.priority;
         let base =
             quote!(<#handler as ::nitori_driver::request::HandleRequest<#kind, #priority>>::Needs);
-        declarations.push(binding(model, index, handler, &prefix, &needs, base)?);
+        if advanced::uses_tree(model, index, &needs) {
+            helpers.push(advanced::binding(
+                model,
+                index,
+                &needs,
+                &base,
+                &quote!(#handler),
+            )?);
+        } else {
+            declarations.push(binding(model, index, handler, &prefix, &needs, base)?);
+        }
     }
     let mut runners = Vec::new();
     for (edge, point) in ["started", "ending"].into_iter().enumerate() {
@@ -243,11 +290,40 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
         let when = format_ident!("{point}");
         let runner = format_ident!("{view}Lifecycle{edge}");
         let union = format_ident!("{runner}Loan");
+        let inputs = reactions
+            .iter()
+            .map(|reaction| answer(model, answers, reaction, "Reaction"))
+            .collect::<Result<Vec<_>>>()?;
+        if inputs
+            .iter()
+            .any(|needs| advanced::uses_tree(model, index, needs))
+        {
+            let point = if edge == 0 {
+                format_ident!("NodeStarted")
+            } else {
+                format_ident!("NodeEnding")
+            };
+            let mut branches = Vec::new();
+            for (slot, (reaction, needs)) in reactions.iter().zip(inputs).enumerate() {
+                let marker = format_ident!("{runner}Binding{slot}");
+                let base = quote!(<#reaction as ::nitori_driver::react::Reaction<
+                    ::nitori_driver::react::#point<#kind>
+                >>::Needs);
+                let binding = advanced::binding(model, index, &needs, &base, &quote!(#marker))?;
+                helpers.push(quote! { struct #marker; #binding });
+                branches.push(quote!([#reaction] with [#marker]));
+            }
+            declarations.push(quote! {
+                lifecycle #when [#runner] [#union] on [#kind] from_scoped { #(#branches)* }
+            });
+            runners.push(quote!(#runner));
+            continue;
+        }
         let mut branches = Vec::new();
         for (slot, reaction) in reactions.iter().enumerate() {
             let name = format_ident!("{runner}Fields{slot}");
             let method = format_ident!("lend_{slot}");
-            let needs = answer(answers, reaction, "Reaction")?;
+            let needs = answer(model, answers, reaction, "Reaction")?;
             let fields = needs.fields(model, index)?;
             branches.push(quote!([#reaction] #method #name { #(#fields),* }));
         }
@@ -263,6 +339,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
     let started = runners.remove(0);
     Ok(Ops {
         declarations,
+        helpers,
         started,
         ending,
     })
@@ -316,7 +393,7 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
             values,
             uses_key: key,
             borrows_parent: parent,
-        } = answer(answers, ty, "Build")?.build(model, index)?;
+        } = answer(model, answers, ty, "Build")?.build(model, index)?;
         uses_key |= key;
         borrows_parent |= parent;
         let constructor = quote! {

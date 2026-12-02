@@ -9,15 +9,15 @@ use nitori_hetero::list;
 
 use super::{
     core,
-    fixture::{FixtureLeafView, FixtureRootView, Leaf, Level, QT, Step, Top, TopAsk, clock, notes},
+    fixture::{Ctl, FixtureRootView, Leaf, Level, QT, Step, Top, TopAsk, clock, notes},
     outer, poll,
 };
 use crate::{
-    call::tests::{ConnOneView, ConnTwoLinkView, ConnTwoView, Q1, Q2},
-    driver::{Driver, OperateError},
+    call::tests::{ConnOneView, ConnTwoView, Q1, Q2},
+    driver::{Driver, OperateError, ViewField},
     request::NodeRequest,
     structure::KeyAddress,
-    test_fixtures::fixtures::{CloseConn, Conn2, LinkId, LinkPath, TestClock},
+    test_fixtures::fixtures::{CloseConn, Conn2, LinkCore, LinkId, LinkPath, TestClock},
 };
 
 #[test]
@@ -28,9 +28,9 @@ fn it_lends_at_the_node_or_finds_none() {
         .add::<Leaf, _>(nitori_hetero::list![1], vec![], Level::Low)
         .unwrap();
     let at = |k| KeyAddress::<Top, Top>::child::<Leaf, _>(k);
-    let key = d.operate(&at(1), |FixtureLeafView { ctl, .. }| ctl.key);
+    let key = d.operate(&at(1), |view| ViewField::<Ctl>::field(&view).key);
     assert_eq!(key, Ok(Some(1)));
-    let none = d.operate(&at(9), |FixtureLeafView { ctl, .. }| ctl.key);
+    let none = d.operate(&at(9), |view| ViewField::<Ctl>::field(&view).key);
     assert_eq!(none, Ok(None));
 }
 
@@ -125,7 +125,7 @@ fn asked_to_close_either_connection_ends_the_driver() {
     // a link path's core, lent from outside, then the connection closed
     let id = d.operate(
         &KeyAddress::<Conn2, Conn2>::child::<LinkPath, _>(LinkId(1)),
-        |ConnTwoLinkView { link_core, .. }| link_core.rx,
+        |view| ViewField::<LinkCore>::field(&view).rx,
     );
     assert!(matches!(id, Ok(Some(_))));
     let out = d.operate(&KeyAddress::here(), |ConnTwoView { requests, .. }| {
@@ -150,11 +150,11 @@ fn short_phases_keep_one_request_batch() {
     let leaf = KeyAddress::<Top, Top>::child::<Leaf, _>(2);
     let result = driver.operate_named().leaf_batch(&root, |mut batch| {
         assert_eq!(batch.hub(|_| ()), ());
-        assert!(batch.leaf_present(|present| present));
+        assert!(batch.leaf_present(|leaves| leaves.get(&2).is_some()));
         batch.requests(|requests| {
             requests.push(NodeRequest::new(root.clone(), TopAsk::End(2, 0)));
         });
-        batch.leaf_present(|present| present)
+        batch.leaf_present(|leaves| leaves.get(&2).is_some())
     });
     assert_eq!(result, Ok(Some(true)));
     assert_eq!(driver.operate(&leaf, |_| ()), Ok(None));

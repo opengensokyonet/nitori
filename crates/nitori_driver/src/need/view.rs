@@ -1,9 +1,12 @@
 //! What a need is lent as: positions, the shapes of a result and the
 //! member-by-member access every shape gives.
-#[cfg(test)]
 use alloc::vec::Vec;
+use core::marker::PhantomData;
 
-use nitori_hetero::list::{FullList, NonEmpty, for_list_shapes};
+use nitori_hetero::list::{FullList, List, List0, List1, List7, NonEmpty, for_list_shapes};
+
+use super::MemberNeed;
+use crate::structure::{ChildStorage, OptionStorage, SlotStorage};
 
 /// Where a list of needs is lent: what follows from the structure for each
 /// need, so that the view's type comes from the need alone, with the
@@ -64,6 +67,10 @@ macro_rules! list_need {
             type View<'t, P: Pos> = Self;
         }
 
+        impl MemberNeed for $empty {
+            type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self>;
+        }
+
         impl FullListNeed for $empty {
             type FullView<'t, P: Pos> = Self;
         }
@@ -89,6 +96,12 @@ macro_rules! list_need {
             type View<'t, P: Pos> = list_need!(
                 @views [$krate::list::$shape] [$r, 't, P] [] [$($item)+]
             );
+        }
+
+        impl<$($item: Need,)+ $r: FullListNeed> MemberNeed for
+            $krate::list::$shape<$($item,)+ $r>
+        {
+            type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self::View<'t, P::Inner>>;
         }
 
         list_need!(@full [$krate::list::$shape] [$r] [$($item)+]);
@@ -118,7 +131,7 @@ for_list_shapes!(list_need);
 
 /// The shape of the result of an [`Under`](super::Under), which the
 /// structure decides: the anchor itself ([`Single`]), at most one node
-/// ([`Optional`]).
+/// ([`Optional`]), or nodes told apart by a key ([`Keyed`]).
 pub trait Shape: 'static {
     /// What tells the members apart.
     type Key: Clone + PartialEq + 'static;
@@ -139,6 +152,11 @@ impl Shape for Single {
 /// of [`Members`].
 pub struct SingleView<V>(V);
 impl<V> SingleView<V> {
+    /// Wraps the value of the single member.
+    pub fn new(value: V) -> Self {
+        Self(value)
+    }
+
     /// The value itself.
     pub fn into_inner(self) -> V {
         self.0
@@ -162,6 +180,13 @@ pub struct Optional;
 impl Shape for Optional {
     type Key = ();
     type Out<V> = Option<V>;
+}
+
+/// At least one level between the anchor and members keeps keyed children.
+pub struct Keyed<K>(PhantomData<fn() -> K>);
+impl<K: Clone + PartialEq + 'static> Shape for Keyed<K> {
+    type Key = K;
+    type Out<V> = KeyedView<K, V>;
 }
 
 /// The members of a result, one by one, whatever its shape: a single
@@ -244,17 +269,19 @@ impl<V> Members<V> for Option<V> {
 ///
 /// The members are in the order the driver keeps them; finding a key is
 /// linear, as it is in the stores.
-#[cfg(test)]
-pub(crate) struct KeyedView<K, V> {
+pub struct KeyedView<K, V> {
     members: Vec<(K, V)>,
     /// For each member, whether it is in the lend point's own branch.
     own: Vec<bool>,
 }
-#[cfg(test)]
 impl<K, V> KeyedView<K, V> {
     /// A view of `members`, none of them under the same key, each with
     /// whether it is in the lend point's own branch.
     pub(crate) fn new(members: Vec<(K, V, bool)>) -> Self {
+        Self::from_members(members)
+    }
+
+    fn from_members(members: impl IntoIterator<Item = (K, V, bool)>) -> Self {
         let (members, own) = members.into_iter().map(|(k, v, o)| ((k, v), o)).unzip();
         Self { members, own }
     }
@@ -265,6 +292,10 @@ impl<K, V> KeyedView<K, V> {
     /// How many members there are.
     pub fn len(&self) -> usize {
         self.members.len()
+    }
+    /// Whether there are no members.
+    pub fn is_empty(&self) -> bool {
+        self.members.is_empty()
     }
     /// Every member with its key.
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
@@ -298,7 +329,6 @@ impl<K, V> KeyedView<K, V> {
         (KeyedView::new(own), KeyedView::new(rest))
     }
 }
-#[cfg(test)]
 impl<K: PartialEq, V> KeyedView<K, V> {
     /// The member under `key`.
     pub fn get(&self, key: &K) -> Option<&V> {
@@ -312,7 +342,6 @@ impl<K: PartialEq, V> KeyedView<K, V> {
             .map(|(_, v)| v)
     }
 }
-#[cfg(test)]
 impl<K: PartialEq, V> Members<V> for KeyedView<K, V> {
     type Key = K;
     fn len(&self) -> usize {
@@ -338,6 +367,169 @@ impl<K: PartialEq, V> Members<V> for KeyedView<K, V> {
     }
 }
 
+/// The storage of a direct child, independently of the order of view declarations.
+#[doc(hidden)]
+pub trait MemberStorage<K>: crate::structure::NodeKind {
+    /// The storage of child kind `K`.
+    type Storage: ChildStorage;
+}
+
+impl<Parent, Child, I> MemberStorage<Child> for Parent
+where
+    Parent: crate::structure::NodeKind,
+    Parent::Children: crate::call::__pack::FindInKids<
+            Child,
+            I = crate::structure::AtChild<I, crate::structure::route::IsSelf>,
+        > + crate::structure::ChildOfKind<Child, I>,
+{
+    type Storage = crate::structure::StorageAt<Parent::Children, I>;
+}
+
+/// A member route that ends at its anchor.
+#[doc(hidden)]
+pub struct Here;
+
+/// A member route taking a child edge of storage kind `S` before `Tail`.
+#[doc(hidden)]
+pub struct Below<S, Tail>(PhantomData<fn() -> (S, Tail)>);
+
+/// The keys and output shape for a plan's route from an anchor to its members.
+#[doc(hidden)]
+pub trait MemberRoute {
+    /// The keys of the route in anchor-to-member order, skipping unkeyed edges.
+    type Keys: MemberKeys;
+    /// The shape of the resulting view.
+    type Shape: Shape;
+    /// Wraps the traversed members in the route's output shape.
+    fn collect<V>(
+        values: impl IntoIterator<Item = (Self::Keys, V, bool)>,
+    ) -> <Self::Shape as Shape>::Out<V>;
+}
+
+impl MemberRoute for Here {
+    type Keys = List0;
+    type Shape = Single;
+
+    fn collect<V>(values: impl IntoIterator<Item = (List0, V, bool)>) -> SingleView<V> {
+        let mut values = values.into_iter();
+        // An empty route selects its live anchor.
+        let (_, value, _) = values
+            .next()
+            .expect("a single member route selects its anchor");
+        debug_assert!(values.next().is_none());
+        SingleView::new(value)
+    }
+}
+
+impl<S: MemberEdge<Tail>, Tail: MemberRoute> MemberRoute for Below<S, Tail> {
+    type Keys = S::Keys;
+    type Shape = <Self::Keys as MemberKeys>::Shape;
+
+    fn collect<V>(
+        values: impl IntoIterator<Item = (Self::Keys, V, bool)>,
+    ) -> <Self::Shape as Shape>::Out<V> {
+        Self::Keys::collect(values)
+    }
+}
+
+impl<S: MemberEdge<Tail>, Tail: MemberRoute> Below<S, Tail> {
+    /// Includes the current edge's key if the storage is keyed.
+    pub fn prepend_key(key: &S::Key, tail: Tail::Keys) -> <Self as MemberRoute>::Keys {
+        S::prepend_key(key, tail)
+    }
+}
+
+/// Adds a storage edge to a member route.
+#[doc(hidden)]
+pub trait MemberEdge<Tail: MemberRoute>: ChildStorage {
+    /// The keys of the new route.
+    type Keys: MemberKeys;
+    /// Includes the edge key when the storage is keyed.
+    fn prepend_key(key: &Self::Key, tail: Tail::Keys) -> Self::Keys;
+}
+
+impl<Tail: MemberRoute> MemberEdge<Tail> for OptionStorage {
+    type Keys = Tail::Keys;
+
+    fn prepend_key(_: &(), tail: Tail::Keys) -> Self::Keys {
+        tail
+    }
+}
+
+impl<K: Clone + Eq + 'static, Tail: MemberRoute> MemberEdge<Tail> for SlotStorage<K>
+where
+    <Tail::Keys as List>::Prepended<K>: MemberKeys,
+{
+    type Keys = <Tail::Keys as List>::Prepended<K>;
+
+    fn prepend_key(key: &K, tail: Tail::Keys) -> Self::Keys {
+        tail.prepend(key.clone())
+    }
+}
+
+/// A canonical list of the keys on a route below an anchor.
+#[doc(hidden)]
+pub trait MemberKeys: List {
+    /// The output shape when this list describes a nonempty route.
+    type Shape: Shape;
+    /// Wraps the traversed members, using a bare key for a single keyed edge.
+    fn collect<V>(
+        values: impl IntoIterator<Item = (Self, V, bool)>,
+    ) -> <Self::Shape as Shape>::Out<V>;
+}
+
+impl MemberKeys for List0 {
+    type Shape = Optional;
+
+    fn collect<V>(values: impl IntoIterator<Item = (Self, V, bool)>) -> Option<V> {
+        let mut values = values.into_iter();
+        let value = values.next().map(|(_, value, _)| value);
+        debug_assert!(values.next().is_none());
+        value
+    }
+}
+
+impl<K: Clone + PartialEq + 'static> MemberKeys for List1<K> {
+    type Shape = Keyed<K>;
+
+    fn collect<V>(values: impl IntoIterator<Item = (Self, V, bool)>) -> KeyedView<K, V> {
+        KeyedView::from_members(
+            values
+                .into_iter()
+                .map(|(List1(key, List0), value, own)| (key, value, own)),
+        )
+    }
+}
+
+macro_rules! multiple_member_keys {
+    (empty $empty:path) => {};
+    (segment $krate:ident::list::List1; $r:ident $tail:ident; ($first:ident $value:ident)) => {
+        // A List1 segment can precede a full segment.
+        multiple_member_keys!(@impl [Head, A, B, C, D, E, F, G, $r: FullList]
+            [List1<Head, List7<A, B, C, D, E, F, G, $r>>]);
+    };
+    (segment $krate:ident::list::$shape:ident; $r:ident $tail:ident;
+        $(($item:ident $value:ident))+
+    ) => {
+        multiple_member_keys!(@impl [$($item,)+ $r: FullList]
+            [$krate::list::$shape<$($item,)+ $r>]);
+    };
+    (@impl [$($param:tt)*] [$keys:ty]) => {
+        impl<$($param)*> MemberKeys for $keys
+        where
+            Self: Clone + PartialEq + 'static,
+        {
+            type Shape = Keyed<Self>;
+
+            fn collect<V>(values: impl IntoIterator<Item = (Self, V, bool)>) -> KeyedView<Self, V> {
+                KeyedView::from_members(values)
+            }
+        }
+    };
+}
+
+for_list_shapes!(multiple_member_keys);
+
 #[cfg(test)]
 mod list_tests {
     use core::marker::PhantomData;
@@ -350,6 +542,23 @@ mod list_tests {
     struct AddressPos<T>(PhantomData<T>);
     impl<T: 'static> Pos for AddressPos<T> {
         type Address = T;
+    }
+
+    #[test]
+    fn member_keys_keep_the_whole_route_across_segments() {
+        type Edge<T> = Below<SlotStorage<u8>, T>;
+        type OneSegment = Edge<Edge<Edge<Edge<Edge<Edge<Edge<Here>>>>>>>;
+        type Route = Edge<Below<OptionStorage, OneSegment>>;
+
+        let tail = list![2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8];
+        let tail = Below::<OptionStorage, OneSegment>::prepend_key(&(), tail);
+        let keys = Route::prepend_key(&1u8, tail);
+        let view = Route::collect([(keys, "member", true)]);
+
+        assert_eq!(
+            view.get(&list![1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8]),
+            Some(&"member"),
+        );
     }
 
     #[test]

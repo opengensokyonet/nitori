@@ -55,6 +55,7 @@ pub use path::{
     Append, End, FromAddress, KeyedPath, NodePath, ParentPath, PathFrom, SplitLast, Step,
 };
 pub(crate) use route_info::RouteInfo;
+pub(crate) use segmented_routes::AtChild;
 pub use share::Share;
 pub(crate) use share::ShareAt;
 pub use storage::{AtMostOne, ChildStorage, Occupied, SlotVec, Store, StoreOf};

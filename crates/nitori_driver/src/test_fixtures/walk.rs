@@ -1,355 +1,118 @@
 //! What a named operation lends along its route and below each anchor.
 #![allow(
     dead_code,
-    reason = "the generated root view exposes fields that the subtree tests do not read"
+    reason = "only some fields of the generated views are exercised"
 )]
+
 use alloc::{vec, vec::Vec};
 use core::time::Duration;
 
-use nitori_hetero::{list, list_pat};
+use nitori_hetero::{List, list, list_pat};
 
-mod read;
-mod write;
-
-use super::{
-    fixtures::*,
-    parts::{
-        CoreArgs, EndingAtConn, EndingAtLink, LossArgs, Rtt, StartedAtConn, StartedAtLink,
-        WatchArgs, take_log,
-    },
-};
+use super::{fixtures::*, parts::*};
 use crate::{
-    __migration_composition,
-    call::{PartsOf, tests::connection_fields},
-    component::{Build, Held},
-    driver::{Driver, child_storage_ref, test_core},
-    need::{ComponentWaker, EmptyPos, KeyedView, WakerOf},
-    structure::{KeyAddress, Store},
+    call::tests::{
+        __nitori_CallKind_BudgetA, __nitori_CallKind_BudgetB, __nitori_CallKind_Closing,
+        __nitori_CallKind_Sending, __nitori_CallKind_Waiting, BudgetA, BudgetB, Closing, Sending,
+        Waiting,
+        contributed::{__nitori_CallKind_Receiving, Receiving},
+    },
+    component::Held,
+    composition,
+    driver::{Driver, ViewField, child_key_step, child_storage_ref, test_core},
+    need::{At, Mut, OwnKey, Ref, Under, WakerOf},
+    structure::KeyAddress,
 };
 
 struct WalkComposition;
-struct ReadPlannerWaker;
 
-#[macro_export]
-#[doc(hidden)]
-macro_rules! __nitori_driver_walk_operations {
+fn matching_entry(
+    root: &crate::call::RootMut<'_, WalkComposition>,
+    route: &crate::structure::KeyRoute<Conn1>,
+) -> KeyAddress<Conn1, Entry> {
+    let path =
+        child_key_step::<Conn1, LogicalPath, _>(route).expect("a fixture link is under a path");
+    let link =
+        child_key_step::<LogicalPath, LinkPath, _>(path.below).expect("the lend point is a link");
+    for (key, node) in child_storage_ref::<Conn1, LogicalPath, _, _>(root).iter() {
+        if child_storage_ref::<LogicalPath, Entry, _, _>(node)
+            .find(link.key)
+            .is_some()
+        {
+            return KeyAddress::below::<LogicalPath, _, _>(
+                *key,
+                KeyAddress::child::<Entry, _>(*link.key),
+            );
+        }
+    }
+    panic!("each fixture link has an entry under its link ID");
+}
+
+macro_rules! walk_phases {
     (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
         $($callback)+! {
             $($state)* => [
-                scoped two_anchors_over_one_kind [TwoAnchors] [read::TwoAnchors<'a>] on [LinkPath] {
-                    |root, at, _context| { read::two_anchors(read::paths(root), at) }
-                }
-                scoped a_lend_point_missing_on_the_way_down [MissingLendPoint]
-                    [read::AllLinks<'a, Planner>] on [LinkPath] {
-                    |root, at, _context| {
-                        let paths = read::paths(root);
-                        read::path_at(paths, at)?;
-                        Some(read::all_planners(paths))
-                    }
-                }
-                scoped nested_unders_at_and_above_each_member [NestedUnders]
-                    [read::PathRead<'a>] on [Conn1] {
-                    |root, _at, _context| { Some(read::PathRead::new(read::paths(root))) }
-                }
-                scoped nested_unders_one_member_at_a_time [NestedUndersOne]
-                    [read::PathRead<'a>] on [Conn1] {
-                    |root, _at, _context| { Some(read::PathRead::new(read::paths(root))) }
-                }
-                scoped a_plus_at_each_member_reads_above_it [PlusReadsAbove]
-                    [write::PathBranches<'a>] on [Conn1] {
-                    |root, _at, _context| { Some(write::path_branches(root)) }
-                }
-                scoped a_plus_one_member_at_a_time_reads_above_it [PlusReadsAboveOne]
-                    [write::PathBranches<'a>] on [Conn1] {
-                    |root, _at, _context| { Some(write::path_branches(root)) }
-                }
-                scoped a_locator_above_each_member_in_a_plus [LocateEntryInPlus]
-                    [Vec<LinkCredit<'a>>] on [Conn1] {
-                        |root, _at, _context| {
-                            let paths = read::paths(root);
-                            let mut loan = Vec::new();
-                            for (_, path) in paths.iter() {
-                                let links = child_storage_ref::<LogicalPath, LinkPath, _, _>(path);
-                                for (key, link) in links.iter() {
-                                    let credit = paths.iter().find_map(|(_, p)| {
-                                        let entries =
-                                            child_storage_ref::<LogicalPath, Entry, _, _>(p);
-                                        let entry = entries.get(entries.find(key)?)?;
-                                        Some(&entry.data.credit)
-                                    }).expect("each fixture link has an entry under its link ID");
-                                    loan.push(LinkCredit {
-                                        key: *key,
-                                        link: &link.data.link_core,
-                                        credit,
-                                    });
-                                }
-                            }
-                            Some(loan)
-                        }
-                    }
-                scoped one_member_at_a_time_takes_above_it_exclusive [MutAboveOneAtATime]
-                    [write::LinkWrites<'a>] on [Conn1] {
-                    |root, _at, _context| { Some(write::write_links(root)) }
-                }
-                scoped on_the_way_up_beside_unders_over_the_same_kinds [DirectBesideUnders]
-                    [write::OwnFields<'a>] on [LinkPath] {
-                    |root, at, _context| { write::own_beside_members(root, at) }
-                }
-                scoped on_the_way_up_in_a_plus_beside_an_under [PlusBesideUnder]
-                    [write::PlannerAndLinks<'a>] on [LinkPath] {
-                    |root, at, _context| { write::planner_and_links(root, at) }
-                }
-                scoped an_anchor_inside_above_the_one_outside [NestedAnchorAbove]
-                    [read::AnchorInside<'a>] on [LinkPath] {
-                    |root, at, _context| { read::anchor_inside(read::paths(root), at) }
-                }
-                scoped nested_unders_lent_at_a_link [NestedUndersAtLink]
-                    [read::PathRead<'a>] on [LinkPath] {
-                    |root, at, _context| {
-                        let paths = read::paths(root);
-                        read::path_at(paths, at)?;
-                        Some(read::PathRead::new(paths))
-                    }
-                }
-                scoped read_link_cores [ReadLinkCores] [read::AllLinks<'a, LinkCore>] on [Conn1] {
-                    |root, _at, _context| { Some(read::all_link_cores(read::paths(root))) }
-                }
-                scoped read_planners_and_records [ReadPlannersAndRecords]
-                    [read::PlannersAndRecords<'a>] on [Conn1] {
-                    |root, _at, _context| { Some(read::planners_and_records(read::paths(root))) }
-                }
-                direct shared_keys [SharedKeys] on [LinkPath] from [LinkView<'a>] {
-                    read SharedKeyFields {
-                        ref parent.parent.keys as first: Keys,
-                        ref parent.parent.keys as second: Keys,
-                    }
-                }
-                call [ReadPlannerWaker] [ReadPlannerWakerLoan] needs [WakerOf<Planner>]
-                    on [LinkPath] from [LinkView<'a>] output [scalar] {
-                        read ReadPlannerWakerFields { copy wakers.planner as current: ComponentWaker }
-                    }
                 scoped waker_reborrows [WakerReborrows] [WakerReborrowLoan<'a>] on [LinkPath] {
                     phases {
                         first => [ReadPlannerWaker] needs [WakerOf<Planner>],
                         again => [ReadPlannerWaker] needs [WakerOf<Planner>],
                     }
                 }
-                scoped descend_to_links [DescendToLinks] [write::LinkMembers<'a>] on [LogicalPath] {
-                    |root, at, _context| { write::links_below_path(root, at) }
-                }
-                scoped ascend_to_paths [AscendToPaths] [KeyedView<PathKey, &'a mut SentRecords>]
-                    on [LinkPath] {
-                    |root, at, _context| { write::paths_above_link(root, at) }
-                }
-                scoped member_wakers [MemberWakers] [Vec<(PathKey, LinkId, ComponentWaker)>] on [Conn1] {
-                    |root, _at, _context| {
-                        let paths = read::paths(root);
-                        Some(paths.iter().flat_map(|(path_key, path)| {
-                            let links = child_storage_ref::<LogicalPath, LinkPath, _, _>(path);
-                            links.iter().map(|(link_key, link)| (
-                                *path_key, *link_key,
-                                $crate::driver::waker_source(link).component::<Planner>(&link.data.planner),
-                            ))
-                        }).collect())
-                    }
-                }
-                scoped read_planners [ReadPlanners] [read::AllLinks<'a, Planner>] on [Conn1] {
-                    |root, _at, _context| { Some(read::all_planners(read::paths(root))) }
-                }
             ]
         }
     };
 }
 
-macro_rules! walk_core {
-    ([$($callback:tt)+] ($($state:tt)*) (conn)) => {
-        $($callback)+! { $($state)* => [conn_core: ConnCore, keys: Keys] }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (entry)) => {
-        $($callback)+! { $($state)* => [credit: Credit, limit: LinkLimit] }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (link)) => {
-        $($callback)+! { $($state)* => [link_core: LinkCore, planner: Planner] }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (empty)) => {
-        $($callback)+! { $($state)* => [] }
-    };
-}
-
-macro_rules! walk_loss {
-    ([$($callback:tt)+] ($($state:tt)*) (conn)) => {
-        $($callback)+! { $($state)* => [recovery_factory: RecoveryFactory] }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (path)) => {
-        $($callback)+! { $($state)* => [sent_records: SentRecords] }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (recovery)) => {
-        $($callback)+! { $($state)* => [congestion: Congestion] }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (empty)) => {
-        $($callback)+! { $($state)* => [] }
-    };
-}
-
-macro_rules! walk_watch {
-    ([$($callback:tt)+] ($($state:tt)*) (link)) => {
-        $($callback)+! { $($state)* => [rtt: crate::component::Held<Rtt>] }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (empty)) => {
-        $($callback)+! { $($state)* => [] }
-    };
-}
-
-macro_rules! walk_builders {
-    (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
-        $($callback)+! { $($state)* => [
-            build root [BuildWalkRoot] on [Conn1] {
-                |start, args| {
-                    type Parts = PartsOf<WalkComposition>;
-                    let list_pat![core, loss, _] = args;
-                    let conn = <ConnCore as Build<Core, Parts, Conn1>>::build::<EmptyPos>(
-                        start, core, args, nitori_hetero::list::List0,
-                    );
-                    let keys = <Keys as Build<Core, Parts, Conn1>>::build::<EmptyPos>(
-                        start, core, args, nitori_hetero::list::List0,
-                    );
-                    let factory = <RecoveryFactory as Build<Loss, Parts, Conn1>>::build::<EmptyPos>(
-                        start, loss, args, nitori_hetero::list::List0,
-                    );
-                    WalkRootStorage::from_fields(conn, keys, factory)
-                }
-            }
-            build child [BuildWalkPath] on [LogicalPath] {
-                |_root, _at, start, args, _context| {
-                    type Parts = PartsOf<WalkComposition>;
-                    let list_pat![_, loss, _] = args;
-                    let sent = <SentRecords as Build<Loss, Parts, LogicalPath>>::build::<EmptyPos>(
-                        start, loss, args, nitori_hetero::list::List0,
-                    );
-                    Some(WalkPathStorage::from_fields(sent))
-                }
-            }
-            build child [BuildWalkEntry] on [Entry] {
-                |_root, _at, start, args, _context| {
-                    type Parts = PartsOf<WalkComposition>;
-                    let list_pat![core, _, _] = args;
-                    let credit = <Credit as Build<Core, Parts, Entry>>::build::<EmptyPos>(
-                        start, core, args, nitori_hetero::list::List0,
-                    );
-                    let limit = <LinkLimit as Build<Core, Parts, Entry>>::build::<EmptyPos>(
-                        start, core, args, nitori_hetero::list::List0,
-                    );
-                    Some(WalkEntryStorage::from_fields(credit, limit))
-                }
-            }
-            build child [BuildWalkLink] on [LinkPath] {
-                |root, at, start, args, _context| {
-                    use crate::driver::child_key_step;
-                    type Parts = PartsOf<WalkComposition>;
-                    let list_pat![core, _, watch] = args;
-                    let path = child_key_step::<Conn1, LogicalPath, _>(at.route())?;
-                    let link = child_key_step::<LogicalPath, LinkPath, _>(path.below)?;
-                    let link_core = <LinkCore as Build<Core, Parts, LinkPath>>::build::<EmptyPos>(
-                        start, core, args, nitori_hetero::list::List0,
-                    );
-                    let data = root.into_data();
-                    let planner = <Planner as Build<Core, Parts, LinkPath>>::build::<EmptyPos>(
-                        start, core, args,
-                        list![*link.key, &data.keys, &mut data.recovery_factory],
-                    );
-                    let rtt = <Held<Rtt> as Build<Watch, Parts, LinkPath>>::build::<EmptyPos>(
-                        start, watch, args, nitori_hetero::list::List0,
-                    );
-                    Some(WalkLinkStorage::from_fields(link_core, planner, rtt))
-                }
-            }
-            build child [BuildWalkRecovery] on [Recovery] {
-                |root, at, start, args, _context| {
-                    use crate::{call::tests::link::LinkLoans, driver::child_key_step};
-                    type Parts = PartsOf<WalkComposition>;
-                    let list_pat![_, loss, _] = args;
-                    let path = child_key_step::<Conn1, LogicalPath, _>(at.route())?;
-                    let link = child_key_step::<LogicalPath, LinkPath, _>(path.below)?;
-                    let parent = KeyAddress::below::<LogicalPath, _, _>(
-                        *path.key,
-                        KeyAddress::child::<LinkPath, _>(*link.key),
-                    );
-                    let parent = WalkComposition::link_fields(root, &parent)?;
-                    let congestion = <Congestion as Build<Loss, Parts, Recovery>>::build::<EmptyPos>(
-                        start, loss, args, list![&*parent.planner, ()],
-                    );
-                    Some(WalkRecoveryStorage::from_fields(congestion))
-                }
-            }
-        ] }
-    };
-}
-
-__migration_composition!(
-    impl for WalkComposition: Conn1, Parts, TestClock, u8;
-    root_view WalkRootView, WalkRootWakers from WalkRootStorage {
-        [walk_core](conn), [walk_loss](conn), [walk_watch](empty),
+composition! {
+    impl for WalkComposition: Conn1, TestClock, u8;
+    parts [Core, Loss, Watch];
+    views {
+        WalkRootView for Conn1;
+        WalkPathView for LogicalPath under Conn1 key PathKey;
+        WalkEntryView for Entry under LogicalPath key LinkId;
+        WalkLinkView for LinkPath under LogicalPath key LinkId;
+        WalkRecoveryView for Recovery under LinkPath key ();
     }
-    operations WalkOperations {
-        [__nitori_driver_walk_operations](),
-        [connection_fields](Conn1, WalkRootView, LinkView, [parent.parent], LogicalPath, PathView),
-        [walk_builders](),
+    handlers [Conn1: super::fixtures::Closing];
+    locators {
+        [Credit] on [Entry] => matching_entry;
     }
-    node_views {
-        PathView, PathWakers for [LogicalPath] from WalkPathStorage
-        via [[Conn1 => LogicalPath; WalkRootView]] {
-            [walk_core](empty), [walk_loss](path), [walk_watch](empty)
-        }
-        EntryView, EntryWakers for [Entry] from WalkEntryStorage
-        via [[Conn1 => LogicalPath; WalkRootView] [LogicalPath => Entry; PathView]] {
-            [walk_core](entry), [walk_loss](empty), [walk_watch](empty)
-        }
-        LinkView, LinkWakers for [LinkPath] from WalkLinkStorage key [LinkId]
-        via [[Conn1 => LogicalPath; WalkRootView] [LogicalPath => LinkPath; PathView]] {
-            [walk_core](link), [walk_loss](empty), [walk_watch](link)
-        }
-        RecoveryView, RecoveryWakers for [Recovery] from WalkRecoveryStorage
-        via [[Conn1 => LogicalPath; WalkRootView] [LogicalPath => LinkPath; PathView] [LinkPath => Recovery; LinkView]] {
-            [walk_core](empty), [walk_loss](recovery), [walk_watch](empty)
-        }
+    scoped {
+        two_anchors_over_one_kind [TwoAnchors] on [LinkPath]
+            needs [List![Under<SentRecords, Ref<Planner>>, Under<ConnCore, Ref<Planner>>]];
+        a_lend_point_missing_on_the_way_down [MissingLendPoint] on [LinkPath]
+            needs [Under<ConnCore, Ref<Planner>>];
+        nested_unders_at_and_above_each_member [NestedUnders] on [Conn1]
+            needs [Under<ConnCore, List![Ref<SentRecords>, Under<SentRecords, Ref<Planner>>, Under<ConnCore, Ref<Planner>>]>];
+        nested_unders_one_member_at_a_time [NestedUndersOne] on [Conn1]
+            needs [Under<ConnCore, List![Ref<SentRecords>, Under<SentRecords, Ref<Planner>>, Under<ConnCore, Ref<Planner>>]>];
+        a_plus_at_each_member_reads_above_it [PlusReadsAbove] on [Conn1]
+            needs [Under<ConnCore, List![Mut<SentRecords>, Under<ConnCore, Ref<LinkCore>>]>];
+        a_plus_one_member_at_a_time_reads_above_it [PlusReadsAboveOne] on [Conn1]
+            needs [List![Under<ConnCore, Mut<SentRecords>>, Under<ConnCore, Ref<LinkCore>>]];
+        a_locator_above_each_member_in_a_plus [LocateEntryInPlus] on [Conn1]
+            needs [Under<ConnCore, List![OwnKey<LinkId>, Ref<LinkCore>, At<Credit, Ref<Credit>>]>];
+        one_member_at_a_time_takes_above_it_exclusive [MutAboveOneAtATime] on [Conn1]
+            needs [List![Under<ConnCore, Ref<SentRecords>>, Under<ConnCore, Mut<LinkCore>>]];
+        on_the_way_up_beside_unders_over_the_same_kinds [DirectBesideUnders] on [LinkPath]
+            needs [List![Mut<Planner>, Mut<SentRecords>, Under<ConnCore, Ref<LinkCore>>, Under<ConnCore, Ref<Credit>>]];
+        on_the_way_up_in_a_plus_beside_an_under [PlusBesideUnder] on [LinkPath]
+            needs [List![Mut<Planner>, Under<ConnCore, Ref<LinkCore>>]];
+        an_anchor_inside_above_the_one_outside [NestedAnchorAbove] on [LinkPath]
+            needs [Under<SentRecords, List![Ref<LinkCore>, Under<ConnCore, Ref<Planner>>]>];
+        nested_unders_lent_at_a_link [NestedUndersAtLink] on [LinkPath]
+            needs [Under<ConnCore, List![Ref<SentRecords>, Under<SentRecords, Ref<Planner>>, Under<ConnCore, Ref<Planner>>]>];
+        read_link_cores [ReadLinkCores] on [Conn1] needs [Under<ConnCore, Ref<LinkCore>>];
+        read_planners_and_records [ReadPlannersAndRecords] on [Conn1]
+            needs [List![Under<ConnCore, Ref<Planner>>, Under<ConnCore, Ref<SentRecords>>]];
+        shared_keys [SharedKeys] on [LinkPath] needs [List![Ref<Keys>, Ref<Keys>]];
+        [ReadPlannerWaker] on [LinkPath] needs [WakerOf<Planner>];
+        descend_to_links [DescendToLinks] on [LogicalPath] needs [Under<ConnCore, Mut<LinkCore>>];
+        ascend_to_paths [AscendToPaths] on [LinkPath] needs [Under<ConnCore, Mut<SentRecords>>];
+        member_wakers [MemberWakers] on [Conn1] needs [Under<ConnCore, WakerOf<Planner>>];
+        read_planners [ReadPlanners] on [Conn1] needs [Under<ConnCore, Ref<Planner>>];
     }
-    component_rows WalkRows {
-        WalkRootStorage for [Conn1] { [walk_core](conn), [walk_loss](conn), [walk_watch](empty) }
-        WalkPathStorage for [LogicalPath] { [walk_core](empty), [walk_loss](path), [walk_watch](empty) }
-        WalkEntryStorage for [Entry] { [walk_core](entry), [walk_loss](empty), [walk_watch](empty) }
-        WalkLinkStorage for [LinkPath] { [walk_core](link), [walk_loss](empty), [walk_watch](link) }
-        WalkRecoveryStorage for [Recovery] { [walk_core](empty), [walk_loss](recovery), [walk_watch](empty) }
-    }
-    kind_tables Pack, Tables {
-        conn: Conn1 [(), ()] components [ConnState, KeysState, FactoryState],
-        path: LogicalPath [(), ()] components [SentState] build [BuildWalkPath],
-        entry: Entry [(), ()] components [CreditState, LimitState] build [BuildWalkEntry],
-        link: LinkPath [StartLink, EndLink]
-            components [CoreState, PlannerState, RttState] build [BuildWalkLink],
-        recovery: Recovery [(), ()] components [RecoveryState] build [BuildWalkRecovery],
-    }
-    root_build [BuildWalkRoot]
-);
-
-impl crate::call::tests::link::LinkLoans for WalkComposition {
-    fn link_fields<'a>(
-        root: crate::call::RootMut<'a, Self>,
-        at: &KeyAddress<Conn1, LinkPath>,
-    ) -> Option<crate::call::tests::link::LinkFields<'a>> {
-        use crate::driver::operation_step;
-        let address = crate::structure::resolve_node(&root, at.route())?;
-        let path = operation_step::<Conn1, LogicalPath, _, _>(root.into_parts(), address, false)?;
-        let link = operation_step::<LogicalPath, LinkPath, _, _>(path.child, path.below, true)?;
-        let list_pat![recovery] = link.child.children.into_mut();
-        Some(crate::call::tests::link::LinkFields {
-            key: link.key?,
-            planner: &mut link.child.data.planner,
-            core: &mut link.child.data.link_core,
-            sent: &mut link.data.sent_records,
-            keys: &path.data.keys,
-            congestion: recovery.as_mut().map(|node| &mut node.data.congestion),
-        })
-    }
+    operations WalkOperations { [walk_phases]() }
 }
 
 fn link_at(path: u32, link: u32) -> KeyAddress<Conn1, LinkPath> {
@@ -387,9 +150,18 @@ fn walk_driver() -> Driver<WalkComposition> {
         }
     }
     // The constructors leave each entry at zero credit.
-    for (_, path) in core.root.children.0.iter_mut() {
-        for (id, entry) in path.children.0.iter_mut() {
-            entry.data.credit.available = 10 * id.0;
+    for (path, links) in [(10, &[1, 2][..]), (20, &[3][..])] {
+        for &link in links {
+            let entry = KeyAddress::<Conn1, Conn1>::below::<LogicalPath, _, _>(
+                PathKey(path),
+                KeyAddress::child::<Entry, _>(LinkId(link)),
+            );
+            driver
+                .operate(&entry, |mut row| {
+                    ViewField::<Credit>::field_mut(&mut row).available = 10 * link;
+                })
+                .unwrap()
+                .unwrap();
         }
     }
     take_log();
@@ -401,16 +173,11 @@ fn two_anchors_over_one_kind() {
     let mut driver = walk_driver();
     let got = driver
         .operate_named()
-        .two_anchors_over_one_kind(&link_at(10, 1), |loan| {
-            let path: Vec<_> = loan
-                .near
+        .two_anchors_over_one_kind(&link_at(10, 1), |list_pat![near, all]| {
+            let path: Vec<_> = near.iter().map(|(key, p)| (*key, p.next_pn)).collect();
+            let conn: Vec<_> = all
                 .iter()
-                .map(|&(key, p)| (*key, p.next_pn))
-                .collect();
-            let conn: Vec<_> = loan
-                .all
-                .iter()
-                .map(|&((path, link), p)| ((*path, *link), p.next_pn))
+                .map(|(list_pat![path, link], p)| ((*path, *link), p.next_pn))
                 .collect();
             (path, conn)
         })
@@ -445,10 +212,7 @@ fn nested_unders_at_and_above_each_member() {
         .operate_named()
         .nested_unders_at_and_above_each_member(&KeyAddress::here(), |loan| {
             loan.iter()
-                .map(|path| {
-                    let _ = path.records;
-                    (*path.key, path.near().len(), path.all.len())
-                })
+                .map(|(key, list_pat![_records, near, all])| (*key, near.len(), all.len()))
                 .collect::<Vec<_>>()
         })
         .unwrap();
@@ -462,12 +226,8 @@ fn nested_unders_one_member_at_a_time() {
         .operate_named()
         .nested_unders_one_member_at_a_time(&KeyAddress::here(), |loan| {
             loan.iter()
-                .map(|path| {
-                    (
-                        *path.key,
-                        path.near().map(|(key, _)| *key).collect::<Vec<_>>(),
-                        path.all.len(),
-                    )
+                .map(|(key, list_pat![_records, near, all])| {
+                    (*key, near.keys().copied().collect::<Vec<_>>(), all.len())
                 })
                 .collect::<Vec<_>>()
         })
@@ -486,10 +246,10 @@ fn a_plus_at_each_member_reads_above_it() {
     let mut driver = walk_driver();
     let got = driver
         .operate_named()
-        .a_plus_at_each_member_reads_above_it(&KeyAddress::here(), |mut loan| {
-            let mut seen = Vec::new();
-            loan.for_each_path(|key, _records, links| seen.push((key, links.len())));
-            seen
+        .a_plus_at_each_member_reads_above_it(&KeyAddress::here(), |loan| {
+            loan.iter()
+                .map(|(key, list_pat![_records, links])| (*key, links.len()))
+                .collect::<Vec<_>>()
         })
         .unwrap();
     assert_eq!(got, Some(vec![(PathKey(10), 3), (PathKey(20), 3)]));
@@ -500,20 +260,17 @@ fn a_plus_one_member_at_a_time_reads_above_it() {
     let mut driver = walk_driver();
     let got = driver
         .operate_named()
-        .a_plus_one_member_at_a_time_reads_above_it(&KeyAddress::here(), |mut loan| {
-            let mut seen = Vec::new();
-            loan.for_each_path(|key, _records, links| seen.push((key, links.len())));
-            seen
-        })
+        .a_plus_one_member_at_a_time_reads_above_it(
+            &KeyAddress::here(),
+            |list_pat![mut records, links]| {
+                records
+                    .iter_mut()
+                    .map(|(&key, _records)| (key, links.len()))
+                    .collect::<Vec<_>>()
+            },
+        )
         .unwrap();
     assert_eq!(got, Some(vec![(PathKey(10), 3), (PathKey(20), 3)]));
-}
-
-/// The shares from a link and its matching entry.
-struct LinkCredit<'a> {
-    key: LinkId,
-    link: &'a LinkCore,
-    credit: &'a Credit,
 }
 
 #[test]
@@ -524,10 +281,7 @@ fn a_locator_above_each_member_in_a_plus() {
         .a_locator_above_each_member_in_a_plus(&KeyAddress::here(), |loans| {
             loans
                 .iter()
-                .map(|loan| {
-                    let _ = loan.link;
-                    (loan.key, loan.credit.available)
-                })
+                .map(|(_, list_pat![key, _link, credit])| (*key, credit.available))
                 .collect::<Vec<_>>()
         })
         .unwrap();
@@ -542,16 +296,20 @@ fn one_member_at_a_time_takes_above_it_exclusive() {
     let mut driver = walk_driver();
     let got = driver
         .operate_named()
-        .one_member_at_a_time_takes_above_it_exclusive(&KeyAddress::here(), |mut loan| {
-            let mut seen = Vec::new();
-            loan.for_each_path(|key, links| {
-                for link in links.iter_mut() {
-                    link.rx += 1;
-                }
-                seen.push((key, links.len()));
-            });
-            seen
-        })
+        .one_member_at_a_time_takes_above_it_exclusive(
+            &KeyAddress::here(),
+            |list_pat![paths, mut links]| {
+                paths
+                    .keys()
+                    .map(|&key| {
+                        for (_, link) in links.iter_mut() {
+                            link.rx += 1;
+                        }
+                        (key, links.len())
+                    })
+                    .collect::<Vec<_>>()
+            },
+        )
         .unwrap();
     assert_eq!(got, Some(vec![(PathKey(10), 3), (PathKey(20), 3)]));
     let got = driver
@@ -568,18 +326,21 @@ fn on_the_way_up_beside_unders_over_the_same_kinds() {
     let mut driver = walk_driver();
     let got = driver
         .operate_named()
-        .on_the_way_up_beside_unders_over_the_same_kinds(&link_at(20, 3), |loan| {
-            loan.planner.next_pn += 1;
-            loan.records.acked = 7;
-            (loan.links.len(), loan.credits.len())
-        })
+        .on_the_way_up_beside_unders_over_the_same_kinds(
+            &link_at(20, 3),
+            |list_pat![planner, records, links, credits]| {
+                planner.next_pn += 1;
+                records.acked = 7;
+                (links.len(), credits.len())
+            },
+        )
         .unwrap();
     assert_eq!(got, Some((3, 3)));
     let got = driver
         .operate_named()
-        .read_planners_and_records(&KeyAddress::here(), |loan| {
-            let planners: Vec<_> = loan.planners.iter().map(|(_, p)| p.next_pn).collect();
-            let records: Vec<_> = loan.records.iter().map(|(_, r)| r.acked).collect();
+        .read_planners_and_records(&KeyAddress::here(), |list_pat![planners, records]| {
+            let planners: Vec<_> = planners.iter().map(|(_, p)| p.next_pn).collect();
+            let records: Vec<_> = records.iter().map(|(_, r)| r.acked).collect();
             (planners, records)
         })
         .unwrap();
@@ -591,9 +352,9 @@ fn on_the_way_up_in_a_plus_beside_an_under() {
     let mut driver = walk_driver();
     let got = driver
         .operate_named()
-        .on_the_way_up_in_a_plus_beside_an_under(&link_at(10, 2), |mut loan| {
-            loan.planner().next_pn += 1;
-            loan.links().len()
+        .on_the_way_up_in_a_plus_beside_an_under(&link_at(10, 2), |list_pat![planner, links]| {
+            planner.next_pn += 1;
+            links.len()
         })
         .unwrap();
     assert_eq!(got, Some(3));
@@ -612,9 +373,8 @@ fn an_anchor_inside_above_the_one_outside() {
     let got = driver
         .operate_named()
         .an_anchor_inside_above_the_one_outside(&link_at(10, 1), |loan| {
-            loan.near
-                .iter()
-                .map(|&(key, _)| (*key, loan.all.len()))
+            loan.iter()
+                .map(|(key, list_pat![_link, all])| (*key, all.len()))
                 .collect::<Vec<_>>()
         })
         .unwrap();
@@ -628,10 +388,7 @@ fn nested_unders_lent_at_a_link() {
         .operate_named()
         .nested_unders_lent_at_a_link(&link_at(10, 1), |loan| {
             loan.iter()
-                .map(|path| {
-                    let _ = path.records;
-                    (*path.key, path.near().len(), path.all.len())
-                })
+                .map(|(key, list_pat![_records, near, all])| (*key, near.len(), all.len()))
                 .collect::<Vec<_>>()
         })
         .unwrap();
@@ -644,16 +401,16 @@ fn members_resolve_distinct_wakers_and_repeat_shared_borrows() {
     let at = link_at(10, 1);
     let (here, root) = driver
         .operate(&at, |view| {
-            (view.wakers.planner, view.parent.parent.wakers.conn_core)
+            (
+                ViewField::<Planner>::waker(&view),
+                ViewField::<ConnCore>::waker(&view),
+            )
         })
         .unwrap()
         .unwrap();
     let same_keys = driver
         .operate_named()
-        .shared_keys(&at, |mut loan| {
-            let fields = loan.read();
-            core::ptr::eq(fields.first, fields.second)
-        })
+        .shared_keys(&at, |list_pat![first, second]| core::ptr::eq(first, second))
         .unwrap();
     assert_eq!(same_keys, Some(true));
 
@@ -667,7 +424,12 @@ fn members_resolve_distinct_wakers_and_repeat_shared_borrows() {
 
     let members = driver
         .operate_named()
-        .member_wakers(&KeyAddress::here(), |wakers| wakers)
+        .member_wakers(&KeyAddress::here(), |wakers| {
+            wakers
+                .iter()
+                .map(|(list_pat![path, link], waker)| (*path, *link, *waker))
+                .collect::<Vec<_>>()
+        })
         .unwrap()
         .unwrap();
     assert_eq!(members.len(), 3);
@@ -695,11 +457,16 @@ fn names_separate_own_ancestors_and_descendants_from_other_branches() {
                 core.rx += 1;
             }
             assert_eq!(
-                own.keys().copied().collect::<Vec<_>>(),
+                own.keys()
+                    .map(|list_pat![path, key]| (*path, *key))
+                    .collect::<Vec<_>>(),
                 [(PathKey(10), key), (PathKey(10), LinkId(2))]
             );
             assert_eq!(
-                other.keys().copied().collect::<Vec<_>>(),
+                other
+                    .keys()
+                    .map(|list_pat![path, key]| (*path, *key))
+                    .collect::<Vec<_>>(),
                 [(PathKey(20), LinkId(3)), (PathKey(20), key)]
             );
             assert!(other.iter().all(|(_, core)| core.rx == 0));
@@ -718,13 +485,14 @@ fn names_separate_own_ancestors_and_descendants_from_other_branches() {
     assert_eq!(above, Ok(Some(())));
     assert_eq!(
         driver.operate(&link_at(20, 1), |view| (
-            view.link_core.rx,
-            view.parent.sent_records.acked
+            ViewField::<LinkCore>::field(&view).rx,
+            ViewField::<SentRecords>::field(&view).acked
         )),
         Ok(Some((0, 7))),
     );
     assert_eq!(
-        driver.operate(&link_at(10, 1), |view| view.link_core.rx),
+        driver.operate(&link_at(10, 1), |view| ViewField::<LinkCore>::field(&view)
+            .rx),
         Ok(Some(1))
     );
 }

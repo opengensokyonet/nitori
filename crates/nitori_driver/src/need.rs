@@ -1,9 +1,9 @@
 //! Inputs of a component, call, request handler or reaction.
 //!
 //! A [`Need`] describes the shape of a borrow. A composition selects
-//! the fields for each view in its declared plans. Local loans can use the
-//! selected node and its ancestors. Parts declare plans that visit other
-//! branches.
+//! the fields for each view. [`Mut`] and [`Ref`] search upwards from the
+//! lend point. [`Under`] selects the members of a subtree, and [`At`] changes
+//! the lend point using a selector declared by the composition.
 //!
 //! Lists of inputs and their views have the same canonical segment shape.
 //! An input can also be a single field or a named structure. Plans must
@@ -59,10 +59,29 @@ mod waker;
 pub use cap::Cap;
 pub use context::{Clock, LentClock, RequestBox, Requests, WakeBox, Wakes};
 pub use locator::{AtTarget, Count, ExactlyOne};
-#[cfg(test)]
-pub(crate) use view::KeyedView;
-pub use view::{EmptyPos, Members, Need, Optional, Pos, Shape, Single, SingleView, View};
+#[doc(hidden)]
+pub use view::{Below, Here, MemberEdge, MemberKeys, MemberRoute, MemberStorage};
+pub use view::{
+    EmptyPos, Keyed, KeyedView, Members, Need, Optional, Pos, Shape, Single, SingleView, View,
+};
 pub use waker::{ComponentWaker, WakerOf};
+
+/// A structural position for an automatically selected node or collection.
+#[doc(hidden)]
+pub struct TreePosition<S, I>(PhantomData<fn() -> (S, I)>);
+
+impl<S: Shape, I: Pos> Pos for TreePosition<S, I> {
+    type Shape = S;
+    type Inner = I;
+}
+
+/// The address type of a generated tree loan.
+#[doc(hidden)]
+pub struct AddressPosition<A>(PhantomData<fn() -> A>);
+
+impl<A: 'static> Pos for AddressPosition<A> {
+    type Address = A;
+}
 
 /// An exclusive borrow of a component of type `X`.
 pub struct Mut<X>(PhantomData<fn() -> X>);
@@ -78,8 +97,11 @@ impl<X: 'static> Need for Ref<X> {
 
 /// The view of `T` at the members selected under an anchor `A`.
 ///
-/// The position supplies the shape of the result. The plan determines the
-/// anchor and selects its members.
+/// The composition finds the unique node on the current path carrying `A`,
+/// then the one kind at or below it that carries the member components of
+/// `T`. The route's storage determines the result: a [`SingleView`], an
+/// [`Option`], or a [`KeyedView`]. Each result supports [`Members`].
+/// An exclusive member need stays within that member's subtree.
 pub struct Under<A, T>(PhantomData<fn() -> (A, T)>);
 impl<A: 'static, T: MemberNeed> Need for Under<A, T> {
     type View<'t, P: Pos> = T::Collected<'t, P>;
@@ -100,9 +122,15 @@ impl<X: 'static> MemberNeed for Ref<X> {
 impl<B: AtTarget + 'static, T: Need> MemberNeed for At<B, T> {
     type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self::View<'t, P::Inner>>;
 }
+impl<A: 'static, T: MemberNeed> MemberNeed for Under<A, T> {
+    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self::View<'t, P::Inner>>;
+}
+
 /// `T` taken at the node the declared plan selects for the component `B`.
 ///
-/// Inside an [`Under`], the plan lends it separately for each selected member.
+/// The composition supplies one selector per `B` in its `locators` block.
+/// It must return a live node carrying `B`. The view follows [`AtTarget::Count`].
+/// Inside an [`Under`], the plan runs the selector for each selected member.
 pub struct At<B, T>(PhantomData<fn() -> (B, T)>);
 impl<B: AtTarget + 'static, T: Need> Need for At<B, T> {
     type View<'t, P: Pos> = <B::Count as Count>::Out<T::View<'t, P::Inner>>;
@@ -144,6 +172,26 @@ pub struct FromPart<P, N>(PhantomData<fn() -> (P, N)>);
 
 impl<P: 'static, N: Need> Need for FromPart<P, N> {
     type View<'t, Posn: Pos> = N::View<'t, Posn>;
+}
+
+impl<P: 'static, N: MemberNeed> MemberNeed for FromPart<P, N> {
+    type Collected<'t, Posn: Pos> = <Posn::Shape as Shape>::Out<Self::View<'t, Posn::Inner>>;
+}
+
+impl<K: 'static> MemberNeed for OwnKey<K> {
+    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self::View<'t, P::Inner>>;
+}
+impl<A: AddressForm> MemberNeed for OwnAddress<A> {
+    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self::View<'t, P::Inner>>;
+}
+impl<C: nitori_clock::MonotonicClock + 'static> MemberNeed for Clock<C> {
+    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self::View<'t, P::Inner>>;
+}
+impl<R: 'static> MemberNeed for Requests<R> {
+    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self::View<'t, P::Inner>>;
+}
+impl<Pr: 'static> MemberNeed for Wakes<Pr> {
+    type Collected<'t, P: Pos> = <P::Shape as Shape>::Out<Self::View<'t, P::Inner>>;
 }
 
 /// Shapes the fields of a plan into the view its needs expect.

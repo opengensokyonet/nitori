@@ -158,6 +158,7 @@ where
 }
 /// The needs of the handler of `K` under `Q`.
 type HandlerNeeds<Q, K> = <<K as NodeKind>::Handler as HandleRequest<K, PriorityOf<Q>>>::Needs;
+type HandlerPosition<Q, K, Plan> = <Plan as LendCall<Q, K, HandlerNeeds<Q, K>>>::Position;
 
 // ------------------------------------------------------------------ proving
 
@@ -190,7 +191,9 @@ where
     DeclaredSlots: CallList<Q, Desc<K>, CallsOfDesc<Q, K>>,
     Components: CompList<Q, Desc<K>, CompsOfDesc<Q, K>>,
     IlOf<Q, K>: BuildAt<Q, K, Build>,
-    K::Handler: HandleRequest<K, PriorityOf<Q>> + ProveHandler<Q, K, EmptyPos, Handler>,
+    K::Handler: HandleRequest<K, PriorityOf<Q>>
+        + ProveHandler<Q, K, HandlerPosition<Q, K, Handler>, Handler>,
+    Handler: LendCall<Q, K, HandlerNeeds<Q, K>>,
     ChildrenOf<K>: ProveChildren<Q, IK>,
 {
     PhantomData
@@ -213,7 +216,7 @@ where
     Desc<K>: KindDesc<Q, Kind = K>,
     H: HandleRequest<K, PriorityOf<Q>>,
     P: Pos,
-    Plan: LendCall<Q, K, H::Needs, P>,
+    Plan: LendCall<Q, K, H::Needs, Position = P>,
 {
 }
 
@@ -234,6 +237,9 @@ where
     O: Part<PartsOf<Q>>,
     C: Component<O, PartsOf<Q>, K>,
 {
+    /// The position at which this declaration lends the component's inputs.
+    type Position: Pos = EmptyPos;
+
     /// Borrows the component and its needs at the given address. Only a
     /// missing node gives `None`. A component that can run without one of
     /// its inputs represents its absence in the view.
@@ -241,7 +247,7 @@ where
         root: RootMut<'_, Q>,
         at: &KeyAddress<RootOf<Q>, K>,
         context: &mut ContextOf<Q>,
-        f: impl for<'a> FnOnce(ComponentView<'a, C, ComponentNeeds<Q, K, O, C>, EmptyPos>) -> R,
+        f: impl for<'a> FnOnce(ComponentView<'a, C, ComponentNeeds<Q, K, O, C>, Self::Position>) -> R,
     ) -> Option<R>;
 }
 
@@ -250,11 +256,13 @@ where
 pub trait ComponentProjection<K: NodeKind, Marker, Owner, State: 'static>: Composition {
     /// The inputs declared alongside the component.
     type Needs: Need;
+    /// The position at which this projection lends the component's inputs.
+    type Position: Pos = EmptyPos;
 
     /// Selects the component and its inputs. Only a missing node gives `None`.
     fn project<'a>(
         source: crate::driver::Projection<'a, '_, Self, K>,
-    ) -> Option<ComponentView<'a, State, Self::Needs, EmptyPos>>;
+    ) -> Option<ComponentView<'a, State, Self::Needs, Self::Position>>;
 }
 
 impl<Q, K, O, C, Marker> BindComponent<Q, K, O, C> for Marker
@@ -265,11 +273,13 @@ where
     C: Component<O, PartsOf<Q>, K>,
     Marker: crate::driver::GeneratedProjection,
 {
+    type Position = Q::Position;
+
     fn bind<R>(
         root: RootMut<'_, Q>,
         at: &KeyAddress<RootOf<Q>, K>,
         context: &mut ContextOf<Q>,
-        f: impl for<'a> FnOnce(ComponentView<'a, C, ComponentNeeds<Q, K, O, C>, EmptyPos>) -> R,
+        f: impl for<'a> FnOnce(ComponentView<'a, C, ComponentNeeds<Q, K, O, C>, Self::Position>) -> R,
     ) -> Option<R> {
         Q::project(crate::driver::Projection { root, at, context }).map(f)
     }
@@ -377,7 +387,7 @@ where
     (RootOf<Q>, RouteOf<Q, K>): FkPlace<PartsOf<Q>, FkOf<Q, K>, Kind0 = RootOf<Q>, Target = K>
         + AddressOf<FkOf<Q, K>, Kind0 = RootOf<Q>, Target = K>,
     K::Handler: HandleRequest<K, PriorityOf<Q>>,
-    Handler: LendCall<Q, K, HandlerNeeds<Q, K>, EmptyPos>,
+    Handler: LendCall<Q, K, HandlerNeeds<Q, K>>,
     PK: ChildOpsList<Q, FkOf<Q, K>, ChildrenOf<K>>,
 {
     type Calls = DeclaredSlots;
@@ -385,7 +395,9 @@ where
     type Children = PK;
     #[allow(private_interfaces)]
     fn handle(core: &mut Core<Q>, number: u32, fk: FkOf<Q, K>, request: K::Request) {
-        let edit = Edit::<K, HandlerAt<Q, K, Self, EmptyPos, Handler>>::new(core, number, fk);
+        let edit = Edit::<K, HandlerAt<Q, K, Self, HandlerPosition<Q, K, Handler>, Handler>>::new(
+            core, number, fk,
+        );
         <K::Handler as HandleRequest<K, PriorityOf<Q>>>::handle(edit, request);
     }
     fn ident(root: &RootNode<Q>, at: &FkOf<Q, K>) -> Option<NodeIdent> {
@@ -464,7 +476,10 @@ where
     }
 }
 
-type RunningCall<Q, K, C> = LentCall<Lent<Q, K, C, EmptyPos>, <C as CallKind<Q, K>>::Op>;
+type CallPosition<Q, K, C> =
+    <<C as CallKind<Q, K>>::Plan as LendCall<Q, K, <C as CallKind<Q, K>>::Needs>>::Position;
+type RunningCall<Q, K, C> =
+    LentCall<Lent<Q, K, C, CallPosition<Q, K, C>>, <C as CallKind<Q, K>>::Op>;
 type PinnedCall<Q, K, C> = Option<Pin<Box<RunningCall<Q, K, C>>>>;
 
 fn poll_declared_call<Q, K, C>(
@@ -480,14 +495,14 @@ where
     K: NodeKind,
     Desc<K>: KindDesc<Q, Kind = K>,
     C: CallKind<Q, K>,
-    C::Plan: LendCall<Q, K, C::Needs, EmptyPos>,
-    C::Op: RunsOn<Lent<Q, K, C, EmptyPos>> + 'static,
+    C::Plan: LendCall<Q, K, C::Needs>,
+    C::Op: RunsOn<Lent<Q, K, C, CallPosition<Q, K, C>>> + 'static,
 {
     // The host is restored after the poll. It borrows nothing from the view.
     let lent = host.clone();
     let (polled, lent) =
-        <C::Plan as LendCall<Q, K, C::Needs, EmptyPos>>::lend(root, at, context, move |view| {
-            let mut loan = Loan::<Q, K, C, EmptyPos> { view, host: lent };
+        <C::Plan as LendCall<Q, K, C::Needs>>::lend(root, at, context, move |view| {
+            let mut loan = Loan::<Q, K, C, CallPosition<Q, K, C>> { view, host: lent };
             let polled = call.poll_return_with_views(Pin::new(&mut loan), wake);
             (polled, loan.host)
         })?;
@@ -508,8 +523,8 @@ where
     K: NodeKind,
     Desc<K>: KindDesc<Q, Kind = K>,
     C: CallKind<Q, K>,
-    C::Plan: LendCall<Q, K, C::Needs, EmptyPos>,
-    C::Op: RunsOn<Lent<Q, K, C, EmptyPos>> + 'static,
+    C::Plan: LendCall<Q, K, C::Needs>,
+    C::Op: RunsOn<Lent<Q, K, C, CallPosition<Q, K, C>>> + 'static,
 {
     let Some(call) = slot.as_mut() else {
         return SlotPoll::NoCall;
@@ -536,12 +551,12 @@ macro_rules! calls_segment {
             Desc<K>: KindDesc<Q, Kind = K>,
             $list<$first, $($call,)* Rest>: ListRest,
             $first: CallKind<Q, K>,
-            $first::Plan: LendCall<Q, K, $first::Needs, EmptyPos>,
-            $first::Op: RunsOn<Lent<Q, K, $first, EmptyPos>> + 'static,
+            $first::Plan: LendCall<Q, K, $first::Needs>,
+            $first::Op: RunsOn<Lent<Q, K, $first, CallPosition<Q, K, $first>>> + 'static,
             $(
                 $call: CallKind<Q, K>,
-                $call::Plan: LendCall<Q, K, $call::Needs, EmptyPos>,
-                $call::Op: RunsOn<Lent<Q, K, $call, EmptyPos>> + 'static,
+                $call::Plan: LendCall<Q, K, $call::Needs>,
+                $call::Op: RunsOn<Lent<Q, K, $call, CallPosition<Q, K, $call>>> + 'static,
             )*
             Rest: FullList + ListRest,
             Self: CallList<Q, Desc<K>, Rest, Slots: FullList> +
@@ -635,7 +650,12 @@ where
 {
     fn wake(root: &mut RootNode<Q>, at: &FkOf<Q, K>, cx: &mut ContextOf<Q>) -> Option<()> {
         let address = <(RootOf<Q>, RouteOf<Q, K>) as AddressOf<_>>::address(at);
-        let result = Marker::bind(root.view_root_mut(), &address, cx, C::wake::<EmptyPos>);
+        let result = Marker::bind(
+            root.view_root_mut(),
+            &address,
+            cx,
+            C::wake::<Marker::Position>,
+        );
         checked_plan_result::<Q, K, Marker, _>(root, &address, result, "component wake")
     }
 
@@ -647,7 +667,7 @@ where
     ) -> Option<()> {
         let address = <(RootOf<Q>, RouteOf<Q, K>) as AddressOf<_>>::address(at);
         let result = Marker::bind(root.view_root_mut(), &address, cx, |view| {
-            C::end::<EmptyPos>(view, cause)
+            C::end::<Marker::Position>(view, cause)
         });
         checked_plan_result::<Q, K, Marker, _>(root, &address, result, "component end")
     }

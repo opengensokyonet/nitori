@@ -11,18 +11,15 @@ use nitori_hetero::{
     sum::{FullSum, Sum, Sum0, Sum2, for_sum_shapes},
 };
 
-use super::{
-    Q1, Q2, cx, host,
-    link::{LinkFields, LinkLoans},
-    noop,
-};
+use super::{Q1, Q2, cx, host, link::LinkLoans, noop};
 use crate::{
     call::{
-        CallFamily, CallKind, Composition, ContextOf, Declared, LoanNeeds, PartsOf, RootMut,
-        RootOf, poll_call, start_calls,
+        CallFamily, CallKind, Composition, Declared, LoanNeeds, PartsOf, RootMut, RootOf,
+        poll_call, start_calls,
     },
     capability::{Contribute, ContributionOf, DispatchRun, contribution::ContributionTo},
-    driver::{ScopedNeed, ScopedOperation, ShortContribution},
+    driver::ShortContribution,
+    export_needs,
     id::Numbered,
     need::{Mut, Pos, View},
     structure::KeyAddress,
@@ -190,37 +187,18 @@ where
 
 /// What a call that dispatches frames asks of the composition.
 pub trait DispatchesFrames:
-    LinkLoans + Composition<Parts: FrameSet<Sum: Decode + DispatchFrame<Self>>>
+    Composition<Parts: FrameSet<Sum: Decode + DispatchFrame<Self>>>
 {
 }
-impl<Q> DispatchesFrames for Q where
-    Q: LinkLoans + Composition<Parts: FrameSet<Sum: Decode + DispatchFrame<Q>>>
-{
-}
-
-/// The named loan for a receive call.
-pub struct ReceivePlan;
-
-impl<Q: LinkLoans> ScopedOperation<Q, LinkPath> for ReceivePlan {
-    type View<'a> = ReceiveFields<'a>;
-
-    fn lend<R>(
-        root: RootMut<'_, Q>,
-        at: &KeyAddress<RootOf<Q>, LinkPath>,
-        _: &mut ContextOf<Q>,
-        f: impl for<'a> FnOnce(Self::View<'a>) -> R,
-    ) -> Option<R> {
-        let LinkFields { core, sent, .. } = Q::link_fields(root, at)?;
-        Some(f(ReceiveFields { core, sent }))
-    }
-}
+impl<Q> DispatchesFrames for Q where Q: Composition<Parts: FrameSet<Sum: Decode + DispatchFrame<Q>>> {}
 
 /// A receive: every frame read, dispatched by the sum to its part,
 /// and what the contribution answered noted; a type byte no part has is noted as
 /// unknown.
+#[export_needs]
 impl<Q: DispatchesFrames> CallKind<Q, LinkPath> for Receiving {
-    type Needs = ScopedNeed<Q, LinkPath, ReceivePlan>;
-    type Plan = Declared<ReceivePlan>;
+    type Needs = List![Mut<LinkCore>, Mut<SentRecords>];
+    type Plan = Declared<Self>;
     type Op = Self;
     fn start(_: &mut u64) -> Self {
         Receiving::new()
@@ -231,13 +209,14 @@ pub async fn receiving<W: CallFamily<C = Receiving, Q: DispatchesFrames, K = Lin
     host: &mut impl LentAccess<Family = W>,
 ) {
     host.with(|mut view| {
-        let fields = view.needs();
+        let list_pat![core, sent] = view.needs();
+        let mut fields = ReceiveFields { core, sent };
         for raw in [(0, 5), (1, 2), (9, 9), (0, 3), (1, 4)] {
             match FramesOf::<W::Q>::decode(raw) {
                 Some(frame) => log(format!(
                     "{} -> {}",
                     raw.0,
-                    <FramesOf<W::Q> as DispatchFrame<W::Q>>::dispatch(frame, fields)
+                    <FramesOf<W::Q> as DispatchFrame<W::Q>>::dispatch(frame, &mut fields)
                 )),
                 None => log(format!("{} unknown", raw.0)),
             }
@@ -318,3 +297,5 @@ fn dispatched_through_the_bound() {
         ),
     );
 }
+
+pub(crate) use __nitori_CallKind_Receiving;

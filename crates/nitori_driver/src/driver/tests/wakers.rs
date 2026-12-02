@@ -7,11 +7,11 @@ use nitori_hetero::list;
 
 use super::{
     core,
-    fixture::{Leaf, Level, QT, Step, Top, clock, notes, take_wakers},
+    fixture::{Ctl, Leaf, Level, QT, Step, Top, clock, notes, take_wakers},
     outer, poll,
 };
 use crate::{
-    driver::{Driver, OperationView, root_context},
+    driver::{Driver, OperationView, ViewField, root_context},
     structure::KeyAddress,
 };
 
@@ -24,18 +24,18 @@ fn an_old_component_waker_does_not_wake_a_new_node() {
         .add::<Leaf, _>(nitori_hetero::list![5], vec![], Level::Low)
         .unwrap();
     let at = KeyAddress::<Top, Top>::child::<Leaf, _>(5);
-    let old = <QT as OperationView<Leaf>>::view(c.root.view_root_mut(), &at, &mut c.cx)
-        .expect("the leaf is there")
-        .wakers
-        .ctl;
+    let old = ViewField::<Ctl>::waker(
+        &<QT as OperationView<Leaf>>::view(c.root.view_root_mut(), &at, &mut c.cx)
+            .expect("the leaf is there"),
+    );
     c.end_for::<Leaf, _>(n, &3);
     c.after_lend();
     c.add::<Leaf, _>(nitori_hetero::list![5], vec![], Level::Low)
         .unwrap();
-    let new = <QT as OperationView<Leaf>>::view(c.root.view_root_mut(), &at, &mut c.cx)
-        .expect("the leaf is there")
-        .wakers
-        .ctl;
+    let new = ViewField::<Ctl>::waker(
+        &<QT as OperationView<Leaf>>::view(c.root.view_root_mut(), &at, &mut c.cx)
+            .expect("the leaf is there"),
+    );
     assert_ne!(old, new);
     // the calls of both leaves ran their one step and wait
     let (_, w) = outer();

@@ -151,7 +151,7 @@ macro_rules! __compose_scoped_plan {
         <$phase as $crate::driver::ScopedOperation<$q, $kind>>::View<$lifetime>
     };
     (@view [$q:ty, $kind:ty, $phase:ty, $lifetime:lifetime] [$needs:ty]) => {
-        $crate::need::View<$lifetime, $needs, $crate::need::EmptyPos>
+        $crate::need::View<$lifetime, $needs, <$phase as $crate::call::BindLoan<$q, $kind, $needs>>::Position>
     };
     (@lend [$q:ty, $kind:ty, $phase:ty] [$this:ident, $f:ident]) => {{
         let result = <$phase as $crate::driver::ScopedOperation<$q, $kind>>::lend(
@@ -249,7 +249,9 @@ macro_rules! __compose_scoped_reactions {
                         &self.at,
                         self.context,
                         |view| <$reaction as $crate::react::Reaction<$point>>::run::<
-                            $crate::need::EmptyPos
+                            <$binding as $crate::call::BindLoan<
+                                $q, $kind, <$reaction as $crate::react::Reaction<$point>>::Needs
+                            >>::Position
                         >(view, payload),
                     );
                     $crate::driver::expect_live_plan::<$kind, $binding, _>(result, "scoped reaction");

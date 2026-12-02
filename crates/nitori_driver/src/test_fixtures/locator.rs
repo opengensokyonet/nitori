@@ -79,7 +79,7 @@ fn matching_entry_lends_credit_and_limit() {
     credit.available += 1;
     assert_eq!((credit.available, limit.max), (21, 200));
 
-    let mut root = tree_two();
+    let mut root = tree_two_raw();
     let mut two = at_conn(&mut root, LinkId(1)).unwrap();
     let (credit, limit) = two.exact(0);
     assert_eq!((credit.available, limit.max), (10, 100));
@@ -95,7 +95,7 @@ fn entry_lookup_preserves_missing_keys() {
         at_path(&mut root, PathKey(10), LinkId(2)).map(|mut selected| selected.maybe(1).is_none());
     assert_eq!(absent, Some(true));
 
-    let mut root = tree_two();
+    let mut root = tree_two_raw();
     let absent = at_conn(&mut root, LinkId(2)).map(|mut selected| selected.maybe(1).is_none());
     assert_eq!(absent, Some(true));
 }

@@ -10,6 +10,7 @@ use core::cell::RefCell;
 use nitori_hetero::{List, list_pat};
 
 use super::fixtures::*;
+use crate::call::tests::contributed::Receiving;
 use crate::{
     call::tests::{BudgetA, BudgetB, Closing, Sending, Waiting, contributed as wire},
     capability::Contribution,
@@ -17,6 +18,7 @@ use crate::{
         ArgsOf, Build, Component, ComponentView, EndCause, FindArgs, Held, Part, PartList,
         part_args,
     },
+    export_needs,
     id::Numbered,
     need::{Members, Mut, OwnKey, Pos, Ref, Under, View},
     react::{NodeEnding, NodeStarted, Reaction, ReactionPoint},
@@ -50,7 +52,7 @@ crate::part! {
         type Args = CoreArgs;
         type Contributions = List![Contribution<wire::WireFrames, wire::CoreFrames>];
         components [Conn1: [ConnCore, Keys], Conn2: [ConnCore, Keys], Entry: [Credit, LinkLimit], LinkPath: [LinkCore, Planner]];
-        calls [LinkPath: [Sending, BudgetA, Waiting, Closing, wire::Receiving]];
+        calls [LinkPath: [Sending, BudgetA, Waiting, Closing, Receiving]];
         reactions [
             Conn1: [NodeStarted<LinkPath> => StartedAtConn, NodeEnding<LinkPath> => EndingAtConn],
             Conn2: [NodeStarted<LinkPath> => StartedAtConn, NodeEnding<LinkPath> => EndingAtConn],
@@ -76,7 +78,8 @@ crate::part! {
 // ------------------------------------------------------------------ components
 
 macro_rules! from_default {
-    ($($c:ty),*) => {$(
+    ($($c:ident),*) => {$(
+        #[export_needs]
         impl<O: Part<L>, L: PartList<L>, K: NodeKind> Build<O, L, K> for $c {
             fn build<P: Pos>(
                 _: &mut K::Start,
@@ -88,6 +91,7 @@ macro_rules! from_default {
             }
         }
 
+        #[export_needs]
         impl<O: Part<L>, L: PartList<L>, K: NodeKind> Component<O, L, K> for $c {}
     )*};
 }
@@ -102,6 +106,7 @@ from_default!(
 
 /// A link core starts with the window of the loss part, when the list of
 /// parts has it, and counts the key epoch when woken.
+#[export_needs]
 impl<O: Part<L>, L, K: NodeKind> Build<O, L, K> for LinkCore
 where
     L: PartList<L> + FindArgs<Loss, L>,
@@ -118,6 +123,7 @@ where
     }
 }
 
+#[export_needs]
 impl<O: Part<L>, L, K: NodeKind> Component<O, L, K> for LinkCore
 where
     L: PartList<L> + FindArgs<Loss, L>,
@@ -136,6 +142,7 @@ where
 /// A planner counts from the start of its link, its key and the key epoch,
 /// and takes one of the start for the next component; it notes how it
 /// ends.
+#[export_needs]
 impl<L: PartList<L>> Build<Core, L, LinkPath> for Planner {
     type BuildNeeds = List![OwnKey<LinkId>, Ref<Keys>, Mut<RecoveryFactory>];
     fn build<P: Pos>(
@@ -152,6 +159,7 @@ impl<L: PartList<L>> Build<Core, L, LinkPath> for Planner {
     }
 }
 
+#[export_needs]
 impl<L: PartList<L>> Component<Core, L, LinkPath> for Planner {
     type Needs = List![Ref<LinkCore>];
     fn end<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>, cause: EndCause<'_, u8>) {
@@ -164,6 +172,7 @@ impl<L: PartList<L>> Component<Core, L, LinkPath> for Planner {
 }
 
 /// A recovery's congestion starts with what its link's planner is at.
+#[export_needs]
 impl<L: PartList<L>> Build<Loss, L, Recovery> for Congestion {
     type BuildNeeds = List![Ref<Planner>, OwnKey<()>];
     fn build<P: Pos>(
@@ -179,6 +188,7 @@ impl<L: PartList<L>> Build<Loss, L, Recovery> for Congestion {
     }
 }
 
+#[export_needs]
 impl<L: PartList<L>> Component<Loss, L, Recovery> for Congestion {}
 
 /// An estimator the host chooses: a bare type parameter, so it is held.
@@ -194,6 +204,7 @@ impl Estimator for Rtt {
         Rtt { samples: 1 }
     }
 }
+#[export_needs]
 impl<X: Estimator + Numbered + 'static, L: PartList<L>, K: NodeKind> Build<Watch, L, K>
     for Held<X>
 {
@@ -207,6 +218,7 @@ impl<X: Estimator + Numbered + 'static, L: PartList<L>, K: NodeKind> Build<Watch
     }
 }
 
+#[export_needs]
 impl<X: Estimator + Numbered + 'static, L: PartList<L>, K: NodeKind> Component<Watch, L, K>
     for Held<X>
 {
@@ -229,6 +241,7 @@ impl ReactionPoint for PacketsSent {
 /// The core, at a link path, to packets sent: the link counts them, and so
 /// does its recovery's congestion, where there is one.
 pub struct RA1;
+#[export_needs]
 impl Reaction<PacketsSent> for RA1 {
     type Needs = List![Mut<LinkCore>, Under<LinkCore, Mut<Congestion>>];
     fn run<Q: Pos>(view: View<'_, Self::Needs, Q>, payload: &SentBatch) {
@@ -247,6 +260,7 @@ impl Reaction<PacketsSent> for RA1 {
 /// The loss part, at the connection, to packets sent: it reads the key
 /// epoch and the sent records.
 pub struct RA2;
+#[export_needs]
 impl Reaction<PacketsSent> for RA2 {
     type Needs = List![Ref<Keys>, Ref<SentRecords>];
     fn run<Q: Pos>(view: View<'_, Self::Needs, Q>, payload: &SentBatch) {
@@ -262,6 +276,7 @@ impl Reaction<PacketsSent> for RA2 {
 /// The core, at the connection, to a link path added: the connection
 /// counts it.
 pub struct StartedAtConn;
+#[export_needs]
 impl Reaction<NodeStarted<LinkPath>> for StartedAtConn {
     type Needs = List![Mut<ConnCore>, OwnKey<LinkId>];
     fn run<Q: Pos>(view: View<'_, Self::Needs, Q>, _: ()) {
@@ -272,6 +287,7 @@ impl Reaction<NodeStarted<LinkPath>> for StartedAtConn {
 }
 /// The core, at the link path itself, to it being added.
 pub struct StartedAtLink;
+#[export_needs]
 impl Reaction<NodeStarted<LinkPath>> for StartedAtLink {
     type Needs = List![Ref<Planner>];
     fn run<Q: Pos>(view: View<'_, Self::Needs, Q>, _: ()) {
@@ -281,6 +297,7 @@ impl Reaction<NodeStarted<LinkPath>> for StartedAtLink {
 }
 /// The core, at the connection, to a link path ending.
 pub struct EndingAtConn;
+#[export_needs]
 impl Reaction<NodeEnding<LinkPath>> for EndingAtConn {
     type Needs = List![Ref<LinkCore>, Mut<ConnCore>];
     fn run<Q: Pos>(view: View<'_, Self::Needs, Q>, _: ()) {
@@ -291,6 +308,7 @@ impl Reaction<NodeEnding<LinkPath>> for EndingAtConn {
 }
 /// The core, at the link path itself, to it ending.
 pub struct EndingAtLink;
+#[export_needs]
 impl Reaction<NodeEnding<LinkPath>> for EndingAtLink {
     type Needs = List![Ref<Planner>];
     fn run<Q: Pos>(view: View<'_, Self::Needs, Q>, _: ()) {
@@ -298,3 +316,23 @@ impl Reaction<NodeEnding<LinkPath>> for EndingAtLink {
         log(format!("ending@link {}", planner.next_pn));
     }
 }
+
+#[allow(
+    unused_imports,
+    reason = "shared by compositions of the same fixture parts"
+)]
+#[allow(
+    clippy::single_component_path_imports,
+    reason = "other fixture modules need the macro callbacks"
+)]
+pub(crate) use {
+    __nitori_Build_Congestion, __nitori_Build_ConnCore, __nitori_Build_Credit, __nitori_Build_Held,
+    __nitori_Build_Keys, __nitori_Build_LinkCore, __nitori_Build_LinkLimit, __nitori_Build_Planner,
+    __nitori_Build_RecoveryFactory, __nitori_Build_SentRecords, __nitori_Component_Congestion,
+    __nitori_Component_ConnCore, __nitori_Component_Credit, __nitori_Component_Held,
+    __nitori_Component_Keys, __nitori_Component_LinkCore, __nitori_Component_LinkLimit,
+    __nitori_Component_Planner, __nitori_Component_RecoveryFactory, __nitori_Component_SentRecords,
+    __nitori_Reaction_EndingAtConn, __nitori_Reaction_EndingAtLink, __nitori_Reaction_RA1,
+    __nitori_Reaction_RA2, __nitori_Reaction_StartedAtConn, __nitori_Reaction_StartedAtLink,
+    __nitori_part_Core, __nitori_part_Loss, __nitori_part_Watch,
+};

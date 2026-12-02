@@ -1,0 +1,344 @@
+//! Match tree needs to kinds and prove that simultaneous borrows can be split.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use syn::{Error, Result, Type};
+
+use super::{Locator, Model, kind_index, request_kind};
+use crate::composition::{
+    Component,
+    declarations::spelling,
+    needs::{Needs, component, diagnostic, items, type_word},
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Borrow {
+    Shared,
+    Exclusive,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Column {
+    pub kind: usize,
+    pub slot: usize,
+}
+
+pub(super) enum Selection<'a> {
+    Component(Column, Borrow),
+    Waker(Column),
+    Key(usize),
+    Address(usize),
+    Requests(usize),
+    Clock,
+    Wakes,
+    List(Vec<Selection<'a>>),
+    Under {
+        anchor: usize,
+        member: usize,
+        need: Box<Selection<'a>>,
+    },
+    At {
+        from: usize,
+        target: usize,
+        selector: &'a Locator,
+        need: Box<Selection<'a>>,
+    },
+}
+
+impl Selection<'_> {
+    pub fn is_exclusive(&self) -> bool {
+        match self {
+            Self::Component(_, Borrow::Exclusive) => true,
+            Self::Under { need, .. } | Self::At { need, .. } => need.is_exclusive(),
+            Self::List(items) => items.iter().any(Self::is_exclusive),
+            _ => false,
+        }
+    }
+}
+
+pub(super) struct Plan<'a> {
+    pub needs: Vec<Selection<'a>>,
+    pub fields: BTreeMap<Column, Borrow>,
+    pub wakers: BTreeSet<Column>,
+}
+
+impl<'a> Plan<'a> {
+    pub fn new(
+        model: &'a Model<'a>,
+        origin: usize,
+        needs: &Needs,
+        state: Option<Column>,
+    ) -> Result<Self> {
+        let mut result = Self {
+            needs: Vec::new(),
+            fields: state
+                .into_iter()
+                .map(|column| (column, Borrow::Exclusive))
+                .collect(),
+            wakers: BTreeSet::new(),
+        };
+        for need in &needs.items {
+            let selected = result
+                .resolve(model, origin, &need.resolved, &[], None)
+                .map_err(|error| diagnostic(&need.declared, error))?;
+            result.needs.push(selected);
+        }
+        Ok(result)
+    }
+
+    fn resolve(
+        &mut self,
+        model: &'a Model<'a>,
+        at: usize,
+        ty: &Type,
+        members: &[usize],
+        owner: Option<&Type>,
+    ) -> Result<Selection<'a>> {
+        if list_type(ty) {
+            return Ok(Selection::List(
+                items(ty)?
+                    .iter()
+                    .map(|item| self.resolve(model, at, item, members, None))
+                    .collect::<Result<_>>()?,
+            ));
+        }
+        let (word, args) = type_word(ty)?;
+        match (word.as_str(), args.as_slice()) {
+            ("FromPart", [owner, inner]) => self.resolve(model, at, inner, members, Some(owner)),
+            ("Ref" | "Mut" | "WakerOf", [component_type]) => {
+                let (kind, field) = component(model, at, component_type, owner)?;
+                let column = column(model, kind, field);
+                if word == "WakerOf" {
+                    self.wakers.insert(column);
+                    return Ok(Selection::Waker(column));
+                }
+                let mode = if word == "Mut" {
+                    Borrow::Exclusive
+                } else {
+                    Borrow::Shared
+                };
+                if mode == Borrow::Exclusive
+                    && members.iter().any(|&member| !within(model, kind, member))
+                {
+                    return Err(Error::new_spanned(
+                        ty,
+                        "an Under member cannot borrow a component outside its subtree exclusively",
+                    ));
+                }
+                if self
+                    .fields
+                    .get(&column)
+                    .is_some_and(|&old| old == Borrow::Exclusive || mode == Borrow::Exclusive)
+                {
+                    return Err(Error::new_spanned(
+                        ty,
+                        format!(
+                            "overlapping borrow of `{}` on `{}`",
+                            spelling(component_type),
+                            spelling(&model.nodes[kind].view.kind)
+                        ),
+                    ));
+                }
+                self.fields.insert(column, mode);
+                Ok(Selection::Component(column, mode))
+            }
+            ("Under", [anchor_type, inner]) => {
+                let (anchor, _) = component(model, at, anchor_type, None)?;
+                let mut direct = Vec::new();
+                let mut nested = Vec::new();
+                subjects(inner, None, &mut direct, &mut nested)?;
+                let subjects = if direct.is_empty() { nested } else { direct };
+                if subjects.is_empty() {
+                    return Err(Error::new_spanned(
+                        ty,
+                        "an Under member must be chosen by a component",
+                    ));
+                }
+                let candidates = (0..model.nodes.len())
+                    .filter(|&index| within(model, index, anchor))
+                    .filter(|&index| {
+                        subjects.iter().all(|(ty, owner)| {
+                            model.nodes[index].components.iter().any(|component| {
+                                spelling(component.ty) == *ty
+                                    && owner.as_ref().is_none_or(|owner| {
+                                        spelling(&model.composition.parts[component.owner])
+                                            == *owner
+                                    })
+                            })
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                let [member] = candidates.as_slice() else {
+                    let names = candidates
+                        .iter()
+                        .map(|&index| spelling(&model.nodes[index].view.kind))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    return Err(Error::new_spanned(
+                        ty,
+                        format!(
+                            "Under requires one member kind under `{}` carrying all of its component needs; found {}{}",
+                            spelling(anchor_type),
+                            candidates.len(),
+                            if names.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" ({names})")
+                            }
+                        ),
+                    ));
+                };
+                let mut nested = members.to_vec();
+                nested.push(*member);
+                let need = self.resolve(model, *member, inner, &nested, None)?;
+                check_scope(model, ty, members, anchor, &need)?;
+                Ok(Selection::Under {
+                    anchor,
+                    member: *member,
+                    need: Box::new(need),
+                })
+            }
+            ("At", [target_type, inner]) => {
+                let selector = model
+                    .composition
+                    .locators
+                    .iter()
+                    .find(|loc| spelling(&loc.component) == spelling(target_type))
+                    .ok_or_else(|| {
+                        Error::new_spanned(
+                            ty,
+                            format!(
+                                "declare an At selector for `{}` in this composition",
+                                spelling(target_type)
+                            ),
+                        )
+                    })?;
+                let target =
+                    kind_index(model, &selector.kind).expect("locator kinds were validated");
+                let need = self.resolve(model, target, inner, members, None)?;
+                check_scope(model, ty, members, target, &need)?;
+                Ok(Selection::At {
+                    from: at,
+                    target,
+                    selector,
+                    need: Box::new(need),
+                })
+            }
+            ("OwnKey", [key])
+                if model.nodes[at]
+                    .view
+                    .child
+                    .as_ref()
+                    .and_then(|child| child.key.as_ref())
+                    .is_some_and(|actual| spelling(actual) == spelling(key)) =>
+            {
+                Ok(Selection::Key(at))
+            }
+            ("OwnAddress", []) => Ok(Selection::Address(at)),
+            ("OwnAddress", [address]) => {
+                if type_word(address).is_ok_and(|(word, args)| {
+                    match (word.as_str(), args.as_slice()) {
+                        ("PosAddress", []) => true,
+                        ("KeyAddress", [root, kind]) => {
+                            model.composition.is_root(root)
+                                && spelling(&model.composition.share_kind((*kind).clone()))
+                                    == spelling(&model.nodes[at].view.kind)
+                        }
+                        _ => false,
+                    }
+                }) {
+                    Ok(Selection::Address(at))
+                } else {
+                    Err(Error::new_spanned(
+                        ty,
+                        "OwnAddress must match the selected node kind",
+                    ))
+                }
+            }
+            ("Clock", [clock]) if spelling(clock) == spelling(&model.composition.clock) => {
+                Ok(Selection::Clock)
+            }
+            ("Wakes", [priority])
+                if spelling(priority) == spelling(&model.composition.priority) =>
+            {
+                Ok(Selection::Wakes)
+            }
+            ("Requests", [target]) => request_kind(model, target)
+                .map(Selection::Requests)
+                .ok_or_else(|| {
+                    Error::new_spanned(
+                        ty,
+                        "Requests needs NodeRequest<Root, Kind> for a declared node kind",
+                    )
+                }),
+            _ => Err(Error::new_spanned(
+                ty,
+                format!(
+                    "need `{}` cannot be selected by the tree projection",
+                    spelling(ty)
+                ),
+            )),
+        }
+    }
+}
+
+fn check_scope(
+    model: &Model<'_>,
+    ty: &Type,
+    members: &[usize],
+    point: usize,
+    need: &Selection<'_>,
+) -> Result<()> {
+    if need.is_exclusive() && members.iter().any(|&member| !within(model, point, member)) {
+        return Err(Error::new_spanned(
+            ty,
+            "an exclusive tree need cannot change scope outside its Under member",
+        ));
+    }
+    Ok(())
+}
+
+fn list_type(ty: &Type) -> bool {
+    matches!(ty, Type::Macro(mac) if mac.mac.path.segments.last().is_some_and(|name| name.ident == "List"))
+}
+
+type Subject = (String, Option<String>);
+
+fn subjects(
+    ty: &Type,
+    owner: Option<&Type>,
+    direct: &mut Vec<Subject>,
+    nested: &mut Vec<Subject>,
+) -> Result<()> {
+    if list_type(ty) {
+        for item in items(ty)? {
+            subjects(&item, owner, direct, nested)?;
+        }
+        return Ok(());
+    }
+    let (word, args) = type_word(ty)?;
+    match (word.as_str(), args.as_slice()) {
+        ("Mut" | "Ref" | "WakerOf", [component]) => {
+            direct.push((spelling(component), owner.map(spelling)));
+        }
+        ("Under" | "At", [component, _]) => {
+            nested.push((spelling(component), owner.map(spelling)));
+        }
+        ("FromPart", [owner, inner]) => subjects(inner, Some(owner), direct, nested)?,
+        _ => {}
+    }
+    Ok(())
+}
+
+pub(super) fn within(model: &Model<'_>, kind: usize, ancestor: usize) -> bool {
+    model.chain(kind).any(|node| node == ancestor)
+}
+
+fn column(model: &Model<'_>, kind: usize, field: &Component<'_>) -> Column {
+    let slot = model.nodes[kind]
+        .components
+        .iter()
+        .position(|component| component.field == field.field)
+        .expect("selected component belongs to its node kind");
+    Column { kind, slot }
+}

@@ -2,13 +2,13 @@
 //! them, waking a component and ending it, on both structures.
 use alloc::{string::String, vec::Vec};
 
-use nitori_hetero::{List, list, list_pat};
+use nitori_hetero::{List, list};
 
 use super::{fixtures::*, parts::*};
 use crate::{
     call::{
-        Composition, build, end,
-        tests::{Q1, Q2, cx, link::LinkLoans},
+        Composition, PartsOf, build, end,
+        tests::{Q1, Q2, cx, link::LinkLoans, one, two},
         wake,
     },
     component::{Build, EndCause},
@@ -61,7 +61,7 @@ fn build_from_the_nodes_above() {
         &mut root,
         End,
         PathKey(10),
-        Node::<LogicalPath, Parts>::new(data),
+        Node::<LogicalPath, PartsOf<Q1>>::new(data),
     )
     .ok()
     .expect("the key is free");
@@ -73,17 +73,12 @@ fn build_from_the_nodes_above() {
         &mut context,
     )
     .expect("the logical path is there");
-    let list_pat![
-        nitori_hetero::list_pat![core, planner],
-        nitori_hetero::list_pat![],
-        nitori_hetero::list_pat![rtt]
-    ] = &data;
-    let link = (core.rx, planner.next_pn, rtt.0.samples);
+    let link = one::link_counters(&data);
     let at = insert(
         &mut root,
         path,
         LinkId(1),
-        Node::<LinkPath, Parts>::new(data),
+        Node::<LinkPath, PartsOf<Q1>>::new(data),
     )
     .ok()
     .expect("the key is free");
@@ -95,8 +90,8 @@ fn build_from_the_nodes_above() {
         &mut context,
     )
     .expect("the link path is there");
-    let congestion = data.1.0.in_flight;
-    insert(&mut root, at, (), Node::<Recovery, Parts>::new(data))
+    let congestion = one::in_flight(&data);
+    insert(&mut root, at, (), Node::<Recovery, PartsOf<Q1>>::new(data))
         .ok()
         .expect("the key is free");
     let missing = build::<Q1, Recovery, _>(
@@ -107,8 +102,7 @@ fn build_from_the_nodes_above() {
         &mut context,
     )
     .is_none();
-    let list_pat![_, nitori_hetero::list_pat![factory], _] = &root.data;
-    let made = factory.made;
+    let made = one::factory_made(&root.data);
     let one: Built = (link, start, congestion, made, missing);
 
     let mut start = 5;
@@ -122,17 +116,12 @@ fn build_from_the_nodes_above() {
         &mut context,
     )
     .expect("the root is there");
-    let list_pat![
-        nitori_hetero::list_pat![core, planner],
-        nitori_hetero::list_pat![],
-        nitori_hetero::list_pat![rtt]
-    ] = &data;
-    let link = (core.rx, planner.next_pn, rtt.0.samples);
+    let link = two::link_counters(&data);
     let at = insert(
         &mut root,
         End,
         LinkId(1),
-        Node::<LinkPath, Parts>::new(data),
+        Node::<LinkPath, PartsOf<Q2>>::new(data),
     )
     .ok()
     .expect("the key is free");
@@ -144,8 +133,8 @@ fn build_from_the_nodes_above() {
         &mut context,
     )
     .expect("the link path is there");
-    let congestion = data.1.0.in_flight;
-    insert(&mut root, at, (), Node::<Recovery, Parts>::new(data))
+    let congestion = two::in_flight(&data);
+    insert(&mut root, at, (), Node::<Recovery, PartsOf<Q2>>::new(data))
         .ok()
         .expect("the key is free");
     let missing = build::<Q2, Recovery, _>(
@@ -156,8 +145,7 @@ fn build_from_the_nodes_above() {
         &mut context,
     )
     .is_none();
-    let list_pat![_, nitori_hetero::list_pat![_, factory], _] = &root.data;
-    let made = factory.made;
+    let made = two::factory_made(&root.data);
     let two: Built = (link, start, congestion, made, missing);
 
     // The planner counts from the start, its key and the epoch (0), and
@@ -177,7 +165,7 @@ fn wake_the_component_with_its_needs() {
         &nitori_hetero::list![PathKey(10), LinkId(1)],
         &mut context,
     );
-    let made = root.data.1.0.made;
+    let made = one::factory_made(&root.data);
     let at = KeyAddress::<Conn1, Conn1>::below::<LogicalPath, _, _>(
         PathKey(10),
         KeyAddress::child::<LinkPath, _>(LinkId(1)),
@@ -196,7 +184,7 @@ fn wake_the_component_with_its_needs() {
         &nitori_hetero::list![LinkId(1)],
         &mut context,
     );
-    let made = root.data.1.1.made;
+    let made = two::factory_made(&root.data);
     let at = KeyAddress::<Conn2, Conn2>::child::<LinkPath, _>(LinkId(1));
     let after = Q2::link_fields(root.view_root_mut(), &at).map(|fields| (fields.core.rx, made));
     let absent = wake::<Q2, LinkPath, Core, LinkCore, _, _>(

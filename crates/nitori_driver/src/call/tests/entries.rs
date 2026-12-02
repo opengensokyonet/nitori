@@ -6,16 +6,16 @@ use alloc::{string::String, vec::Vec};
 use super::{
     Q1, Q2, cx,
     link::{LinkLoans, one_address, two_address},
+    one,
     start::args,
+    two,
 };
 use crate::{
-    call::{Composition, build, end, node_ending, node_started, wake},
+    call::{Composition, PartsOf, build, end, node_ending, node_started, wake},
     component::EndCause,
     structure::{End, Node, insert},
     test_fixtures::{
-        fixtures::{
-            Core, LinkCore, LinkId, LinkPath, LogicalPath, Parts, PathKey, Planner, same_on_both,
-        },
+        fixtures::{Core, LinkCore, LinkId, LinkPath, LogicalPath, PathKey, Planner, same_on_both},
         parts::take_log,
     },
 };
@@ -40,7 +40,7 @@ fn started_woken_ended() {
         &mut root,
         End,
         PathKey(10),
-        Node::<LogicalPath, Parts>::new(data),
+        Node::<LogicalPath, PartsOf<Q1>>::new(data),
     )
     .ok()
     .expect("the key is free");
@@ -51,7 +51,7 @@ fn started_woken_ended() {
         &mut root,
         path,
         LinkId(7),
-        Node::<LinkPath, Parts>::new(data),
+        Node::<LinkPath, PartsOf<Q1>>::new(data),
     )
     .ok()
     .expect("the key is free");
@@ -68,7 +68,7 @@ fn started_woken_ended() {
         &mut cx1,
     )
     .is_none();
-    let made = root.data.1.0.made;
+    let made = one::factory_made(&root.data);
     let counts = Q1::link_fields(root.view_root_mut(), &one_address(PathKey(10), LinkId(7)))
         .map(|fields| (fields.core.rx, made));
     let one: Lived = (take_log(), counts, missing);
@@ -82,7 +82,7 @@ fn started_woken_ended() {
         &mut root,
         End,
         LinkId(7),
-        Node::<LinkPath, Parts>::new(data),
+        Node::<LinkPath, PartsOf<Q2>>::new(data),
     )
     .ok()
     .expect("the key is free");
@@ -99,7 +99,7 @@ fn started_woken_ended() {
         &mut cx2,
     )
     .is_none();
-    let made = root.data.1.1.made;
+    let made = two::factory_made(&root.data);
     let counts = Q2::link_fields(root.view_root_mut(), &two_address(LinkId(7)))
         .map(|fields| (fields.core.rx, made));
     let two: Lived = (take_log(), counts, missing);

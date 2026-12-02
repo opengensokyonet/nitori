@@ -1,6 +1,6 @@
 #![no_std]
 #![feature(associated_type_defaults)]
-#![cfg_attr(test, feature(impl_trait_in_assoc_type))]
+#![cfg_attr(test, feature(impl_trait_in_assoc_type), recursion_limit = "256")]
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 #![warn(missing_docs)]

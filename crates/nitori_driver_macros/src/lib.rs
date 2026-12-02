@@ -75,7 +75,19 @@ pub fn part(input: TokenStream) -> TokenStream {
 /// shape as a call. A declaration without a method name supplies a plan
 /// for use by other operations or phases.
 ///
-/// Needs for local loans match the registered component spelling after
+/// A tree loan can use `Under<A, T>` to borrow the members below the unique
+/// ancestor (or the current node) carrying `A`. The kind carrying all of the
+/// member needs must be unique. The path's storage determines whether the
+/// loan is single, optional or keyed.
+///
+/// To change the lending point with `At<B, T>`, declare one selector for `B`
+/// between the handlers and scoped loans, for example
+/// `locators { [Hub] on [Root] => |_root, _from| KeyAddress::here(); }`.
+/// Each selector reads the root and the current key route and returns a
+/// typed key address for a live node of the declared kind carrying `B`.
+/// Every `At<Hub, _>` in the composition uses that selector.
+///
+////// Needs for local loans match the registered component spelling after
 /// type substitution. Access components in the generated views by type.
 #[proc_macro]
 pub fn composition(input: TokenStream) -> TokenStream {

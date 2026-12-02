@@ -20,22 +20,30 @@ use nitori_hetero::{List, list, list_pat};
 use super::{
     core,
     fixture::{
-        Ctl, FixturePlans, Hub, Leaf, LeafHandler, Level, Run, Step, Tip, Top, TopAsk, Twig, clock,
-        fixture_builders, fixture_components, fixture_fields, fixture_handlers, fixture_operations,
-        note, notes,
+        __nitori_Build_Ctl, __nitori_Build_Hub, __nitori_Build_Tip, __nitori_CallKind_Script,
+        __nitori_CallKind_Tidy, __nitori_Component_Ctl, __nitori_Component_Hub,
+        __nitori_Component_Tip, __nitori_HandleRequest_LeafHandler,
+        __nitori_HandleRequest_TopHandler, __nitori_HandleRequest_TwigHandler, __nitori_part_Run,
+        Ctl, Hub, Leaf, LeafHandler, Level, Run, Script, Step, Tidy, Tip, Top, TopAsk, TopHandler,
+        Twig, TwigHandler, clock, note, notes,
     },
     outer, poll,
 };
 use crate::{
-    component::{Build, Part},
-    driver::{Driver, OperateError, ShortReaction},
+    component::Part,
+    composition,
+    driver::{
+        Driver, OperateError, ReactionPlan, ShortReaction, ViewField, check_reactions,
+        compile_loans,
+    },
     export_needs,
     id::Numbered,
-    need::{ComponentWaker, Mut, OwnKey, Pos, Ref, RequestBox, Requests, View, WakeBox},
+    need::{EmptyPos, Members, Mut, OwnKey, Pos, Ref, RequestBox, Requests, Under, View},
     part,
     react::{NodeEnding, NodeStarted, Reaction, ReactionPoint},
-    request::{HandleRequest, NodeRequest},
+    request::NodeRequest,
     structure::KeyAddress,
+    test_fixtures::fixtures::TestClock,
 };
 
 /// Notes the nodes added and ending, below the top.
@@ -76,6 +84,7 @@ part! {
 
 /// At the top, to a leaf added.
 pub struct LeafStarted;
+#[export_needs]
 impl Reaction<NodeStarted<Leaf>> for LeafStarted {
     type Needs = List![OwnKey<u32>];
     fn run<Q: Pos>(view: View<'_, Self::Needs, Q>, _: ()) {
@@ -85,6 +94,7 @@ impl Reaction<NodeStarted<Leaf>> for LeafStarted {
 }
 /// At the top, to a leaf ending.
 pub struct LeafEnding;
+#[export_needs]
 impl Reaction<NodeEnding<Leaf>> for LeafEnding {
     type Needs = nitori_hetero::List![OwnKey<u32>, Ref<Ctl>];
     fn run<Q: Pos>(view: View<'_, Self::Needs, Q>, _: ()) {
@@ -95,8 +105,10 @@ impl Reaction<NodeEnding<Leaf>> for LeafEnding {
 }
 /// At the leaf itself, before its components end.
 pub struct LeafEndingHere;
+#[export_needs]
+#[export_needs]
 impl Reaction<NodeEnding<Leaf>> for LeafEndingHere {
-    type Needs = <LeafEnding as Reaction<NodeEnding<Leaf>>>::Needs;
+    type Needs = List![OwnKey<u32>, Ref<Ctl>];
     fn run<P: Pos>(view: View<'_, Self::Needs, P>, _: ()) {
         let list_pat![key, ctl] = view;
         assert_eq!(key, ctl.key);
@@ -105,6 +117,7 @@ impl Reaction<NodeEnding<Leaf>> for LeafEndingHere {
 }
 /// At a leaf, to a twig added.
 pub struct TwigStarted;
+#[export_needs]
 impl Reaction<NodeStarted<Twig>> for TwigStarted {
     type Needs = List![OwnKey<u32>];
     fn run<Q: Pos>(view: View<'_, Self::Needs, Q>, _: ()) {
@@ -114,6 +127,7 @@ impl Reaction<NodeStarted<Twig>> for TwigStarted {
 }
 /// At a leaf, to a twig ending.
 pub struct TwigEnding;
+#[export_needs]
 impl Reaction<NodeEnding<Twig>> for TwigEnding {
     type Needs = List![OwnKey<u32>];
     fn run<Q: Pos>(view: View<'_, Self::Needs, Q>, _: ()) {
@@ -133,66 +147,21 @@ impl Reaction<NodeStarted<Top>> for EndTopAtStart {
     }
 }
 
-macro_rules! quit_share {
-    (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
-        $($callback)+! {
-            $($state)* => [
-                lifecycle started [QuitAtStart] [QuitAtStartLoan] on [Top] from [QuitRootView<'a>] {
-                    [EndTopAtStart] start EndTopAtStartFields output [list] {
-                        copy requests: crate::need::RequestBox<'a, NodeRequest<Top, Top>>,
-                    }
-                }
-            ]
-        }
-    };
-}
-
-macro_rules! empty_fields {
-    ([$($callback:tt)+] ($($state:tt)*) ()) => {
-        $($callback)+! { $($state)* => [] }
-    };
-}
-
 mod quit_driver {
     use super::*;
+
     /// The fixture whose root ends as it starts.
     pub(super) struct QE;
-    pub(super) struct FixtureTopRequest;
-    pub(super) struct FixtureLeafRequest;
 
-    crate::__migration_composition! {
-        impl for QE: Top, List![Run, Quit], crate::test_fixtures::fixtures::TestClock, Level;
-        pub(super) root_view QuitRootView, QuitRootWakers from QuitRootStorage { [fixture_fields](), [empty_fields]() }
-        pub(super) operations QuitOps {
-            [quit_share](), [fixture_operations](QE, QuitScript, QuitTidy),
-            [fixture_handlers](QuitRootView, QuitLeafView),
-            [fixture_components](QuitRootView, QuitLeafView, QuitTwigView),
-            [fixture_builders](QE, QuitRootStorage, QuitLeafStorage, QuitTwigStorage),
+    composition! {
+        impl for QE: Top, TestClock, Level;
+        parts [Run, Quit];
+        views {
+            pub(super) QuitRootView for Top;
+            pub(super) QuitLeafView for Leaf under Top key u32;
+            pub(super) QuitTwigView for Twig under Leaf key u32;
         }
-        node_views {
-            pub(super) QuitLeafView, QuitLeafWakers for [Leaf] from QuitLeafStorage
-                via [[Top => Leaf; QuitRootView]] { [fixture_fields](leaf), [empty_fields]() }
-            pub(super) QuitTwigView, QuitTwigWakers for [Twig] from QuitTwigStorage
-                via [[Top => Leaf; QuitRootView] [Leaf => Twig; QuitLeafView]] {
-                    [fixture_fields](twig), [empty_fields]()
-                }
-        }
-        component_rows pub(super) QuitRows {
-            pub(super) QuitRootStorage for [Top] { [fixture_fields](), [empty_fields]() }
-            pub(super) QuitLeafStorage for [Leaf] { [fixture_fields](leaf), [empty_fields]() }
-            pub(super) QuitTwigStorage for [Twig] { [fixture_fields](twig), [empty_fields]() }
-        }
-        kind_tables pub(super) QuitPack, QuitTables {
-            root: Top [QuitAtStart, ()] handler [FixtureTopRequest] components [FixtureHub],
-            leaf: Leaf [(), ()] handler [FixtureLeafRequest] components [FixtureCtl] build [FixtureBuildLeaf],
-            twig: Twig [(), ()] handler [crate::call::NoNeeds] components [FixtureTip] build [FixtureBuildTwig],
-        }
-        root_build [FixtureBuildRoot]
-    }
-
-    impl FixturePlans for QE {
-        type ScriptPlan = QuitScript;
-        type TidyPlan = QuitTidy;
+        handlers [Top: TopHandler, Leaf: LeafHandler, Twig: TwigHandler];
     }
 }
 use quit_driver::QE;
@@ -204,9 +173,9 @@ impl crate::react::ReactionPoint for ObserveLeaves {
 
 struct CountLeaves;
 impl Reaction<ObserveLeaves> for CountLeaves {
-    type Needs = crate::driver::ScopedNeed<QW, Top, watch_driver::LeafCount>;
-    fn run<P: Pos>(count: View<'_, Self::Needs, P>, tag: &str) {
-        note(format!("{tag} leaves={count}"));
+    type Needs = Under<Hub, Ref<Ctl>>;
+    fn run<P: Pos>(leaves: View<'_, Self::Needs, P>, tag: &str) {
+        note(format!("{tag} leaves={}", leaves.len()));
     }
 }
 
@@ -254,8 +223,6 @@ impl Reaction<InspectLeaf> for WatchFromLeaf {
     ) {
         note(format!("watch leaf read {}", ctl.polls));
         if let Some(adjustment) = adjustment {
-            use watch_driver::{AdjustLeafLoan, ApplyAdjustment};
-
             ShortReaction::<ApplyAdjustment>::HANDLE
                 .fire(AdjustLeafLoan::from_fields(&mut *ctl, requests), adjustment);
             note(format!("watch leaf resumed {}", ctl.polls));
@@ -301,156 +268,80 @@ impl Reaction<InspectLeaf> for AuditFromLeaf {
     }
 }
 
-macro_rules! audit_share {
-    (reactions [$($callback:tt)+] ($($state:tt)*) ()) => {
-        $($callback)+! {
-            $($state)* => [
-                [AuditFromTop] with [ReadPolls]
-                [AuditFromLeaf] with [ReadPolls]
-            ]
+compile_loans! {
+    AdjustLeafLoan [] {
+        adjust AdjustLeafFields {
+            mut ctl: Ctl,
+            copy requests: RequestBox<'a, NodeRequest<Top, Top>>,
         }
-    };
+    }
 }
 
-macro_rules! watch_share {
+struct ApplyAdjustment;
+impl ReactionPlan for ApplyAdjustment {
+    type Point = AdjustLeaf;
+    type Loan<'a> = AdjustLeafLoan<'a>;
+
+    fn run(loan: &mut Self::Loan<'_>, adjustment: Adjustment) {
+        check_reactions::<QW, Leaf, AdjustLeaf, List![AdjustPolls]>();
+        let fields = loan.adjust();
+        AdjustPolls::run::<EmptyPos>(list![fields.ctl, fields.requests], adjustment);
+    }
+}
+
+macro_rules! watch_operations {
     (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
-        $($callback)+! {
-            $($state)* => [
-                lifecycle started [StartLeaf] [StartLeafLoan] on [Leaf] from [WatchLeafView<'a>] {
-                    [LeafStarted] note LeafStartedFields { copy key: u32 }
+        $($callback)+! { $($state)* => [
+            reaction [FireObserveLeaves] [ObserveLeavesFiring] point [ObserveLeaves]
+                on [Top] from_scoped {
+                    [CountLeaves] with [LeafCount]
+                    [FinishObservation] with [ObserveHub]
                 }
-                call [EndingLeafFields] [EndingLeafShortLoan] needs [<LeafEnding as Reaction<NodeEnding<Leaf>>>::Needs]
-                    on [Leaf] from [WatchLeafView<'a>] output [list] {
-                        borrow EndingLeafShortFields { copy key: u32, ref ctl: Ctl }
-                    }
-                lifecycle ending [EndLeaf] [EndLeafLoan] on [Leaf] from_scoped {
-                    [LeafEnding] with [EndingLeafFields]
-                    [LeafEndingHere] with [EndingLeafFields]
+            scoped observe [ObserveLeafBatch] [ObserveLeafBatchLoan<'a>] on [Top] {
+                phases { notify => [FireObserveLeaves] }
+            }
+            reaction [FireInspectLeaf] [InspectLeafLoan] point [InspectLeaf]
+                on [Leaf] from_scoped {
+                    [WatchFromTop] with [BorrowPolls]
+                    [WatchFromLeaf] with [BorrowPollsAndRequests]
+                    [AuditFromTop] with [ReadPolls]
+                    [AuditFromLeaf] with [ReadPolls]
                 }
-                scoped [LeafCount] [usize] on [Top] {
-                    |root, _at, _context| {
-                        let leaves = $crate::driver::child_storage_ref::<Top, Leaf, _, _>(&root);
-                        Some(leaves.iter().count())
-                    }
+            scoped inspect [InspectLeafBatch] [InspectLeafBatchLoan<'a>] on [Leaf] {
+                phases {
+                    before => [InspectRootRequests],
+                    notify => [FireInspectLeaf],
+                    after => [InspectRootRequests],
                 }
-                call [ObserveHub] [ObserveHubLoan] needs [Ref<Hub>]
-                    on [Top] from [WatchRootView<'a>] output [scalar] {
-                        borrow ObserveHubFields { ref hub: Hub }
-                    }
-                reaction [FireObserveLeaves] [ObserveLeavesFiring] point [ObserveLeaves]
-                    on [Top] from_scoped shares { [watch_share](observers) }
-                scoped observe [ObserveLeafBatch] [ObserveLeafBatchLoan<'a>] on [Top] {
-                    phases { notify => [FireObserveLeaves] }
-                }
-                call [BorrowPolls] [BorrowPollsLoan] needs [Mut<Ctl>]
-                    on [Leaf] from [WatchLeafView<'a>] output [scalar] {
-                        borrow BorrowPollsFields { mut ctl: Ctl }
-                    }
-                call [BorrowPollsAndRequests] [BorrowPollsAndRequestsLoan]
-                    needs [<WatchFromLeaf as Reaction<InspectLeaf>>::Needs]
-                    on [Leaf] from [WatchLeafView<'a>] output [list] {
-                        borrow BorrowPollsAndRequestsFields {
-                            mut ctl: Ctl,
-                            copy parent.requests: RequestBox<'a, NodeRequest<Top, Top>>,
-                        }
-                    }
-                call [ReadPolls] [ReadPollsLoan] needs [Ref<Ctl>]
-                    on [Leaf] from [WatchLeafView<'a>] output [scalar] {
-                        read ReadPollsFields { ref ctl: Ctl }
-                    }
-                reaction [FireInspectLeaf] [InspectLeafLoan] point [InspectLeaf]
-                    on [Leaf] from_scoped shares { [watch_share](inspect), [audit_share]() }
-                scoped [InspectRootRequests] [RequestBox<'a, NodeRequest<Top, Top>>] on [Leaf] {
-                    |_root, _at, context| { Some($crate::driver::root_context::<QW>(context).requests) }
-                }
-                scoped inspect [InspectLeafBatch] [InspectLeafBatchLoan<'a>] on [Leaf] {
-                    phases {
-                        before => [InspectRootRequests],
-                        notify => [FireInspectLeaf],
-                        after => [InspectRootRequests],
-                    }
-                }
-                reaction [ApplyAdjustment] [AdjustLeafLoan] point [AdjustLeaf]
-                    on [Leaf] from [WatchLeafView<'a>] {
-                        [AdjustPolls] adjust AdjustLeafFields output [list] {
-                            mut ctl: Ctl,
-                            copy parent.requests: RequestBox<'a, NodeRequest<Top, Top>>,
-                        }
-                    }
-                lifecycle started [StartTwig] [StartTwigLoan] on [Twig] from [WatchTwigView<'a>] {
-                    [TwigStarted] note TwigStartedFields { copy key: u32 }
-                }
-                lifecycle ending [EndTwig] [EndTwigLoan] on [Twig] from [WatchTwigView<'a>] {
-                    [TwigEnding] note TwigEndingFields { clone key: u32 }
-                }
-            ]
-        }
-    };
-    (reactions [$($callback:tt)+] ($($state:tt)*) (observers)) => {
-        $($callback)+! {
-            $($state)* => [
-                [CountLeaves] with [LeafCount]
-                [FinishObservation] with [ObserveHub]
-            ]
-        }
-    };
-    (reactions [$($callback:tt)+] ($($state:tt)*) (inspect)) => {
-        $($callback)+! {
-            $($state)* => [
-                [WatchFromTop] with [BorrowPolls]
-                [WatchFromLeaf] with [BorrowPollsAndRequests]
-            ]
-        }
+            }
+        ] }
     };
 }
 
 mod watch_driver {
     use super::*;
+
     /// The fixture with the Watch part.
     pub(super) struct QW;
-    pub(super) struct EndingLeafFields;
-    pub(super) struct ObserveHub;
-    struct BorrowPolls;
-    struct BorrowPollsAndRequests;
-    struct ReadPolls;
-    pub(super) struct FixtureTopRequest;
-    pub(super) struct FixtureLeafRequest;
 
-    crate::__migration_composition! {
-        impl for QW: Top, List![Run, Watch, Audit], crate::test_fixtures::fixtures::TestClock, Level;
-        pub(super) root_view WatchRootView, WatchRootWakers from WatchRootStorage {
-            [fixture_fields](), [empty_fields](), [empty_fields]()
+    composition! {
+        impl for QW: Top, TestClock, Level;
+        parts [Run, Watch, Audit];
+        views {
+            pub(super) WatchRootView for Top;
+            pub(super) WatchLeafView for Leaf under Top key u32;
+            pub(super) WatchTwigView for Twig under Leaf key u32;
         }
-        pub(super) operations WatchOps {
-            [watch_share](), [fixture_operations](QW, WatchScript, WatchTidy),
-            [fixture_handlers](WatchRootView, WatchLeafView),
-            [fixture_components](WatchRootView, WatchLeafView, WatchTwigView),
-            [fixture_builders](QW, WatchRootStorage, WatchLeafStorage, WatchTwigStorage),
+        handlers [Top: TopHandler, Leaf: LeafHandler, Twig: TwigHandler];
+        scoped {
+            [LeafCount] on [Top] needs [Under<Hub, Ref<Ctl>>];
+            [ObserveHub] on [Top] needs [Ref<Hub>];
+            [BorrowPolls] on [Leaf] needs [Mut<Ctl>];
+            [BorrowPollsAndRequests] on [Leaf] needs [List![Mut<Ctl>, Requests<NodeRequest<Top, Top>>]];
+            [ReadPolls] on [Leaf] needs [Ref<Ctl>];
+            [InspectRootRequests] on [Leaf] needs [Requests<NodeRequest<Top, Top>>];
         }
-        node_views {
-            pub(super) WatchLeafView, WatchLeafWakers for [Leaf] from WatchLeafStorage key [u32]
-            via [[Top => Leaf; WatchRootView]] { [fixture_fields](leaf), [empty_fields](), [empty_fields]() }
-            pub(super) WatchTwigView, WatchTwigWakers for [Twig] from WatchTwigStorage key [u32]
-            via [[Top => Leaf; WatchRootView] [Leaf => Twig; WatchLeafView]] {
-                    [fixture_fields](twig), [empty_fields](), [empty_fields]()
-            }
-        }
-        component_rows pub(super) WatchRows {
-            pub(super) WatchRootStorage for [Top] { [fixture_fields](), [empty_fields](), [empty_fields]() }
-            pub(super) WatchLeafStorage for [Leaf] { [fixture_fields](leaf), [empty_fields](), [empty_fields]() }
-            pub(super) WatchTwigStorage for [Twig] { [fixture_fields](twig), [empty_fields](), [empty_fields]() }
-        }
-        kind_tables pub(super) WatchPack, WatchTables {
-            root: Top [(), ()] handler [FixtureTopRequest] components [FixtureHub],
-            leaf: Leaf [StartLeaf, EndLeaf] handler [FixtureLeafRequest] components [FixtureCtl] build [FixtureBuildLeaf],
-            twig: Twig [StartTwig, EndTwig] handler [crate::call::NoNeeds] components [FixtureTip] build [FixtureBuildTwig],
-        }
-        root_build [FixtureBuildRoot]
-    }
-
-    impl FixturePlans for QW {
-        type ScriptPlan = WatchScript;
-        type TidyPlan = WatchTidy;
+        operations WatchOps { [watch_operations]() }
     }
 }
 use watch_driver::{QW, WatchRootView};
@@ -495,7 +386,7 @@ fn inspect_leaf(adjustment: Option<Adjustment>) -> (Vec<alloc::string::String>, 
     });
     assert_eq!(result, Ok(Some(Some(()))));
     let polls = d
-        .operate(&at, |view| view.ctl.polls)
+        .operate(&at, |view| ViewField::<Ctl>::field(&view).polls)
         .unwrap()
         .expect("the leaf is present");
     (notes(), polls)
