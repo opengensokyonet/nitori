@@ -79,16 +79,6 @@ impl EachRun<Tally, u32> for OtherTally {
 
 type TallyHandle = ShortContribution<Tally, ContributionOf<Other, Tally, Q>>;
 
-macro_rules! tally_operation {
-    (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
-        $($callback)+! { $($state)* => [
-            scoped tally [TallyPlan] [TallyHandle] on [Top] {
-                |_root, _at, _context| { Some(TallyHandle::HANDLE) }
-            }
-        ] }
-    };
-}
-
 struct Q;
 composition! {
     impl for Q: Top, FakeClock, Level, List![PartContribution<Other, Tally, OtherTally>];
@@ -98,7 +88,9 @@ composition! {
         LeafView for Leaf under Top key u32;
     }
     handlers [Top: Adding];
-    operations Operations { [tally_operation]() }
+    scoped {
+        tally [TallyPlan] on [Top] needs [List![]];
+    }
 }
 
 #[test]
@@ -122,9 +114,9 @@ fn timer_part_with_part_args_and_listed_contributions() {
     assert_eq!(read, (7, Some(9)));
     let tally = d
         .operate_named()
-        .tally(&KeyAddress::here(), |handle| {
+        .tally(&KeyAddress::here(), |List0| {
             let mut count = 0;
-            handle.each(List0, &mut count);
+            TallyHandle::HANDLE.each(List0, &mut count);
             count
         })
         .unwrap();

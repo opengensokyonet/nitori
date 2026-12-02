@@ -23,10 +23,10 @@ use nitori_driver::{
         ArgsOf, Build, Component, ComponentView, EndCause, FindArgs, Part, PartList, part_args,
     },
     composition,
-    driver::{Driver, Edit, HandlerFor, OperateError, OperationView, ViewField},
+    driver::{Driver, Edit, HandlerFor, OperateError, ViewField},
     export_needs,
     id::Numbered,
-    need::{At, FromPart, Mut, OwnKey, Pos, Ref, Requests, View},
+    need::{At, FromPart, Mut, OwnKey, Pos, Ref, Requests, SequentialNeeds, View},
     nitori_hetero::{List, list, list_pat},
     part,
     react::{NodeEnding, NodeStarted, Reaction},
@@ -344,22 +344,6 @@ async fn opener<W: CallFamily<C = Opener, K = Conn, Q: Composition<Priority = Le
 
 // ------------------------------------------------------------------ declarations
 
-macro_rules! read_tally {
-    (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
-        $($callback)+! { $($state)* => [
-            scoped [ReadTally] [u32] on [Conn] {
-                |root, at, context| {
-                    let view = <Walk as OperationView<Conn>>::view(root, at, context)?;
-                    Some(ViewField::<Tally>::field(&view).started)
-                }
-            }
-            scoped tally [ReadTallyBatch] [ReadTallyLoan<'a>] on [Conn] {
-                phases { started => [ReadTally] }
-            }
-        ] }
-    };
-}
-
 /// The composition.
 struct Walk;
 composition! {
@@ -373,8 +357,9 @@ composition! {
     locators { [Hub] on [Conn] => |_root, _from| KeyAddress::here(); }
     scoped {
         stream_state [StreamState] on [Stream] needs [List![Mut<Flow>, Ref<Tally>, OwnKey<u32>]];
+        tally [ReadTallyBatch] on [Conn]
+            needs [SequentialNeeds<List![Ref<Tally>, Requests<NodeRequest<Conn, Conn>>]>];
     }
-    operations WalkOperations { [read_tally]() }
 }
 
 // ------------------------------------------------------------------ the walk
@@ -474,22 +459,25 @@ fn walk() {
 
     let started = driver
         .operate_named()
-        .tally(&KeyAddress::here(), |mut loan| {
-            loan.started(core::convert::identity)
+        .tally(&KeyAddress::here(), |sequence| {
+            let (started, _) = sequence.next(|tally| tally.started);
+            started
         });
     assert_eq!(started, Ok(Some(2)));
 
     // 4. One external batch reads the tally and puts requests in the box.
-    let started = driver.operate(&KeyAddress::here(), |view| {
-        let started = Some(ViewField::<Tally>::field(&view).started);
-        note(format!("batch: tally phase read {started:?}"));
-        view.requests
-            .push(NodeRequest::new(KeyAddress::here(), ConnAsk::Open(3)));
-        view.requests
-            .push(NodeRequest::new(KeyAddress::here(), ConnAsk::Open(1)));
-        note("batch: requests phase put in Open(3), Open(1); returns");
-        started
-    });
+    let started = driver
+        .operate_named()
+        .tally(&KeyAddress::here(), |sequence| {
+            let (started, sequence) = sequence.next(|tally| Some(tally.started));
+            note(format!("batch: tally phase read {started:?}"));
+            let ((), _) = sequence.next(|requests| {
+                requests.push(NodeRequest::new(KeyAddress::here(), ConnAsk::Open(3)));
+                requests.push(NodeRequest::new(KeyAddress::here(), ConnAsk::Open(1)));
+                note("batch: requests phase put in Open(3), Open(1); returns");
+            });
+            started
+        });
     assert_eq!(started, Ok(Some(Some(2))));
     let step4 = notes();
     println!("4 operate batch: {step4:#?}");

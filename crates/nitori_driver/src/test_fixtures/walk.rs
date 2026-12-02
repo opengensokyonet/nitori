@@ -20,7 +20,7 @@ use crate::{
     component::Held,
     composition,
     driver::{Driver, ViewField, child_key_step, child_storage_ref, test_core},
-    need::{At, EachChild, Mut, OwnKey, Ref, Under, WakerOf},
+    need::{At, EachChild, Mut, OwnKey, Ref, SequentialNeeds, Under, WakerOf},
     structure::KeyAddress,
 };
 
@@ -46,21 +46,6 @@ fn matching_entry(
         }
     }
     panic!("each fixture link has an entry under its link ID");
-}
-
-macro_rules! walk_phases {
-    (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
-        $($callback)+! {
-            $($state)* => [
-                scoped waker_reborrows [WakerReborrows] [WakerReborrowLoan<'a>] on [LinkPath] {
-                    phases {
-                        first => [ReadPlannerWaker] needs [WakerOf<Planner>],
-                        again => [ReadPlannerWaker] needs [WakerOf<Planner>],
-                    }
-                }
-            ]
-        }
-    };
 }
 
 composition! {
@@ -106,13 +91,13 @@ composition! {
         read_planners_and_records [ReadPlannersAndRecords] on [Conn1]
             needs [List![Under<ConnCore, Ref<Planner>>, Under<ConnCore, Ref<SentRecords>>]];
         shared_keys [SharedKeys] on [LinkPath] needs [List![Ref<Keys>, Ref<Keys>]];
-        [ReadPlannerWaker] on [LinkPath] needs [WakerOf<Planner>];
+        waker_reborrows [WakerReborrows] on [LinkPath]
+            needs [SequentialNeeds<List![WakerOf<Planner>, WakerOf<Planner>]>];
         descend_to_links [DescendToLinks] on [LogicalPath] needs [Under<ConnCore, Mut<LinkCore>>];
         ascend_to_paths [AscendToPaths] on [LinkPath] needs [Under<ConnCore, Mut<SentRecords>>];
         member_wakers [MemberWakers] on [Conn1] needs [Under<ConnCore, WakerOf<Planner>>];
         read_planners [ReadPlanners] on [Conn1] needs [Under<ConnCore, Ref<Planner>>];
     }
-    operations WalkOperations { [walk_phases]() }
 }
 
 fn link_at(path: u32, link: u32) -> KeyAddress<Conn1, LinkPath> {
@@ -412,8 +397,10 @@ fn members_resolve_distinct_wakers_and_repeat_shared_borrows() {
 
     let twice = driver
         .operate_named()
-        .waker_reborrows(&at, |mut batch| {
-            (batch.first(|waker| waker), batch.again(|waker| waker))
+        .waker_reborrows(&at, |sequence| {
+            let (first, sequence) = sequence.next(core::convert::identity);
+            let (again, _) = sequence.next(core::convert::identity);
+            (first, again)
         })
         .unwrap();
     assert_eq!(twice, Some((here, here)));

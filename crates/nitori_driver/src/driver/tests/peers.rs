@@ -6,10 +6,9 @@ use nitori_hetero::{List, list, list::List0, list_pat};
 use super::{Driver, core};
 use crate::{
     __private::calls::StillClock,
-    call::{ContextOf, RootMut},
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
-    driver::{MatchedPeers, OperateError, ScopedOperation, ViewField, check_reactions},
+    driver::{MatchedPeers, OperateError, ViewField, check_reactions},
     export_needs,
     id::Numbered,
     need::{KeyedView, Members, Mut, OwnKey, Pos, Ref, Under, View},
@@ -105,7 +104,7 @@ composition! {
         ClaimView for Claim under Batch key u32;
     }
     scoped {
-        [PeerInputs] on [Source]
+        peer_inputs [PeerInputs] on [Source]
             needs [List![OwnKey<u32>, Ref<State>, Under<RootAnchor, Under<BatchAnchor, Mut<State>>>]];
         claim_inputs [ClaimInputs] on [Batch]
             needs [List![OwnKey<u16>, Under<BatchAnchor, Mut<State>>]];
@@ -117,33 +116,6 @@ fn matched_claim<'a, 'value: 'a>(
     key: u32,
 ) -> Option<&'a mut State> {
     claims.get_mut(&key).map(|state| &mut **state)
-}
-
-struct MatchSource;
-impl ScopedOperation<Q, Source> for MatchSource {
-    type View<'a> = MatchedPeers<'a, State, State>;
-
-    fn lend<R>(
-        root: RootMut<'_, Q>,
-        at: &KeyAddress<Root, Source>,
-        context: &mut ContextOf<Q>,
-        f: impl for<'a> FnOnce(Self::View<'a>) -> R,
-    ) -> Option<R> {
-        check_reactions::<Q, Source, NodeStarted<Source>, List0>();
-        <PeerInputs as ScopedOperation<Q, Source>>::lend(
-            root,
-            at,
-            context,
-            |list_pat![key, local, mut batches]| {
-                let batches: &mut KeyedView<'_, u16, KeyedView<'_, u32, &mut State>> = &mut batches;
-                let peers = batches
-                    .iter_mut()
-                    .filter_map(|(_, claims)| matched_claim(claims, key))
-                    .collect();
-                f(MatchedPeers { local, peers })
-            },
-        )
-    }
 }
 
 impl QOperations<'_> {
@@ -186,13 +158,22 @@ fn segmented_peer_plan_borrows_only_claims_with_the_local_key() {
         .unwrap();
 
     let source = KeyAddress::<Root, Root>::child::<Source, _>(7);
-    let out = driver.run_scoped::<Source, MatchSource, _>(&source, |loan| {
-        assert_eq!(loan.local.0, 16);
-        assert_eq!(loan.peers.len(), 2);
-        for claim in loan.peers {
-            claim.0 += loan.local.0;
-        }
-    });
+    check_reactions::<Q, Source, NodeStarted<Source>, List0>();
+    let out = driver
+        .operate_named()
+        .peer_inputs(&source, |list_pat![key, local, mut batches]| {
+            let batches: &mut KeyedView<'_, u16, KeyedView<'_, u32, &mut State>> = &mut batches;
+            let peers = batches
+                .iter_mut()
+                .filter_map(|(_, claims)| matched_claim(claims, key))
+                .collect();
+            let loan = MatchedPeers { local, peers };
+            assert_eq!(loan.local.0, 16);
+            assert_eq!(loan.peers.len(), 2);
+            for claim in loan.peers {
+                claim.0 += loan.local.0;
+            }
+        });
     assert_eq!(out, Ok(Some(())));
 
     let claim_at = |key| {

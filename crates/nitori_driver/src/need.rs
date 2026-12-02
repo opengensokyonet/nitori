@@ -54,6 +54,7 @@ mod cap;
 mod context;
 mod locator;
 mod scope;
+mod sequential;
 mod view;
 mod waker;
 
@@ -63,6 +64,9 @@ pub use locator::{AtTarget, Count, ExactlyOne};
 #[doc(hidden)]
 pub use scope::{ChildScopePosition, ScopeSource, ScopeState};
 pub use scope::{EachChild, Scope};
+#[doc(hidden)]
+pub use sequential::{BranchList, BranchPosition, BranchSource, NonEmptyBranches};
+pub use sequential::{Fire, Firing, Sequential, SequentialNeeds};
 #[doc(hidden)]
 pub use view::{Below, Here, MemberEdge, MemberKeys, MemberRoute, MemberStorage};
 pub use view::{

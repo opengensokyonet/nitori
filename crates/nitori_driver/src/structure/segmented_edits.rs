@@ -122,6 +122,7 @@ mod tests {
         driver::{Driver, Edit, HandlerFor},
         export_needs,
         id::Numbered,
+        need::Requests,
         part,
         request::{HandleRequest, NodeRequest},
         structure::{AtMostOne, KeyAddress, NodeKind, SlotVec},
@@ -193,18 +194,6 @@ mod tests {
         }
     }
 
-    macro_rules! operations {
-        (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
-            $($callback)+! {
-                $($state)* => [
-                    direct ask_last [LastAsk] on [Last] from [LastView<'a>] {
-                        send LastFields { copy requests: crate::need::RequestBox<'a, NodeRequest<Root, Last>> }
-                    }
-                ]
-            }
-        };
-    }
-
     struct Q;
     composition! {
         impl for Q: Root, TestClock, u8;
@@ -221,7 +210,9 @@ mod tests {
             LastView for Last under Root key u32;
         }
         handlers [Root: AddLast, Last: Record];
-        operations Ops { [operations]() }
+        scoped {
+            ask_last [LastAsk] on [Last] needs [Requests<NodeRequest<Root, Last>>];
+        }
     }
 
     #[test]
@@ -238,8 +229,8 @@ mod tests {
             })
             .unwrap()
             .unwrap();
-        let result = driver.operate_named().ask_last(&at, |mut loan| {
-            loan.send().requests.push(NodeRequest::new(at.clone(), 5));
+        let result = driver.operate_named().ask_last(&at, |requests| {
+            requests.push(NodeRequest::new(at.clone(), 5));
         });
         assert_eq!(result, Ok(Some(())));
     }

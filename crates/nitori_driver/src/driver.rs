@@ -98,9 +98,9 @@ pub use operation_capability::{
     FiresReaction, LifecyclePoint, ReactionPlan, RunLifecycle, check_lifecycle,
     check_reaction_order, check_reaction_point, check_reactions,
 };
-pub use operation_capability::{
-    PreparedReaction, ReactionLoan, ShortCapability, ShortContribution, ShortReaction,
-};
+#[doc(hidden)]
+pub use operation_capability::{PreparedReaction, ReactionLoan, ShortReaction};
+pub use operation_capability::{ShortCapability, ShortContribution};
 #[doc(hidden)]
 pub use operation_path::{
     ChildKeyStep, OperationContext, OperationStep, child_address, child_key_step, child_storage,

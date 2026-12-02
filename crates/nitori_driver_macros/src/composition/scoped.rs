@@ -1,14 +1,14 @@
 //! Scoped loans whose fields are selected from the same needs as a call.
 
 use proc_macro2::TokenStream;
-use quote::{format_ident, quote};
+use quote::quote;
 use syn::{
     Error, Ident, Result, Token, Type,
     parse::{Parse, ParseStream},
 };
 
 use super::{
-    Model, advanced,
+    Answers, Model, advanced,
     declarations::{kw, spelling},
     group,
     needs::Needs,
@@ -44,7 +44,7 @@ pub(super) struct Plans {
     pub declarations: Vec<TokenStream>,
 }
 
-pub(super) fn generate(model: &Model<'_>) -> Result<Plans> {
+pub(super) fn generate(model: &Model<'_>, answers: &Answers) -> Result<Plans> {
     let composition = &model.composition.name;
     let mut helpers = Vec::new();
     let mut declarations = Vec::new();
@@ -63,25 +63,8 @@ pub(super) fn generate(model: &Model<'_>) -> Result<Plans> {
                 Error::new_spanned(kind, "the scoped plan needs a declared node view")
             })?;
         let inputs = Needs::parse(needs, Type::clone)?;
-        let (position, body) = if advanced::uses_tree(model, node, &inputs) {
-            let advanced::Projection { position, body } = advanced::project(model, node, &inputs)?;
-            (position, body)
-        } else {
-            let source = &model.nodes[node].view.name;
-            let fields = inputs.fields(model, node)?;
-            let bindings = (0..fields.len()).map(|index| format_ident!("need_{index}"));
-            let body = quote! {
-                ::nitori_driver::driver::compile_loans!(
-                    ScopedLoan [@project #source<'a>] { lend ScopedFields { #(#fields),* } }
-                );
-                let view = <#composition as ::nitori_driver::driver::OperationView<#kind>>::view(root, at, context)?;
-                let _fields = ScopedFields::__project_view(view);
-                Some(::nitori_driver::need::LoanValues::into_view(
-                    ::nitori_driver::nitori_hetero::list![#(_fields.#bindings),*]
-                ))
-            };
-            (quote!(::nitori_driver::need::EmptyPos), body)
-        };
+        let advanced::Projection { position, body } =
+            advanced::project(model, answers, node, &inputs)?;
         let view = quote!(::nitori_driver::need::View<'a, #needs, #position>);
         helpers.push(quote! {
             impl ::nitori_driver::call::BindLoan<#composition, #kind, #needs> for #name {

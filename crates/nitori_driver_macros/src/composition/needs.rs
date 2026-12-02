@@ -76,7 +76,7 @@ impl Needs {
                 let parent = child.parent.ok_or_else(|| {
                     Error::new_spanned(
                         &need.resolved,
-                        "the root constructor needs an explicit plan for this input",
+                        "the root constructor has no parent components to borrow",
                     )
                 })?;
                 field(model, parent, parent, &need.resolved, None).map(Some)
@@ -137,7 +137,7 @@ pub(super) fn diagnostic(need: &Type, error: impl std::fmt::Display) -> Error {
 }
 
 pub(super) fn type_word(ty: &Type) -> Result<(String, Vec<&Type>)> {
-    let explicit = || Error::new_spanned(ty, "this need requires an explicit plan");
+    let explicit = || Error::new_spanned(ty, "write the component or context need directly");
     let path = type_path(ty).map_err(|_| explicit())?;
     let last = path.segments.last().expect("a type path has a name");
     let args = match &last.arguments {
@@ -326,7 +326,10 @@ fn field(
         _ => {
             return Err(Error::new_spanned(
                 need,
-                format!("need `{}` requires an explicit plan", spelling(need),),
+                format!(
+                    "need `{}` is not supported here; write the component or context needs directly",
+                    spelling(need)
+                ),
             ));
         }
     };

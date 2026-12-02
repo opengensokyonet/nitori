@@ -34,6 +34,9 @@ pub trait Pos: 'static {
     /// The source of a loan that visits children one at a time.
     #[doc(hidden)]
     type Scope: super::ScopeSource = EmptyPos;
+    /// The source retained between short borrows.
+    #[doc(hidden)]
+    type Branches: super::BranchSource = EmptyPos;
 }
 
 /// The position of nothing: every item of [`Pos`] unused.

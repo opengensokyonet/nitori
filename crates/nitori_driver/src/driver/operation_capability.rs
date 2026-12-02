@@ -166,6 +166,7 @@ pub const fn check_reaction_point<P: Point, R: FiresReaction<Point = P>>() {}
 
 /// The reactions selected by the composition for one firing point.
 #[doc(hidden)]
+#[doc(hidden)]
 pub trait ReactionPlan {
     /// The point fired by these reactions.
     type Point: Point;
@@ -176,6 +177,7 @@ pub trait ReactionPlan {
 }
 
 /// Fires the reactions using only the inputs required by their plan.
+#[doc(hidden)]
 pub struct ShortReaction<R>(PhantomData<fn() -> R>);
 
 impl<R: ReactionPlan> ShortReaction<R> {
@@ -188,7 +190,8 @@ impl<R: ReactionPlan> ShortReaction<R> {
     }
 }
 
-/// The need for a generated reaction program at a declared borrow point.
+/// A prepared reaction used by the migration bridge.
+#[doc(hidden)]
 pub struct PreparedReaction<R>(PhantomData<fn() -> R>);
 
 impl<R: ReactionPlan + 'static> Need for PreparedReaction<R> {
@@ -196,6 +199,7 @@ impl<R: ReactionPlan + 'static> Need for PreparedReaction<R> {
 }
 
 /// The declared fields held across one or more firings of a reaction point.
+#[doc(hidden)]
 pub struct ReactionLoan<'a, R: ReactionPlan> {
     loan: R::Loan<'a>,
 }
@@ -228,31 +232,14 @@ mod tests {
         }
     }
 
-    struct CounterView<'a> {
-        total: &'a mut u32,
-        amount: &'a u32,
-    }
-
-    crate::driver::compile_loans! {
-        CounterLoan [CounterView<'a>] {
-            bump BumpFields { mut total: u32, ref amount: u32 }
-            read ReadFields { ref total: u32 }
-        }
-    }
-
     #[test]
     fn short_capability_releases_its_fields_before_the_next_phase() {
         let mut total = 10;
-        let mut loan = CounterLoan::from_view(CounterView {
-            total: &mut total,
-            amount: &3,
-        });
         {
-            let BumpFields { total, amount, .. } = loan.bump();
             let (total, amount) =
-                ShortCapability::<Bump>::HANDLE.borrow(nitori_hetero::list![total, amount]);
+                ShortCapability::<Bump>::HANDLE.borrow(nitori_hetero::list![&mut total, &3]);
             *total += *amount;
         }
-        assert_eq!(*loan.read().total, 13);
+        assert_eq!(total, 13);
     }
 }

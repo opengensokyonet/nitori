@@ -148,13 +148,15 @@ fn short_phases_keep_one_request_batch() {
         .unwrap();
     let root = KeyAddress::here();
     let leaf = KeyAddress::<Top, Top>::child::<Leaf, _>(2);
-    let result = driver.operate_named().leaf_batch(&root, |mut batch| {
-        assert_eq!(batch.hub(|_| ()), ());
-        assert!(batch.leaf_present(|leaves| leaves.get(&2).is_some()));
-        batch.requests(|requests| {
+    let result = driver.operate_named().leaf_batch(&root, |sequence| {
+        let ((), sequence) = sequence.next(|_| ());
+        let (present, sequence) = sequence.next(|leaves| leaves.get(&2).is_some());
+        assert!(present);
+        let ((), sequence) = sequence.next(|requests| {
             requests.push(NodeRequest::new(root.clone(), TopAsk::End(2, 0)));
         });
-        batch.leaf_present(|leaves| leaves.get(&2).is_some())
+        let (present, _) = sequence.next(|leaves| leaves.get(&2).is_some());
+        present
     });
     assert_eq!(result, Ok(Some(true)));
     assert_eq!(driver.operate(&leaf, |_| ()), Ok(None));

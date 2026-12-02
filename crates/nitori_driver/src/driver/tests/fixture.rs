@@ -23,7 +23,8 @@ use crate::{
     export_needs,
     id::Numbered,
     need::{
-        Clock, Members, Mut, OwnAddress, OwnKey, Pos, Ref, Requests, Under, View, WakerOf, Wakes,
+        Clock, Members, Mut, OwnAddress, OwnKey, Pos, Ref, Requests, SequentialNeeds, Under, View,
+        WakerOf, Wakes,
     },
     request::{HandleRequest, NodeRequest},
     structure::{KeyAddress, NodeKind, SlotVec},
@@ -584,26 +585,6 @@ pub(super) use {
     __nitori_HandleRequest_TwigHandler, __nitori_part_Run,
 };
 
-macro_rules! fixture_external {
-    (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
-        $($callback)+! { $($state)* => [
-                scoped leaf_batch [FixtureLeafBatch] [FixtureLeafBatchLoan<'a>] on [Top] {
-                    phases {
-                        leaf_present => [FixtureLeafMembers],
-                        requests => [FixtureTopRequests],
-                        hub => [TopHandler] needs [List![Ref<Hub>]],
-                    }
-                }
-                scoped request_batch [FixtureRequestBatch] [FixtureRequestBatchLoan<'a>] on [Top] {
-                    phases {
-                        clock => [FixtureBatchClock],
-                        boxes => [FixtureBatchBoxes],
-                        leaf => [FixtureLeafRequests],
-                    }
-                }
-        ] }
-    };
-}
 /// The structure composed.
 pub struct QT;
 
@@ -617,14 +598,20 @@ composition! {
     }
     handlers [Top: TopHandler, Leaf: LeafHandler, Twig: TwigHandler];
     scoped {
-        [FixtureLeafMembers] on [Top] needs [Under<Hub, Ref<Ctl>>];
         leaf_requests [FixtureLeafRequests] on [Top] needs [Requests<NodeRequest<Top, Leaf>>];
-        [FixtureTopRequests] on [Top] needs [Requests<NodeRequest<Top, Top>>];
-        [FixtureBatchClock] on [Top] needs [Clock<TestClock>];
-        [FixtureBatchBoxes] on [Top]
-            needs [List![Requests<NodeRequest<Top, Top>>, Requests<NodeRequest<Top, Leaf>>]];
+        leaf_batch [FixtureLeafBatch] on [Top] needs [SequentialNeeds<List![
+            List![Ref<Hub>],
+            Under<Hub, Ref<Ctl>>,
+            Requests<NodeRequest<Top, Top>>,
+            Under<Hub, Ref<Ctl>>,
+        ]>];
+        request_batch [FixtureRequestBatch] on [Top] needs [SequentialNeeds<List![
+            Clock<TestClock>,
+            List![Requests<NodeRequest<Top, Top>>, Requests<NodeRequest<Top, Leaf>>],
+            Requests<NodeRequest<Top, Leaf>>,
+            List![Requests<NodeRequest<Top, Top>>, Requests<NodeRequest<Top, Leaf>>],
+        ]>];
     }
-    operations FixtureOperations { [fixture_external]() }
 }
 
 /// A clock for the tests.

@@ -34,7 +34,6 @@ struct Composition {
     handlers: Vec<Handler>,
     scoped: Vec<scoped::Plan>,
     locators: Vec<advanced::Locator>,
-    operations: Option<Operations>,
     budget: Option<Type>,
 }
 impl Parse for Composition {
@@ -97,18 +96,9 @@ impl Parse for Composition {
         } else {
             Vec::new()
         };
-        let operations = if input.peek(kw::operations) {
-            input.parse::<kw::operations>()?;
-            let name = input.parse()?;
-            let callbacks;
-            braced!(callbacks in input);
-            Some(Operations {
-                name,
-                callbacks: callbacks.parse()?,
-            })
-        } else {
-            None
-        };
+        if input.peek(kw::operations) {
+            return Err(input.error("declare external borrows in scoped with needs"));
+        }
         let budget = if input.peek(kw::budget) {
             input.parse::<kw::budget>()?;
             Some(syn::parse2(group(input)?)?)
@@ -126,15 +116,9 @@ impl Parse for Composition {
             handlers,
             scoped,
             locators,
-            operations,
             budget,
         })
     }
-}
-
-struct Operations {
-    name: Ident,
-    callbacks: TokenStream,
 }
 
 struct View {
@@ -371,6 +355,7 @@ struct Node<'a> {
 }
 
 struct Model<'a> {
+    parts: &'a [Shares],
     composition: &'a Composition,
     nodes: Vec<Node<'a>>,
 }
@@ -511,7 +496,11 @@ impl<'a> Model<'a> {
                 }
             }
         }
-        let model = Self { composition, nodes };
+        let model = Self {
+            composition,
+            nodes,
+            parts,
+        };
         advanced::validate_locators(&model)?;
         Ok(model)
     }
@@ -528,6 +517,21 @@ impl<'a> Model<'a> {
 
     fn chain(&self, index: usize) -> impl DoubleEndedIterator<Item = usize> {
         Self::chain_from(&self.nodes, index)
+    }
+
+    fn reactions(&self, origin: usize, point: &Type) -> Vec<&'a Type> {
+        let point = spelling(point);
+        let mut reactions = Vec::new();
+        for part in self.parts {
+            for kind in self.chain(origin).rev() {
+                for declaration in at(&part.reactions, &self.nodes[kind].view.kind) {
+                    if spelling(&declaration.point) == point {
+                        reactions.push(&declaration.reaction);
+                    }
+                }
+            }
+        }
+        reactions
     }
 
     fn callbacks(&self) -> Result<Vec<Path>> {
@@ -550,8 +554,10 @@ impl<'a> Model<'a> {
             for &call in &node.calls {
                 push(call, "CallKind")?;
             }
-            for &reaction in node.lifecycle.iter().flatten() {
-                push(reaction, "Reaction")?;
+            for part in self.parts {
+                for ReactsTo { reaction, .. } in at(&part.reactions, &node.view.kind) {
+                    push(reaction, "Reaction")?;
+                }
             }
             if let Some(handler) = node.handler {
                 push(handler, "HandleRequest")?;

@@ -323,12 +323,12 @@ fn what_a_handler_puts_in_comes_after_what_was_put_in_before() {
 fn the_root_ended_the_driver_is_done() {
     let mut d = with_leaves(&[1]);
     let root = KeyAddress::here();
-    let result = d.operate_named().request_batch(&root, |mut batch| {
-        batch.boxes(|list_pat![tops, leaves]| {
+    let result = d.operate_named().request_batch(&root, |sequence| {
+        let ((), _) = sequence.skip().next(|list_pat![tops, leaves]| {
             tops.push(NodeRequest::new(root.clone(), TopAsk::EndSelf));
             tops.push(NodeRequest::new(root.clone(), TopAsk::Note(1)));
             leaves.push(NodeRequest::new(leaf_at(1), 2));
-        })
+        });
     });
     assert_eq!(result, Ok(Some(())));
     assert_eq!(

@@ -4,7 +4,7 @@ use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 use syn::{Error, Result, Type};
 
-use super::{Model, Projection, uses_tree};
+use super::{Answers, Model, Projection};
 use crate::composition::{
     declarations::spelling,
     needs::{Needs, component, diagnostic, type_word},
@@ -12,9 +12,11 @@ use crate::composition::{
 
 pub(super) fn project(
     model: &Model<'_>,
+    answers: &Answers,
     origin: usize,
     inputs: &Needs,
     component_state: bool,
+    firing: &[String],
 ) -> Result<Option<Projection>> {
     for need in &inputs.items {
         let Ok((word, args)) = type_word(&need.resolved) else {
@@ -38,7 +40,7 @@ pub(super) fn project(
                     spelling(child), candidates.len(),
                 )));
             };
-            build(model, origin, anchor, *child_kind, inner, inputs.list)
+            build(model, answers, [origin, anchor, *child_kind], inner, inputs.list, firing)
         })().map_err(|error| diagnostic(&need.declared, error))?;
         return Ok(Some(result));
     }
@@ -47,37 +49,20 @@ pub(super) fn project(
 
 fn build(
     model: &Model<'_>,
-    origin: usize,
-    anchor: usize,
-    child: usize,
+    answers: &Answers,
+    [origin, anchor, child]: [usize; 3],
     inner: &Type,
     list: bool,
+    firing: &[String],
 ) -> Result<Projection> {
     let inputs = Needs::parse(inner, Type::clone)?;
     let q = &model.composition.name;
     let anchor_kind = &model.nodes[anchor].view.kind;
     let child_kind = &model.nodes[child].view.kind;
-    let (inner_position, inner_body) = if uses_tree(model, child, &inputs) {
-        let Projection { position, body } = super::project(model, child, &inputs)?;
-        (position, body)
-    } else {
-        let view = &model.nodes[child].view.name;
-        let fields = inputs.fields(model, child)?;
-        let values = (0..fields.len()).map(|index| format_ident!("need_{index}"));
-        (
-            quote!(::nitori_driver::need::EmptyPos),
-            quote! {
-                ::nitori_driver::driver::compile_loans!(
-                    ChildLoan [@project #view<'a>] { lend ChildFields { #(#fields),* } }
-                );
-                let view = <#q as ::nitori_driver::driver::OperationView<#child_kind>>::view(root, at, context)?;
-                let fields = ChildFields::__project_view(view);
-                Some(::nitori_driver::need::LoanValues::into_view(
-                    ::nitori_driver::nitori_hetero::list![#(fields.#values),*]
-                ))
-            },
-        )
-    };
+    let Projection {
+        position: inner_position,
+        body: inner_body,
+    } = super::project_with_state(model, answers, child, &inputs, None, firing)?;
     let scope_position = quote!(::nitori_driver::need::ChildScopePosition<#q, #anchor_kind, #child_kind, #inner_position>);
     let position = if list {
         quote!(::nitori_driver::nitori_hetero::List![#scope_position])

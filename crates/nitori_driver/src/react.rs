@@ -4,7 +4,7 @@
 //! responding part names a [`Reaction`] in a node kind's
 //! [`Share`](crate::structure::Share). For a firing, the composition
 //! reads the parts in order and the eligible kinds from the root to the
-//! selected node. The program hands each reaction its declared inputs.
+//! selected node. It lends each reaction its declared inputs.
 //! Two successive reactions can reborrow the same field.
 //!
 //! The driver fires [`NodeStarted`] after addition and [`NodeEnding`]
@@ -24,7 +24,7 @@ pub(crate) mod selection;
 /// A point an action has, that other parts react to: its type-level
 /// number tells it apart, and the payload is what the action tells them.
 ///
-/// A named reaction plan fires a point. The driver fires its own points
+/// A [`Fire`](crate::need::Fire) need fires a point. The driver fires its own points
 /// [`NodeStarted<K>`] and [`NodeEnding<K>`].
 pub trait ReactionPoint: Numbered + 'static {
     /// What a firing carries to every reaction, borrowed for `'a`.

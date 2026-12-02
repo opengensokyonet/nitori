@@ -22,13 +22,10 @@ use crate::{
     },
     component::{ArgsOf, Build, Component, Part, PartList, PartSequenceOf},
     composition,
-    driver::{
-        Driver, Projection, ReactionPlan, ScopedProjection, ShortContribution, ShortReaction,
-        ViewField, check_reactions, compile_loans,
-    },
+    driver::{Driver, ScopedProjection, ShortContribution, ViewField},
     export_needs,
     id::Numbered,
-    need::{EmptyPos, Mut, Need, Pos, Ref, View},
+    need::{EmptyPos, Fire, Mut, Pos, Ref, SequentialNeeds, View},
     part,
     react::{Reaction, ReactionPoint},
     structure::KeyAddress,
@@ -53,6 +50,7 @@ impl ReactionPoint for Changed {
 }
 /// Reads the value just written.
 pub struct Observe;
+#[crate::export_needs]
 impl Reaction<Changed> for Observe {
     type Needs = List![Ref<Value>, Mut<Observed>];
     fn run<P: Pos>(list_pat![value, observed]: View<'_, Self::Needs, P>, (): ()) {
@@ -126,34 +124,14 @@ pub struct ExtSummary(u32);
 #[derive(Numbered)]
 pub struct Bumps;
 
-/// The fields for the protocol receiver's successive short loans.
-struct ProtoSteps;
-impl Need for ProtoSteps {
-    type View<'a, P: Pos> = ProtoFrameFields<'a>;
-}
-
 /// The protocol part's frames.
 struct ProtoFrames;
 impl Contribute<Frames> for ProtoFrames {
-    type Needs = ProtoSteps;
+    type Needs = Mut<Value>;
 }
 impl DispatchRun<Frames, ProtoFrame, (), u32> for ProtoFrames {
-    fn dispatch_run<P: Pos>(steps: View<'_, Self::Needs, P>, frame: ProtoFrame, (): ()) -> u32 {
-        let ProtoFrameFields {
-            value,
-            observed,
-            acked,
-            ..
-        } = steps;
+    fn dispatch_run<P: Pos>(value: View<'_, Self::Needs, P>, frame: ProtoFrame, (): ()) -> u32 {
         value.0 += frame.add;
-        ShortReaction::<RunChanged>::HANDLE.fire(ChangedLoan::from_fields(&*value, observed), ());
-        if let Some(summary) = frame.acked {
-            Branch::<Ext, Summaries>::HANDLE.dispatch(
-                list![acked, &mut *value],
-                ExtSummary(summary),
-                (),
-            );
-        }
         value.0
     }
 }
@@ -278,11 +256,6 @@ impl Contribute<Writers> for TrailingWriter {
     type Needs = Mut<Publisher>;
 }
 
-struct PlanningAndWriters<'a> {
-    planned: &'a mut Value,
-    writers: WriterLoans<'a>,
-}
-
 type Contributions = List![
     PartContribution<Proto, Frames, ProtoFrames>,
     PartContribution<Ext, Frames, ExtFrames>,
@@ -299,100 +272,10 @@ type Branch<Owner, Family> =
 type ExtSummaryNeeds =
     <ContributionOf<Ext, Summaries, TestComposition> as Contribute<Summaries>>::Needs;
 
-compile_loans! {
-    ChangedLoan [] {
-        read ChangedFields { ref value: Value, mut observed: Observed }
-    }
-}
-
-struct RunChanged;
-impl ReactionPlan for RunChanged {
-    type Point = Changed;
-    type Loan<'a> = ChangedLoan<'a>;
-
-    fn run(loan: &mut Self::Loan<'_>, (): ()) {
-        check_reactions::<TestComposition, Root, Changed, List![Observe]>();
-        let fields = loan.read();
-        Observe::run::<EmptyPos>(list![fields.value, fields.observed], ());
-    }
-}
-
-compile_loans! {
-    FrameLoans [] {
-        proto ProtoFrameFields { mut value: Value, mut observed: Observed, mut acked: Acked }
-        ext ExtFrameFields { mut value: Value }
-        observed FrameObserved { ref observed: Observed }
-    }
-}
-compile_loans! {
-    BumpLoans [] {
-        value BumpFields { mut value: Value }
-    }
-}
-compile_loans! {
-    SummaryLoans [] {
-        ext ExtSummaryFields { mut acked: Acked, mut value: Value }
-    }
-}
-compile_loans! {
-    WriterLoans [] {
-        stream StreamWriterFields { mut stream: StreamQueue, mut publisher: Publisher }
-        datagram DatagramWriterFields { mut datagrams: DatagramQueue, mut publisher: Publisher }
-    }
-}
-
-macro_rules! operations {
-    (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
-        $($callback)+! { $($state)* => [
-            scoped receive_frames [ReceiveFrames] [FrameLoans<'a>] on [Root] {
-                |root, at, context| {
-                    let list_pat![value, observed, acked] =
-                        <TestComposition as ScopedProjection<Root, FrameFields>>::project(
-                            Projection { root, at, context },
-                        )?;
-                    Some(FrameLoans::from_fields(value, observed, acked))
-                }
-            }
-            scoped bump [RunBump] [BumpLoans<'a>] on [Root] {
-                |root, at, context| {
-                    let value = <TestComposition as ScopedProjection<Root, BumpValue>>::project(
-                        Projection { root, at, context },
-                    )?;
-                    Some(BumpLoans::from_fields(value))
-                }
-            }
-            scoped summaries [SummariesByPart] [SummaryLoans<'a>] on [Root] {
-                |root, at, context| {
-                    let list_pat![acked, value] =
-                        <TestComposition as ScopedProjection<Root, SummaryFields>>::project(
-                            Projection { root, at, context },
-                        )?;
-                    Some(SummaryLoans::from_fields(acked, value))
-                }
-            }
-            scoped writers [WritersByPart] [WriterLoans<'a>] on [Root] {
-                |root, at, context| {
-                    let list_pat![stream, publisher, datagrams] =
-                        <TestComposition as ScopedProjection<Root, WriterFields>>::project(
-                            Projection { root, at, context },
-                        )?;
-                    Some(WriterLoans::from_fields(stream, publisher, datagrams))
-                }
-            }
-            scoped fill_while_planning [FillWhilePlanning] [PlanningAndWriters<'a>] on [Root] {
-                |root, at, context| {
-                    let list_pat![value, stream, publisher, datagrams] =
-                        <TestComposition as ScopedProjection<Root, PlanningFields>>::project(
-                            Projection { root, at, context },
-                        )?;
-                    Some(PlanningAndWriters {
-                        planned: value,
-                        writers: WriterLoans::from_fields(stream, publisher, datagrams),
-                    })
-                }
-            }
-        ] }
-    };
+struct WritersView<'a> {
+    stream: &'a mut StreamQueue,
+    publisher: &'a mut Publisher,
+    datagrams: &'a mut DatagramQueue,
 }
 
 struct TestComposition;
@@ -404,15 +287,16 @@ composition! {
         ItemView for Item under Root key u32;
     }
     scoped {
-        [FrameFields] on [Root] needs [List![Mut<Value>, Mut<Observed>, Mut<Acked>]];
-        [BumpValue] on [Root] needs [Mut<Value>];
-        [SummaryFields] on [Root] needs [List![Mut<Acked>, Mut<Value>]];
-        [WriterFields] on [Root] needs [List![Mut<StreamQueue>, Mut<Publisher>, Mut<DatagramQueue>]];
-        [PlanningFields] on [Root] needs [
+        receive_frames [FrameFields] on [Root] needs [SequentialNeeds<List![
+            Mut<Value>, Fire<Changed>, List![Mut<Acked>, Mut<Value>], Ref<Observed>
+        ]>];
+        bump [BumpValue] on [Root] needs [Mut<Value>];
+        summaries [SummaryFields] on [Root] needs [List![Mut<Acked>, Mut<Value>]];
+        writers [WriterFields] on [Root] needs [List![Mut<StreamQueue>, Mut<Publisher>, Mut<DatagramQueue>]];
+        fill_while_planning [PlanningFields] on [Root] needs [
             List![Mut<Value>, Mut<StreamQueue>, Mut<Publisher>, Mut<DatagramQueue>]
         ];
     }
-    operations Operations { [operations]() }
 }
 
 struct ReceiveProto;
@@ -425,15 +309,41 @@ impl BranchOwner for ReceiveExt {
     type Part = Ext;
 }
 
-impl DispatchBranch<FrameLoans<'_>, ProtoFrame, (), u32> for ReceiveProto {
-    fn run(loan: &mut FrameLoans<'_>, frame: ProtoFrame, (): ()) -> u32 {
-        Branch::<Proto, Frames>::HANDLE.dispatch(loan.proto(), frame, ())
+type FrameLoan<'a> = <TestComposition as ScopedProjection<Root, FrameFields>>::Loan<'a>;
+type SeenFrame = (u32, u32);
+
+impl DispatchBranch<FrameLoan<'_>, ProtoFrame, (), SeenFrame> for ReceiveProto {
+    fn run(loan: &mut FrameLoan<'_>, frame: ProtoFrame, (): ()) -> SeenFrame {
+        let summary = frame.acked;
+        let (value, steps) = loan
+            .reborrow()
+            .next(|value| Branch::<Proto, Frames>::HANDLE.dispatch(value, frame, ()));
+        let (_, steps) = steps.next(|mut firing| firing.fire(()));
+        let steps = if let Some(summary) = summary {
+            steps
+                .next(|list_pat![acked, value]| {
+                    Branch::<Ext, Summaries>::HANDLE.dispatch(
+                        list![acked, value],
+                        ExtSummary(summary),
+                        (),
+                    );
+                })
+                .1
+        } else {
+            steps.skip()
+        };
+        let (observed, _) = steps.next(|observed| observed.0);
+        (value, observed)
     }
 }
 
-impl DispatchBranch<FrameLoans<'_>, ExtFrame, (), u32> for ReceiveExt {
-    fn run(loan: &mut FrameLoans<'_>, frame: ExtFrame, (): ()) -> u32 {
-        Branch::<Ext, Frames>::HANDLE.dispatch(loan.ext().value, frame, ())
+impl DispatchBranch<FrameLoan<'_>, ExtFrame, (), SeenFrame> for ReceiveExt {
+    fn run(loan: &mut FrameLoan<'_>, frame: ExtFrame, (): ()) -> SeenFrame {
+        let (value, steps) = loan
+            .reborrow()
+            .next(|value| Branch::<Ext, Frames>::HANDLE.dispatch(value, frame, ()));
+        let (observed, _) = steps.skip().skip().next(|observed| observed.0);
+        (value, observed)
     }
 }
 
@@ -443,19 +353,12 @@ impl<Owner> BranchOwner for BumpBranch<Owner> {
     type Part = Owner;
 }
 
-impl<Owner> DispatchBranch<BumpLoans<'_>, (), &mut Vec<u32>, ()> for BumpBranch<Owner>
+impl<Owner> DispatchBranch<&mut Value, (), &mut Vec<u32>, ()> for BumpBranch<Owner>
 where
     Owner: crate::capability::contribution::ContributionTo<Bumps, TestComposition, Contribution = Bump>,
 {
-    fn run(loan: &mut BumpLoans<'_>, (): (), seen: &mut Vec<u32>) {
-        Branch::<Owner, Bumps>::HANDLE.each(loan.value().value, seen);
-    }
-}
-
-impl SummaryLoans<'_> {
-    fn ext_summary(&mut self) -> View<'_, ExtSummaryNeeds, EmptyPos> {
-        let fields = self.ext();
-        list![fields.acked, fields.value]
+    fn run(loan: &mut &mut Value, (): (), seen: &mut Vec<u32>) {
+        Branch::<Owner, Bumps>::HANDLE.each(loan, seen);
     }
 }
 
@@ -469,22 +372,20 @@ impl BranchOwner for DatagramBranch {
     type Part = Ext;
 }
 
-impl DispatchBranch<WriterLoans<'_>, StreamItem, &mut Vec<u8>, usize> for StreamBranch {
-    fn run(loan: &mut WriterLoans<'_>, item: StreamItem, packet: &mut Vec<u8>) -> usize {
-        let fields = loan.stream();
+impl DispatchBranch<WritersView<'_>, StreamItem, &mut Vec<u8>, usize> for StreamBranch {
+    fn run(loan: &mut WritersView<'_>, item: StreamItem, packet: &mut Vec<u8>) -> usize {
         Branch::<Proto, Writers>::HANDLE.dispatch(
-            list![fields.stream, fields.publisher],
+            list![&mut *loan.stream, &mut *loan.publisher],
             item,
             packet,
         )
     }
 }
 
-impl DispatchBranch<WriterLoans<'_>, DatagramItem, &mut Vec<u8>, usize> for DatagramBranch {
-    fn run(loan: &mut WriterLoans<'_>, item: DatagramItem, packet: &mut Vec<u8>) -> usize {
-        let fields = loan.datagram();
+impl DispatchBranch<WritersView<'_>, DatagramItem, &mut Vec<u8>, usize> for DatagramBranch {
+    fn run(loan: &mut WritersView<'_>, item: DatagramItem, packet: &mut Vec<u8>) -> usize {
         Branch::<Ext, Writers>::HANDLE.dispatch(
-            list![fields.datagrams, fields.publisher],
+            list![&mut *loan.datagrams, &mut *loan.publisher],
             item,
             packet,
         )
@@ -520,12 +421,9 @@ fn each_frame_lends_its_part_alone_and_the_protocol_part_borrows_in_steps() {
     let seen = driver
         .operate_named()
         .receive_frames(&KeyAddress::here(), |mut view| {
-            let mut seen = Vec::new();
-            for frame in wire {
-                let value = FrameBranches::dispatch(&mut view, frame, ());
-                seen.push((value, view.observed().observed.0));
-            }
-            seen
+            wire.into_iter()
+                .map(|frame| FrameBranches::dispatch(&mut view, frame, ()))
+                .collect::<Vec<_>>()
         })
         .unwrap();
     // The reaction sees the protocol part's write, after the extension
@@ -549,10 +447,10 @@ fn every_part_runs_in_turn_lent_alone() {
     let mut driver = Driver::<TestComposition>::new(StillClock, (), list![(), (), ()], 0);
     let seen = driver
         .operate_named()
-        .bump(&KeyAddress::here(), |mut parts| {
+        .bump(&KeyAddress::here(), |mut value| {
             let mut seen = Vec::new();
-            BumpBranches::each(&mut parts, &mut seen);
-            BumpBranches::each(&mut parts, &mut seen);
+            BumpBranches::each(&mut value, &mut seen);
+            BumpBranches::each(&mut value, &mut seen);
             seen
         })
         .unwrap();
@@ -564,12 +462,15 @@ fn one_part_is_lent_by_name() {
     let mut driver = Driver::<TestComposition>::new(StillClock, (), list![(), (), ()], 0);
     let seen = driver
         .operate_named()
-        .summaries(&KeyAddress::here(), |mut parts| {
-            let list_pat![acked, value] = parts.ext_summary();
-            value.0 = 3;
-            acked.1 = value.0;
-            acked.1
-        })
+        .summaries(
+            &KeyAddress::here(),
+            |inputs: View<'_, ExtSummaryNeeds, EmptyPos>| {
+                let list_pat![acked, value] = inputs;
+                value.0 = 3;
+                acked.1 = value.0;
+                acked.1
+            },
+        )
         .unwrap();
     assert_eq!(seen, Some(3));
 }
@@ -590,7 +491,12 @@ fn each_planned_item_lends_its_writer_alone_both_changing_the_publisher() {
         .unwrap();
     let packet = driver
         .operate_named()
-        .writers(&root, |mut writers| {
+        .writers(&root, |list_pat![stream, publisher, datagrams]| {
+            let mut writers = WritersView {
+                stream,
+                publisher,
+                datagrams,
+            };
             fill(
                 [
                     inject(StreamItem(2)),
@@ -623,20 +529,24 @@ fn packet_writer_reborrows_its_fields_while_the_planner_is_live() {
             ViewField::<StreamQueue>::field_mut(&mut view).0.push(13)
         })
         .unwrap();
-    let readback = driver.operate_named().fill_while_planning(&root, |loan| {
-        let PlanningAndWriters {
-            planned,
-            mut writers,
-        } = loan;
-        planned.0 += 1;
-        let mut packet = Vec::new();
-        let result = WriterBranches::dispatch(
-            &mut writers,
-            inject::<_, _, PlannedItem>(StreamItem(1)),
-            &mut packet,
-        );
-        planned.0 += result as u32;
-        (planned.0, packet)
-    });
+    let readback = driver.operate_named().fill_while_planning(
+        &root,
+        |list_pat![planned, stream, publisher, datagrams]| {
+            let mut writers = WritersView {
+                stream,
+                publisher,
+                datagrams,
+            };
+            planned.0 += 1;
+            let mut packet = Vec::new();
+            let result = WriterBranches::dispatch(
+                &mut writers,
+                inject::<_, _, PlannedItem>(StreamItem(1)),
+                &mut packet,
+            );
+            planned.0 += result as u32;
+            (planned.0, packet)
+        },
+    );
     assert_eq!(readback, Ok(Some((2, vec![13]))));
 }

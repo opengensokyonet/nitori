@@ -206,8 +206,8 @@ composition! {
 }
 ```
 
-A named type can implement `Need` directly. Its view is defined by its
-implementation, so lending it requires an explicit plan.
+Automatic matching uses the need written in the declaration. A named
+alias such as `ReportInput` below must be written out in the needs.
 
 ```compile_fail
 #![feature(impl_trait_in_assoc_type)]
@@ -215,7 +215,7 @@ use nitori_driver::{
     component::Part,
     composition, export_needs,
     id::Numbered,
-    need::{Need, Pos, View},
+    need::{Pos, View},
     nitori_hetero::List,
     part,
     react::{NodeStarted, Reaction},
@@ -229,10 +229,7 @@ impl NodeKind for Root {
     type Children = List![];
 }
 
-struct ReportInput;
-impl Need for ReportInput {
-    type View<'a, P: Pos> = ();
-}
+type ReportInput = List![];
 
 struct Report;
 
@@ -259,5 +256,57 @@ composition! {
     impl for Layout: Root, nitori_driver::__private::calls::StillClock, ();
     parts [Reports];
     views { RootView for Root; }
+}
+```
+
+Separate short-loan branches may borrow the same state. Two exclusive
+borrows within one branch still overlap.
+
+```compile_fail
+#![feature(impl_trait_in_assoc_type)]
+use nitori_driver::{
+    component::{ArgsOf, Build, Component, Part, PartList},
+    composition, export_needs,
+    id::Numbered,
+    need::{Mut, Pos, SequentialNeeds, View},
+    nitori_hetero::List,
+    part,
+    structure::NodeKind,
+};
+
+#[derive(Numbered)]
+struct Root;
+impl NodeKind for Root { type Children = List![]; }
+
+#[derive(Numbered)]
+struct Fields;
+part! {
+    impl<L> Part<L> for Fields {
+        type Args = ();
+        components [Root: [State]];
+    }
+}
+#[derive(Numbered)]
+struct State;
+#[export_needs]
+impl<L: PartList<L>> Build<Fields, L, Root> for State {
+    fn build<P: Pos>(_: &mut (), _: &(), _: &ArgsOf<L>, _: View<'_, Self::BuildNeeds, P>) -> Self {
+        Self
+    }
+}
+#[export_needs]
+impl<L: PartList<L>> Component<Fields, L, Root> for State {}
+
+struct Q;
+composition! {
+    impl for Q: Root, nitori_driver::__private::calls::StillClock, u8;
+    parts [Fields];
+    views { RootView for Root; }
+    scoped {
+        overlap [Overlap] on [Root] needs [SequentialNeeds<List![List![
+            Mut<State>,
+            Mut<State>,
+        ]]>];
+    }
 }
 ```

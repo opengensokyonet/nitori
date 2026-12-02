@@ -9,18 +9,17 @@ use alloc::format;
 use core::{cell::Cell, future::poll_fn, task::Poll};
 
 use nitori_call::{LentAccess, call};
-use nitori_hetero::{List, list, list_pat};
+use nitori_hetero::{List, list_pat};
 
 use super::super::{CallFamily, CallKind, Composition, Declared, LoanNeeds, RootOf};
 use crate::{
     export_needs,
-    need::{EmptyPos, Members, Mut, Optional, OwnKey, Pos, Ref, Requests, Under},
-    react::Reaction,
+    need::{Mut, OwnKey, Requests, SequentialNeeds},
     request::NodeRequest,
     structure::{KeyAddress, NodeKind},
     test_fixtures::{
-        fixtures::{CloseConn, Congestion, Keys, LinkCore, LinkId, LinkPath, Planner, SentRecords},
-        parts::{PacketsSent, RA1, RA2, SentBatch, log},
+        fixtures::{CloseConn, LinkCore, LinkId, LinkPath, Planner, SentRecords},
+        parts::{PacketsSent, SentBatch, log},
     },
 };
 
@@ -29,13 +28,12 @@ use crate::{
 /// connection.
 #[export_needs]
 impl<Q: Composition> CallKind<Q, LinkPath> for Sending {
-    type Needs = List![
-        Mut<Planner>,
-        Mut<SentRecords>,
-        Ref<Keys>,
-        Mut<LinkCore>,
-        Under<LinkCore, Mut<Congestion>>,
-    ];
+    type Needs = SequentialNeeds<
+        nitori_hetero::List![
+            nitori_hetero::List![crate::need::Mut<Planner>, crate::need::Mut<SentRecords>],
+            crate::need::Fire<PacketsSent>,
+        ],
+    >;
     type Plan = Declared<Self>;
     type Op = Self;
     fn start(_: &mut u64) -> Self {
@@ -43,27 +41,18 @@ impl<Q: Composition> CallKind<Q, LinkPath> for Sending {
     }
 }
 
-struct OptionalRecovery;
-impl Pos for OptionalRecovery {
-    type Shape = Optional;
-}
-
 #[call]
 pub async fn sending<W: CallFamily<C = Sending, K = LinkPath>>(
     host: &mut impl LentAccess<Family = W>,
 ) {
     host.with(|mut view| {
-        let list_pat![planner, sent, keys, core, recovery] = view.needs();
-        let congestion = recovery.iter_mut().next().map(|(_, member)| &mut **member);
-        let pn = planner.next_pn;
-        planner.next_pn += 1;
-        sent.sent.push(pn);
-        let batch = SentBatch { count: 3 };
-        <RA1 as Reaction<PacketsSent>>::run::<nitori_hetero::List![EmptyPos, OptionalRecovery]>(
-            list![&mut **core, congestion],
-            &batch,
-        );
-        <RA2 as Reaction<PacketsSent>>::run::<EmptyPos>(list![*keys, &**sent], &batch);
+        let (pn, reactions) = view.needs().reborrow().next(|list_pat![planner, sent]| {
+            let pn = planner.next_pn;
+            planner.next_pn += 1;
+            sent.sent.push(pn);
+            pn
+        });
+        reactions.next(|mut firing| firing.fire(&SentBatch { count: 3 }));
         log(format!("sent {pn}"));
     });
 }

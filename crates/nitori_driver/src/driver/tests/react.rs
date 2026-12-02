@@ -32,13 +32,12 @@ use super::{
 use crate::{
     component::Part,
     composition,
-    driver::{
-        Driver, OperateError, ReactionPlan, ShortReaction, ViewField, check_reactions,
-        compile_loans,
-    },
+    driver::{Driver, OperateError, ViewField},
     export_needs,
     id::Numbered,
-    need::{EmptyPos, Members, Mut, OwnKey, Pos, Ref, RequestBox, Requests, Under, View},
+    need::{
+        Fire, Members, Mut, OwnKey, Pos, Ref, RequestBox, Requests, SequentialNeeds, Under, View,
+    },
     part,
     react::{NodeEnding, NodeStarted, Reaction, ReactionPoint},
     request::NodeRequest,
@@ -106,7 +105,6 @@ impl Reaction<NodeEnding<Leaf>> for LeafEnding {
 /// At the leaf itself, before its components end.
 pub struct LeafEndingHere;
 #[export_needs]
-#[export_needs]
 impl Reaction<NodeEnding<Leaf>> for LeafEndingHere {
     type Needs = List![OwnKey<u32>, Ref<Ctl>];
     fn run<P: Pos>(view: View<'_, Self::Needs, P>, _: ()) {
@@ -172,6 +170,7 @@ impl crate::react::ReactionPoint for ObserveLeaves {
 }
 
 struct CountLeaves;
+#[export_needs]
 impl Reaction<ObserveLeaves> for CountLeaves {
     type Needs = Under<Hub, Ref<Ctl>>;
     fn run<P: Pos>(leaves: View<'_, Self::Needs, P>, tag: &str) {
@@ -180,6 +179,7 @@ impl Reaction<ObserveLeaves> for CountLeaves {
 }
 
 struct FinishObservation;
+#[export_needs]
 impl Reaction<ObserveLeaves> for FinishObservation {
     type Needs = Ref<Hub>;
     fn run<P: Pos>(_: View<'_, Self::Needs, P>, tag: &str) {
@@ -206,6 +206,7 @@ impl ReactionPoint for AdjustLeaf {
 }
 
 struct WatchFromTop;
+#[export_needs]
 impl Reaction<InspectLeaf> for WatchFromTop {
     type Needs = Mut<Ctl>;
     fn run<P: Pos>(ctl: View<'_, Self::Needs, P>, _: Option<Adjustment>) {
@@ -215,22 +216,21 @@ impl Reaction<InspectLeaf> for WatchFromTop {
 }
 
 struct WatchFromLeaf;
+#[export_needs]
 impl Reaction<InspectLeaf> for WatchFromLeaf {
-    type Needs = List![Mut<Ctl>, Requests<NodeRequest<Top, Top>>];
-    fn run<P: Pos>(
-        list_pat![ctl, requests]: View<'_, Self::Needs, P>,
-        adjustment: Option<Adjustment>,
-    ) {
-        note(format!("watch leaf read {}", ctl.polls));
+    type Needs = SequentialNeeds<List![Ref<Ctl>, Fire<AdjustLeaf>, Ref<Ctl>]>;
+
+    fn run<P: Pos>(sequence: View<'_, Self::Needs, P>, adjustment: Option<Adjustment>) {
+        let (_, sequence) = sequence.next(|ctl| note(format!("watch leaf read {}", ctl.polls)));
         if let Some(adjustment) = adjustment {
-            ShortReaction::<ApplyAdjustment>::HANDLE
-                .fire(AdjustLeafLoan::from_fields(&mut *ctl, requests), adjustment);
-            note(format!("watch leaf resumed {}", ctl.polls));
+            let (_, sequence) = sequence.next(|mut firing| firing.fire(adjustment));
+            sequence.next(|ctl| note(format!("watch leaf resumed {}", ctl.polls)));
         }
     }
 }
 
 struct AdjustPolls;
+#[export_needs]
 impl Reaction<AdjustLeaf> for AdjustPolls {
     type Needs = List![Mut<Ctl>, Requests<NodeRequest<Top, Top>>];
     fn run<P: Pos>(list_pat![ctl, requests]: View<'_, Self::Needs, P>, adjustment: Adjustment) {
@@ -253,6 +253,7 @@ part! {
 }
 
 struct AuditFromTop;
+#[export_needs]
 impl Reaction<InspectLeaf> for AuditFromTop {
     type Needs = Ref<Ctl>;
     fn run<P: Pos>(ctl: View<'_, Self::Needs, P>, _: Option<Adjustment>) {
@@ -261,61 +262,12 @@ impl Reaction<InspectLeaf> for AuditFromTop {
 }
 
 struct AuditFromLeaf;
+#[export_needs]
 impl Reaction<InspectLeaf> for AuditFromLeaf {
     type Needs = Ref<Ctl>;
     fn run<P: Pos>(ctl: View<'_, Self::Needs, P>, _: Option<Adjustment>) {
         note(format!("audit leaf read {}", ctl.polls));
     }
-}
-
-compile_loans! {
-    AdjustLeafLoan [] {
-        adjust AdjustLeafFields {
-            mut ctl: Ctl,
-            copy requests: RequestBox<'a, NodeRequest<Top, Top>>,
-        }
-    }
-}
-
-struct ApplyAdjustment;
-impl ReactionPlan for ApplyAdjustment {
-    type Point = AdjustLeaf;
-    type Loan<'a> = AdjustLeafLoan<'a>;
-
-    fn run(loan: &mut Self::Loan<'_>, adjustment: Adjustment) {
-        check_reactions::<QW, Leaf, AdjustLeaf, List![AdjustPolls]>();
-        let fields = loan.adjust();
-        AdjustPolls::run::<EmptyPos>(list![fields.ctl, fields.requests], adjustment);
-    }
-}
-
-macro_rules! watch_operations {
-    (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
-        $($callback)+! { $($state)* => [
-            reaction [FireObserveLeaves] [ObserveLeavesFiring] point [ObserveLeaves]
-                on [Top] from_scoped {
-                    [CountLeaves] with [LeafCount]
-                    [FinishObservation] with [ObserveHub]
-                }
-            scoped observe [ObserveLeafBatch] [ObserveLeafBatchLoan<'a>] on [Top] {
-                phases { notify => [FireObserveLeaves] }
-            }
-            reaction [FireInspectLeaf] [InspectLeafLoan] point [InspectLeaf]
-                on [Leaf] from_scoped {
-                    [WatchFromTop] with [BorrowPolls]
-                    [WatchFromLeaf] with [BorrowPollsAndRequests]
-                    [AuditFromTop] with [ReadPolls]
-                    [AuditFromLeaf] with [ReadPolls]
-                }
-            scoped inspect [InspectLeafBatch] [InspectLeafBatchLoan<'a>] on [Leaf] {
-                phases {
-                    before => [InspectRootRequests],
-                    notify => [FireInspectLeaf],
-                    after => [InspectRootRequests],
-                }
-            }
-        ] }
-    };
 }
 
 mod watch_driver {
@@ -334,14 +286,12 @@ mod watch_driver {
         }
         handlers [Top: TopHandler, Leaf: LeafHandler, Twig: TwigHandler];
         scoped {
-            [LeafCount] on [Top] needs [Under<Hub, Ref<Ctl>>];
-            [ObserveHub] on [Top] needs [Ref<Hub>];
-            [BorrowPolls] on [Leaf] needs [Mut<Ctl>];
-            [BorrowPollsAndRequests] on [Leaf] needs [List![Mut<Ctl>, Requests<NodeRequest<Top, Top>>]];
-            [ReadPolls] on [Leaf] needs [Ref<Ctl>];
-            [InspectRootRequests] on [Leaf] needs [Requests<NodeRequest<Top, Top>>];
+            observe [ObserveLeafBatch] on [Top] needs [SequentialNeeds<List![Fire<ObserveLeaves>]>];
+            reborrow_field [ReborrowField] on [Leaf] needs [SequentialNeeds<List![Ref<Ctl>, Mut<Ctl>, Ref<Ctl>]>];
+            inspect [InspectLeafBatch] on [Leaf] needs [SequentialNeeds<List![
+                Requests<NodeRequest<Top, Top>>, Fire<InspectLeaf>, Requests<NodeRequest<Top, Top>>
+            ]>];
         }
-        operations WatchOps { [watch_operations]() }
     }
 }
 use watch_driver::{QW, WatchRootView};
@@ -368,8 +318,13 @@ fn ordered_firing_reborrows_children_then_root() {
     ask(&mut d, vec![TopAsk::Add(3, vec![], Level::Low)]);
     notes();
 
-    let result = d.operate_named().observe(&KeyAddress::here(), |mut plan| {
-        plan.notify(|mut firing| firing.fire("short"))
+    let result = d.operate_named().observe(&KeyAddress::here(), |sequence| {
+        sequence
+            .next(|mut firing| {
+                firing.fire("short");
+                Some(())
+            })
+            .0
     });
     assert_eq!(result, Ok(Some(Some(()))));
     assert_eq!(notes(), ["short leaves=1", "short done"]);
@@ -381,8 +336,14 @@ fn inspect_leaf(adjustment: Option<Adjustment>) -> (Vec<alloc::string::String>, 
     notes();
 
     let at = KeyAddress::<Top, Top>::child::<Leaf, _>(3);
-    let result = d.operate_named().inspect(&at, |mut plan| {
-        plan.notify(|mut firing| firing.fire(adjustment))
+    let result = d.operate_named().inspect(&at, |sequence| {
+        sequence
+            .skip()
+            .next(|mut firing| {
+                firing.fire(adjustment);
+                Some(())
+            })
+            .0
     });
     assert_eq!(result, Ok(Some(Some(()))));
     let polls = d
@@ -435,19 +396,22 @@ fn a_reaction_enqueues_between_two_phases_of_one_batch() {
     core(&mut d).trace.clear();
 
     let at = KeyAddress::<Top, Top>::child::<Leaf, _>(3);
-    let result = d.operate_named().inspect(&at, |mut plan| {
+    let result = d.operate_named().inspect(&at, |sequence| {
         let enqueue = |requests: RequestBox<'_, NodeRequest<Top, Top>>, code| {
             requests.push(NodeRequest::new(KeyAddress::here(), TopAsk::Note(code)));
         };
-        assert_eq!(plan.before(|requests| enqueue(requests, 1)), ());
-        let fired = plan.notify(|mut firing| {
+        let (before, sequence) = sequence.next(|requests| enqueue(requests, 1));
+        assert_eq!(before, ());
+        let (fired, sequence) = sequence.next(|mut firing| {
             firing.fire(Some(Adjustment {
                 amount: 70,
                 note: Some(2),
-            }))
+            }));
+            Some(())
         });
         assert_eq!(fired, Some(()));
-        assert_eq!(plan.after(|requests| enqueue(requests, 3)), ());
+        let (after, _) = sequence.next(|requests| enqueue(requests, 3));
+        assert_eq!(after, ());
         assert!(notes().iter().all(|line| !line.starts_with("top Note(")));
     });
     assert_eq!(result, Ok(Some(())));
@@ -528,28 +492,85 @@ fn a_subtree_ends_children_first_each_ending_then_call_then_end() {
 fn an_ending_loan_gives_each_reaction_an_owned_clone_of_the_key() {
     use alloc::rc::Rc;
 
-    #[derive(Clone)]
+    use crate::{
+        driver::{Edit, HandlerFor},
+        request::{HandleRequest, UndeliveredReason},
+        structure::{NodeKind, SlotVec},
+    };
+
+    #[derive(Clone, PartialEq, Eq)]
     struct LinkId(Rc<u32>);
 
-    struct LinkView {
-        key: LinkId,
+    #[derive(Numbered)]
+    struct Parent;
+    #[derive(Numbered)]
+    struct Link;
+    impl NodeKind for Parent {
+        type Children = List![SlotVec<LinkId, Link>];
+        type Request = LinkId;
+        type Handler = AddLink;
+    }
+    impl NodeKind for Link {
+        type Children = List![];
     }
 
-    crate::driver::compile_loans! {
-        EndLinkLoan [ancestors LinkView] {
-            release ReleaseLinkFields { clone key as link: LinkId }
-            forget ForgetLinkFields { clone key: LinkId }
+    struct AddLink;
+    #[export_needs]
+    impl HandleRequest<Parent, u8> for AddLink {
+        type Needs = List![];
+
+        fn handle<P: HandlerFor<Parent, Self, u8>>(mut editor: Edit<'_, Parent, P>, key: LinkId) {
+            editor.add::<Link, _>(key, ()).unwrap();
+        }
+
+        fn undelivered(_: LinkId, _: UndeliveredReason) {}
+    }
+
+    #[derive(Numbered)]
+    struct Empty;
+    part! {
+        impl<L> Part<L> for Empty {
+            type Args = ();
+            components [];
+        }
+    }
+    struct CloneKeys;
+    composition! {
+        impl for CloneKeys: Parent, TestClock, u8;
+        parts [Empty];
+        views {
+            ParentView for Parent;
+            LinkView for Link under Parent key LinkId;
+        }
+        handlers [Parent: AddLink];
+        scoped {
+            keys [Keys] on [Link] needs [SequentialNeeds<List![OwnKey<LinkId>, OwnKey<LinkId>]>];
         }
     }
 
     let id = Rc::new(7);
-    let mut loan = EndLinkLoan::from_view(LinkView {
-        key: LinkId(id.clone()),
-    });
-    assert_eq!(Rc::strong_count(&id), 2);
-    let release = loan.release().link;
-    let forget = loan.forget().key;
-    drop(loan);
+    let mut driver = Driver::<CloneKeys>::new(clock(), (), list![()], 0);
+    driver
+        .operate(&KeyAddress::here(), |view| {
+            view.requests
+                .push(NodeRequest::new(KeyAddress::here(), LinkId(id.clone())));
+        })
+        .unwrap()
+        .unwrap();
+    let before = Rc::strong_count(&id);
+    let at = KeyAddress::<Parent, Parent>::child::<Link, _>(LinkId(Rc::new(7)));
+    let (release, forget) = driver
+        .operate_named()
+        .keys(&at, |sequence| {
+            let (release, remaining) = sequence.next(core::convert::identity);
+            let (forget, _) = remaining.next(core::convert::identity);
+            (release, forget)
+        })
+        .unwrap()
+        .unwrap();
+    // The driver also retains keys for routing. Each branch gives us one more owner.
+    assert_eq!(Rc::strong_count(&id), before + 2);
+    drop(driver);
     assert!(Rc::ptr_eq(&release.0, &id));
     assert!(Rc::ptr_eq(&forget.0, &id));
     assert_eq!(Rc::strong_count(&id), 3);
@@ -625,25 +646,24 @@ fn a_root_ended_in_new_is_done_at_once() {
 
 #[test]
 fn separate_branches_reborrow_a_field_and_its_member() {
-    struct Field {
-        value: u32,
-    }
-    struct State {
-        field: Field,
-    }
+    let mut driver = watched();
+    ask(&mut driver, vec![TopAsk::Add(1, vec![], Level::Low)]);
+    let at = KeyAddress::<Top, Top>::child::<Leaf, _>(1);
+    driver
+        .operate(&at, |mut view| {
+            ViewField::<Ctl>::field_mut(&mut view).polls = 1
+        })
+        .unwrap();
 
-    crate::driver::compile_loans! {
-        Loan [storage State] {
-            whole Whole { ref field: Field }
-            member Member { mut field.value: u32 }
-        }
-    }
-
-    let mut state = State {
-        field: Field { value: 1 },
-    };
-    let mut loan = Loan::from_storage(&mut state);
-    assert_eq!(loan.whole().field.value, 1);
-    *loan.member().value = 2;
-    assert_eq!(loan.whole().field.value, 2);
+    let result = driver.operate_named().reborrow_field(&at, |sequence| {
+        let (first, sequence) = sequence.next(|whole| whole.polls);
+        assert_eq!(first, 1);
+        let (_, sequence) = sequence.next(|whole| {
+            let member = &mut whole.polls;
+            *member = 2;
+        });
+        let (last, _) = sequence.next(|whole| whole.polls);
+        assert_eq!(last, 2);
+    });
+    assert_eq!(result, Ok(Some(())));
 }

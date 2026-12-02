@@ -1,17 +1,16 @@
 //! Static field projections for operations that use several branches of the tree.
 //!
-//! A scoped phase and a reaction binding cannot depend on one another.
+//! A reaction firing cannot require itself again through a short-loan branch.
 //!
-//! ```compile_fail,E0391
+//! ```compile_fail
 //! #![feature(impl_trait_in_assoc_type)]
 //! use nitori_driver::{
 //!     __private::calls::StillClock,
 //!     component::Part,
 //!     composition, export_needs,
-//!     driver::ScopedNeed,
 //!     id::Numbered,
-//!     need::{Pos, View},
-//!     nitori_hetero::list::List0,
+//!     need::{Fire, Pos, SequentialNeeds, View},
+//!     nitori_hetero::{List, list::List0},
 //!     part,
 //!     react::{Reaction, ReactionPoint},
 //!     structure::NodeKind,
@@ -29,7 +28,7 @@
 //! struct Observe;
 //! #[export_needs]
 //! impl Reaction<Changed> for Observe {
-//!     type Needs = ScopedNeed<Q, Root, Notify>;
+//!     type Needs = SequentialNeeds<List![Fire<Changed>]>;
 //!     fn run<P: Pos>(_: View<'_, Self::Needs, P>, _: ()) {}
 //! }
 //!
@@ -43,24 +42,11 @@
 //!     }
 //! }
 //!
-//! macro_rules! observer {
-//!     (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
-//!         $($callback)+! { $($state)* => [
-//!             scoped [Notify] [NotifyLoan<'a>] on [Root] {
-//!                 phases { fire => [FireChanged] }
-//!             }
-//!             reaction [FireChanged] [ChangedLoan] point [Changed] on [Root] from_scoped {
-//!                 [Observe] with [Notify]
-//!             }
-//!         ] }
-//!     };
-//! }
-//!
 //! composition! {
 //!     impl for Q: Root, StillClock, u8;
 //!     parts [Observer];
 //!     views { RootView for Root; }
-//!     operations Ops { [observer]() }
+//!     scoped { notify [Notify] on [Root] needs [Fire<Changed>]; }
 //! }
 //! ```
 

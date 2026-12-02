@@ -1,5 +1,6 @@
 //! Resolve a tree projection and generate the borrows of its selected rows.
 
+mod branches;
 mod emit;
 mod fixed;
 mod resolve;
@@ -15,7 +16,7 @@ use syn::{
 };
 
 use super::{
-    Model,
+    Answers, Model,
     declarations::{kw, spelling},
     group,
     needs::{Needs, type_word},
@@ -121,7 +122,7 @@ pub(super) fn request_kind(model: &Model<'_>, target: &Type) -> Option<usize> {
 pub(super) fn uses_tree(model: &Model<'_>, origin: usize, needs: &Needs) -> bool {
     fn needs_tree(model: &Model<'_>, origin: usize, ty: &Type) -> bool {
         type_word(ty).is_ok_and(|(word, args)| match (word.as_str(), args.as_slice()) {
-            ("At" | "Under" | "OwnAddress" | "EachChild", _) => true,
+            ("At" | "Under" | "OwnAddress" | "EachChild" | "SequentialNeeds" | "Fire", _) => true,
             ("Requests", [target]) => request_kind(model, target)
                 .is_some_and(|kind| !model.chain(origin).any(|ancestor| ancestor == kind)),
             ("FromPart", [_, inner]) => needs_tree(model, origin, inner),
@@ -139,34 +140,54 @@ pub(super) struct Projection {
     pub body: TokenStream,
 }
 
-pub(super) fn project(model: &Model<'_>, origin: usize, needs: &Needs) -> Result<Projection> {
-    project_with_state(model, origin, needs, None)
+pub(super) fn project(
+    model: &Model<'_>,
+    answers: &Answers,
+    origin: usize,
+    needs: &Needs,
+) -> Result<Projection> {
+    project_with_state(model, answers, origin, needs, None, &[])
 }
 
 pub(super) fn project_component(
     model: &Model<'_>,
+    answers: &Answers,
     origin: usize,
     needs: &Needs,
     slot: usize,
 ) -> Result<Projection> {
     project_with_state(
         model,
+        answers,
         origin,
         needs,
         Some(resolve::Column { kind: origin, slot }),
+        &[],
     )
 }
 
 fn project_with_state(
     model: &Model<'_>,
+    answers: &Answers,
     origin: usize,
     needs: &Needs,
     state: Option<resolve::Column>,
+    firing: &[String],
 ) -> Result<Projection> {
-    if let Some(projected) = sequence::project(model, origin, needs, state.is_some())? {
+    if let Some(projected) =
+        branches::project(model, answers, origin, needs, state.is_some(), firing)?
+    {
+        return Ok(projected);
+    }
+    if let Some(projected) =
+        sequence::project(model, answers, origin, needs, state.is_some(), firing)?
+    {
         return Ok(projected);
     }
     let resolved = resolve::Plan::new(model, origin, needs, state)?;
+    if state.is_none() && !uses_tree(model, origin, needs) {
+        return flat_projection(model, origin, needs);
+    }
     let position = emit::top_position(model, &resolved.needs, needs.list);
     let body = emit::projection(model, origin, &resolved, state);
     let body = if let Some((keyed, direct)) = fixed::projection(model, origin, &resolved, state) {
@@ -177,14 +198,37 @@ fn project_with_state(
     Ok(Projection { position, body })
 }
 
+// This helper is used after the needs have been checked for overlap.
+fn flat_projection(model: &Model<'_>, origin: usize, needs: &Needs) -> Result<Projection> {
+    let q = &model.composition.name;
+    let view = &model.nodes[origin].view.name;
+    let kind = &model.nodes[origin].view.kind;
+    let fields = needs.fields(model, origin)?;
+    let bindings = (0..fields.len()).map(|index| format_ident!("need_{index}"));
+    Ok(Projection {
+        position: quote!(::nitori_driver::need::EmptyPos),
+        body: quote! {
+            ::nitori_driver::driver::compile_loans!(
+                NeedsLoan [@project #view<'a>] { lend NeedsFields { #(#fields),* } }
+            );
+            let view = <#q as ::nitori_driver::driver::OperationView<#kind>>::view(root, at, context)?;
+            let _fields = NeedsFields::__project_view(view);
+            Some(::nitori_driver::need::LoanValues::into_view(
+                ::nitori_driver::nitori_hetero::list![#(_fields.#bindings),*]
+            ))
+        },
+    })
+}
+
 pub(super) fn binding(
     model: &Model<'_>,
+    answers: &Answers,
     origin: usize,
     needs: &Needs,
     base: &TokenStream,
     marker: &TokenStream,
 ) -> Result<TokenStream> {
-    let Projection { position, body } = project(model, origin, needs)?;
+    let Projection { position, body } = project(model, answers, origin, needs)?;
     let q = &model.composition.name;
     let kind = &model.nodes[origin].view.kind;
     Ok(quote! {

@@ -9,7 +9,7 @@ use nitori_driver::{
     driver::{Driver, Edit, HandlerFor, ViewField},
     export_needs,
     id::Numbered,
-    need::{EachChild, Mut, Pos, View},
+    need::{At, EachChild, Mut, Pos, Ref, SequentialNeeds, Under, View},
     nitori_hetero::{List, list, list_pat},
     part,
     request::{HandleRequest, NodeRequest, UndeliveredReason},
@@ -97,7 +97,13 @@ composition! {
         LeafView for Leaf under Root key u32;
     }
     handlers [Root: AddLeaf];
+    locators { [RootMark] on [Root] => |_root, _from| KeyAddress::here(); }
     scoped {
+        ordered [Ordered] on [Root] needs [SequentialNeeds<List![
+            Under<RootMark, Ref<RootMark>>,
+            At<RootMark, Mut<RootMark>>,
+            EachChild<RootMark, LeafValue, List![Mut<RootMark>, Mut<LeafValue>]>
+        ]>];
         leaves [Leaves] on [Root]
             needs [EachChild<RootMark, LeafValue, List![Mut<RootMark>, Mut<LeafValue>]>];
     }
@@ -155,4 +161,33 @@ fn each_child_reborrows_the_same_ancestor_in_storage_order() {
             Ok(Some(expected))
         );
     }
+}
+
+#[test]
+fn branches_can_borrow_under_at_and_each_child_in_order() {
+    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    let root = KeyAddress::here();
+    assert_eq!(
+        driver.operate(&root, |view| {
+            view.requests.push(NodeRequest::new(
+                KeyAddress::here(),
+                Add { key: 4, value: 3 },
+            ));
+        }),
+        Ok(Some(()))
+    );
+    let seen = driver.operate_named().ordered(&root, |sequence| {
+        let (initial, sequence) = sequence.next(|root| root.into_inner().0);
+        let (_, sequence) = sequence.next(|root| root.0 += 5);
+        let (at_child, _) = sequence.next(|mut children| {
+            let mut seen = None;
+            children.for_each_mut(|&key, list_pat![root, leaf]| {
+                root.0 += leaf.0;
+                seen = Some((key, root.0));
+            });
+            seen
+        });
+        (initial, at_child)
+    });
+    assert_eq!(seen, Ok(Some((10, Some((4, 18))))));
 }

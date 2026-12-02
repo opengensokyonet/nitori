@@ -106,10 +106,10 @@ mod tests {
         __private::calls::StillClock,
         component::{ArgsOf, Build, Component, Part, PartList},
         composition,
-        driver::{Driver, OperationView, ViewField},
+        driver::Driver,
         export_needs,
         id::Numbered,
-        need::{Pos, View},
+        need::{Pos, Ref, View},
         part,
         structure::{KeyAddress, NodeKind},
     };
@@ -167,19 +167,6 @@ mod tests {
     }
     markers!(A, B, C, D, E, F, G);
 
-    macro_rules! count_operation {
-        (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
-            $($callback)+! { $($state)* => [
-                scoped count [Count] [u8] on [Root] {
-                    |root, at, context| {
-                        let view = <Q as OperationView<Root>>::view(root, at, context)?;
-                        Some(ViewField::<Counter>::field(&view).0)
-                    }
-                }
-            ] }
-        };
-    }
-
     struct Q;
     composition! {
         impl for Q: Root, StillClock, u8;
@@ -187,7 +174,9 @@ mod tests {
             Empty<A>, Empty<B>, Empty<C>, Empty<D>, Empty<E>, Empty<F>, Empty<G>, CounterPart
         ];
         views { RootView for Root; }
-        operations Ops { [count_operation]() }
+        scoped {
+            count [Count] on [Root] needs [Ref<Counter>];
+        }
     }
 
     #[test]
@@ -196,7 +185,7 @@ mod tests {
         assert_eq!(
             driver
                 .operate_named()
-                .count(&KeyAddress::here(), core::convert::identity),
+                .count(&KeyAddress::here(), |counter| counter.0),
             Ok(Some(23)),
         );
     }

@@ -24,17 +24,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
     let visibility = &model.nodes[0].view.visibility;
     let parts = &model.composition.parts;
     let layout = format_ident!("{q}Rows");
-    let default_operations = format_ident!("{q}Operations");
-    let operation_set = model
-        .composition
-        .operations
-        .as_ref()
-        .map_or(&default_operations, |ops| &ops.name);
-    let explicit_operations = model
-        .composition
-        .operations
-        .as_ref()
-        .map(|ops| &ops.callbacks);
+    let operation_set = format_ident!("{q}Operations");
     let budget = model
         .composition
         .budget
@@ -160,7 +150,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
         let scoped::Plans {
             helpers,
             declarations,
-        } = scoped::generate(model)?;
+        } = scoped::generate(model, answers)?;
         let operations = format_ident!("__nitori_{q}_scoped_operations");
         callbacks.push(quote! {
             #(#helpers)*
@@ -181,7 +171,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
             component_visibility [fields];
             impl for #q: #root, ::nitori_driver::nitori_hetero::List![#(#parts),*], #clock, #priority #contributions;
             #root_view
-            #visibility operations #operation_set { #(#operation_refs,)* #explicit_operations }
+            #visibility operations #operation_set { #(#operation_refs,)* }
             node_views { #(#child_views)* }
             component_rows #visibility #layout { #(#rows)* }
             kind_tables #visibility #pack, #tables { #(#kind_tables),* }
@@ -217,7 +207,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
         let needs = answer(model, answers, ty, "Component")?;
         if advanced::uses_tree(model, index, &needs) {
             let advanced::Projection { position, body } =
-                advanced::project_component(model, index, &needs, slot)?;
+                advanced::project_component(model, answers, index, &needs, slot)?;
             let vis = &model.nodes[0].view.visibility;
             helpers.push(quote! {
                 /// Borrows the component state and its declared inputs.
@@ -253,6 +243,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
         if advanced::uses_tree(model, index, &needs) {
             helpers.push(advanced::binding(
                 model,
+                answers,
                 index,
                 &needs,
                 &base,
@@ -271,6 +262,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
         if advanced::uses_tree(model, index, &needs) {
             helpers.push(advanced::binding(
                 model,
+                answers,
                 index,
                 &needs,
                 &base,
@@ -309,7 +301,8 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
                 let base = quote!(<#reaction as ::nitori_driver::react::Reaction<
                     ::nitori_driver::react::#point<#kind>
                 >>::Needs);
-                let binding = advanced::binding(model, index, &needs, &base, &quote!(#marker))?;
+                let binding =
+                    advanced::binding(model, answers, index, &needs, &base, &quote!(#marker))?;
                 helpers.push(quote! { struct #marker; #binding });
                 branches.push(quote!([#reaction] with [#marker]));
             }

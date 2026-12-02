@@ -315,7 +315,7 @@ impl<O: Part<L>, L, Parts: FindArgs<O, L>, Layout> FindArgs<O, L>
 /// ```
 /// use nitori_driver::{
 ///     component::ComponentView,
-///     need::{Mut, Need, Pos, Ref},
+///     need::{Members, Mut, Pos, Ref, Under},
 ///     nitori_hetero::{List, list_pat},
 /// };
 ///
@@ -331,17 +331,15 @@ impl<O: Part<L>, L, Parts: FindArgs<O, L>, Layout> FindArgs<O, L>
 /// }
 ///
 /// struct Budget;
-/// struct BudgetView<'a> { remaining: &'a mut u32 }
-/// impl Need for Budget {
-///     type View<'a, P: Pos> = BudgetView<'a>;
-/// }
 ///
-/// fn named<P: Pos>(
-///     ComponentView { state, needs: BudgetView { remaining } }:
-///         ComponentView<'_, u32, Budget, P>,
+/// fn drain<P: Pos>(
+///     ComponentView { state, mut needs }: ComponentView<'_, u32, Under<Budget, Mut<u32>>, P>,
 /// ) {
-///     *state = *remaining;
-///     *remaining = 0;
+///     *state = 0;
+///     for (_, remaining) in needs.iter_mut() {
+///         *state += **remaining;
+///         **remaining = 0;
+///     }
 /// }
 /// ```
 pub struct ComponentView<'a, C, N: Need, P: Pos> {

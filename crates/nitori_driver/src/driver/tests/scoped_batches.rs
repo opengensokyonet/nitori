@@ -5,7 +5,7 @@ extern crate std;
 use core::{any::type_name, time::Duration};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use nitori_hetero::{list, list_pat};
+use nitori_hetero::{List, list, list_pat};
 
 use super::{
     core,
@@ -16,13 +16,13 @@ use crate::{
         Composition, ContextOf, RootMut, RootNode, RootOf, take_wakes,
         tests::{Q1, Q2, cx, link::LinkLoans, one, two},
     },
-    driver::{Driver, OperateError, Projection, ScopedOperation, ScopedProjection},
+    driver::{Driver, OperateError, ScopedOperation},
     need::{ComponentWaker, LentClock, WakeBox},
     request::NodeRequest,
     structure::KeyAddress,
     test_fixtures::fixtures::{
-        Congestion, Conn1, Conn2, LinkId, LinkPath, LogicalPath, PathKey, TestClock, same_on_both,
-        tree_one_as_two, tree_two,
+        Congestion, Conn1, Conn2, LinkId, LinkPath, LogicalPath, PathKey, RecoveryFactory,
+        TestClock, same_on_both, tree_one_as_two, tree_two,
     },
 };
 
@@ -37,39 +37,27 @@ fn named_phases_share_the_clock_and_the_global_request_order() {
 
     let root = KeyAddress::here();
     let leaf = KeyAddress::<Top, Top>::child::<Leaf, _>(2);
-    let result = driver.operate_named().request_batch(&root, |mut batch| {
-        assert_eq!(
-            batch.clock(|clock| {
-                let now = clock.now();
-                (
-                    now,
-                    clock.checked_add(now, Duration::from_secs(3)),
-                    clock.checked_add(now, Duration::from_secs(11)),
-                )
-            }),
-            (Duration::ZERO, Some(Duration::from_secs(3)), None),
-        );
-        assert_eq!(
-            batch.boxes(|list_pat![tops, leaves]| {
-                let second_top = tops;
-                let second_leaf = leaves;
-                tops.push(NodeRequest::new(root.clone(), TopAsk::Note(1)));
-                leaves.push(NodeRequest::new(leaf.clone(), 2));
-                second_top.push(NodeRequest::new(root.clone(), TopAsk::Note(3)));
-                second_leaf.push(NodeRequest::new(leaf.clone(), 4));
-            }),
-            (),
-        );
-        assert_eq!(
-            batch.leaf(|leaves| leaves.push(NodeRequest::new(leaf.clone(), 5))),
-            (),
-        );
-        assert_eq!(
-            batch.boxes(
-                |list_pat![tops, _]| tops.push(NodeRequest::new(root.clone(), TopAsk::Note(6)))
-            ),
-            (),
-        );
+    let result = driver.operate_named().request_batch(&root, |sequence| {
+        let (clock, sequence) = sequence.next(|clock| {
+            let now = clock.now();
+            (
+                now,
+                clock.checked_add(now, Duration::from_secs(3)),
+                clock.checked_add(now, Duration::from_secs(11)),
+            )
+        });
+        assert_eq!(clock, (Duration::ZERO, Some(Duration::from_secs(3)), None));
+        let ((), sequence) = sequence.next(|list_pat![tops, leaves]| {
+            let second_top = tops;
+            let second_leaf = leaves;
+            tops.push(NodeRequest::new(root.clone(), TopAsk::Note(1)));
+            leaves.push(NodeRequest::new(leaf.clone(), 2));
+            second_top.push(NodeRequest::new(root.clone(), TopAsk::Note(3)));
+            second_leaf.push(NodeRequest::new(leaf.clone(), 4));
+        });
+        let ((), sequence) = sequence.next(|leaves| leaves.push(NodeRequest::new(leaf.clone(), 5)));
+        let ((), _) = sequence
+            .next(|list_pat![tops, _]| tops.push(NodeRequest::new(root.clone(), TopAsk::Note(6))));
         assert!(
             notes().is_empty(),
             "the requests wait for the batch to finish"
@@ -139,37 +127,12 @@ fn a_plan_returning_none_panics_only_for_a_live_node() {
     assert_eq!(driver.operate(&leaf, |_| ()), Err(OperateError::Panicked),);
 }
 
-pub(super) struct PtoLoan<'a> {
-    clock: &'a LentClock<TestClock>,
-    wakes: WakeBox<'a, u8>,
-    made: u32,
-    recovery: Option<(&'a mut Congestion, ComponentWaker)>,
-}
-
-macro_rules! pto_plan {
-    ($composition:ty, $plan:ident, $fields:ty) => {
-        crate::__compose_scoped_plan! {
-            [$composition; pub(super)] [$plan] [PtoLoan<'a>] on [LinkPath] {
-                |root, at, context| {
-                    let list_pat![clock, wakes, factory, recovery] =
-                        <$composition as ScopedProjection<LinkPath, $fields>>::project(
-                            Projection { root, at, context },
-                        )?;
-                    let recovery = recovery.map(|list_pat![congestion, waker]| (congestion, waker));
-                    Some(PtoLoan {
-                        clock,
-                        wakes,
-                        made: factory.made,
-                        recovery,
-                    })
-                }
-            }
-        }
-    };
-}
-
-pto_plan!(Q1, PtoOne, one::PtoFields);
-pto_plan!(Q2, PtoTwo, two::PtoFields);
+type PtoFields<'a> = List![
+    &'a LentClock<TestClock>,
+    WakeBox<'a, u8>,
+    &'a RecoveryFactory,
+    Option<List![&'a mut Congestion, ComponentWaker]>,
+];
 
 type PtoResult = (Duration, Option<(u32, Option<Duration>)>);
 
@@ -180,7 +143,7 @@ fn expire<Q, Plan>(
 ) -> [PtoResult; 2]
 where
     Q: LinkLoans + Composition<Clock = TestClock, Priority = u8>,
-    for<'a> Plan: ScopedOperation<Q, LinkPath, View<'a> = PtoLoan<'a>>,
+    for<'a> Plan: ScopedOperation<Q, LinkPath, View<'a> = PtoFields<'a>>,
 {
     Q::link_fields(root.view_root_mut(), &with)
         .unwrap()
@@ -192,19 +155,24 @@ where
 
     let mut context = cx::<Q>();
     let results = [&with, &without].map(|at| {
-        let (now, fired) = Plan::lend(root.view_root_mut(), at, &mut context, |loan| {
-            let now = loan.clock.now();
-            let fired = loan.recovery.map(|(congestion, waker)| {
-                let dropped = core::mem::take(&mut congestion.in_flight);
-                let delay = Duration::from_secs(u64::from(loan.made));
-                let again = loan.clock.checked_add(now, delay);
-                if again.is_some() {
-                    loan.wakes.wake(&waker, 1);
-                }
-                (dropped, again, waker)
-            });
-            (now, fired)
-        })
+        let (now, fired) = Plan::lend(
+            root.view_root_mut(),
+            at,
+            &mut context,
+            |list_pat![clock, wakes, factory, recovery]| {
+                let now = clock.now();
+                let fired = recovery.map(|list_pat![congestion, waker]| {
+                    let dropped = core::mem::take(&mut congestion.in_flight);
+                    let delay = Duration::from_secs(u64::from(factory.made));
+                    let again = clock.checked_add(now, delay);
+                    if again.is_some() {
+                        wakes.wake(&waker, 1);
+                    }
+                    (dropped, again, waker)
+                });
+                (now, fired)
+            },
+        )
         .expect("the link path is present");
         let wakes = take_wakes::<Q>(&mut context);
         if let Some((_, _, waker)) = fired {
@@ -238,8 +206,8 @@ fn pto_expiry_drops_in_flight_and_wakes_only_with_recovery() {
     };
     let two_address = |link| KeyAddress::<Conn2, Conn2>::child::<LinkPath, _>(LinkId(link));
     same_on_both(
-        expire::<Q1, PtoOne>(tree_one_as_two(), one_address(1), one_address(2)),
-        expire::<Q2, PtoTwo>(tree_two(), two_address(1), two_address(2)),
+        expire::<Q1, one::PtoFields>(tree_one_as_two(), one_address(1), one_address(2)),
+        expire::<Q2, two::PtoFields>(tree_two(), two_address(1), two_address(2)),
         [
             (
                 Duration::from_secs(1),

@@ -75,7 +75,12 @@ pub fn part(input: TokenStream) -> TokenStream {
 /// shape as a call. A declaration without a method name supplies a plan
 /// for use by other operations or phases.
 ///
-/// A tree loan can use `Under<A, T>` to borrow the members below the unique
+/// A loan that needs overlapping fields in successive steps can use
+/// `SequentialNeeds<List![First, Second]>`. Each step is a full set of
+/// needs. The caller advances through the branches in order and can fire
+/// a reaction point by naming `Fire<Point>` as a branch's input.
+///
+////// A tree loan can use `Under<A, T>` to borrow the members below the unique
 /// ancestor (or the current node) carrying `A`. The kind carrying all of the
 /// member needs must be unique. The path's storage determines whether the
 /// loan is single, optional or keyed.

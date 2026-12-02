@@ -103,7 +103,8 @@ where
     }
 }
 
-/// The view of a declared operation when it is used by a call.
+/// An explicitly bound loan for calls using the migration bridge.
+#[doc(hidden)]
 #[allow(clippy::type_complexity)]
 pub struct ScopedNeed<Q, K, P>(PhantomData<fn() -> (Q, K, P)>);
 
