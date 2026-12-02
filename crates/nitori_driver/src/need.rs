@@ -135,3 +135,33 @@ impl AddressForm for PosAddress {
 impl<R: crate::structure::NodeKind, T: 'static> AddressForm for crate::structure::KeyAddress<R, T> {
     type View<P: Pos> = crate::structure::KeyAddress<R, T>;
 }
+
+/// Takes `N` from the components contributed by the part `P`.
+///
+/// The selected part must provide a unique matching component on the visible
+/// chain. This selector leaves the view of `N` unchanged.
+pub struct FromPart<P, N>(PhantomData<fn() -> (P, N)>);
+
+impl<P: 'static, N: Need> Need for FromPart<P, N> {
+    type View<'t, Posn: Pos> = N::View<'t, Posn>;
+}
+
+/// Shapes the fields of a plan into the view its needs expect.
+#[doc(hidden)]
+pub trait LoanValues<V> {
+    /// Returns the fields as a list or unwraps the only field.
+    fn into_view(self) -> V;
+}
+
+impl<L: nitori_hetero::list::List> LoanValues<L> for L {
+    fn into_view(self) -> L {
+        self
+    }
+}
+
+impl<T> LoanValues<T> for nitori_hetero::list::List1<T> {
+    fn into_view(self) -> T {
+        let nitori_hetero::list_pat![value] = self;
+        value
+    }
+}

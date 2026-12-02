@@ -1,0 +1,314 @@
+//! Callbacks export the original tokens without resolving Rust names.
+
+use proc_macro2::TokenStream;
+use quote::{ToTokens, format_ident, quote};
+use syn::{
+    Error, Generics, Ident, ImplItem, ImplItemType, ItemImpl, Path, PathArguments, Result, Token,
+    Type, braced, bracketed,
+    parse::{Parse, ParseStream},
+    punctuated::Punctuated,
+};
+
+pub(super) mod kw {
+    syn::custom_keyword!(components);
+    syn::custom_keyword!(parts);
+    syn::custom_keyword!(calls);
+    syn::custom_keyword!(reactions);
+    syn::custom_keyword!(views);
+    syn::custom_keyword!(under);
+    syn::custom_keyword!(key);
+    syn::custom_keyword!(handlers);
+    syn::custom_keyword!(operations);
+    syn::custom_keyword!(budget);
+}
+
+pub(super) fn bracket_list<T: Parse>(input: ParseStream<'_>) -> Result<Vec<T>> {
+    let list;
+    bracketed!(list in input);
+    Ok(Punctuated::<T, Token![,]>::parse_terminated(&list)?
+        .into_iter()
+        .collect())
+}
+
+pub(super) fn spelling(ty: &Type) -> String {
+    ty.to_token_stream().to_string()
+}
+
+pub(super) fn type_path(ty: &Type) -> Result<&Path> {
+    match ty {
+        Type::Path(path) if path.qself.is_none() => Ok(&path.path),
+        _ => Err(Error::new_spanned(ty, "expected a named type")),
+    }
+}
+
+pub(super) fn callback_path(ty: &Type, role: &str) -> Result<Path> {
+    let mut path = type_path(ty)?.clone();
+    let Some(last) = path.segments.last_mut() else {
+        return Err(Error::new_spanned(
+            ty,
+            "expected a type name for the declaration callback",
+        ));
+    };
+    last.ident = format_ident!("__nitori_{role}_{}", last.ident);
+    last.arguments = PathArguments::None;
+    if path
+        .segments
+        .iter()
+        .any(|segment| !segment.arguments.is_empty())
+    {
+        return Err(Error::new_spanned(
+            ty,
+            "a declaration callback path cannot have generic qualifiers",
+        ));
+    }
+    Ok(path)
+}
+
+fn callback(name: &Ident, export: bool, value: TokenStream) -> TokenStream {
+    let visibility = export.then(|| quote!(#[macro_export]));
+    quote! {
+        #visibility
+        #[doc(hidden)]
+        #[allow(unused_macros, reason = "a composition may use only some of the exported declarations")]
+        macro_rules! #name {
+            ([$($next:tt)+] [$($state:tt)*]) => {
+                $($next)+! { $($state)* [#value] }
+            };
+        }
+    }
+}
+
+pub(crate) fn export_needs(attr: TokenStream, item: ItemImpl) -> Result<TokenStream> {
+    let export = if attr.is_empty() {
+        false
+    } else {
+        let flag: Ident = syn::parse2(attr)?;
+        if flag != "export" {
+            return Err(Error::new_spanned(flag, "expected `export`"));
+        }
+        true
+    };
+    let Some((_, implemented, _)) = &item.trait_ else {
+        return Err(Error::new_spanned(
+            &item,
+            "expected a trait impl that declares Needs",
+        ));
+    };
+    let role = &implemented
+        .segments
+        .last()
+        .expect("a trait path has a name")
+        .ident;
+    let assoc = match role.to_string().as_str() {
+        "Build" => "BuildNeeds",
+        "CallKind" | "Component" | "Reaction" | "HandleRequest" => "Needs",
+        _ => {
+            return Err(Error::new_spanned(
+                implemented,
+                "unsupported trait for export_needs",
+            ));
+        }
+    };
+    let needs = match item.items.iter().find_map(|member| match member {
+        ImplItem::Type(member) if member.ident == assoc => Some(member.ty.to_token_stream()),
+        _ => None,
+    }) {
+        Some(needs) => needs,
+        None if role == "Build" || role == "Component" => {
+            quote!(::nitori_driver::nitori_hetero::List![])
+        }
+        None => {
+            return Err(Error::new_spanned(
+                implemented,
+                format!("declare `type {assoc}`"),
+            ));
+        }
+    };
+    let receiver = &item.self_ty;
+    let params = &item.generics.params;
+    let declaration = quote!([#params] [#receiver] #needs);
+    let callback = callback_path(&item.self_ty, &role.to_string())?;
+    let name = &callback
+        .segments
+        .last()
+        .expect("callback_path supplies a name")
+        .ident;
+    let callback = self::callback(name, export, declaration);
+    Ok(quote!(#item #callback))
+}
+
+pub(super) struct KindItems<T> {
+    pub kind: Type,
+    pub items: Vec<T>,
+}
+impl<T: Parse> Parse for KindItems<T> {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let kind = input.parse()?;
+        input.parse::<Token![:]>()?;
+        Ok(Self {
+            kind,
+            items: bracket_list(input)?,
+        })
+    }
+}
+
+pub(super) struct ReactsTo {
+    pub point: Type,
+    pub reaction: Type,
+}
+impl Parse for ReactsTo {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let point = input.parse()?;
+        input.parse::<Token![=>]>()?;
+        Ok(Self {
+            point,
+            reaction: input.parse()?,
+        })
+    }
+}
+
+pub(super) struct Shares {
+    pub components: Vec<KindItems<Type>>,
+    pub calls: Vec<KindItems<Type>>,
+    pub reactions: Vec<KindItems<ReactsTo>>,
+}
+impl Parse for Shares {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        input.parse::<kw::components>()?;
+        let components = bracket_list(input)?;
+        input.parse::<Token![;]>()?;
+        let calls = if input.peek(kw::calls) {
+            input.parse::<kw::calls>()?;
+            let calls = bracket_list(input)?;
+            input.parse::<Token![;]>()?;
+            calls
+        } else {
+            Vec::new()
+        };
+        let reactions = if input.peek(kw::reactions) {
+            input.parse::<kw::reactions>()?;
+            let reactions = bracket_list(input)?;
+            input.parse::<Token![;]>()?;
+            reactions
+        } else {
+            Vec::new()
+        };
+        Ok(Self {
+            components,
+            calls,
+            reactions,
+        })
+    }
+}
+
+pub(crate) fn part(input: TokenStream) -> Result<TokenStream> {
+    fn parse(input: ParseStream<'_>) -> Result<TokenStream> {
+        let export = input.parse::<Option<Token![pub]>>()?.is_some();
+        input.parse::<Token![impl]>()?;
+        let mut generics: Generics = input.parse()?;
+        let implemented: Path = input.parse()?;
+        input.parse::<Token![for]>()?;
+        let owner: Type = input.parse()?;
+        generics.where_clause = input.parse()?;
+        let body;
+        braced!(body in input);
+        let mut items = Vec::<ImplItemType>::new();
+        while body.peek(Token![type]) {
+            let item: ImplItemType = body.parse()?;
+            if item.ident == "Shares" {
+                return Err(Error::new_spanned(
+                    item.ident,
+                    "declare shares with components, calls and reactions",
+                ));
+            }
+            items.push(item);
+        }
+        let shares: Shares = body.parse()?;
+        if !body.is_empty() {
+            return Err(body.error("unexpected tokens in the part declaration"));
+        }
+        let Shares {
+            components,
+            calls,
+            reactions,
+        } = &shares;
+        let mut kinds = Vec::<&Type>::new();
+        for kind in components
+            .iter()
+            .map(|row| &row.kind)
+            .chain(calls.iter().map(|row| &row.kind))
+            .chain(reactions.iter().map(|row| &row.kind))
+        {
+            if !kinds.iter().any(|other| spelling(other) == spelling(kind)) {
+                kinds.push(kind);
+            }
+        }
+        let entries = kinds.iter().flat_map(|kind| {
+            let components = rows_at(components, kind).collect::<Vec<_>>();
+            let calls = rows_at(calls, kind).collect::<Vec<_>>();
+            let reactions = rows_at(reactions, kind).collect::<Vec<_>>();
+            let occurrences = components.len().max(calls.len()).max(reactions.len());
+            // Keep repeated declarations separate so the share proof rejects
+            // them only when the composition actually contains that kind.
+            (0..occurrences).map(move |index| {
+                let components = components.get(index).into_iter().flat_map(|row| &row.items);
+                let calls = calls.get(index).into_iter().flat_map(|row| &row.items);
+                let reactions = reactions.get(index).into_iter().flat_map(|row| &row.items)
+                    .map(|ReactsTo { point, reaction }| quote!(::nitori_driver::react::ReactsTo<#point, #reaction>));
+                quote!(::nitori_driver::structure::Share<
+                    #kind,
+                    ::nitori_driver::nitori_hetero::List![#(#components),*],
+                    ::nitori_driver::nitori_hetero::List![#(#calls),*],
+                    ::nitori_driver::nitori_hetero::List![#(#reactions),*],
+                >)
+            })
+        });
+        let data = input_tokens(&shares);
+        let path = callback_path(&owner, "part")?;
+        let name = &path
+            .segments
+            .last()
+            .expect("callback_path supplies a name")
+            .ident;
+        let parameters = &generics.params;
+        let callback = callback(name, export, quote!([#parameters] [#owner] #data));
+        let (impl_generics, _, where_clause) = generics.split_for_impl();
+        Ok(quote! {
+            impl #impl_generics #implemented for #owner #where_clause {
+                #(#items)*
+                type Shares = ::nitori_driver::nitori_hetero::List![#(#entries),*];
+            }
+            #callback
+        })
+    }
+
+    use syn::parse::Parser;
+    parse.parse2(input)
+}
+
+fn input_tokens(shares: &Shares) -> TokenStream {
+    let components = shares
+        .components
+        .iter()
+        .map(|KindItems { kind, items }| quote!(#kind: [#(#items),*]));
+    let calls = shares
+        .calls
+        .iter()
+        .map(|KindItems { kind, items }| quote!(#kind: [#(#items),*]));
+    let reactions = shares.reactions.iter().map(|KindItems { kind, items }| {
+        let items = items
+            .iter()
+            .map(|ReactsTo { point, reaction }| quote!(#point => #reaction));
+        quote!(#kind: [#(#items),*])
+    });
+    quote!(components [#(#components),*]; calls [#(#calls),*]; reactions [#(#reactions),*];)
+}
+
+fn rows_at<'a, T>(rows: &'a [KindItems<T>], kind: &Type) -> impl Iterator<Item = &'a KindItems<T>> {
+    let key = spelling(kind);
+    rows.iter().filter(move |row| spelling(&row.kind) == key)
+}
+
+pub(super) fn at<'a, T>(rows: &'a [KindItems<T>], kind: &Type) -> Vec<&'a T> {
+    rows_at(rows, kind).flat_map(|row| &row.items).collect()
+}

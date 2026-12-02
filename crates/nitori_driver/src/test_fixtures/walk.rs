@@ -19,9 +19,9 @@ use super::{
     },
 };
 use crate::{
+    __migration_composition,
     call::{PartsOf, tests::connection_fields},
     component::{Build, Held},
-    composition,
     driver::{Driver, child_storage_ref, test_core},
     need::{ComponentWaker, EmptyPos, KeyedView, WakerOf},
     structure::{KeyAddress, Store},
@@ -285,7 +285,7 @@ macro_rules! walk_builders {
     };
 }
 
-composition!(
+__migration_composition!(
     impl for WalkComposition: Conn1, Parts, TestClock, u8;
     root_view WalkRootView, WalkRootWakers from WalkRootStorage {
         [walk_core](conn), [walk_loss](conn), [walk_watch](empty),

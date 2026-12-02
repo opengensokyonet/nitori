@@ -19,9 +19,9 @@ use super::{
     fixture::{clock, note, notes},
 };
 use crate::{
+    __migration_composition,
     call::{NoNeeds, PartsOf},
     component::{ArgsOf, Build, Component, ComponentView, EndCause, Part, PartList},
-    composition,
     driver::{Driver, Edit, HandlerFor, child_key_step},
     id::Numbered,
     need::{EmptyPos, OwnKey, Pos, View},
@@ -145,7 +145,7 @@ macro_rules! fields {
 }
 
 struct QD;
-composition! {
+__migration_composition! {
     impl for QD: Root, List![Deep], TestClock, u8;
     root_view RootView, RootWakers from RootStorage { [fields](empty) }
     operations Operations { [fields]() }

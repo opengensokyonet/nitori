@@ -6,10 +6,10 @@ use nitori_hetero::{List, list::List0};
 
 use super::{Driver, core};
 use crate::{
+    __migration_composition,
     __private::calls::StillClock,
     call::{ContextOf, NoNeeds, RootMut},
     component::{Component, Part, PartList},
-    composition,
     driver::{BuildChild, child_key_step, child_storage},
     id::Numbered,
     react::NodeStarted,
@@ -91,7 +91,7 @@ macro_rules! part_fields {
 }
 
 struct Q;
-composition! {
+__migration_composition! {
     impl for Q: Root, List![PartWithStates], StillClock, u8;
     root_view RootView, RootWakers from RootStorage { [part_fields](empty) }
     operations Ops { [part_fields]() }

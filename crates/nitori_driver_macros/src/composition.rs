@@ -1,0 +1,452 @@
+//! Collect part shares and match needs before emitting the static loan plans.
+
+mod declarations;
+mod generate;
+pub(crate) mod migration;
+pub(crate) mod migration_binding;
+mod needs;
+mod substitution;
+
+use std::collections::{HashMap, HashSet};
+
+use declarations::{ReactsTo, Shares, at, bracket_list, callback_path, kw, spelling};
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+use syn::{
+    Error, GenericParam, Ident, Path, Result, Token, Type, braced, bracketed,
+    parse::{Parse, ParseStream, Parser},
+    punctuated::Punctuated,
+};
+
+pub(crate) use declarations::{export_needs, part};
+use substitution::{Substitution, parameters};
+
+struct Composition {
+    name: Ident,
+    root: Type,
+    clock: Type,
+    priority: Type,
+    parts: Vec<Type>,
+    views: Vec<View>,
+    handlers: Vec<Handler>,
+    operations: Option<Operations>,
+    budget: Option<Type>,
+}
+impl Parse for Composition {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        input.parse::<Token![impl]>()?;
+        input.parse::<Token![for]>()?;
+        let name = input.parse()?;
+        input.parse::<Token![:]>()?;
+        let root = input.parse()?;
+        input.parse::<Token![,]>()?;
+        let clock = input.parse()?;
+        input.parse::<Token![,]>()?;
+        let priority = input.parse()?;
+        input.parse::<Token![;]>()?;
+        input.parse::<kw::parts>()?;
+        let parts = bracket_list(input)?;
+        input.parse::<Token![;]>()?;
+        input.parse::<kw::views>()?;
+        let views;
+        braced!(views in input);
+        let mut parsed = Vec::new();
+        while !views.is_empty() {
+            parsed.push(views.parse()?);
+        }
+        let handlers = if input.peek(kw::handlers) {
+            input.parse::<kw::handlers>()?;
+            let handlers = bracket_list(input)?;
+            input.parse::<Token![;]>()?;
+            handlers
+        } else {
+            Vec::new()
+        };
+        let operations = if input.peek(kw::operations) {
+            input.parse::<kw::operations>()?;
+            let name = input.parse()?;
+            let callbacks;
+            braced!(callbacks in input);
+            Some(Operations {
+                name,
+                callbacks: callbacks.parse()?,
+            })
+        } else {
+            None
+        };
+        let budget = if input.peek(kw::budget) {
+            input.parse::<kw::budget>()?;
+            Some(syn::parse2(group(input)?)?)
+        } else {
+            None
+        };
+        Ok(Self {
+            name,
+            root,
+            clock,
+            priority,
+            parts,
+            views: parsed,
+            handlers,
+            operations,
+            budget,
+        })
+    }
+}
+
+struct Operations {
+    name: Ident,
+    callbacks: TokenStream,
+}
+
+struct View {
+    name: Ident,
+    kind: Type,
+    child: Option<ChildView>,
+}
+struct ChildView {
+    parent: Type,
+    key: Type,
+}
+impl Parse for View {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let name = input.parse()?;
+        input.parse::<Token![for]>()?;
+        let kind = input.parse()?;
+        let child = if input.peek(kw::under) {
+            input.parse::<kw::under>()?;
+            let parent = input.parse()?;
+            input.parse::<kw::key>()?;
+            Some(ChildView {
+                parent,
+                key: input.parse()?,
+            })
+        } else {
+            None
+        };
+        input.parse::<Token![;]>()?;
+        Ok(Self { name, kind, child })
+    }
+}
+
+struct Handler {
+    kind: Type,
+    ty: Type,
+}
+impl Parse for Handler {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let kind = input.parse()?;
+        input.parse::<Token![:]>()?;
+        Ok(Self {
+            kind,
+            ty: input.parse()?,
+        })
+    }
+}
+
+pub(crate) fn collect_parts(input: TokenStream) -> Result<TokenStream> {
+    let composition: Composition = syn::parse2(input.clone())?;
+    if composition.parts.is_empty() {
+        return Err(Error::new_spanned(
+            &composition.name,
+            "declare at least one part",
+        ));
+    }
+    let paths = composition
+        .parts
+        .iter()
+        .map(|part| callback_path(part, "part"))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(quote! {
+        ::nitori_driver::__collect_declarations! {
+            [::nitori_driver::__composition_parts] [[#input]] [];
+            #([#paths])*
+        }
+    })
+}
+
+fn group(input: ParseStream<'_>) -> Result<TokenStream> {
+    let content;
+    bracketed!(content in input);
+    content.parse()
+}
+
+pub(crate) fn collect_needs(input: TokenStream) -> Result<TokenStream> {
+    fn parse(input: ParseStream<'_>) -> Result<TokenStream> {
+        let header = group(input)?;
+        let part_tokens = group(input)?;
+        let composition = syn::parse2(header.clone())?;
+        let parts = parts(&composition, part_tokens.clone())?;
+        let model = Model::new(&composition, &parts)?;
+        let paths = model.callbacks()?;
+        Ok(quote! {
+            ::nitori_driver::__collect_declarations! {
+                [::nitori_driver::__composition_finish] [[#header] [#part_tokens]] [];
+                #([#paths])*
+            }
+        })
+    }
+    parse.parse2(input)
+}
+
+pub(crate) fn finish(input: TokenStream) -> Result<TokenStream> {
+    fn parse(input: ParseStream<'_>) -> Result<TokenStream> {
+        let composition = syn::parse2(group(input)?)?;
+        let parts = parts(&composition, group(input)?)?;
+        let answers = parse_answers::<Exported<Type>>(group(input)?)?;
+        let model = Model::new(&composition, &parts)?;
+        let callbacks = model.callbacks()?;
+        if callbacks.len() != answers.len() {
+            return Err(input.error("callback returned the wrong number of needs declarations"));
+        }
+        let needs = callbacks.iter().map(path_spelling).zip(answers).collect();
+        generate::composition(&model, &needs)
+    }
+    parse.parse2(input)
+}
+
+fn parse_answers<T: Parse>(tokens: TokenStream) -> Result<Vec<T>> {
+    fn parse<T: Parse>(input: ParseStream<'_>) -> Result<Vec<T>> {
+        let mut values = Vec::new();
+        while !input.is_empty() {
+            values.push(syn::parse2(group(input)?)?);
+        }
+        Ok(values)
+    }
+    parse.parse2(tokens)
+}
+
+struct Exported<T> {
+    parameters: Punctuated<GenericParam, Token![,]>,
+    receiver: Type,
+    declaration: T,
+}
+
+impl<T: Parse> Parse for Exported<T> {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        Ok(Self {
+            parameters: parameters(input)?,
+            receiver: syn::parse2(group(input)?)?,
+            declaration: input.parse()?,
+        })
+    }
+}
+
+fn parts(composition: &Composition, tokens: TokenStream) -> Result<Vec<Shares>> {
+    let declarations = parse_answers::<Exported<Shares>>(tokens)?;
+    if declarations.len() != composition.parts.len() {
+        return Err(Error::new_spanned(
+            &composition.name,
+            "part callback count does not match the parts list",
+        ));
+    }
+    Ok(declarations
+        .into_iter()
+        .zip(&composition.parts)
+        .map(|(exported, actual)| {
+            let mut substitute =
+                Substitution::for_receiver(&exported.parameters, &exported.receiver, actual);
+            let mut shares = exported.declaration;
+            for row in shares.components.iter_mut().chain(&mut shares.calls) {
+                row.kind = substitute.resolve(&row.kind);
+                for ty in &mut row.items {
+                    *ty = substitute.resolve(ty);
+                }
+            }
+            for row in &mut shares.reactions {
+                row.kind = substitute.resolve(&row.kind);
+                for reaction in &mut row.items {
+                    reaction.point = substitute.resolve(&reaction.point);
+                    reaction.reaction = substitute.resolve(&reaction.reaction);
+                }
+            }
+            shares
+        })
+        .collect())
+}
+
+fn path_spelling(path: &Path) -> String {
+    quote!(#path).to_string()
+}
+
+struct Component<'a> {
+    ty: &'a Type,
+    owner: usize,
+    field: Ident,
+    plan: Ident,
+}
+
+struct Node<'a> {
+    view: &'a View,
+    parent: Option<usize>,
+    components: Vec<Component<'a>>,
+    calls: Vec<&'a Type>,
+    lifecycle: [Vec<&'a Type>; 2],
+    handler: Option<&'a Type>,
+}
+
+struct Model<'a> {
+    composition: &'a Composition,
+    nodes: Vec<Node<'a>>,
+}
+impl<'a> Model<'a> {
+    fn new(composition: &'a Composition, parts: &'a [Shares]) -> Result<Self> {
+        let mut nodes = Vec::<Node<'a>>::new();
+        let mut indices = HashMap::new();
+        let mut handlers = HashMap::new();
+        for handler in &composition.handlers {
+            if handlers
+                .insert(spelling(&handler.kind), &handler.ty)
+                .is_some()
+            {
+                return Err(Error::new_spanned(
+                    &handler.kind,
+                    "duplicate handler for this node kind",
+                ));
+            }
+        }
+
+        for (index, view) in composition.views.iter().enumerate() {
+            let kind = spelling(&view.kind);
+            let parent = match &view.child {
+                None if index == 0 && kind == spelling(&composition.root) => None,
+                Some(child) if index > 0 => {
+                    Some(*indices.get(&spelling(&child.parent)).ok_or_else(|| {
+                        Error::new_spanned(
+                            &child.parent,
+                            "declare the parent's view before its child",
+                        )
+                    })?)
+                }
+                _ => {
+                    return Err(Error::new_spanned(
+                        &view.kind,
+                        "declare the root view first and name each child's parent",
+                    ));
+                }
+            };
+            if indices.insert(kind.clone(), index).is_some() {
+                return Err(Error::new_spanned(
+                    &view.kind,
+                    "duplicate view for this node kind",
+                ));
+            }
+            let mut components = Vec::new();
+            let mut calls = Vec::new();
+            let mut used = HashMap::new();
+            for (owner, shares) in parts.iter().enumerate() {
+                for ty in at(&shares.components, &view.kind) {
+                    if let Some(previous) = used.insert(spelling(ty), ty) {
+                        let mut error = Error::new_spanned(
+                            ty,
+                            "this component type is declared twice on the same node kind",
+                        );
+                        error.combine(Error::new_spanned(
+                            previous,
+                            "first declaration of this component type",
+                        ));
+                        return Err(error);
+                    }
+                    let column = components.len();
+                    components.push(Component {
+                        ty,
+                        owner,
+                        field: format_ident!("component_{column}"),
+                        plan: format_ident!("{}Component{column}", view.name),
+                    });
+                }
+                calls.extend(at(&shares.calls, &view.kind));
+            }
+            nodes.push(Node {
+                view,
+                parent,
+                components,
+                calls,
+                lifecycle: [Vec::new(), Vec::new()],
+                handler: handlers.remove(&kind),
+            });
+        }
+        if nodes.is_empty() {
+            return Err(Error::new_spanned(
+                &composition.root,
+                "declare the root view",
+            ));
+        }
+        if let Some((_, handler)) = handlers.into_iter().next() {
+            return Err(Error::new_spanned(
+                handler,
+                "handler has no declared node view",
+            ));
+        }
+        for index in 0..nodes.len() {
+            let ancestors = Self::chain_from(&nodes, index).rev().collect::<Vec<_>>();
+            let kind = spelling(&nodes[index].view.kind);
+            for part in parts {
+                for &source in &ancestors {
+                    for ReactsTo { point, reaction } in
+                        at(&part.reactions, &nodes[source].view.kind)
+                    {
+                        if let Some((edge, target)) = needs::lifecycle_point(point)?
+                            && target == kind
+                        {
+                            nodes[index].lifecycle[edge].push(reaction);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Self { composition, nodes })
+    }
+
+    fn chain_from(nodes: &[Node<'a>], index: usize) -> impl DoubleEndedIterator<Item = usize> {
+        let mut chain = vec![index];
+        let mut parent = nodes[index].parent;
+        while let Some(index) = parent {
+            chain.push(index);
+            parent = nodes[index].parent;
+        }
+        chain.into_iter()
+    }
+
+    fn chain(&self, index: usize) -> impl DoubleEndedIterator<Item = usize> {
+        Self::chain_from(&self.nodes, index)
+    }
+
+    fn callbacks(&self) -> Result<Vec<Path>> {
+        let mut seen = HashSet::new();
+        let mut callbacks = Vec::new();
+        let mut push = |ty, role| -> Result<()> {
+            let path = callback_path(ty, role)?;
+            if seen.insert(path_spelling(&path)) {
+                callbacks.push(path);
+            }
+            Ok(())
+        };
+        for node in &self.nodes {
+            for component in &node.components {
+                push(component.ty, "Component")?;
+                push(component.ty, "Build")?;
+            }
+            for &call in &node.calls {
+                push(call, "CallKind")?;
+            }
+            for &reaction in node.lifecycle.iter().flatten() {
+                push(reaction, "Reaction")?;
+            }
+            if let Some(handler) = node.handler {
+                push(handler, "HandleRequest")?;
+            }
+        }
+        Ok(callbacks)
+    }
+}
+
+type Answers = HashMap<String, Exported<Type>>;
+fn answer<'a>(answers: &'a Answers, ty: &'a Type, role: &str) -> Result<needs::Needs> {
+    let key = path_spelling(&callback_path(ty, role)?);
+    let export = answers
+        .get(&key)
+        .ok_or_else(|| Error::new_spanned(ty, "missing needs callback response"))?;
+    let mut substitute = Substitution::for_receiver(&export.parameters, &export.receiver, ty);
+    needs::Needs::parse(&export.declaration, |need| substitute.resolve(need))
+}

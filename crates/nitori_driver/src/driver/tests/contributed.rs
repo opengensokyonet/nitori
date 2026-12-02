@@ -14,6 +14,7 @@ use alloc::{vec, vec::Vec};
 use nitori_hetero::{List, Sum, list, list::List0, list_pat, sum::inject};
 
 use crate::{
+    __migration_composition,
     __private::calls::{Item, Root, StillClock},
     call::{NoNeeds, PartsOf},
     capability::{
@@ -21,7 +22,6 @@ use crate::{
         DispatchRun, EachByPart, EachRun, EmptyBranch, PartContribution,
     },
     component::{ArgsOf, Build, Component, Part, PartList, PartSequenceOf},
-    composition,
     driver::{Driver, ShortContribution, ShortReaction},
     id::Numbered,
     need::{EmptyPos, Mut, Need, Pos, Ref, View},
@@ -388,7 +388,7 @@ macro_rules! fields {
 }
 
 struct TestComposition;
-composition! {
+__migration_composition! {
     impl for TestComposition: Root, List![Proto, Ext, Trailing], StillClock, u8, Contributions;
     root_view RootView, RootWakers from RootStorage { [fields](proto), [fields](ext) }
     operations Operations { [fields]() }

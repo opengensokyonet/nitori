@@ -117,9 +117,9 @@ mod tests {
     use nitori_hetero::{List, list, list::List0};
 
     use crate::{
+        __migration_composition,
         call::{Composition, ContextOf, NoNeeds, PartsOf, RootMut},
         component::{ArgsOf, Part},
-        composition,
         driver::{BuildChild, Driver, Edit, HandlerFor},
         id::Numbered,
         request::{HandleRequest, NodeRequest},
@@ -221,7 +221,7 @@ mod tests {
     }
 
     struct Q;
-    composition! {
+    __migration_composition! {
         impl for Q: Root, List![Empty], TestClock, u8;
         root_view RootView, Wakers { [empty]() }
         operations Ops { [operations]() }

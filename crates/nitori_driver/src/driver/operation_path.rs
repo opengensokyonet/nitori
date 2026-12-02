@@ -181,14 +181,14 @@ macro_rules! __compose_child_view {
     (
         @bind [
             $q:ty; $vis:vis $view:ident, $wakers:ident; $kind:ty; $storage:tt; [$($key:ty)?];
-            [$([$anchor:ty => $child_kind:ty; $ancestor:ident])+]
+            [$([$anchor:ty => $child_kind:ty; $ancestor:ident])+]; $field_vis:vis fields
         ]
         [$([[$($name:ident: $ty:ty),*] [$($handle:ident: $handle_ty:ty = $value:expr),*]])*]
     ) => {
         /// An external operation's view of this node and its ancestors.
         $vis struct $view<'a> {
             $($(#[doc = concat!("Borrows the `", stringify!($name), "` component.")]
-                pub $name: &'a mut $ty,)*)*
+                $field_vis $name: &'a mut $ty,)*)*
             $($(#[doc = concat!("Provides the declared `", stringify!($handle), "` handle.")]
                 pub $handle: $handle_ty,)*)*
             $(/// This node's own key.
@@ -210,7 +210,7 @@ macro_rules! __compose_child_view {
         /// Wakers for this node's components.
         $vis struct $wakers {
             $($(#[doc = concat!("The waker for `", stringify!($name), "`.")]
-                pub $name: $crate::need::ComponentWaker,)*)*
+                $field_vis $name: $crate::need::ComponentWaker,)*)*
         }
 
         $crate::__compose_local_components!(

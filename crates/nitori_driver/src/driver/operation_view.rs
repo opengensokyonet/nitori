@@ -84,13 +84,13 @@ macro_rules! __compose_root_view {
         $crate::__compose_child_view!(@bind $definition $rows);
     };
     (
-        @collect [$q:ty; $root:ty; $vis:vis $view:ident; $wakers:ident; $storage:tt]
+        @collect [$q:ty; $root:ty; $vis:vis $view:ident; $wakers:ident; $storage:tt; $field_vis:vis fields]
         [$([[$($name:ident: $ty:ty),*] [$($handle:ident: $handle_ty:ty = $value:expr),*]])*];
     ) => {
         /// An external operation's view of the root.
         $vis struct $view<'a> {
             $($(#[doc = concat!("Borrows the `", stringify!($name), "` component.")]
-                pub $name: &'a mut $ty,)*)*
+                $field_vis $name: &'a mut $ty,)*)*
             $($(#[doc = concat!("Provides the declared `", stringify!($handle), "` handle.")]
                 pub $handle: $handle_ty,)*)*
             /// The time read for this operation.
@@ -106,7 +106,7 @@ macro_rules! __compose_root_view {
         /// Wakers for components of the root.
         $vis struct $wakers {
             $($(#[doc = concat!("The waker for `", stringify!($name), "`.")]
-                pub $name: $crate::need::ComponentWaker,)*)*
+                $field_vis $name: $crate::need::ComponentWaker,)*)*
         }
 
         $crate::__compose_local_components!(
@@ -247,4 +247,17 @@ pub trait FirstPartRow {
 
 impl<Row, Fields: NonEmpty<Head = Row>> FirstPartRow for Fields {
     type Row = Row;
+}
+
+/// Access to a component in a composition's operation view.
+///
+/// The view selects the nearest node with the requested type. Use its
+/// `parent` view to access components higher on the chain.
+pub trait ViewField<T> {
+    /// Borrows the component.
+    fn field(&self) -> &T;
+    /// Borrows the component exclusively.
+    fn field_mut(&mut self) -> &mut T;
+    /// Returns the component's waker.
+    fn waker(&self) -> ComponentWaker;
 }

@@ -218,9 +218,21 @@ pub(crate) fn set_now<Q: Composition>(
 ///     }
 /// }
 /// ```
+/// Migration compatibility. Remove at the end of phase 3.
+#[doc(hidden)]
 #[macro_export]
-macro_rules! composition {
+macro_rules! __migration_composition {
+    ($($body:tt)*) => {
+       $crate::__compose_registered! { component_visibility [pub fields]; $($body)* }
+    };
+}
+
+/// Expands the registered rows and plans of a composition.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __compose_registered {
     (
+        component_visibility [$field_vis:vis fields];
         impl for $q:ty: $root:ty, $parts:ty, $clock:ty, $priority:ty $(, $contributions:ty)?;
         $vis:vis root_view $view:ident, $wakers:ident $(from $root_storage:ident)? {
             $([$($share:ident)::+]($($args:tt)*)),* $(,)?
@@ -234,27 +246,27 @@ macro_rules! composition {
         $(root_build [$root_plan:ty])?
         $(budget [$budget:ty])?
     ) => {
-        $crate::composition!(@named_tables
+        $crate::__compose_registered!(@named_tables
             [$q; root [$($root_plan)?]] [$table_vis $named_pack, $named_tables { $($table_fields)* }]
         );
-        $crate::composition!(@base
-            [$q; $root; $crate::composition!(@parts [$parts] [$($row_layout)?]);
-             $clock; $priority; $crate::composition!(@contributions [$($contributions)?])]
+        $crate::__compose_registered!(@base
+            [$q; $root; $crate::__compose_registered!(@parts [$parts] [$($row_layout)?]);
+             $clock; $priority; $crate::__compose_registered!(@contributions [$($contributions)?])]
             [$named_pack] [$($root_plan)?] [$($budget)?]
         );
         $crate::__compose_root_view!(
-            @collect [$q; $root; $vis $view; $wakers; [$($root_storage)?]] [];
+            @collect [$q; $root; $vis $view; $wakers; [$($root_storage)?]; $field_vis fields] [];
             $([$($share)::+]($($args)*)),*
         );
         $crate::__collect_operations!(
             @collect [$q; $ops_vis $ops] [];
             $([$($ops_share)::+]($($ops_args)*)),*
         );
-        $($crate::composition!(@node_views [$q] $($views)*);)?
+        $( $crate::__compose_registered!(@node_views [$q; $field_vis fields] $($views)*);)?
         $(
             /// Layout of this composition's component rows.
             $layout_vis struct $row_layout;
-            $crate::composition!(@component_rows [$parts; $row_layout] $($storages)*);
+            $crate::__compose_registered!(@component_rows [$parts; $row_layout] $($storages)*);
         )?
     };
     (@named_tables [$q:ty; root [$($root_plan:ty)?]] [$($tables:tt)+]) => {
@@ -274,18 +286,18 @@ macro_rules! composition {
             $([$($share)::+]($($args)*)),*
         );
     )*};
-    (@node_views [$q:ty] $(
+    (@node_views [$q:ty; $field_vis:vis fields] $(
         $vis:vis $view:ident, $wakers:ident for [$kind:ty] $(from $storage:ident)? $(key [$key:ty])?
         via [$([$anchor:ty => $child_kind:ty; $ancestor:ident])+] {
             $([$($share:ident)::+]($($args:tt)*)),* $(,)?
         }
     )*) => {$(
         $crate::__compose_root_view!(
-            @collect [child [$q; $vis $view, $wakers; $kind; [$($storage)?]; [$($key)?]; [$([$anchor => $child_kind; $ancestor])+]]] [];
+            @collect [child [$q; $vis $view, $wakers; $kind; [$($storage)?]; [$($key)?]; [$([$anchor => $child_kind; $ancestor])+]; $field_vis fields]] [];
             $([$($share)::+]($($args)*)),*
         );
     )*};
-    (impl for $($declaration:tt)*) => {
+    (component_visibility [$field_vis:vis fields]; impl for $($declaration:tt)*) => {
         ::core::compile_error!("declare root_view, operations and kind_tables for this composition");
     };
     (@make_pack $q:ty; [$pack:ident]) => {
@@ -316,15 +328,15 @@ macro_rules! composition {
                     $crate::call::KindsOf<Self>,
                     Tables = Self::Tables,
                 >;
-            $crate::composition!(@request_boxes $pack);
+            $crate::__compose_registered!(@request_boxes $pack);
             fn pack() -> ::core::marker::PhantomData<(Self::Pack, Self::Tables)> {
-                $crate::composition!(@make_pack Self; $pack)
+                $crate::__compose_registered!(@make_pack Self; $pack)
             }
             fn root(
                 start: &mut <$root as $crate::structure::NodeKind>::Start,
                 args: &$crate::component::ArgsOf<$parts>,
             ) -> $crate::call::RootNode<Self> {
-                $crate::composition!(@make_root [Self; $root; $parts] $root_plan start args)
+                $crate::__compose_registered!(@make_root [Self; $root; $parts] $root_plan start args)
             }
         }
     };

@@ -16,16 +16,16 @@ and what each kind of node can be asked.
 - `structure`: node kinds declare their children with `SlotVec<Key, Kind>`
   for keyed children and `AtMostOne<Kind>` for an optional child. Each kind
   also declares what a new node starts from, why it ends, and the request it
-  handles. A kind is at one place of the structure only. Each part lists
-  a share (`Share`) for each kind of node it extends, in `Part::Shares`:
-  components, the calls that run there, and its reactions; in the other
-  kinds it keeps nothing. Key addresses follow from the kinds alone.
+  handles. A kind is at one place of the structure only. A `part!`
+  declaration lists its construction arguments and the components, calls
+  and reactions it adds at each kind. Key addresses follow from the kinds
+  alone.
 - `need`: a callback's needs declare the shape of its borrowed inputs.
   A callback can take a scalar, a canonical list or a named structure.
-  At the composition, named plans borrow components, keys, addresses,
-  the clock, request boxes and wakers. An operation spanning multiple
-  nodes uses a declared projection. Successive phases can reborrow
-  fields after the preceding phase returns.
+  `#[export_needs]` lets a composition match a declared component type
+  along the node's chain of ancestors. Use `FromPart<P, N>` to select a
+  component contributed by part `P`. Explicit plans can project other
+  branches and reborrow their fields in successive phases.
 - `component`: a `Build` runs when the node is added. An ordinary
   component list builds each component in order. A share can also list
   `Constructors<List![One<A>, Group<B>]>` to run single and grouped
@@ -44,9 +44,10 @@ and what each kind of node can be asked.
   `#[call]`), lent their needs on every poll; a call sets the priority its
   standard waker wakes it at, and `settle`s to wait for the requests it
   put in. A composition (`composition!`) names a root kind, the parts, a
-  clock, a priority type and, when it has one, its own list of
-  contributions. Named loans for calls, component operations,
-  constructors, handlers and reactions are checked at the composition.
+  clock, a priority type and the views of its node kinds. The composition
+  checks the loans for calls, components, constructors, handlers and
+  reactions. External operations access components through `ViewField<T>`
+  and can use `parent` to reach an ancestor's view.
 - `request`: a request names its node by key address; the node's kind
   names its handler (`HandleRequest`), which gets an edit handle
   (`Edit`) that adds, ends, replaces and moves nodes in the node's own

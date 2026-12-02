@@ -16,9 +16,9 @@ use nitori_call::{LentAccess, call};
 use nitori_hetero::{List, list, list_pat};
 
 use crate::{
+    __migration_composition,
     call::{CallFamily, CallKind, Composition, Declared, LoanHost, LoanNeeds},
     component::{ArgsOf, Build, Component, ComponentView, EndCause, Part, PartList},
-    composition,
     driver::{Edit, HandlerFor, ScopedNeed, ScopedOperation},
     id::Numbered,
     need::{
@@ -810,7 +810,7 @@ struct FixtureLeafRequest;
 /// The structure composed.
 pub struct QT;
 
-composition! {
+__migration_composition! {
     impl for QT: Top, List![Run], TestClock, Level;
     pub root_view FixtureRootView, FixtureRootWakers from FixtureRootStorage {
         [fixture_fields](),

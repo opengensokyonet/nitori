@@ -1,0 +1,369 @@
+//! Emit the current named-plan DSL, with field names assigned by the composition.
+
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+use syn::{Ident, Result, Type};
+
+use super::{
+    Answers, Model, answer,
+    declarations::spelling,
+    needs::{BuildNeeds, Needs, prefix},
+};
+
+pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenStream> {
+    let q = &model.composition.name;
+    let root = &model.composition.root;
+    let clock = &model.composition.clock;
+    let priority = &model.composition.priority;
+    let parts = &model.composition.parts;
+    let layout = format_ident!("{q}Rows");
+    let default_operations = format_ident!("{q}Operations");
+    let operation_set = model
+        .composition
+        .operations
+        .as_ref()
+        .map_or(&default_operations, |ops| &ops.name);
+    let explicit_operations = model
+        .composition
+        .operations
+        .as_ref()
+        .map(|ops| &ops.callbacks);
+    let budget = model
+        .composition
+        .budget
+        .as_ref()
+        .map(|budget| quote!(budget [#budget]));
+    let pack = format_ident!("{q}Pack");
+    let tables = format_ident!("{q}Tables");
+
+    let mut callbacks = Vec::new();
+    let mut view_fields = Vec::new();
+    let mut child_views = Vec::new();
+    let mut rows = Vec::new();
+    let mut operation_refs = Vec::new();
+    let mut kind_tables = Vec::new();
+    let root_build = format_ident!("{q}Build0");
+    for (index, node) in model.nodes.iter().enumerate() {
+        let view = &node.view.name;
+        let kind = &node.view.kind;
+        let storage = format_ident!("{view}Storage");
+        let wakers = format_ident!("{view}Wakers");
+        let field_callbacks = (0..parts.len())
+            .map(|owner| {
+                let cols = node
+                    .components
+                    .iter()
+                    .filter(|component| component.owner == owner)
+                    .map(|component| {
+                        let name = &component.field;
+                        let ty = component.ty;
+                        quote!(#name: #ty)
+                    });
+                let share = format_ident!("__nitori_{q}_{index}_row_{owner}");
+                callbacks.push(quote! {
+                    #[allow(non_snake_case)]
+                    macro_rules! #share {
+                        ([$($next:tt)+] ($($state:tt)*) ()) => {
+                            $($next)+! { $($state)* => [#(#cols),*] }
+                        };
+                    }
+                });
+                quote!([#share]())
+            })
+            .collect::<Vec<_>>();
+        rows.push(quote!(#storage for [#kind] { #(#field_callbacks),* }));
+        if let Some(child) = &node.view.child {
+            let path = route(model, index);
+            let via = path.iter().map(|&(parent, child)| {
+                let parent_view = &model.nodes[parent].view;
+                let parent = &parent_view.kind;
+                let ancestor = &parent_view.name;
+                let child = &model.nodes[child].view.kind;
+                quote!([#parent => #child; #ancestor])
+            });
+            let key = &child.key;
+            child_views.push(quote! {
+                #view, #wakers for [#kind] from #storage key [#key]
+                    via [#(#via)*] { #(#field_callbacks),* }
+            });
+        } else {
+            child_views.insert(
+                0,
+                quote!(root_view #view, #wakers from #storage { #(#field_callbacks),* }),
+            );
+        }
+
+        let Ops {
+            declarations,
+            started,
+            ending,
+        } = operations(model, answers, index)?;
+        let operation_callback = format_ident!("__nitori_{q}_{index}_operations");
+        callbacks.push(quote! {
+            #[allow(non_snake_case)]
+            macro_rules! #operation_callback {
+                (operations [$($next:tt)+] ($($state:tt)*) ()) => {
+                    $($next)+! { $($state)* => [#(#declarations)*] }
+                };
+            }
+        });
+        operation_refs.push(quote!([#operation_callback]()));
+
+        let table = format_ident!("kind_{index}");
+        let plans = node.components.iter().map(|component| &component.plan);
+        let handler = node.handler.map_or_else(
+            || quote!(::nitori_driver::call::NoNeeds),
+            |handler| quote!(#handler),
+        );
+        let build = node.parent.map(|_| {
+            let plan = format_ident!("{q}Build{index}");
+            quote!(build [#plan])
+        });
+        kind_tables.push(quote! {
+            #table: #kind [#started, #ending] handler [#handler] components [#(#plans),*] #build
+        });
+
+        let mut seen = std::collections::HashSet::new();
+        for node in model.chain(index) {
+            let path = prefix(model, index, node);
+            for component in &model.nodes[node].components {
+                let ty = component.ty;
+                if !seen.insert(spelling(ty)) {
+                    continue;
+                }
+                let field = &component.field;
+                view_fields.push(quote! {
+                    impl ::nitori_driver::driver::ViewField<#ty> for #view<'_> {
+                        fn field(&self) -> &#ty { self.#path #field }
+                        fn field_mut(&mut self) -> &mut #ty { self.#path #field }
+                        fn waker(&self) -> ::nitori_driver::need::ComponentWaker {
+                            self.#path wakers.#field
+                        }
+                    }
+                });
+            }
+        }
+    }
+    // Model::new ensures the first view exists and is the root.
+    let root_view = child_views.remove(0);
+    Ok(quote! {
+        #(#callbacks)*
+        ::nitori_driver::__compose_registered! {
+            component_visibility [fields];
+            impl for #q: #root, ::nitori_driver::nitori_hetero::List![#(#parts),*], #clock, #priority;
+            #root_view
+            operations #operation_set { #(#operation_refs,)* #explicit_operations }
+            node_views { #(#child_views)* }
+            component_rows #layout { #(#rows)* }
+            kind_tables #pack, #tables { #(#kind_tables),* }
+            root_build [#root_build]
+            #budget
+        }
+        #(#view_fields)*
+    })
+}
+
+struct Ops {
+    declarations: Vec<TokenStream>,
+    started: TokenStream,
+    ending: TokenStream,
+}
+
+fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops> {
+    let node = &model.nodes[index];
+    let view = &node.view.name;
+    let kind = &node.view.kind;
+    let mut declarations = Vec::new();
+
+    for component in &node.components {
+        let ty = component.ty;
+        let owner = &model.composition.parts[component.owner];
+        let field = &component.field;
+        let plan = &component.plan;
+        let union = format_ident!("{plan}Loan");
+        let branch = format_ident!("{plan}Fields");
+        let needs = answer(answers, ty, "Component")?;
+        let fields = needs.fields(model, index)?;
+        declarations.push(quote! {
+            component [#plan] [#union] owner [#owner] state [#ty]
+                on [#kind] from [#view<'a>] {
+                    lend #branch { mut #field: #ty #(, #fields)* }
+                }
+        });
+    }
+    for (slot, call) in node.calls.iter().enumerate() {
+        let prefix = format_ident!("{view}Call{slot}");
+        let needs = answer(answers, call, "CallKind")?;
+        let q = &model.composition.name;
+        let base = quote!(<#call as ::nitori_driver::call::CallKind<#q, #kind>>::Needs);
+        declarations.push(binding(model, index, call, &prefix, &needs, base)?);
+    }
+    if let Some(handler) = node.handler {
+        let prefix = format_ident!("{view}Handler");
+        let needs = answer(answers, handler, "HandleRequest")?;
+        let priority = &model.composition.priority;
+        let base =
+            quote!(<#handler as ::nitori_driver::request::HandleRequest<#kind, #priority>>::Needs);
+        declarations.push(binding(model, index, handler, &prefix, &needs, base)?);
+    }
+    let mut runners = Vec::new();
+    for (edge, point) in ["started", "ending"].into_iter().enumerate() {
+        let reactions = &node.lifecycle[edge];
+        if reactions.is_empty() {
+            runners.push(quote!(()));
+            continue;
+        }
+        let when = format_ident!("{point}");
+        let runner = format_ident!("{view}Lifecycle{edge}");
+        let union = format_ident!("{runner}Loan");
+        let mut branches = Vec::new();
+        for (slot, reaction) in reactions.iter().enumerate() {
+            let name = format_ident!("{runner}Fields{slot}");
+            let method = format_ident!("lend_{slot}");
+            let needs = answer(answers, reaction, "Reaction")?;
+            let fields = needs.fields(model, index)?;
+            branches.push(quote!([#reaction] #method #name { #(#fields),* }));
+        }
+        declarations.push(quote! {
+            lifecycle #when [#runner] [#union] on [#kind] from [#view<'a>] {
+                #(#branches)*
+            }
+        });
+        runners.push(quote!(#runner));
+    }
+    declarations.push(build(model, answers, index)?);
+    let ending = runners.remove(1);
+    let started = runners.remove(0);
+    Ok(Ops {
+        declarations,
+        started,
+        ending,
+    })
+}
+
+fn binding(
+    model: &Model<'_>,
+    index: usize,
+    marker: &Type,
+    prefix: &Ident,
+    needs: &Needs,
+    base: TokenStream,
+) -> Result<TokenStream> {
+    let node = &model.nodes[index];
+    let kind = &node.view.kind;
+    let view = &node.view.name;
+    let union = format_ident!("{prefix}Loan");
+    let branch = format_ident!("{prefix}Fields");
+    let fields = needs.fields(model, index)?;
+    Ok(quote! {
+        call [#marker] [#union] needs [#base]
+            on [#kind] from [#view<'a>] {
+                lend #branch { #(#fields),* }
+            }
+    })
+}
+
+fn route(model: &Model<'_>, index: usize) -> Vec<(usize, usize)> {
+    let chain: Vec<_> = model.chain(index).rev().collect();
+    chain.windows(2).map(|pair| (pair[0], pair[1])).collect()
+}
+
+fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStream> {
+    let node = &model.nodes[index];
+    let q = &model.composition.name;
+    let kind = &node.view.kind;
+    let storage = format_ident!("{}Storage", node.view.name);
+    let plan = format_ident!("{q}Build{index}");
+    let parts = &model.composition.parts;
+    let own_args: Vec<_> = (0..parts.len())
+        .map(|owner| format_ident!("_part_{owner}"))
+        .collect();
+    let mut uses_key = false;
+    let mut borrows_parent = false;
+    let mut fields = Vec::new();
+    let mut constructors = Vec::new();
+    for component in &node.components {
+        let ty = component.ty;
+        let owner = &parts[component.owner];
+        let own = &own_args[component.owner];
+        let field = &component.field;
+        let BuildNeeds {
+            values,
+            uses_key: key,
+            borrows_parent: parent,
+        } = answer(answers, ty, "Build")?.build(model, index)?;
+        uses_key |= key;
+        borrows_parent |= parent;
+        constructors.push(quote! {
+            let #field = <#ty as ::nitori_driver::component::Build<
+                #owner, ::nitori_driver::call::PartsOf<#q>, #kind
+            >>::build::<::nitori_driver::need::EmptyPos>(
+                start, #own, args,
+                ::nitori_driver::need::LoanValues::into_view(::nitori_driver::nitori_hetero::list![#(#values),*]),
+            );
+        });
+        fields.push(field);
+    }
+    let row = quote! {
+        let ::nitori_driver::nitori_hetero::list_pat![#(#own_args),*] = args;
+        #(#constructors)*
+        #storage::from_fields(#(#fields),*)
+    };
+    if node.parent.is_none() {
+        return Ok(quote! { build root [#plan] on [#kind] { |start, args| { #row } } });
+    }
+    let mut ancestors = Vec::new();
+    let path = route(model, index);
+    let lookup = (uses_key || borrows_parent).then(|| {
+        let needed = if uses_key { path.len() } else { path.len() - 1 };
+        let steps = path.iter().take(needed).enumerate().map(|(depth, &(parent, child))| {
+            let parent = &model.nodes[parent].view.kind;
+            let child = &model.nodes[child].view.kind;
+            let final_step = depth == path.len() - 1;
+            let bind_key = if final_step {
+                quote!(let new_key = step.key;)
+            } else if borrows_parent {
+                let key = format_ident!("key_{depth}");
+                ancestors.push((parent, child, key.clone()));
+                quote!(let #key = step.key;)
+            } else {
+                TokenStream::new()
+            };
+            quote! {
+                let step = ::nitori_driver::driver::child_key_step::<#parent, #child, _>(route)?;
+                let route = step.below;
+                #bind_key
+            }
+        }).collect::<Vec<_>>();
+        quote! {
+            let route = _at.route();
+            #(#steps)*
+            let _ = route;
+        }
+    });
+    let parent_view = if borrows_parent && let Some(parent) = node.parent {
+        let parent = &model.nodes[parent].view.kind;
+        let ancestor = ancestors.iter().rev().fold(
+            quote!(::nitori_driver::structure::KeyAddress::<#parent, #parent>::here()),
+            |address, (kind, child, key)| quote! {
+                ::nitori_driver::structure::KeyAddress::<#kind, #kind>::below::<#child, _, #parent>(
+                    ::core::clone::Clone::clone(#key), #address,
+                )
+            },
+        );
+        quote! {
+            let build_view = <#q as ::nitori_driver::driver::OperationView<#parent>>::view(_root, &#ancestor, _context)?;
+        }
+    } else {
+        TokenStream::new()
+    };
+    Ok(quote! {
+        build child [#plan] on [#kind] {
+            |_root, _at, start, args, _context| {
+                #lookup
+                #parent_view
+                Some({ #row })
+            }
+        }
+    })
+}

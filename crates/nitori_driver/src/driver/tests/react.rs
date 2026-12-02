@@ -163,7 +163,7 @@ mod quit_driver {
     pub(super) struct FixtureTopRequest;
     pub(super) struct FixtureLeafRequest;
 
-    crate::composition! {
+    crate::__migration_composition! {
         impl for QE: Top, List![Run, Quit], crate::test_fixtures::fixtures::TestClock, Level;
         pub(super) root_view QuitRootView, QuitRootWakers from QuitRootStorage { [fixture_fields](), [empty_fields]() }
         pub(super) operations QuitOps {
@@ -419,7 +419,7 @@ mod watch_driver {
     pub(super) struct FixtureTopRequest;
     pub(super) struct FixtureLeafRequest;
 
-    crate::composition! {
+    crate::__migration_composition! {
         impl for QW: Top, List![Run, Watch, Audit], crate::test_fixtures::fixtures::TestClock, Level;
         pub(super) root_view WatchRootView, WatchRootWakers from WatchRootStorage {
             [fixture_fields](), [empty_fields](), [empty_fields]()

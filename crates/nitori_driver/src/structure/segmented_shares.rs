@@ -103,10 +103,10 @@ mod tests {
     use nitori_hetero::{List, list, list::List0};
 
     use crate::{
+        __migration_composition,
         __private::calls::StillClock,
         call::NoNeeds,
         component::{ArgsOf, Build, Component, Part, PartList},
-        composition,
         driver::Driver,
         id::Numbered,
         need::{Pos, View},
@@ -197,7 +197,7 @@ mod tests {
     }
 
     struct Q;
-    composition! {
+    __migration_composition! {
         impl for Q: Root, Parts, StillClock, u8;
         root_view RootView, RootWakers from CounterStorage {
             [empty_share](), [empty_share](), [empty_share](), [empty_share](),

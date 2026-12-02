@@ -173,6 +173,59 @@ macro_rules! __compose_operations {
     (@register $target:tt) => {};
     (
         @register [$q:ty; $vis:vis $ops:ident]
+        reaction [$runner:ident] [$loan:ident] point [$point:ty] on [$kind:ty]
+        from [$source:ty] migration_reaction [$reaction:ty] {
+            |$view:ident, $payload:ident| $body:block
+        }
+        $($tail:tt)*
+    ) => {
+        /// Migration compatibility. Remove at the end of phase 3.
+        #[doc(hidden)]
+        $vis struct $loan<'a> {
+            view: <$q as $crate::driver::OperationView<$kind>>::View<'a>,
+        }
+        impl<'a> $loan<'a> {
+            /// Supplies the view already borrowed by the enclosing operation.
+            pub fn from_view(view: <$q as $crate::driver::OperationView<$kind>>::View<'a>) -> Self {
+                Self { view }
+            }
+        }
+
+        /// Migration compatibility. Remove at the end of phase 3.
+        #[doc(hidden)]
+        $vis struct $runner;
+
+        impl $crate::driver::ReactionPlan for $runner {
+            type Point = $point;
+            type Loan<'a> = $loan<'a>;
+
+            fn run(loan: &mut Self::Loan<'_>, $payload: <$point as $crate::react::Point>::Payload<'_>) {
+                $crate::driver::check_reactions::<$q, $kind, $point, $crate::nitori_hetero::List![$reaction]>();
+                let $view = &mut loan.view;
+                $body
+            }
+        }
+
+        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+    };
+
+    (
+        @register [$q:ty; $vis:vis $ops:ident]
+        call [$marker:ty] needs [$base:ty] on [$kind:ty] {
+            |$root:ident, $at:ident, $context:ident, $f:ident| $body:block
+        }
+        $($tail:tt)*
+    ) => {
+        $crate::__migration_bind_loan! {
+            impl for $q; [$kind] [$marker] [$base]
+            { |$root, $at, $context, $f| $body }
+        }
+
+        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+    };
+
+    (
+        @register [$q:ty; $vis:vis $ops:ident]
         build $mode:ident [$plan:ident] on [$kind:ty] $body:tt
         $($tail:tt)*
     ) => {
@@ -658,9 +711,8 @@ macro_rules! __compose_operations {
         let $fields = loan.$method();
         $body
     }};
-    (@values [] []) => { $crate::nitori_hetero::list::List0 };
     (@values [] [$($value:expr),*]) => {
-        $crate::nitori_hetero::list![$($value),*]
+        $crate::need::LoanValues::into_view($crate::nitori_hetero::list![$($value),*])
     };
     (@values [list] [$($value:expr),*]) => {
         $crate::nitori_hetero::list![$($value),*]

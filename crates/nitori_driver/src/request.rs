@@ -78,7 +78,7 @@ impl<R: NodeKind, K: NodeKind<Request: fmt::Debug>> fmt::Debug for NodeRequest<R
 /// #![feature(impl_trait_in_assoc_type)]
 /// use nitori_driver::{
 ///     __private::calls::StillClock,
-///     composition,
+///     __migration_composition,
 ///     driver::{Edit, Driver, HandlerFor, OperateError},
 ///     id::Numbered,
 ///     nitori_hetero::list::List0,
@@ -103,7 +103,7 @@ impl<R: NodeKind, K: NodeKind<Request: fmt::Debug>> fmt::Debug for NodeRequest<R
 /// }
 ///
 /// struct Q;
-/// composition! {
+/// __migration_composition! {
 ///     impl for Q: Top, List0, StillClock, u8;
 ///     root_view TopView, TopWakers {}
 ///     operations Ops {}

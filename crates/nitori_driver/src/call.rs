@@ -34,7 +34,7 @@
 //!     __private::calls::StillClock,
 //!     call::{CallFamily, CallKind, Composition, Declared, LoanNeeds},
 //!     component::{Component, Part, PartList},
-//!     composition,
+//!     __migration_composition,
 //!     driver::Driver,
 //!     id::Numbered,
 //!     need::Mut,
@@ -99,7 +99,7 @@
 //! }
 //!
 //! struct Q;
-//! composition! {
+//! __migration_composition! {
 //!     impl for Q: Root, List![Counter], StillClock, u8;
 //!     root_view RootView, RootWakers from RootStorage { [counter_share]() }
 //!     operations Ops { [counter_share]() }

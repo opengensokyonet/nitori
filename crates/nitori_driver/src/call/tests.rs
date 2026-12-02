@@ -16,7 +16,7 @@ use nitori_hetero::List;
 use super::{Composition, ContextOf, context};
 use crate::component::Held;
 use crate::{
-    composition,
+    __migration_composition,
     test_fixtures::{
         fixtures::{
             Congestion, Conn1, Conn2, ConnCore, Core, Credit, Entry, Keys, LinkCore, LinkId,
@@ -138,7 +138,7 @@ mod one {
     /// Structure one, composed.
     pub struct Q1;
 
-    composition! {
+    __migration_composition! {
         impl for Q1: Conn1, Parts, TestClock, u8;
         pub root_view ConnOneView, ConnOneWakers {
             [connection_fields](core), [connection_fields](loss_one), [connection_fields](empty),
@@ -181,7 +181,7 @@ mod two {
     /// Structure two, composed.
     pub struct Q2;
 
-    composition! {
+    __migration_composition! {
         impl for Q2: Conn2, Parts, TestClock, u8;
         pub root_view ConnTwoView, ConnTwoWakers {
             [connection_fields](core), [connection_fields](loss_two), [connection_fields](empty),

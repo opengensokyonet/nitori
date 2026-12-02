@@ -7,9 +7,9 @@
 use nitori_hetero::{List, list, list::List0, list_pat};
 
 use crate::{
+    __migration_composition,
     call::{NoNeeds, PartsOf},
     component::{ArgsOf, Build, Component, Part, PartList},
-    composition,
     driver::{Driver, Edit, HandlerFor},
     id::Numbered,
     need::{EmptyPos, Pos, View},
@@ -132,7 +132,7 @@ macro_rules! fields {
 }
 
 struct QA;
-composition! {
+__migration_composition! {
     impl for QA: Top, List![First, Second], TestClock, u8;
     root_view TopView, TopWakers from TopStorage {
         [fields](first: TopFirst), [fields](second: TopSecond),

@@ -7,7 +7,7 @@
 //! use nitori_driver::{
 //!     __private::calls::StillClock,
 //!     component::Part,
-//!     composition,
+//!     __migration_composition,
 //!     driver::ScopedNeed,
 //!     id::Numbered,
 //!     need::{Pos, View},
@@ -57,7 +57,7 @@
 //!     };
 //! }
 //!
-//! composition! {
+//! __migration_composition! {
 //!     impl for Q: Root, List![Observer], StillClock, u8;
 //!     root_view RootView, RootWakers from RootStorage { [observer]() }
 //!     operations Ops { [observer]() }

@@ -10,11 +10,11 @@ use nitori_hetero::{List, list, list_pat};
 
 use super::fixture::clock;
 use crate::{
+    __migration_composition,
     call::NoNeeds,
     component::{
         ArgsOf, Build, Component, ComponentView, Constructors, EndCause, Group, One, Part, PartList,
     },
-    composition,
     driver::{Driver, Edit, HandlerFor},
     id::Numbered,
     need::{EmptyPos, Mut, OwnKey, Pos, View},
@@ -306,7 +306,7 @@ macro_rules! mixed_share {
 }
 
 struct Grouped;
-composition! {
+__migration_composition! {
     impl for Grouped: Root, List![Mixed], TestClock, u8;
     root_view GroupedRootView, GroupedRootWakers from GroupedRootStorage {
         [mixed_share](root),
@@ -368,7 +368,7 @@ macro_rules! single_share {
 }
 
 struct Ungrouped;
-composition! {
+__migration_composition! {
     impl for Ungrouped: Root, List![Single], TestClock, u8;
     root_view SingleRootView, SingleRootWakers from SingleRootStorage { [single_share](root) }
     operations SingleOps { [single_share]() }

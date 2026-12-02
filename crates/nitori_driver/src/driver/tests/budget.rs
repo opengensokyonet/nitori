@@ -12,10 +12,10 @@ use nitori_hetero::{List, list};
 
 use super::{core, outer, poll};
 use crate::{
+    __migration_composition,
     __private::calls::{Count, Total},
     call::NoNeeds,
     component::Part,
-    composition,
     driver::{Driver, PollBudget, PollWork},
     id::Numbered,
     structure::{KeyAddress, NodeKind, Share},
@@ -82,7 +82,7 @@ macro_rules! test_composition {
     ($budget:ty) => {
         struct Q;
 
-        composition! {
+        __migration_composition! {
             impl for Q: Root, List![Counters], TickingClock, u8;
             root_view RootView, RootWakers from RootStorage { [fields]() }
             operations Operations { [fields]() }

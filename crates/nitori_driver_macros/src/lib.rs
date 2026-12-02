@@ -30,7 +30,90 @@ use proc_macro::TokenStream;
 use quote::quote;
 use syn::{DeriveInput, GenericParam, parse_macro_input, parse_quote};
 
+mod composition;
 mod loans;
+
+/// Exports the declared needs of a call, component, reaction, handler or constructor.
+/// This preserves the impl and exposes its `Needs` or `BuildNeeds` to a
+/// composition. Pass `export` to publish the callback at the crate root.
+#[proc_macro_attribute]
+pub fn export_needs(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let item = parse_macro_input!(item as syn::ItemImpl);
+    composition::export_needs(attr.into(), item)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Declares a part, its construction arguments and the shares it contributes.
+///
+/// Use an impl header, including any generic parameters and `where` clause.
+/// Inside the impl, declare `type Args` and list the part's `components` by
+/// node kind. The optional `calls` and `reactions` rows also use node kinds.
+/// A reaction entry has the form `Point => Reaction`. Use `pub impl` to
+/// publish the declaration callback at the crate root.
+#[proc_macro]
+pub fn part(input: TokenStream) -> TokenStream {
+    composition::part(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Declares a composition and generates its views and loan plans.
+///
+/// List the concrete parts and the view of each node kind. Declare the root
+/// first, then each child after its parent. A `handlers` row names the
+/// request handlers to bind. Use `operations` for explicit scoped plans.
+/// Needs for local loans match the registered component spelling after
+/// type substitution. Access components in the generated views by type.
+#[proc_macro]
+pub fn composition(input: TokenStream) -> TokenStream {
+    composition::collect_parts(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+#[doc(hidden)]
+#[proc_macro]
+pub fn __composition_parts(input: TokenStream) -> TokenStream {
+    composition::collect_needs(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+#[doc(hidden)]
+#[proc_macro]
+pub fn __composition_finish(input: TokenStream) -> TokenStream {
+    composition::finish(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Migration compatibility. Remove at the end of phase 3.
+#[doc(hidden)]
+#[proc_macro_attribute]
+pub fn __migration_export_shares(_attr: TokenStream, item: TokenStream) -> TokenStream {
+    composition::migration::export_shares(parse_macro_input!(item as syn::ItemImpl))
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Migration compatibility. Remove at the end of phase 3.
+#[doc(hidden)]
+#[proc_macro]
+pub fn __migration_bind_loan(input: TokenStream) -> TokenStream {
+    composition::migration_binding::generate(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Migration compatibility. Remove at the end of phase 3.
+#[doc(hidden)]
+#[proc_macro]
+pub fn __migration_lend(input: TokenStream) -> TokenStream {
+    composition::migration::lend(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
 
 #[doc(hidden)]
 #[proc_macro]
