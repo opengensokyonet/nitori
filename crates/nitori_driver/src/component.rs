@@ -383,8 +383,10 @@ pub trait Component<O: Part<L>, L: PartList<L>, K: NodeKind>: Sized + 'static {
     fn wake<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>) {
         let _ = view;
     }
-    /// The node ends, for `cause`: the nodes below it ended, and it is
-    /// still in the tree; the component is dropped afterwards.
+    /// The node ends for `cause`, after every descendant has ended.
+    /// Its [`NodeEnding`](crate::react::NodeEnding) reactions have run and
+    /// its calls have been dropped. After all its components have ended,
+    /// the driver removes the node, dropping its components.
     fn end<P: Pos>(
         view: ComponentView<'_, Self, Self::Needs, P>,
         cause: EndCause<'_, K::EndReason>,

@@ -128,7 +128,9 @@ use wake::{OuterCell, Shared};
 pub(crate) type Tables<Q> = <Q as Composition>::Tables;
 
 /// The driver of a tree of the composition `Q`: a future that runs its
-/// calls and components by priority until the root ended.
+/// calls and components by priority until the root ends. Returning from
+/// every call leaves the root alive. To end the tree, send an ending
+/// request to the root.
 ///
 /// If a driver entry unwinds, no component operations run afterwards.
 /// This includes a panic in the caller's closure of [`operate`](Driver::operate)
@@ -199,6 +201,9 @@ impl<Q: Composition> Driver<Q> {
     /// A driver of a new tree: its root built from `start` and the
     /// arguments `args` of the parts, which every node is built with, and
     /// read on `clock`. Every call of the root is woken at `p` first.
+    /// The root's [`NodeStarted`](crate::react::NodeStarted) reactions run
+    /// during construction. They can cause the root to end before the
+    /// first poll.
     ///
     /// # Panics
     ///
@@ -282,7 +287,8 @@ impl<Q: Composition> Future for Driver<Q> {
     type Output = ();
     /// Handle what was woken, the highest priority first, subject to
     /// the composition's [`PollBudget`]. Ready once the root ended or
-    /// after a panic through an entry.
+    /// after a panic through an entry. The root stays alive after all
+    /// calls return. Send an ending request to the root to end the tree.
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         let this = self.get_mut();
         let Some(core) = this.enter() else {

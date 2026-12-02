@@ -147,18 +147,6 @@ pub trait ChildOps<Q: Composition, PF, CK: NodeKind, S: ChildStorage>:
     fn fk(parent: &PF, key: S::Key) -> Self::Fk;
     /// Which child the driver keeps at `fk`.
     fn number(core: &Core<Q>, fk: &Self::Fk) -> Option<u32>;
-    /// Add the child at `fk` from `start`, its calls woken at `p`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if no serials remain. [`super::Edit::add_at`] reports that
-    /// failure as an error.
-    fn add(
-        core: &mut Core<Q>,
-        fk: Self::Fk,
-        start: CK::Start,
-        p: PriorityOf<Q>,
-    ) -> Result<u32, OccupiedError>;
     /// End the child `number`, with the nodes below it, for `reason`.
     fn end(core: &mut Core<Q>, number: u32, reason: &CK::EndReason);
     /// Move the child at `from` to `to`, under another node.
@@ -244,19 +232,6 @@ where
         <IxOps<Q, IC> as KindOps<Q, IxDesc<Q, IC>>>::ident(&core.root, fk).map(|i| i.number)
     }
     #[allow(private_interfaces)]
-    fn add(
-        core: &mut Core<Q>,
-        fk: Self::Fk,
-        start: CK::Start,
-        p: PriorityOf<Q>,
-    ) -> Result<u32, OccupiedError> {
-        match <Self as AddChild<Q, PF, CK, S>>::try_add(core, fk, start, p) {
-            Ok(number) => Ok(number),
-            Err(AddChildError::Occupied { source }) => Err(source),
-            Err(AddChildError::SerialsExhausted { source }) => panic!("{source}"),
-        }
-    }
-    #[allow(private_interfaces)]
     fn end(core: &mut Core<Q>, number: u32, reason: &CK::EndReason) {
         core.end_at::<IC>(number, reason);
     }
@@ -340,10 +315,6 @@ impl<Q: Composition, PF> ChildOps<Q, PF, NoChild, NoChild> for NoChildOps {
     #[allow(private_interfaces)]
     fn number(_: &Core<Q>, fk: &!) -> Option<u32> {
         match *fk {}
-    }
-    #[allow(private_interfaces)]
-    fn add(_: &mut Core<Q>, fk: !, _: !, _: PriorityOf<Q>) -> Result<u32, OccupiedError> {
-        fk
     }
     #[allow(private_interfaces)]
     fn end(_: &mut Core<Q>, _: u32, _: &()) {}

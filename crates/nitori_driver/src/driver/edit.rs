@@ -253,6 +253,9 @@ impl<'e, K: NodeKind, P: EditPos<K>> Edit<'e, K, P> {
     /// Ensure no child of the kind `CK` is kept under `key`. If a child is
     /// there, end its descendants first and then end it for `reason`.
     /// If the key is already vacant, this does nothing.
+    /// For each ending node, the driver runs its
+    /// [`NodeEnding`](crate::react::NodeEnding) reactions, drops its calls,
+    /// ends its components, and then removes it from the tree.
     ///
     /// To check whether the child was present, call [`child`](Self::child)
     /// and check `is_some()` before ending it.
@@ -368,7 +371,10 @@ impl<'e, K: NodeKind, P: EditPos<K>> Edit<'e, K, P> {
         let number = <ChildOp<K, P, I> as ChildOps<_, _, CK, _>>::number(self.core, &fk)?;
         Some(Edit::new(self.core, number, fk))
     }
-    /// End the node itself, with every node below it, for `reason`.
+    /// End the node itself for `reason`, after ending every descendant.
+    /// For each ending node, the driver runs its
+    /// [`NodeEnding`](crate::react::NodeEnding) reactions, drops its calls,
+    /// ends its components, and then removes it from the tree.
     pub fn end_self(self, reason: K::EndReason) {
         P::end_node(self.core, self.number, &self.fk, &reason);
     }

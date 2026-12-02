@@ -71,9 +71,6 @@ pub struct ReactsTo<P, R>(PhantomData<fn() -> (P, R)>);
 /// The kinds of the lend point and every kind above it.
 #[doc(hidden)]
 pub struct WithLendPoint;
-/// Every kind above the lend point, not its own.
-#[doc(hidden)]
-pub struct AboveLendPoint;
 
 /// A node of the kind `K` was added: the driver fires it at the node, with
 /// the reactions of `K` and of the kinds above it. Only the driver fires

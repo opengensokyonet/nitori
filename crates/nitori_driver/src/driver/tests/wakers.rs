@@ -111,7 +111,7 @@ fn an_old_waker_woken_first_leaves_the_new_outer_waker_to_be_woken() {
 }
 
 #[test]
-fn outer_wakers_keep_notifying_across_the_old_epoch_limit() {
+fn outer_wakers_keep_independent_notification_flags() {
     use core::sync::atomic::Ordering::SeqCst;
 
     notes();
@@ -130,18 +130,12 @@ fn outer_wakers_keep_notifying_across_the_old_epoch_limit() {
         )
         .unwrap();
 
-    // Start the old epoch count near its limit. The driver now uses
-    // separate cells, so these numbers only label the old failure cases.
-    let mut old_epoch = u64::MAX - 1;
     let (ancient_count, ancient_outer) = outer();
     let _ = poll(&mut driver, &ancient_outer);
     let ancient = take_wakers(1).remove(0);
-    // The ancient waker was made at epoch zero, before this boundary.
     let (_, preceding_outer) = outer();
     let _ = poll(&mut driver, &preceding_outer);
     take_wakers(1);
-    old_epoch = old_epoch.wrapping_add(1);
-    assert_eq!(old_epoch, u64::MAX);
 
     let (last_count, last_outer) = outer();
     let _ = poll(&mut driver, &last_outer);
@@ -149,8 +143,6 @@ fn outer_wakers_keep_notifying_across_the_old_epoch_limit() {
     last.wake_by_ref();
     assert_eq!(last_count.0.load(SeqCst), 1);
 
-    old_epoch = old_epoch.wrapping_add(1);
-    assert_eq!(old_epoch, 0);
     let (current_count, current_outer) = outer();
     let _ = poll(&mut driver, &current_outer);
     let current = take_wakers(1).remove(0);

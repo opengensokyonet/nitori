@@ -12,7 +12,7 @@ use crate::{
     capability::{Capability, Contribute, DispatchRun, EachRun},
     need::{EmptyPos, Need, Pos, View},
     react::{
-        AboveLendPoint, NodeEnding, NodeStarted, Point, WithLendPoint,
+        NodeEnding, NodeStarted, Point, WithLendPoint,
         selection::{Filter, ReactionDeclarations},
     },
     structure::{KeyAddress, NodeKind, RouteInfo, route::Locate},
@@ -68,9 +68,6 @@ pub trait RouteScope<R> {
 }
 impl<R: RouteInfo<List0>> RouteScope<R> for WithLendPoint {
     type Kinds = R::Kinds;
-}
-impl<R: RouteInfo<List0>> RouteScope<R> for AboveLendPoint {
-    type Kinds = R::Ancestors;
 }
 
 /// The reaction declarations at one firing point, in order.
@@ -165,7 +162,6 @@ pub trait FiresReaction {
 pub const fn check_reaction_point<P: Point, R: FiresReaction<Point = P>>() {}
 
 /// The reactions selected by the composition for one firing point.
-#[doc(hidden)]
 #[doc(hidden)]
 pub trait ReactionPlan {
     /// The point fired by these reactions.
