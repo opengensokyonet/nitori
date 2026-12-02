@@ -73,6 +73,10 @@ pub trait Composition: 'static + Sized {
     fn pack() -> PhantomData<(Self::Pack, Self::Tables)>;
     /// The root of a new tree: every component of the root built in the
     /// order of the parts, from `start` and the arguments.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the process-wide node serials are exhausted.
     fn root(
         start: &mut <Self::Root as NodeKind>::Start,
         args: &ArgsOf<Self::Parts>,

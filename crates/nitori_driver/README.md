@@ -55,10 +55,12 @@ and what each kind of node can be asked.
   the reason. New calls first run
   at the priority of the current item, or at the initial priority passed to
   `Driver::new` during an external operation. Use `add_at` or `replace_at`
-  to give the new calls another priority.
-- `driver`: `Driver::new` builds the root; the driver is a future that
-  handles what was woken, the highest priority first, until the root
-  ended. After each lending it handles the requests put in, in order,
+  to give the new calls another priority. Addition and replacement report
+  when the process-wide node serials are exhausted. A refused replacement
+  keeps the old child and its subtree.
+- `driver`: `Driver::new` builds the root and panics if no node serials remain.
+  The driver is a future that handles what was woken, the highest priority
+  first, until the root ended. After each lending it handles the requests put in, in order,
   before anything else runs. A poll gives way after 128 ready items by
   default. A composition can use `budget [Type]` to decide between items
   using the next priority, the clock and the work already done.

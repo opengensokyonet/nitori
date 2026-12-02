@@ -13,8 +13,8 @@ use nitori_hetero::list::{
 };
 
 use super::{
-    CallKind, Comp, Composition, ContextOf, Declared, KindsOf, Lent, Loan, NoNeeds, PartsOf,
-    PriorityOf, RootMut, RootNode, RootOf, RunsOn,
+    CallKind, Comp, Composition, ContextOf, Declared, KindOpsInternal, KindsOf, Lent, Loan,
+    NoNeeds, PartsOf, PriorityOf, RootMut, RootNode, RootOf, RunsOn,
     host::CallHost,
     kinds::{KindsOnce, ListRest},
     lending::LendCall,
@@ -90,14 +90,15 @@ pub struct KindPositions<PO, IS, IE, PK, Handler, Build>(
     PhantomData<fn() -> (PO, IS, IE, PK, Handler, Build)>,
 );
 
-impl<Q, K, PO, IS, IE, PK, Handler, Build> super::pack::kind_ops::Sealed<Q, Desc<K>>
+impl<Q, K, PO, IS, IE, PK, Handler, Build> KindOpsInternal<Q, Desc<K>>
     for KindPositions<PO, IS, IE, PK, Handler, Build>
 where
     Q: Composition,
-    K: NodeKind,
-    Desc<K>: KindDesc<Q, Kind = K>,
+    K: KindFor<PartsOf<Q>>,
+    Desc<K>: KindDesc<Q, Kind = K, Data = <K as KindFor<PartsOf<Q>>>::Data>,
     RootOf<Q>: Locate<K, IlOf<Q, K>>,
-    (RootOf<Q>, RouteOf<Q, K>): AddressOf<FkOf<Q, K>, Kind0 = RootOf<Q>, Target = K>,
+    (RootOf<Q>, RouteOf<Q, K>): AddressOf<FkOf<Q, K>, Kind0 = RootOf<Q>, Target = K>
+        + FkPlace<PartsOf<Q>, FkOf<Q, K>, Kind0 = RootOf<Q>, Target = K>,
     K::Handler: HandleRequest<K, PriorityOf<Q>>,
 {
     fn key_route(at: &FkOf<Q, K>) -> crate::structure::KeyRoute<RootOf<Q>> {
@@ -106,6 +107,17 @@ where
 
     fn undelivered(request: K::Request, reason: UndeliveredReason) {
         <K::Handler as HandleRequest<K, PriorityOf<Q>>>::undelivered(request, reason);
+    }
+
+    fn insert_reserved(
+        root: &mut RootNode<Q>,
+        at: &FkOf<Q, K>,
+        data: <K as KindFor<PartsOf<Q>>>::Data,
+        ident: NodeIdent,
+    ) -> Result<NodeIdent, <K as KindFor<PartsOf<Q>>>::Data> {
+        let node = Node::<K, PartsOf<Q>>::with_ident(data, ident);
+        <(RootOf<Q>, RouteOf<Q, K>) as FkPlace<PartsOf<Q>, FkOf<Q, K>>>::insert(root, at, node)
+            .map_err(|node| node.data)
     }
 }
 
@@ -426,12 +438,11 @@ where
         data: <K as KindFor<PartsOf<Q>>>::Data,
         number: u32,
     ) -> Result<(NodeIdent, NodeIdent), <K as KindFor<PartsOf<Q>>>::Data> {
-        let mut node = Node::<K, PartsOf<Q>>::new(data);
-        node.ident.number = number;
-        let own = node.ident;
-        <(RootOf<Q>, RouteOf<Q, K>) as FkPlace<PartsOf<Q>, FkOf<Q, K>>>::insert(root, at, node)
-            .map(|parent| (own, parent))
-            .map_err(|node| node.data)
+        let Ok(mut ident) = NodeIdent::fresh() else {
+            return Err(data);
+        };
+        ident.number = number;
+        Self::insert_reserved(root, at, data, ident).map(|parent| (ident, parent))
     }
     fn remove(root: &mut RootNode<Q>, at: &FkOf<Q, K>) -> bool {
         <(RootOf<Q>, RouteOf<Q, K>) as FkPlace<PartsOf<Q>, FkOf<Q, K>>>::remove(root, at).is_some()

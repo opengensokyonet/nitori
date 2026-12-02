@@ -13,10 +13,14 @@ use super::{
     table::KindEntry,
     wake::NodeHead,
 };
-use crate::call::{
-    __pack::{CallList, KindDesc, KindList, KindOps, PackIndex, PackList, PackRows},
-    CallHost, Composition, KindsOf, PriorityOf,
-    pack_at::{IxDesc, IxFk, IxOps, IxStart, RowsOf, ix_table},
+use crate::{
+    call::{
+        __pack::{CallList, KindDesc, KindList, KindOps, PackIndex, PackList, PackRows},
+        CallHost, Composition, KindOpsInternal, KindsOf, PriorityOf,
+        pack_at::{IxDesc, IxFk, IxOps, IxStart, RowsOf, ix_table},
+    },
+    driver::SerialsExhaustedError,
+    structure::NodeIdent,
 };
 
 /// Why a node was not added.
@@ -28,6 +32,8 @@ pub(crate) enum AddRefused {
     NoParent,
     /// Its parent keeps another node of its kind under its key.
     Occupied,
+    /// No process-wide serial is left for the child.
+    SerialsExhausted(SerialsExhaustedError),
 }
 
 impl<Q: Composition> Core<Q> {
@@ -130,7 +136,7 @@ impl<Q: Composition> Core<Q> {
     pub(crate) fn add_at<I: PackIndex>(
         &mut self,
         fk: IxFk<Q, I>,
-        mut start: IxStart<Q, I>,
+        start: IxStart<Q, I>,
         p: PriorityOf<Q>,
     ) -> Result<u32, AddRefused> {
         type O<Q, I> = IxOps<Q, I>;
@@ -140,6 +146,20 @@ impl<Q: Composition> Core<Q> {
             Some(false) => return Err(AddRefused::Occupied),
             Some(true) => {}
         }
+        let ident = NodeIdent::fresh().map_err(AddRefused::SerialsExhausted)?;
+        Ok(self.add_reserved_at::<I>(fk, start, p, ident))
+    }
+
+    /// Add at a checked, vacant key with a serial already reserved.
+    pub(crate) fn add_reserved_at<I: PackIndex>(
+        &mut self,
+        fk: IxFk<Q, I>,
+        mut start: IxStart<Q, I>,
+        p: PriorityOf<Q>,
+        mut ident: NodeIdent,
+    ) -> u32 {
+        type O<Q, I> = IxOps<Q, I>;
+        type D<Q, I> = IxDesc<Q, I>;
         let data = <O<Q, I> as KindOps<Q, D<Q, I>>>::build_at(
             &mut self.root,
             &fk,
@@ -149,16 +169,18 @@ impl<Q: Composition> Core<Q> {
         )
         .expect("the parent of the new node was checked before construction");
         let number = self.nodes.free_number();
-        let (own, parent) =
-            <O<Q, I> as KindOps<Q, D<Q, I>>>::insert(&mut self.root, &fk, data, number)
-                .map_err(|_| AddRefused::Occupied)?;
+        ident.number = number;
+        // Construction can lend the parent and put requests in boxes.
+        // It cannot change the tree, so the checked key is still vacant.
+        let parent = O::<Q, I>::insert_reserved(&mut self.root, &fk, data, ident)
+            .unwrap_or_else(|_| unreachable!("the checked child key is vacant"));
         type Calls<Q, I> = <O<Q, I> as KindOps<Q, D<Q, I>>>::Calls;
         type Cs<Q, I> = <D<Q, I> as KindDesc<Q>>::Calls;
         let count = <Calls<Q, I> as CallList<Q, D<Q, I>, Cs<Q, I>>>::COUNT;
         self.keep(
             number,
             I::number::<Q, KindsOf<Q>>(),
-            own.serial,
+            ident.serial,
             Some(parent.number),
             count,
             p,
@@ -173,6 +195,6 @@ impl<Q: Composition> Core<Q> {
         );
         self.wake_calls(number, count, p);
         let _ = <O<Q, I> as KindOps<Q, D<Q, I>>>::started(&mut self.root, &fk, &mut self.cx);
-        Ok(number)
+        number
     }
 }

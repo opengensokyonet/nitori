@@ -5,6 +5,33 @@ use core::{
 };
 
 use super::{ChildIndex, ChildList, NodeKind, StoreOf, share::Shares};
+use crate::driver::SerialsExhaustedError;
+
+static SERIALS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+extern crate std;
+
+#[cfg(test)]
+std::thread_local! {
+    static TEST_SERIALS: core::cell::RefCell<Option<AtomicU64>> = const {
+        core::cell::RefCell::new(None)
+    };
+}
+
+/// Use a separate counter for allocations made by a test on this thread.
+#[cfg(test)]
+pub(crate) fn with_test_serials<R>(next: u64, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<AtomicU64>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_SERIALS.replace(self.0.take());
+        }
+    }
+
+    let _restore = Restore(TEST_SERIALS.replace(Some(AtomicU64::new(next))));
+    f()
+}
 
 /// A kind whose nodes are built for the list of parts `P`: every part has
 /// a share in it and in every kind below it.
@@ -59,15 +86,23 @@ pub struct NodeIdent {
 impl NodeIdent {
     /// The number of a node no driver keeps.
     pub(crate) const NO_NUMBER: u32 = u32::MAX;
-    /// A new serial, with no number yet.
-    fn fresh() -> Self {
-        // Serials are only told apart; a relaxed count gives each node its
-        // own, and 2⁶⁴ of them are not used up.
-        static SERIALS: AtomicU64 = AtomicU64::new(0);
-        Self {
+    /// Reserve a process-wide serial, with no driver number yet.
+    pub(crate) fn fresh() -> Result<Self, SerialsExhaustedError> {
+        // Serials are only told apart. A relaxed update is enough to assign
+        // each value once, and the counter stops at MAX.
+        let reserve =
+            |counter: &AtomicU64| counter.try_update(Relaxed, Relaxed, |next| next.checked_add(1));
+        #[cfg(test)]
+        let reserved =
+            TEST_SERIALS.with_borrow(|counter| reserve(counter.as_ref().unwrap_or(&SERIALS)));
+        #[cfg(not(test))]
+        let reserved = reserve(&SERIALS);
+
+        let serial = reserved.map_err(|_| SerialsExhaustedError)?;
+        Ok(Self {
             number: Self::NO_NUMBER,
-            serial: SERIALS.fetch_add(1, Relaxed),
-        }
+            serial,
+        })
     }
 }
 
@@ -85,10 +120,16 @@ pub struct Node<K: KindFor<P>, P> {
 impl<K: KindFor<P>, P> Node<K, P> {
     /// A node with the shares `data` and no children.
     pub(crate) fn new(data: K::Data) -> Self {
+        let ident = NodeIdent::fresh().unwrap_or_else(|source| panic!("{source}"));
+        Self::with_ident(data, ident)
+    }
+
+    /// A node with a serial already reserved by its caller.
+    pub(crate) fn with_ident(data: K::Data, ident: NodeIdent) -> Self {
         Self {
             data,
             children: Default::default(),
-            ident: NodeIdent::fresh(),
+            ident,
             _parts: PhantomData,
         }
     }

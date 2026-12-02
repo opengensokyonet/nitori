@@ -7,6 +7,8 @@
 //! have that child's types, and nothing is matched at run time.
 use core::{fmt, marker::PhantomData};
 
+use snafu::ResultExt;
+
 use crate::{
     call::{
         __pack::{Desc, KindDesc, KindOps, PackIndex},
@@ -16,12 +18,16 @@ use crate::{
     component::EndCause,
     need::{Need, Pos, View},
     request::HandleRequest,
-    structure::{ChildOfKind, KeyAt, MoveError, NoChild, NodeKind, OccupiedError, StorageAt},
+    structure::{
+        ChildOfKind, KeyAt, MoveError, NoChild, NodeIdent, NodeKind, OccupiedError, StorageAt,
+    },
 };
 
 use super::Core;
 
 mod ops;
+
+use ops::AddChild;
 
 #[doc(hidden)]
 pub use ops::{ChildOps, ChildOpsList, ChildPos, FkAppend, FkStep, NoChildOps, NthChildOps};
@@ -215,13 +221,13 @@ impl<'e, K: NodeKind, P: EditPos<K>> Edit<'e, K, P> {
     }
     /// Add a child of the kind `CK` under `key`, starting from `start`;
     /// its position `I` is inferred from its kind. Its calls first wake
-    /// at the inherited priority. Refused when a child is kept under the
-    /// key.
+    /// at the inherited priority. The edit is refused if the key is
+    /// occupied or the process has no node serials left.
     pub fn add<CK: NodeKind, I>(
         &mut self,
         key: KeyAt<K::Children, I>,
         start: CK::Start,
-    ) -> Result<(), OccupiedError>
+    ) -> Result<(), AddChildError>
     where
         K::Children: ChildOfKind<CK, I>,
         P::Children: NthChildOps<P::Q, P::Fk, K::Children, I>,
@@ -235,14 +241,14 @@ impl<'e, K: NodeKind, P: EditPos<K>> Edit<'e, K, P> {
         key: KeyAt<K::Children, I>,
         start: CK::Start,
         p: PriorityOf<P::Q>,
-    ) -> Result<(), OccupiedError>
+    ) -> Result<(), AddChildError>
     where
         K::Children: ChildOfKind<CK, I>,
         P::Children: NthChildOps<P::Q, P::Fk, K::Children, I>,
         ChildOp<K, P, I>: ChildOps<P::Q, P::Fk, CK, StorageAt<K::Children, I>>,
     {
         let fk = <ChildOp<K, P, I> as ChildOps<_, _, CK, _>>::fk(&self.fk, key);
-        <ChildOp<K, P, I> as ChildOps<_, _, CK, _>>::add(self.core, fk, start, p).map(|_| ())
+        <ChildOp<K, P, I> as AddChild<_, _, CK, _>>::try_add(self.core, fk, start, p).map(|_| ())
     }
     /// End the child of the kind `CK` kept under `key`, with the nodes
     /// below it, for `reason`. Refused when none is there.
@@ -265,13 +271,14 @@ impl<'e, K: NodeKind, P: EditPos<K>> Edit<'e, K, P> {
     /// End the child of the kind `CK` kept under `key` for `reason`, as
     /// [`end`](Edit::end) does, and add a new one under the key from
     /// `start` with nothing in between. Its calls first wake at the
-    /// inherited priority. Refused when there is no child at the key.
+    /// inherited priority. The tree stays as it was if the key has no child
+    /// or the process has no node serials left.
     pub fn replace<CK: NodeKind, I>(
         &mut self,
         key: KeyAt<K::Children, I>,
         start: CK::Start,
         reason: CK::EndReason,
-    ) -> Result<(), NoChildError>
+    ) -> Result<(), ReplaceChildError>
     where
         K::Children: ChildOfKind<CK, I>,
         P::Children: NthChildOps<P::Q, P::Fk, K::Children, I>,
@@ -286,17 +293,19 @@ impl<'e, K: NodeKind, P: EditPos<K>> Edit<'e, K, P> {
         start: CK::Start,
         reason: CK::EndReason,
         p: PriorityOf<P::Q>,
-    ) -> Result<(), NoChildError>
+    ) -> Result<(), ReplaceChildError>
     where
         K::Children: ChildOfKind<CK, I>,
         P::Children: NthChildOps<P::Q, P::Fk, K::Children, I>,
         ChildOp<K, P, I>: ChildOps<P::Q, P::Fk, CK, StorageAt<K::Children, I>>,
     {
-        self.end::<CK, I>(&key, reason)?;
         let fk = <ChildOp<K, P, I> as ChildOps<_, _, CK, _>>::fk(&self.fk, key);
-        // The key was freed just above, and nothing adds a node between.
-        let added = <ChildOp<K, P, I> as ChildOps<_, _, CK, _>>::add(self.core, fk, start, p);
-        debug_assert!(added.is_ok(), "the key of the child replaced is free");
+        let number = <ChildOp<K, P, I> as ChildOps<_, _, CK, _>>::number(self.core, &fk)
+            .ok_or(NoChildError)
+            .context(replace_child_error::NoChildSnafu)?;
+        let ident = NodeIdent::fresh().context(replace_child_error::SerialsExhaustedSnafu)?;
+        <ChildOp<K, P, I> as ChildOps<_, _, CK, _>>::end(self.core, number, &reason);
+        <ChildOp<K, P, I> as AddChild<_, _, CK, _>>::add_reserved(self.core, fk, start, p, ident);
         Ok(())
     }
     /// Move the grandchild of the kind `GK` kept under `key`, with the
@@ -386,3 +395,44 @@ impl<K: NodeKind, P: EditPos<K>> fmt::Debug for Edit<'_, K, P> {
 #[derive(Debug, snafu::Snafu, PartialEq, Eq, Clone, Copy)]
 #[snafu(display("no child of this kind under this key"))]
 pub struct NoChildError;
+
+/// The process-wide supply of node serials is exhausted.
+#[derive(Debug, snafu::Snafu, PartialEq, Eq, Clone, Copy)]
+#[snafu(display("no node serials remain"))]
+pub struct SerialsExhaustedError;
+
+/// Why [`Edit::add`] or [`Edit::add_at`] refused to add a child.
+#[derive(Debug, snafu::Snafu, PartialEq, Eq, Clone, Copy)]
+#[snafu(module)]
+pub enum AddChildError {
+    /// The parent already keeps a child of the kind under the key.
+    #[snafu(display("the child was not added"))]
+    Occupied {
+        /// Why the key is unavailable.
+        source: OccupiedError,
+    },
+    /// No node serials remain.
+    #[snafu(display("the child was not added"))]
+    SerialsExhausted {
+        /// Why a new node could not be identified.
+        source: SerialsExhaustedError,
+    },
+}
+
+/// Why [`Edit::replace`] or [`Edit::replace_at`] refused to replace a child.
+#[derive(Debug, snafu::Snafu, PartialEq, Eq, Clone, Copy)]
+#[snafu(module)]
+pub enum ReplaceChildError {
+    /// There is no child to replace.
+    #[snafu(display("the child was not replaced"))]
+    NoChild {
+        /// Why there was no previous child.
+        source: NoChildError,
+    },
+    /// No node serials remain.
+    #[snafu(display("the child was not replaced"))]
+    SerialsExhausted {
+        /// Why a new node could not be identified.
+        source: SerialsExhaustedError,
+    },
+}

@@ -121,6 +121,7 @@ mod kind;
 mod kinds;
 mod lending;
 mod pack;
+pub(crate) use pack::kind_ops::Sealed as KindOpsInternal;
 mod prove;
 #[cfg(test)]
 pub(crate) mod tests;

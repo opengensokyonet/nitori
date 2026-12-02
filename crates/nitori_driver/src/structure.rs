@@ -48,6 +48,8 @@ pub(crate) use node::NodeIdent;
 #[doc(hidden)]
 pub use node::RootBorrow;
 pub use node::access::NodeRead;
+#[cfg(test)]
+pub(crate) use node::with_test_serials;
 pub use node::{ChildAt, ChildStores, ChildViews, ChildrenMut, KindFor, Node, NodeMut};
 pub use path::{
     Append, End, FromAddress, KeyedPath, NodePath, ParentPath, PathFrom, SplitLast, Step,

@@ -72,12 +72,15 @@ pub(crate) use add::AddRefused;
 pub use budget::{ItemLimit, PollBudget, PollWork};
 #[doc(hidden)]
 pub use construction_plan::{BuildChild, BuildRoot};
+pub use edit::{
+    AddChildError, Edit, EditPos, HandlerFor, HandlerPos, NoChildError, ReplaceChildError,
+    SerialsExhaustedError,
+};
 #[doc(hidden)]
 pub use edit::{
     ChildEditAt, ChildOps, ChildOpsList, ChildPos, FkAppend, FkStep, HandlerAt, NoChildEdit,
     NoChildOps, NthChildOps,
 };
-pub use edit::{Edit, EditPos, HandlerFor, HandlerPos, NoChildError};
 pub use named_operation::ScopedNeed;
 #[doc(hidden)]
 pub use named_operation::{
@@ -195,6 +198,11 @@ impl<Q: Composition> Driver<Q> {
     /// A driver of a new tree: its root built from `start` and the
     /// arguments `args` of the parts, which every node is built with, and
     /// read on `clock`. Every call of the root is woken at `p` first.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the process-wide 64-bit sequence of node serials is
+    /// exhausted. The counter reserves `u64::MAX` for the exhausted state.
     pub fn new(
         clock: ClockOf<Q>,
         mut start: <RootOf<Q> as NodeKind>::Start,

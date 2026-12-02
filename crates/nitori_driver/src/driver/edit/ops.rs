@@ -13,10 +13,10 @@ use crate::{
         Composition, PriorityOf,
         pack_at::{IxDesc, IxFk, IxOps, ix_table},
     },
-    driver::{AddRefused, Core},
+    driver::{AddChildError, AddRefused, Core},
     structure::{
-        ChildList, ChildStorage, MoveError, NoChild, NodeKind, OccupiedError, OptionStorage,
-        SlotStorage,
+        ChildList, ChildStorage, MoveError, NoChild, NodeIdent, NodeKind, OccupiedError,
+        OptionStorage, SlotStorage,
     },
 };
 
@@ -110,10 +110,33 @@ macro_rules! last_key {
 }
 for_list_shapes!(last_key);
 
+/// The typed addition paths used by an edit handle.
+pub(crate) trait AddChild<Q: Composition, PF, CK: NodeKind, S: ChildStorage> {
+    fn try_add(
+        core: &mut Core<Q>,
+        fk: <Self as ChildOps<Q, PF, CK, S>>::Fk,
+        start: CK::Start,
+        p: PriorityOf<Q>,
+    ) -> Result<u32, AddChildError>
+    where
+        Self: ChildOps<Q, PF, CK, S>;
+
+    fn add_reserved(
+        core: &mut Core<Q>,
+        fk: <Self as ChildOps<Q, PF, CK, S>>::Fk,
+        start: CK::Start,
+        p: PriorityOf<Q>,
+        ident: NodeIdent,
+    ) where
+        Self: ChildOps<Q, PF, CK, S>;
+}
+
 /// What an edit handle does on the children of the kind `CK` kept by
 /// `S`, of a node whose full key is `PF`, under `Q`.
-#[allow(private_interfaces)]
-pub trait ChildOps<Q: Composition, PF, CK: NodeKind, S: ChildStorage> {
+#[allow(private_bounds, private_interfaces)]
+pub trait ChildOps<Q: Composition, PF, CK: NodeKind, S: ChildStorage>:
+    AddChild<Q, PF, CK, S>
+{
     /// A child's full key.
     type Fk: Clone + 'static;
     /// The position of a child's edit handle.
@@ -125,6 +148,11 @@ pub trait ChildOps<Q: Composition, PF, CK: NodeKind, S: ChildStorage> {
     /// Which child the driver keeps at `fk`.
     fn number(core: &Core<Q>, fk: &Self::Fk) -> Option<u32>;
     /// Add the child at `fk` from `start`, its calls woken at `p`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if no serials remain. [`super::Edit::add_at`] reports that
+    /// failure as an error.
     fn add(
         core: &mut Core<Q>,
         fk: Self::Fk,
@@ -159,6 +187,42 @@ pub trait ChildOpsList<Q: Composition, PF, L: ChildList> {
 /// The child whose kind is at composition position `IC`.
 pub struct ChildPos<IC>(PhantomData<fn() -> IC>);
 
+impl<Q, PF, CK, S, IC> AddChild<Q, PF, CK, S> for ChildPos<IC>
+where
+    Q: Composition,
+    CK: NodeKind,
+    S: FkStep<PF, Out = IxFk<Q, IC>>,
+    IC: PackIndex,
+    IxDesc<Q, IC>: KindDesc<Q, Kind = CK>,
+{
+    fn try_add(
+        core: &mut Core<Q>,
+        fk: <Self as ChildOps<Q, PF, CK, S>>::Fk,
+        start: CK::Start,
+        p: PriorityOf<Q>,
+    ) -> Result<u32, AddChildError> {
+        core.add_at::<IC>(fk, start, p)
+            .map_err(|refused| match refused {
+                AddRefused::Occupied => AddChildError::Occupied {
+                    source: OccupiedError,
+                },
+                AddRefused::SerialsExhausted(source) => AddChildError::SerialsExhausted { source },
+                // Invariant: the parent is the node of a live edit handle.
+                AddRefused::NoParent => unreachable!("the parent of a child added is in the tree"),
+            })
+    }
+
+    fn add_reserved(
+        core: &mut Core<Q>,
+        fk: <Self as ChildOps<Q, PF, CK, S>>::Fk,
+        start: CK::Start,
+        p: PriorityOf<Q>,
+        ident: NodeIdent,
+    ) {
+        core.add_reserved_at::<IC>(fk, start, p, ident);
+    }
+}
+
 impl<Q, PF, CK, S, IC> ChildOps<Q, PF, CK, S> for ChildPos<IC>
 where
     Q: Composition,
@@ -186,13 +250,11 @@ where
         start: CK::Start,
         p: PriorityOf<Q>,
     ) -> Result<u32, OccupiedError> {
-        core.add_at::<IC>(fk, start, p)
-            .map_err(|refused| match refused {
-                AddRefused::Occupied => OccupiedError,
-                // Invariant: the parent is the node of an edit handle, which
-                // is in the tree while the handle is.
-                AddRefused::NoParent => unreachable!("the parent of a child added is in the tree"),
-            })
+        match <Self as AddChild<Q, PF, CK, S>>::try_add(core, fk, start, p) {
+            Ok(number) => Ok(number),
+            Err(AddChildError::Occupied { source }) => Err(source),
+            Err(AddChildError::SerialsExhausted { source }) => panic!("{source}"),
+        }
     }
     #[allow(private_interfaces)]
     fn end(core: &mut Core<Q>, number: u32, reason: &CK::EndReason) {
@@ -244,6 +306,28 @@ fn rekey<Q: Composition, IC: PackIndex>(core: &mut Core<Q>, number: u32, fk: IxF
 
 /// The filler after the last child of a list: there is none.
 pub struct NoChildOps;
+
+impl<Q: Composition, PF> AddChild<Q, PF, NoChild, NoChild> for NoChildOps {
+    fn try_add(
+        _: &mut Core<Q>,
+        fk: <Self as ChildOps<Q, PF, NoChild, NoChild>>::Fk,
+        _: !,
+        _: PriorityOf<Q>,
+    ) -> Result<u32, AddChildError> {
+        fk
+    }
+
+    fn add_reserved(
+        _: &mut Core<Q>,
+        fk: <Self as ChildOps<Q, PF, NoChild, NoChild>>::Fk,
+        _: !,
+        _: PriorityOf<Q>,
+        _: NodeIdent,
+    ) {
+        fk
+    }
+}
+
 impl<Q: Composition, PF> ChildOps<Q, PF, NoChild, NoChild> for NoChildOps {
     type Fk = !;
     type Edit = NoChildEdit<Q>;

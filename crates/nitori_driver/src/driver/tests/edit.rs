@@ -3,7 +3,7 @@
 //! ending the driver, and the order of what a handler puts in.
 use alloc::{vec, vec::Vec};
 
-use nitori_hetero::list;
+use nitori_hetero::{list, list::List0, position::In};
 
 use super::{
     core,
@@ -14,9 +14,12 @@ use super::{
     outer, poll,
 };
 use crate::{
-    driver::{Driver, OperateError},
+    driver::{
+        AddChildError, ChildEditAt, Driver, Edit, NoChildError, OperateError, ReplaceChildError,
+        SerialsExhaustedError,
+    },
     request::NodeRequest,
-    structure::KeyAddress,
+    structure::{KeyAddress, OccupiedError, with_test_serials},
 };
 
 /// A driver with the leaves `leaves`, each with nothing to do, and the
@@ -112,7 +115,7 @@ fn adding_under_a_key_kept_is_refused() {
             "top Add(1, [], Low)",
             "top: Ok(())",
             "top Add(1, [], Low)",
-            "top: Err(OccupiedError)"
+            "top: Err(Occupied { source: OccupiedError })"
         ]
     );
 }
@@ -286,7 +289,7 @@ fn replaced_a_leaf_ends_then_starts_again() {
             "end 1 Reason(9)",
             "top: Ok(())",
             "top Replace(6, [], 9, High)",
-            "top: Err(NoChildError)"
+            "top: Err(NoChild { source: NoChildError })"
         ]
     );
     let (_, w) = outer();
@@ -349,4 +352,66 @@ fn the_root_ended_the_driver_is_done() {
     assert!(poll(&mut d, &w).is_ready());
     drop(d);
     assert!(notes().is_empty());
+}
+
+#[test]
+fn adding_after_the_last_serial_leaves_the_tree_as_it_was() {
+    let mut d = with_leaves(&[]);
+    with_test_serials(u64::MAX - 1, || {
+        let c = core(&mut d);
+        let root = c.root.ident.number;
+        let mut edit = Edit::<Top, ChildEditAt<QT, In<0>>>::new(c, root, List0);
+
+        assert_eq!(edit.add::<Leaf, _>(1, vec![]), Ok(()));
+        assert_eq!(
+            edit.add::<Leaf, _>(1, vec![]),
+            Err(AddChildError::Occupied {
+                source: OccupiedError
+            }),
+        );
+        let exhausted = Err(AddChildError::SerialsExhausted {
+            source: SerialsExhaustedError,
+        });
+        assert_eq!(edit.add::<Leaf, _>(2, vec![]), exhausted);
+        assert_eq!(
+            edit.add_at::<Leaf, _>(2, vec![Step::Pend], Level::High),
+            exhausted,
+        );
+    });
+
+    assert_eq!(d.operate(&leaf_at(1), |_| ()), Ok(Some(())));
+    assert_eq!(d.operate(&leaf_at(2), |_| ()), Ok(None));
+}
+
+#[test]
+fn replacing_without_a_serial_does_not_end_the_child_or_its_subtree() {
+    let mut d = with_leaves(&[1]);
+    ask(&mut d, vec![TopAsk::AddTwig(1, 8, false)]);
+    let leaf = d.operate(&leaf_at(1), |view| view.wakers.ctl).unwrap();
+    let twig = d.operate(&twig_at(1, 8), |view| view.wakers.tip).unwrap();
+    notes();
+
+    with_test_serials(u64::MAX, || {
+        let c = core(&mut d);
+        let root = c.root.ident.number;
+        let mut edit = Edit::<Top, ChildEditAt<QT, In<0>>>::new(c, root, List0);
+        let exhausted = Err(ReplaceChildError::SerialsExhausted {
+            source: SerialsExhaustedError,
+        });
+        assert_eq!(edit.replace::<Leaf, _>(1, vec![Step::Pend], 7), exhausted);
+        assert_eq!(
+            edit.replace_at::<Leaf, _>(1, vec![Step::Pend], 7, Level::High),
+            exhausted,
+        );
+        assert_eq!(
+            edit.replace_at::<Leaf, _>(2, vec![], 7, Level::High),
+            Err(ReplaceChildError::NoChild {
+                source: NoChildError
+            }),
+        );
+    });
+
+    assert!(notes().is_empty());
+    assert_eq!(d.operate(&leaf_at(1), |view| view.wakers.ctl), Ok(leaf));
+    assert_eq!(d.operate(&twig_at(1, 8), |view| view.wakers.tip), Ok(twig));
 }

@@ -229,12 +229,21 @@ pub trait PackList<Q: Composition, L: KindList<Q>> {
 }
 
 pub(crate) mod kind_ops {
-    use super::{Composition, KindDesc, NodeKind, RootOf};
-    use crate::{request::UndeliveredReason, structure::KeyRoute};
+    use super::{Composition, KindDesc, NodeKind, RootNode, RootOf};
+    use crate::{
+        request::UndeliveredReason,
+        structure::{KeyRoute, NodeIdent},
+    };
 
     pub(crate) trait Sealed<Q: Composition, D: KindDesc<Q>> {
         fn key_route(at: &D::Fk) -> KeyRoute<RootOf<Q>>;
         fn undelivered(request: <D::Kind as NodeKind>::Request, reason: UndeliveredReason);
+        fn insert_reserved(
+            root: &mut RootNode<Q>,
+            at: &D::Fk,
+            data: D::Data,
+            ident: NodeIdent,
+        ) -> Result<NodeIdent, D::Data>;
     }
 }
 
@@ -276,7 +285,7 @@ pub trait KindOps<Q: Composition, D: KindDesc<Q>>: kind_ops::Sealed<Q, D> {
     /// Put a new node with the shares `data` into the tree at `at`, kept
     /// by the driver under `number`: which node it is and which its parent
     /// is. The shares come back when its parent is not there or keeps
-    /// another node under its key, or it is the root.
+    /// another node under its key, it is the root or no node serials remain.
     fn insert(
         root: &mut RootNode<Q>,
         at: &D::Fk,
@@ -310,6 +319,10 @@ impl<Q: Composition> kind_ops::Sealed<Q, NoKind> for NoKindPos {
 
     fn undelivered(request: !, _: crate::request::UndeliveredReason) {
         request
+    }
+
+    fn insert_reserved(_: &mut RootNode<Q>, at: &!, _: (), _: NodeIdent) -> Result<NodeIdent, ()> {
+        match *at {}
     }
 }
 impl<Q: Composition> KindOps<Q, NoKind> for NoKindPos {
