@@ -31,6 +31,9 @@ pub trait Pos: 'static {
     /// What [`OwnAddress`](super::OwnAddress) is lent as: the address of
     /// the lend point by keys, from the root.
     type Address: 'static = ();
+    /// The source of a loan that visits children one at a time.
+    #[doc(hidden)]
+    type Scope: super::ScopeSource = EmptyPos;
 }
 
 /// The position of nothing: every item of [`Pos`] unused.

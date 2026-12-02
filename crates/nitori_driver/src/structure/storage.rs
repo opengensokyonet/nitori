@@ -28,6 +28,13 @@ pub trait Store<N, K, H>: Default {
     fn find(&self, key: &K) -> Option<H>;
     /// The handles of every node now kept.
     fn handles(&self) -> impl Iterator<Item = H>;
+    /// The next live key starting at the given storage slot.
+    #[doc(hidden)]
+    fn next_key(&self, slot: &mut usize) -> Option<&K> {
+        let key = self.key(self.handles().nth(*slot)?)?;
+        *slot += 1;
+        Some(key)
+    }
     /// Every node now kept with its key.
     fn iter<'s>(&'s self) -> impl Iterator<Item = (&'s K, &'s N)>
     where
@@ -183,6 +190,15 @@ impl<K: Clone + Eq, N> Store<N, K, usize> for SlotVecStore<K, N> {
             .iter()
             .enumerate()
             .filter_map(|(i, s)| s.as_ref().map(|_| i))
+    }
+    fn next_key(&self, slot: &mut usize) -> Option<&K> {
+        for value in self.slots.get(*slot..)? {
+            *slot += 1;
+            if let Some((key, _)) = value {
+                return Some(key);
+            }
+        }
+        None
     }
     fn iter_mut<'s>(&'s mut self) -> impl Iterator<Item = (&'s K, &'s mut N)>
     where

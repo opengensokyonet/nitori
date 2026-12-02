@@ -30,6 +30,12 @@ impl<'a, S: ChildStorage, K: KindFor<P>, P> ChildRef<'a, S, K, P> {
         self.store.get(at)
     }
 
+    /// Advances a child scope cursor to the next live key.
+    #[doc(hidden)]
+    pub fn next_key(self, slot: &mut usize) -> Option<&'a S::Key> {
+        self.store.next_key(slot)
+    }
+
     /// The handles of the children in storage order.
     pub fn handles(self) -> impl Iterator<Item = S::Handle> + 'a
     where

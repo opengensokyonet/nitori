@@ -53,12 +53,16 @@ use core::marker::PhantomData;
 mod cap;
 mod context;
 mod locator;
+mod scope;
 mod view;
 mod waker;
 
 pub use cap::Cap;
 pub use context::{Clock, LentClock, RequestBox, Requests, WakeBox, Wakes};
 pub use locator::{AtTarget, Count, ExactlyOne};
+#[doc(hidden)]
+pub use scope::{ChildScopePosition, ScopeSource, ScopeState};
+pub use scope::{EachChild, Scope};
 #[doc(hidden)]
 pub use view::{Below, Here, MemberEdge, MemberKeys, MemberRoute, MemberStorage};
 pub use view::{

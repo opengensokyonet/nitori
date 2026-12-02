@@ -20,7 +20,7 @@ use crate::{
     component::Held,
     composition,
     driver::{Driver, ViewField, child_key_step, child_storage_ref, test_core},
-    need::{At, Mut, OwnKey, Ref, Under, WakerOf},
+    need::{At, EachChild, Mut, OwnKey, Ref, Under, WakerOf},
     structure::KeyAddress,
 };
 
@@ -93,7 +93,7 @@ composition! {
         a_locator_above_each_member_in_a_plus [LocateEntryInPlus] on [Conn1]
             needs [Under<ConnCore, List![OwnKey<LinkId>, Ref<LinkCore>, At<Credit, Ref<Credit>>]>];
         one_member_at_a_time_takes_above_it_exclusive [MutAboveOneAtATime] on [Conn1]
-            needs [List![Under<ConnCore, Ref<SentRecords>>, Under<ConnCore, Mut<LinkCore>>]];
+            needs [EachChild<ConnCore, SentRecords, Under<ConnCore, Mut<LinkCore>>>];
         on_the_way_up_beside_unders_over_the_same_kinds [DirectBesideUnders] on [LinkPath]
             needs [List![Mut<Planner>, Mut<SentRecords>, Under<ConnCore, Ref<LinkCore>>, Under<ConnCore, Ref<Credit>>]];
         on_the_way_up_in_a_plus_beside_an_under [PlusBesideUnder] on [LinkPath]
@@ -296,20 +296,16 @@ fn one_member_at_a_time_takes_above_it_exclusive() {
     let mut driver = walk_driver();
     let got = driver
         .operate_named()
-        .one_member_at_a_time_takes_above_it_exclusive(
-            &KeyAddress::here(),
-            |list_pat![paths, mut links]| {
-                paths
-                    .keys()
-                    .map(|&key| {
-                        for (_, link) in links.iter_mut() {
-                            link.rx += 1;
-                        }
-                        (key, links.len())
-                    })
-                    .collect::<Vec<_>>()
-            },
-        )
+        .one_member_at_a_time_takes_above_it_exclusive(&KeyAddress::here(), |mut paths| {
+            let mut seen = Vec::new();
+            paths.for_each_mut(|&key, mut links| {
+                for (_, link) in links.iter_mut() {
+                    link.rx += 1;
+                }
+                seen.push((key, links.len()));
+            });
+            seen
+        })
         .unwrap();
     assert_eq!(got, Some(vec![(PathKey(10), 3), (PathKey(20), 3)]));
     let got = driver

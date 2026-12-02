@@ -80,6 +80,11 @@ pub fn part(input: TokenStream) -> TokenStream {
 /// member needs must be unique. The path's storage determines whether the
 /// loan is single, optional or keyed.
 ///
+/// Use `EachChild<A, B, T>` as the input of a plan that lends each direct
+/// child of the anchor `A` in turn. The child kind is selected by the component
+/// `B`. The scope's `for_each_mut` lends `T` from each child and releases it
+/// before the following child, so the steps can borrow the same ancestor.
+///
 /// To change the lending point with `At<B, T>`, declare one selector for `B`
 /// between the handlers and scoped loans, for example
 /// `locators { [Hub] on [Root] => |_root, _from| KeyAddress::here(); }`.
