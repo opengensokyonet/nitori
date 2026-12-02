@@ -335,7 +335,7 @@ fn the_root_ended_the_driver_is_done() {
             leaves.push(NodeRequest::new(leaf_at(1), 2));
         })
     });
-    assert_eq!(result, Ok(Some(Some(()))));
+    assert_eq!(result, Ok(Some(())));
     assert_eq!(
         notes(),
         [

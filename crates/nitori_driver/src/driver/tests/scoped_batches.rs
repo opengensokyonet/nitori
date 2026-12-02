@@ -50,7 +50,7 @@ fn named_phases_share_the_clock_and_the_global_request_order() {
                     clock.checked_add(now, Duration::from_secs(11)),
                 )
             }),
-            Some((Duration::ZERO, Some(Duration::from_secs(3)), None)),
+            (Duration::ZERO, Some(Duration::from_secs(3)), None),
         );
         assert_eq!(
             batch.boxes(|(tops, leaves)| {
@@ -61,15 +61,15 @@ fn named_phases_share_the_clock_and_the_global_request_order() {
                 second_top.push(NodeRequest::new(root.clone(), TopAsk::Note(3)));
                 second_leaf.push(NodeRequest::new(leaf.clone(), 4));
             }),
-            Some(()),
+            (),
         );
         assert_eq!(
             batch.leaf(|leaves| leaves.push(NodeRequest::new(leaf.clone(), 5))),
-            Some(()),
+            (),
         );
         assert_eq!(
             batch.boxes(|(tops, _)| tops.push(NodeRequest::new(root.clone(), TopAsk::Note(6)))),
-            Some(()),
+            (),
         );
         assert!(
             notes().is_empty(),

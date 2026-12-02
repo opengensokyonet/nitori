@@ -100,6 +100,9 @@ macro_rules! __compose_scoped_plan {
         impl $loan<'_> {
             $(
                 #[doc = concat!("Runs the `", stringify!($name), "` phase with a short loan.")]
+                ///
+                /// The enclosing loan selected a live node, so the phase always
+                /// lends; a plan that cannot is a declaration error and panics.
                 pub fn $name<R>(
                     &mut self,
                     f: impl for<'phase> FnOnce(
@@ -107,7 +110,7 @@ macro_rules! __compose_scoped_plan {
                             @view [$composition, $kind, $phase, 'phase] $([$needs])?
                         ),
                     ) -> R,
-                ) -> ::core::option::Option<R> {
+                ) -> R {
                     $crate::__compose_scoped_plan!(
                         @lend [$composition, $kind, $phase] [self, f] $([$needs])?
                     )
@@ -158,14 +161,14 @@ macro_rules! __compose_scoped_plan {
             $this.root.reborrow(), &$this.at, $this.context, $f,
         );
         // The enclosing loan selected this node before it lent any phase.
-        Some($crate::driver::expect_live_plan::<$kind, $phase, _>(result, "scoped phase"))
+        $crate::driver::expect_live_plan::<$kind, $phase, _>(result, "scoped phase")
     }};
     (@lend [$q:ty, $kind:ty, $phase:ty] [$this:ident, $f:ident] [$needs:ty]) => {{
         let result = <$phase as $crate::call::BindLoan<$q, $kind, $needs>>::bind(
             $this.root.reborrow(), &$this.at, $this.context, $f,
         );
         // The enclosing loan selected this node before it lent any phase.
-        Some($crate::driver::expect_live_plan::<$kind, $phase, _>(result, "scoped phase"))
+        $crate::driver::expect_live_plan::<$kind, $phase, _>(result, "scoped phase")
     }};
     (
         [$composition:ty; $visibility:vis]

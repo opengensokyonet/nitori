@@ -103,6 +103,13 @@ impl<Q: Composition, K: NodeKind, C: CallKind<Q, K>, KP: Pos> ReceiverFamily for
 /// The function writes `W: CallFamily<C = the kind>`, and what it asks of
 /// the composition as a bound of `Q` there (`CallFamily<C = Receive, Q:
 /// DispatchesFrames>`); it names no position.
+///
+/// To use the composition's priority as a concrete type, for example to
+/// set the priority a waker wakes the call at, bound it there as well:
+/// `W: CallFamily<C = Opener, Q: Composition<Priority = Level>>`. Without
+/// that bound the priority is the associated type `<W::Q as
+/// Composition>::Priority`, and passing a `Level` where it is expected
+/// fails with "expected associated type, found `Level`".
 pub trait CallFamily: ReceiverFamily + 'static {
     /// The composition.
     type Q: Composition;

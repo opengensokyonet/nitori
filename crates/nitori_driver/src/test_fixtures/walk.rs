@@ -663,7 +663,7 @@ fn members_resolve_distinct_wakers_and_repeat_shared_borrows() {
             (batch.first(|waker| waker), batch.again(|waker| waker))
         })
         .unwrap();
-    assert_eq!(twice, Some((Some(here), Some(here))));
+    assert_eq!(twice, Some((here, here)));
 
     let members = driver
         .operate_named()

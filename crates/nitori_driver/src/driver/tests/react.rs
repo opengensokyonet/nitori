@@ -481,7 +481,7 @@ fn ordered_firing_reborrows_children_then_root() {
     notes();
 
     let result = d.operate_named().observe(&KeyAddress::here(), |mut plan| {
-        plan.notify(|mut firing| firing.fire("short")).flatten()
+        plan.notify(|mut firing| firing.fire("short"))
     });
     assert_eq!(result, Ok(Some(Some(()))));
     assert_eq!(notes(), ["short leaves=1", "short done"]);
@@ -494,7 +494,7 @@ fn inspect_leaf(adjustment: Option<Adjustment>) -> (Vec<alloc::string::String>, 
 
     let at = KeyAddress::<Top, Top>::child::<Leaf, _>(3);
     let result = d.operate_named().inspect(&at, |mut plan| {
-        plan.notify(|mut firing| firing.fire(adjustment)).flatten()
+        plan.notify(|mut firing| firing.fire(adjustment))
     });
     assert_eq!(result, Ok(Some(Some(()))));
     let polls = d
@@ -551,17 +551,15 @@ fn a_reaction_enqueues_between_two_phases_of_one_batch() {
         let enqueue = |requests: RequestBox<'_, NodeRequest<Top, Top>>, code| {
             requests.push(NodeRequest::new(KeyAddress::here(), TopAsk::Note(code)));
         };
-        assert_eq!(plan.before(|requests| enqueue(requests, 1)), Some(()));
-        let fired = plan
-            .notify(|mut firing| {
-                firing.fire(Some(Adjustment {
-                    amount: 70,
-                    note: Some(2),
-                }))
-            })
-            .flatten();
+        assert_eq!(plan.before(|requests| enqueue(requests, 1)), ());
+        let fired = plan.notify(|mut firing| {
+            firing.fire(Some(Adjustment {
+                amount: 70,
+                note: Some(2),
+            }))
+        });
         assert_eq!(fired, Some(()));
-        assert_eq!(plan.after(|requests| enqueue(requests, 3)), Some(()));
+        assert_eq!(plan.after(|requests| enqueue(requests, 3)), ());
         assert!(notes().iter().all(|line| !line.starts_with("top Note(")));
     });
     assert_eq!(result, Ok(Some(())));
