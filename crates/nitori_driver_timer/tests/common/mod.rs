@@ -164,7 +164,7 @@ impl HandleRequest<Top, Level> for Adding {
         if key >= 1000 {
             let _ = edit.end::<Leaf, _>(&(key - 1000), ());
         } else {
-            let _ = edit.add::<Leaf, _>(key, (), Level::Low);
+            let _ = edit.add::<Leaf, _>(key, ());
         }
     }
 }

@@ -177,8 +177,10 @@ type ChildEditOf<K, P, I, CK> = <ChildOp<K, P, I> as ChildOps<
 /// with, at the position `P`: it reaches the node's own subtree only.
 ///
 /// A node added is built from what is above it and starts its calls,
-/// each first woken at the priority the one adding it gives; a node ends
-/// after the nodes below it, which end for
+/// each first woken at the priority of the current item unless the
+/// handler gives another. For external operations and startup, the
+/// inherited priority is the one given to [`Driver::new`](super::Driver::new).
+/// A node ends after the nodes below it, which end for
 /// [`EndCause::Above`](crate::component::EndCause::Above), itself for
 /// the reason given. A handle lends the handler's needs at its node
 /// ([`lend`](Edit::lend)); while they are lent, the handle is borrowed,
@@ -189,9 +191,9 @@ type ChildEditOf<K, P, I, CK> = <ChildOp<K, P, I> as ChildOps<
 /// #     __private::calls::{Item, Root},
 /// #     driver::{Edit, HandlerPos},
 /// # };
-/// fn handle<P: HandlerPos<Root>>(mut edit: Edit<'_, Root, P>, p: nitori_driver::call::PriorityOf<P::Q>) {
+/// fn handle<P: HandlerPos<Root>>(mut edit: Edit<'_, Root, P>) {
 ///     edit.lend(|_view| {
-///         let _ = edit.add::<Item, _>(1, (), p);
+///         let _ = edit.add::<Item, _>(1, ());
 ///     });
 /// }
 /// ```
@@ -212,10 +214,23 @@ impl<'e, K: NodeKind, P: EditPos<K>> Edit<'e, K, P> {
         }
     }
     /// Add a child of the kind `CK` under `key`, starting from `start`;
-    /// its position `I` is inferred from its kind. Its calls are first
-    /// woken at `p`. Refused when a child of the kind is kept under the
+    /// its position `I` is inferred from its kind. Its calls first wake
+    /// at the inherited priority. Refused when a child is kept under the
     /// key.
     pub fn add<CK: NodeKind, I>(
+        &mut self,
+        key: KeyAt<K::Children, I>,
+        start: CK::Start,
+    ) -> Result<(), OccupiedError>
+    where
+        K::Children: ChildOfKind<CK, I>,
+        P::Children: NthChildOps<P::Q, P::Fk, K::Children, I>,
+        ChildOp<K, P, I>: ChildOps<P::Q, P::Fk, CK, StorageAt<K::Children, I>>,
+    {
+        self.add_at::<CK, I>(key, start, self.core.edit_priority)
+    }
+    /// Like [`add`](Self::add), with the new calls first woken at `p`.
+    pub fn add_at<CK: NodeKind, I>(
         &mut self,
         key: KeyAt<K::Children, I>,
         start: CK::Start,
@@ -249,9 +264,23 @@ impl<'e, K: NodeKind, P: EditPos<K>> Edit<'e, K, P> {
     }
     /// End the child of the kind `CK` kept under `key` for `reason`, as
     /// [`end`](Edit::end) does, and add a new one under the key from
-    /// `start`, its calls first woken at `p`, with nothing in between.
-    /// Refused, and nothing added, when none is there.
+    /// `start` with nothing in between. Its calls first wake at the
+    /// inherited priority. Refused when there is no child at the key.
     pub fn replace<CK: NodeKind, I>(
+        &mut self,
+        key: KeyAt<K::Children, I>,
+        start: CK::Start,
+        reason: CK::EndReason,
+    ) -> Result<(), NoChildError>
+    where
+        K::Children: ChildOfKind<CK, I>,
+        P::Children: NthChildOps<P::Q, P::Fk, K::Children, I>,
+        ChildOp<K, P, I>: ChildOps<P::Q, P::Fk, CK, StorageAt<K::Children, I>>,
+    {
+        self.replace_at::<CK, I>(key, start, reason, self.core.edit_priority)
+    }
+    /// Like [`replace`](Self::replace), with the new calls first woken at `p`.
+    pub fn replace_at<CK: NodeKind, I>(
         &mut self,
         key: KeyAt<K::Children, I>,
         start: CK::Start,

@@ -38,6 +38,7 @@ impl<Q: Composition> Core<Q> {
                 }
             }
         }
+        let outside_priority = self.edit_priority;
         let mut handled = 0;
         loop {
             self.take_marks();
@@ -48,13 +49,15 @@ impl<Q: Composition> Core<Q> {
                 waker.wake_by_ref();
                 return Poll::Pending;
             }
-            let Some((item, _)) = self.ready.pop() else {
+            let Some((item, priority)) = self.ready.pop() else {
                 return Poll::Pending;
             };
             handled += 1;
             self.read_clock();
+            self.edit_priority = priority;
             self.handle(item);
             self.after_lend();
+            self.edit_priority = outside_priority;
             if self.root_ended {
                 return Poll::Ready(());
             }

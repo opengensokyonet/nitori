@@ -146,7 +146,7 @@ mod tests {
         type Needs = List0;
 
         fn handle<P: HandlerFor<Root, Self, u8>>(mut edit: Edit<'_, Root, P>, key: u32) {
-            assert!(edit.add::<Last, _>(key, (), 0).is_ok());
+            assert!(edit.add::<Last, _>(key, ()).is_ok());
         }
     }
 

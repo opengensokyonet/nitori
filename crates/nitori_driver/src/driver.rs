@@ -174,6 +174,8 @@ pub struct Core<Q: Composition> {
     pub(crate) tables: Tables<Q>,
     pub(crate) nodes: Nodes<PriorityOf<Q>>,
     pub(crate) ready: ReadyQueue<PriorityOf<Q>>,
+    /// The priority inherited by edits in the current batch.
+    pub(crate) edit_priority: PriorityOf<Q>,
     /// The calls that settled in the lending being handled, at their
     /// priorities.
     pub(crate) settles: Vec<(Item, PriorityOf<Q>)>,
@@ -216,6 +218,7 @@ impl<Q: Composition> Driver<Q> {
             tables: <Q::Pack as PackList<Q, KindsOf<Q>>>::tables(),
             nodes: Nodes::new(),
             ready: ReadyQueue::new(),
+            edit_priority: p,
             settles: Vec::new(),
             order: Vec::new(),
             wakes: Vec::new(),

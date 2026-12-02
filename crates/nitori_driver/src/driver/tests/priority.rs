@@ -151,3 +151,91 @@ fn a_spinning_call_gives_way_at_the_budget() {
     assert_eq!(second.len(), crate::driver::ITEMS_PER_POLL);
     assert!(second.iter().all(|n| n.starts_with("call 1 #")));
 }
+
+#[test]
+fn edits_inherit_the_priority_of_the_ready_item() {
+    use super::fixture::TopAsk;
+
+    let mut d = with_leaves(vec![
+        (
+            1,
+            vec![Step::Ask(vec![
+                Ask::Top(TopAsk::AddInherited(3, vec![Step::Pend])),
+                Ask::Top(TopAsk::ReplaceInherited(4, vec![Step::Pend], 0)),
+            ])],
+        ),
+        (2, vec![Step::Pend]),
+        (4, vec![Step::Pend]),
+    ]);
+    raise(&mut d, 1, Level::High);
+    raise(&mut d, 2, Level::Mid);
+
+    let (_, w) = outer();
+    let _ = poll(&mut d, &w);
+    let calls: Vec<_> = notes()
+        .into_iter()
+        .filter(|note| note.starts_with("call "))
+        .collect();
+    assert_eq!(calls, ["call 1 #1", "call 3 #1", "call 4 #1", "call 2 #1"]);
+}
+
+#[test]
+fn edits_can_choose_a_different_priority() {
+    use super::fixture::TopAsk;
+
+    let mut d = with_leaves(vec![
+        (
+            1,
+            vec![Step::Ask(vec![
+                Ask::Top(TopAsk::Add(3, vec![Step::Pend], Level::Low)),
+                Ask::Top(TopAsk::Replace(4, vec![Step::Pend], 0, Level::Low)),
+            ])],
+        ),
+        (2, vec![Step::Pend]),
+        (4, vec![Step::Pend]),
+    ]);
+    raise(&mut d, 1, Level::High);
+    raise(&mut d, 2, Level::Mid);
+
+    let (_, w) = outer();
+    let _ = poll(&mut d, &w);
+    let calls: Vec<_> = notes()
+        .into_iter()
+        .filter(|note| note.starts_with("call "))
+        .collect();
+    assert_eq!(calls, ["call 1 #1", "call 2 #1", "call 3 #1", "call 4 #1"]);
+}
+
+#[test]
+fn an_external_edit_inherits_the_drivers_initial_priority() {
+    use super::fixture::{Leaf, TopAsk};
+    use crate::{request::NodeRequest, structure::KeyAddress};
+
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Mid);
+    core(&mut d)
+        .add::<Leaf, _>(list![1], vec![Step::Pend], Level::High)
+        .unwrap();
+    let (_, w) = outer();
+    let _ = poll(&mut d, &w);
+    notes();
+
+    for (key, priority) in [(2, Level::Low), (3, Level::High)] {
+        core(&mut d)
+            .add::<Leaf, _>(list![key], vec![Step::Pend], priority)
+            .unwrap();
+    }
+    let root = KeyAddress::here();
+    d.operate(&root, |view| {
+        view.requests.push(NodeRequest::new(
+            root.clone(),
+            TopAsk::AddInherited(4, vec![Step::Pend]),
+        ));
+    })
+    .unwrap();
+    let _ = poll(&mut d, &w);
+    let calls: Vec<_> = notes()
+        .into_iter()
+        .filter(|note| note.starts_with("call "))
+        .collect();
+    assert_eq!(calls, ["call 3 #1", "call 4 #1", "call 2 #1"]);
+}

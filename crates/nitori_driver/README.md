@@ -47,7 +47,10 @@ and what each kind of node can be asked.
 - `request`: a request names its node by key address; the node's kind
   names its handler (`HandleRequest`), which gets an edit handle
   (`Edit`) that adds, ends, replaces and moves nodes in the node's own
-  subtree and lends the handler's needs at the node.
+  subtree and lends the handler's needs at the node. New calls first run
+  at the priority of the current item, or at the initial priority passed to
+  `Driver::new` during an external operation. Use `add_at` or `replace_at`
+  to give the new calls another priority.
 - `driver`: `Driver::new` builds the root; the driver is a future that
   handles what was woken, the highest priority first, until the root
   ended. After each lending it handles the requests put in, in order,

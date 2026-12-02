@@ -51,7 +51,7 @@ impl HandleRequest<Root, u8> for Changing {
     fn handle<P: HandlerFor<Root, Self, u8>>(mut edit: Edit<'_, Root, P>, change: Change) {
         match change {
             Change::Add(key, start) => {
-                let _ = edit.add::<Leaf, _>(key, start, 0);
+                let _ = edit.add::<Leaf, _>(key, start);
             }
             Change::End(key, reason) => {
                 let _ = edit.end::<Leaf, _>(&key, reason);

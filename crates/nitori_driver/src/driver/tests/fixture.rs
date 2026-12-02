@@ -104,10 +104,14 @@ pub enum TopAsk {
     Note(u8),
     /// Add the leaf of this number with this script, woken at this level.
     Add(u32, Vec<Step>, Level),
+    /// Add at the inherited priority.
+    AddInherited(u32, Vec<Step>),
     /// End the leaf of this number for this code.
     End(u32, u8),
     /// Replace the leaf of this number, ended for this code.
     Replace(u32, Vec<Step>, u8, Level),
+    /// Replace at the inherited priority.
+    ReplaceInherited(u32, Vec<Step>, u8),
     /// Add below the leaf the twig of this number, which ends itself or
     /// not.
     AddTwig(u32, u32, bool),
@@ -130,15 +134,19 @@ impl HandleRequest<Top, Level> for TopHandler {
         edit.lend(|list_pat![_hub]| note(format!("top {request:?}")));
         let out = match request {
             TopAsk::Note(_) => return,
-            TopAsk::Add(k, script, p) => format!("{:?}", edit.add::<Leaf, _>(k, script, p)),
+            TopAsk::Add(k, script, p) => format!("{:?}", edit.add_at::<Leaf, _>(k, script, p)),
+            TopAsk::AddInherited(k, script) => format!("{:?}", edit.add::<Leaf, _>(k, script)),
             TopAsk::End(k, code) => format!("{:?}", edit.end::<Leaf, _>(&k, code)),
             TopAsk::Replace(k, script, code, p) => {
-                format!("{:?}", edit.replace::<Leaf, _>(k, script, code, p))
+                format!("{:?}", edit.replace_at::<Leaf, _>(k, script, code, p))
+            }
+            TopAsk::ReplaceInherited(k, script, code) => {
+                format!("{:?}", edit.replace::<Leaf, _>(k, script, code))
             }
             TopAsk::AddTwig(leaf, twig, tidy) => match edit.child::<Leaf, _>(&leaf) {
                 None => String::from("no leaf"),
                 Some(mut child) => {
-                    format!("{:?}", child.add::<Twig, _>(twig, tidy, Level::Low))
+                    format!("{:?}", child.add_at::<Twig, _>(twig, tidy, Level::Low))
                 }
             },
             TopAsk::Move { twig, from, to } => format!(

@@ -36,7 +36,7 @@ struct Adding;
 impl HandleRequest<Top, u8> for Adding {
     type Needs = List0;
     fn handle<P: HandlerFor<Top, Self, u8>>(mut edit: Edit<'_, Top, P>, key: u32) {
-        let _ = edit.add::<Leaf, _>(key, (), 0);
+        let _ = edit.add::<Leaf, _>(key, ());
     }
 }
 
