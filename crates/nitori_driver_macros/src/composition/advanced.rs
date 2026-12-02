@@ -19,7 +19,7 @@ use super::{
     Answers, Model,
     declarations::{kw, spelling},
     group,
-    needs::{Needs, type_word},
+    needs::{Needs, diagnostic, items, type_word},
 };
 
 pub(super) struct Locator {
@@ -68,6 +68,23 @@ pub(super) fn validate_locators(model: &Model<'_>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn locator<'a>(model: &'a Model<'_>, target: &Type) -> Result<(usize, &'a Locator)> {
+    let name = spelling(target);
+    let locator = model
+        .composition
+        .locators
+        .iter()
+        .find(|locator| spelling(&locator.component) == name)
+        .ok_or_else(|| {
+            Error::new_spanned(
+                target,
+                format!("declare an At selector for `{name}` in this composition"),
+            )
+        })?;
+    let kind = kind_index(model, &locator.kind).expect("locator kinds were validated");
+    Ok((kind, locator))
 }
 
 fn selector_name(model: &Model<'_>, locator: &Locator) -> syn::Ident {
@@ -186,6 +203,81 @@ pub(super) fn project_component(
     Ok(with_marker(projected, &quote!(#marker)))
 }
 
+// These views retain the tree and context so they can make later short
+// borrows. Resolve an At around one of them before moving that state.
+fn holds_tree(ty: &Type) -> Result<bool> {
+    if resolve::list_type(ty) {
+        for item in items(ty)? {
+            if holds_tree(&item)? {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
+    }
+    let Ok((word, args)) = type_word(ty) else {
+        return Ok(false);
+    };
+    match (word.as_str(), args.as_slice()) {
+        ("EachChild" | "SequentialNeeds" | "Fire", _) => Ok(true),
+        ("At", [_, inner]) => holds_tree(inner),
+        _ => Ok(false),
+    }
+}
+
+fn relocate_holding(
+    model: &Model<'_>,
+    answers: &Answers,
+    needs: &Needs,
+    component_state: bool,
+    firing: &[String],
+) -> Result<Option<Projection>> {
+    for need in &needs.items {
+        let Ok((word, args)) = type_word(&need.resolved) else {
+            continue;
+        };
+        let ("At", [target, inner]) = (word.as_str(), args.as_slice()) else {
+            continue;
+        };
+        if !holds_tree(inner)? {
+            continue;
+        }
+        let result = (|| {
+            if component_state || needs.items.len() != 1 {
+                return Err(Error::new_spanned(
+                    &need.resolved,
+                    "an At that holds the tree between short borrows must be the only input",
+                ));
+            }
+            let (target, selector) = locator(model, target)?;
+            let name = selector_name(model, selector);
+            let label = emit::locator_label(selector);
+            let kind = &model.nodes[target].view.kind;
+            let inputs = Needs::parse(inner, Type::clone)?;
+            let Projection { position, body } =
+                project_with_state(model, answers, target, &inputs, None, firing)?;
+            let position = quote!(::nitori_driver::need::TreePosition<::nitori_driver::need::Single, #position>);
+            let position = if needs.list {
+                quote!(::nitori_driver::nitori_hetero::List![#position])
+            } else {
+                position
+            };
+            let body = quote! {
+                ::nitori_driver::structure::resolve_node(&root, at.route())?;
+                let selected = #name(&root, at.route());
+                let at = &selected;
+                let view = (move || { let context = context; #body })();
+                let view = ::nitori_driver::driver::expect_live_plan::<#kind, __NitoriPlan, _>(view, #label);
+                Some(::nitori_driver::need::LoanValues::into_view(
+                    ::nitori_driver::nitori_hetero::list![view]
+                ))
+            };
+            Ok(Projection { position, body })
+        })().map_err(|error| diagnostic(&need.declared, error))?;
+        return Ok(Some(result));
+    }
+    Ok(None)
+}
+
 fn project_with_state(
     model: &Model<'_>,
     answers: &Answers,
@@ -194,6 +286,9 @@ fn project_with_state(
     state: Option<resolve::Column>,
     firing: &[String],
 ) -> Result<Projection> {
+    if let Some(projected) = relocate_holding(model, answers, needs, state.is_some(), firing)? {
+        return Ok(projected);
+    }
     if let Some(projected) =
         branches::project(model, answers, origin, needs, state.is_some(), firing)?
     {

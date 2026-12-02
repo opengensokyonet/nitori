@@ -25,7 +25,8 @@ use crate::{
     export_needs,
     id::Numbered,
     need::{
-        Fire, Members, Mut, OwnKey, Pos, Ref, RequestBox, Requests, SequentialNeeds, Under, View,
+        At, EachChild, Fire, Members, Mut, OwnKey, Pos, Ref, RequestBox, Requests, SequentialNeeds,
+        Under, View,
     },
     part,
     react::{NodeEnding, NodeStarted, Reaction, ReactionPoint},
@@ -274,7 +275,16 @@ mod watch_driver {
             pub(super) WatchTwigView for Twig under Leaf key u32;
         }
         handlers [Top: TopHandler, Leaf: LeafHandler, Twig: TwigHandler];
+        locators {
+            [Ctl] on [Leaf] => |_, _| KeyAddress::child::<Leaf, _>(3);
+            [Hub] on [Top] => |_, _| KeyAddress::here();
+        }
         scoped {
+            inspect_at [InspectAt] on [Top] needs [At<Ctl, Fire<InspectLeaf>>];
+            inspect_at_in_order [InspectAtInOrder] on [Top]
+                needs [At<Ctl, SequentialNeeds<List![Ref<Ctl>, Fire<InspectLeaf>]>>];
+            children_at [ChildrenAt] on [Leaf]
+                needs [At<Hub, EachChild<Hub, Ctl, OwnKey<u32>>>];
             observe [ObserveLeafBatch] on [Top] needs [SequentialNeeds<List![Fire<ObserveLeaves>]>];
             reborrow_field [ReborrowField] on [Leaf] needs [SequentialNeeds<List![Ref<Ctl>, Mut<Ctl>, Ref<Ctl>]>];
             inspect [InspectLeafBatch] on [Leaf] needs [SequentialNeeds<List![
@@ -355,6 +365,67 @@ fn scoped_reactions_run_in_part_order_then_kind_order() {
         ],
     );
     assert_eq!(polls, 1);
+}
+
+#[test]
+fn at_fires_from_the_selected_leaf_in_part_then_kind_order() {
+    let mut d = watched();
+    ask(
+        &mut d,
+        vec![
+            TopAsk::Add(3, vec![], Level::Low),
+            TopAsk::Add(7, vec![], Level::Low),
+        ],
+    );
+    notes();
+    assert_eq!(
+        d.operate_named()
+            .inspect_at(&KeyAddress::here(), |mut firing| firing.fire(None)),
+        Ok(Some(())),
+    );
+    assert_eq!(
+        notes(),
+        [
+            "watch top wrote 1",
+            "watch leaf read 1",
+            "audit top read 1",
+            "audit leaf read 1",
+        ]
+    );
+    assert_eq!(
+        d.operate_named()
+            .inspect_at_in_order(&KeyAddress::here(), |sequence| {
+                let (before, sequence) = sequence.next(|ctl| ctl.polls);
+                sequence.next(|mut firing| firing.fire(None));
+                before
+            }),
+        Ok(Some(1)),
+    );
+    assert_eq!(
+        notes(),
+        [
+            "watch top wrote 2",
+            "watch leaf read 2",
+            "audit top read 2",
+            "audit leaf read 2",
+        ]
+    );
+    let other = KeyAddress::child::<Leaf, _>(7);
+    assert_eq!(
+        d.operate(&other, |view| ViewField::<Ctl>::field(&view).polls),
+        Ok(Some(0))
+    );
+    assert_eq!(
+        d.operate_named().children_at(&other, |mut scope| {
+            let mut keys = Vec::new();
+            scope.for_each_mut(|&key, own| {
+                assert_eq!(key, own);
+                keys.push(key);
+            });
+            keys
+        }),
+        Ok(Some(vec![3, 7]))
+    );
 }
 
 #[test]

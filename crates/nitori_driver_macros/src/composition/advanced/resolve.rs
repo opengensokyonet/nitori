@@ -6,7 +6,7 @@ use proc_macro2::{Span, TokenStream};
 use quote::ToTokens;
 use syn::{Error, Result, Type};
 
-use super::{Locator, Model, kind_index, request_kind};
+use super::{Locator, Model, locator, request_kind};
 use crate::composition::{
     Component,
     declarations::spelling,
@@ -206,22 +206,7 @@ impl<'a> Plan<'a> {
                 })
             }
             ("At", [target_type, inner]) => {
-                let selector = model
-                    .composition
-                    .locators
-                    .iter()
-                    .find(|loc| spelling(&loc.component) == spelling(target_type))
-                    .ok_or_else(|| {
-                        Error::new_spanned(
-                            ty,
-                            format!(
-                                "declare an At selector for `{}` in this composition",
-                                spelling(target_type)
-                            ),
-                        )
-                    })?;
-                let target =
-                    kind_index(model, &selector.kind).expect("locator kinds were validated");
+                let (target, selector) = locator(model, target_type)?;
                 let need = self.resolve(model, target, inner, members, None)?;
                 check_scope(model, ty, members, target, &need)?;
                 Ok(Selection::At {
@@ -231,6 +216,10 @@ impl<'a> Plan<'a> {
                     need: Box::new(need),
                 })
             }
+            ("EachChild" | "SequentialNeeds" | "Fire", _) => Err(Error::new_spanned(
+                ty,
+                "this need holds the tree between short borrows; it cannot be borrowed alongside other fields or for every member of an Under",
+            )),
             ("OwnKey", [key])
                 if model.nodes[at]
                     .view
