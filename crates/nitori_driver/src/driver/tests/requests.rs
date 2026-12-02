@@ -1,6 +1,5 @@
 //! Requests: handled after the lending that put them in, in the order
-//! they were put in across the kinds; one for a node that is not there is
-//! dropped.
+//! they were put in across the kinds, including undelivered requests.
 use alloc::vec;
 
 use nitori_hetero::list;

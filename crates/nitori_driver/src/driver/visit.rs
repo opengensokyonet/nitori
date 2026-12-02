@@ -5,9 +5,10 @@ use core::task;
 use crate::{
     call::{
         __pack::{CallList, CompList, KindDesc, KindOps, KindVisit, SlotPoll, TableOf},
-        CallHost, Composition, ContextOf, PriorityOf, RootNode,
+        CallHost, Composition, ContextOf, PriorityOf, RootNode, RootOf,
     },
     component::EndCause,
+    structure::KeyRoute,
 };
 
 /// Poll the call at `j` of the node `number`.
@@ -88,35 +89,20 @@ pub(super) struct EndNode<'a, Q: Composition> {
     pub(super) ending: Ending,
 }
 impl<Q: Composition> KindVisit<Q> for EndNode<'_, Q> {
-    type Out = ();
-    fn visit<D: KindDesc<Q>, O: KindOps<Q, D>>(self, table: &mut TableOf<Q, D, O>) {
+    type Out = Option<KeyRoute<RootOf<Q>>>;
+    fn visit<D: KindDesc<Q>, O: KindOps<Q, D>>(self, table: &mut TableOf<Q, D, O>) -> Self::Out {
+        let fk = table.clone_key(self.number)?;
         let cause = match self.ending {
             Ending::Above => EndCause::Above,
             Ending::Dropped => EndCause::Dropped,
         };
-        end_one::<Q, D, O>(self.root, self.cx, table, self.number, cause);
+        // The node is in the tree: its reaction runs before its calls
+        // are dropped and its components end.
+        let _ = O::ending(self.root, &fk, self.cx);
+        drop(table.nodes.remove(&self.number));
+        <O::Comps as CompList<Q, D, D::Comps>>::end_all(self.root, &fk, self.cx, cause);
+        // The root stays: it is the driver's, and goes with it.
+        let _ = O::remove(self.root, &fk);
+        (self.ending == Ending::Above).then(|| O::key_route(&fk))
     }
-}
-
-/// End the node `number` of the kind `D`, proved as `O`, for `cause`:
-/// fire [`NodeEnding`](crate::react::NodeEnding) at it while it is in
-/// the tree, drop its calls, end its components in the order of the
-/// parts, and take it out of the tree. The nodes below it ended before.
-pub(super) fn end_one<Q: Composition, D: KindDesc<Q>, O: KindOps<Q, D>>(
-    root: &mut RootNode<Q>,
-    cx: &mut ContextOf<Q>,
-    table: &mut TableOf<Q, D, O>,
-    number: u32,
-    cause: EndCause<'_, <D::Kind as crate::structure::NodeKind>::EndReason>,
-) {
-    let Some(e) = table.nodes.get(&number) else {
-        return;
-    };
-    let fk = e.fk.clone();
-    // The node is in the tree: the reaction is fired there.
-    let _ = O::ending(root, &fk, cx);
-    drop(table.nodes.remove(&number));
-    <O::Comps as CompList<Q, D, D::Comps>>::end_all(root, &fk, cx, cause);
-    // The root stays: it is the driver's, and goes with it.
-    let _ = O::remove(root, &fk);
 }

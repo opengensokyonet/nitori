@@ -229,12 +229,19 @@ pub trait PackList<Q: Composition, L: KindList<Q>> {
 }
 
 pub(crate) mod kind_ops {
-    pub trait Sealed {}
+    use super::{Composition, KindDesc, NodeKind, RootOf};
+    use crate::{request::UndeliveredReason, structure::KeyRoute};
+
+    pub(crate) trait Sealed<Q: Composition, D: KindDesc<Q>> {
+        fn key_route(at: &D::Fk) -> KeyRoute<RootOf<Q>>;
+        fn undelivered(request: <D::Kind as NodeKind>::Request, reason: UndeliveredReason);
+    }
 }
 
 /// What the composition proved of the kind `D` of `Q`: its calls, its
 /// components, its build and the reaction points the driver fires at it.
-pub trait KindOps<Q: Composition, D: KindDesc<Q>>: kind_ops::Sealed {
+#[allow(private_bounds)]
+pub trait KindOps<Q: Composition, D: KindDesc<Q>>: kind_ops::Sealed<Q, D> {
     /// Its calls.
     type Calls: CallList<Q, D, D::Calls>;
     /// Its components.
@@ -296,7 +303,15 @@ pub trait KindOps<Q: Composition, D: KindDesc<Q>>: kind_ops::Sealed {
 }
 /// The filler's item of the pack.
 pub struct NoKindPos;
-impl kind_ops::Sealed for NoKindPos {}
+impl<Q: Composition> kind_ops::Sealed<Q, NoKind> for NoKindPos {
+    fn key_route(at: &!) -> crate::structure::KeyRoute<RootOf<Q>> {
+        match *at {}
+    }
+
+    fn undelivered(request: !, _: crate::request::UndeliveredReason) {
+        request
+    }
+}
 impl<Q: Composition> KindOps<Q, NoKind> for NoKindPos {
     type Calls = DeclaredSlots;
     type Comps = List0;

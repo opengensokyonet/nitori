@@ -39,7 +39,7 @@ use crate::{
         RootOf, context,
     },
     component::ArgsOf,
-    structure::NodeKind,
+    structure::{KeyRoute, NodeKind},
 };
 
 mod add;
@@ -169,6 +169,8 @@ pub struct Core<Q: Composition> {
     pub(crate) edit_priority: PriorityOf<Q>,
     pub(crate) budget: Q::Budget,
     pub(crate) poll_work: PollWork,
+    /// Key addresses at which nodes ended during the current batch.
+    pub(crate) ended_routes: Vec<KeyRoute<RootOf<Q>>>,
     /// The calls that settled in the lending being handled, at their
     /// priorities.
     pub(crate) settles: Vec<(Item, PriorityOf<Q>)>,
@@ -214,6 +216,7 @@ impl<Q: Composition> Driver<Q> {
             edit_priority: p,
             budget: Q::Budget::default(),
             poll_work: PollWork::default(),
+            ended_routes: Vec::new(),
             settles: Vec::new(),
             order: Vec::new(),
             wakes: Vec::new(),

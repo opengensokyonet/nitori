@@ -20,7 +20,7 @@ use crate::call::{
     Composition, KindsOf, request_lists, set_now, swap_wakes,
 };
 #[cfg(test)]
-use crate::structure::resolve_node;
+use crate::structure::resolve_ident;
 
 impl<Q: Composition> Core<Q> {
     /// One poll with the outer waker `waker`: process work in priority
@@ -191,8 +191,8 @@ impl<Q: Composition> Core<Q> {
     /// wakes, until neither was put in again; then the calls that settled,
     /// each at its priority.
     ///
-    /// A request for a node that is not there is dropped. What a handler
-    /// puts in is handled after the requests put in before it.
+    /// The handler gets a reason for requests that reach no live node.
+    /// Requests a handler puts in run after those put in before them.
     ///
     /// The boxes, the order and the wakes keep their room from one lending
     /// to the next.
@@ -212,7 +212,8 @@ impl<Q: Composition> Core<Q> {
                 {
                     let there = request_lists::<Q>(&mut self.cx)
                         .first(kind)
-                        .is_some_and(|(_, route)| resolve_node(&self.root, route).is_some());
+                        .and_then(|(_, route)| resolve_ident(&self.root, route))
+                        .is_some_and(|ident| self.nodes.has_ident(ident));
                     self.trace.push((_place, kind, there));
                 }
                 <Q::Pack as HandleRequests<Q, KindsOf<Q>>>::handle_first(self, kind, |tables| {
@@ -240,6 +241,7 @@ impl<Q: Composition> Core<Q> {
             }
         }
         self.cx.order = 0;
+        self.ended_routes.clear();
         self.order = order;
         self.wakes = wakes;
         let mut settles = core::mem::take(&mut self.settles);

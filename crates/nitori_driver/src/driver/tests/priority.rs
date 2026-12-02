@@ -112,7 +112,13 @@ fn settling_goes_on_after_the_requests_by_priority() {
     let _ = poll(&mut d, &w);
     assert_eq!(
         notes(),
-        ["call 1 #1", "call 2 #1", "call 1 settled", "call 1 #2"]
+        [
+            "call 1 #1",
+            "leaf request 7 undelivered: NoNode",
+            "call 2 #1",
+            "call 1 settled",
+            "call 1 #2"
+        ]
     );
     assert_eq!(core(&mut d).trace, [(0, 1, false)]);
 }

@@ -64,12 +64,36 @@ fn ask_leaf(d: &mut Driver<QT>, k: u32, codes: &[u8]) {
 }
 
 #[test]
-fn ended_twice_the_second_request_is_dropped() {
+fn an_ended_child_reports_undelivered_in_the_same_batch() {
     let mut d = with_leaves(&[1]);
     ask_leaf(&mut d, 1, &[200, 201]);
-    assert_eq!(notes(), ["leaf 1 asked 200", "end 1 Reason(200)"]);
+    assert_eq!(
+        notes(),
+        [
+            "leaf 1 asked 200",
+            "end 1 Reason(200)",
+            "leaf request 201 undelivered: EndedThisBatch",
+        ],
+    );
     let trace: Vec<bool> = core(&mut d).trace.iter().map(|t| t.2).collect();
     assert_eq!(trace, [true, false]);
+}
+
+#[test]
+fn absent_addresses_report_no_node_in_a_later_batch() {
+    let mut d = with_leaves(&[1]);
+    ask_leaf(&mut d, 1, &[200]);
+    notes();
+
+    ask_leaf(&mut d, 1, &[201]);
+    ask_leaf(&mut d, 2, &[7]);
+    assert_eq!(
+        notes(),
+        [
+            "leaf request 201 undelivered: NoNode",
+            "leaf request 7 undelivered: NoNode",
+        ],
+    );
 }
 
 #[test]
@@ -300,10 +324,24 @@ fn what_a_handler_puts_in_comes_after_what_was_put_in_before() {
 #[test]
 fn the_root_ended_the_driver_is_done() {
     let mut d = with_leaves(&[1]);
-    ask(&mut d, vec![TopAsk::EndSelf, TopAsk::Note(1)]);
+    let root = KeyAddress::here();
+    let result = d.operate_named().request_batch(&root, |mut batch| {
+        batch.boxes(|(tops, leaves)| {
+            tops.push(NodeRequest::new(root.clone(), TopAsk::EndSelf));
+            tops.push(NodeRequest::new(root.clone(), TopAsk::Note(1)));
+            leaves.push(NodeRequest::new(leaf_at(1), 2));
+        })
+    });
+    assert_eq!(result, Ok(Some(Some(()))));
     assert_eq!(
         notes(),
-        ["top EndSelf", "end 1 Above", "end top Reason(())"]
+        [
+            "top EndSelf",
+            "end 1 Above",
+            "end top Reason(())",
+            "top request Note(1) undelivered: EndedThisBatch",
+            "leaf request 2 undelivered: EndedThisBatch",
+        ],
     );
     let again = d.operate(&KeyAddress::here(), |_| ());
     assert_eq!(again, Err(OperateError::Ended));

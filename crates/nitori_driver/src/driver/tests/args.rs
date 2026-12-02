@@ -38,6 +38,8 @@ impl HandleRequest<Top, u8> for Adding {
     fn handle<P: HandlerFor<Top, Self, u8>>(mut edit: Edit<'_, Top, P>, key: u32) {
         let _ = edit.add::<Leaf, _>(key, ());
     }
+
+    fn undelivered(_: u32, _: crate::request::UndeliveredReason) {}
 }
 
 /// A component that keeps what it was handed as `own`, for every kind.

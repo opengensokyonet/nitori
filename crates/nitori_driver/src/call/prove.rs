@@ -35,7 +35,7 @@ use crate::{
     id::{NumberValue, Numbered, number_of},
     need::{EmptyPos, Need, Pos},
     react::{NodeEnding, NodeStarted},
-    request::HandleRequest,
+    request::{HandleRequest, UndeliveredReason},
     structure::{
         ChildrenOf, KeyAddress, KindFor, MoveError, Node, NodeIdent, NodeKind, OccupiedError,
         RouteInfo,
@@ -90,9 +90,23 @@ pub struct KindPositions<PO, IS, IE, PK, Handler, Build>(
     PhantomData<fn() -> (PO, IS, IE, PK, Handler, Build)>,
 );
 
-impl<PO, IS, IE, PK, Handler, Build> super::pack::kind_ops::Sealed
+impl<Q, K, PO, IS, IE, PK, Handler, Build> super::pack::kind_ops::Sealed<Q, Desc<K>>
     for KindPositions<PO, IS, IE, PK, Handler, Build>
+where
+    Q: Composition,
+    K: NodeKind,
+    Desc<K>: KindDesc<Q, Kind = K>,
+    RootOf<Q>: Locate<K, IlOf<Q, K>>,
+    (RootOf<Q>, RouteOf<Q, K>): AddressOf<FkOf<Q, K>, Kind0 = RootOf<Q>, Target = K>,
+    K::Handler: HandleRequest<K, PriorityOf<Q>>,
 {
+    fn key_route(at: &FkOf<Q, K>) -> crate::structure::KeyRoute<RootOf<Q>> {
+        <(RootOf<Q>, RouteOf<Q, K>) as AddressOf<_>>::address(at).into_route()
+    }
+
+    fn undelivered(request: K::Request, reason: UndeliveredReason) {
+        <K::Handler as HandleRequest<K, PriorityOf<Q>>>::undelivered(request, reason);
+    }
 }
 
 /// Lifecycle loans named at the declaration.
@@ -348,7 +362,8 @@ where
     IlOf<Q, K>: BuildAt<Q, K, Build, At = <Desc<K> as KindDesc<Q>>::NewAt>,
     DeclaredLifecycle: KindLifecycle<Q, K, IS, IE>,
     RootOf<Q>: Locate<K, IlOf<Q, K>>,
-    (RootOf<Q>, RouteOf<Q, K>): FkPlace<PartsOf<Q>, FkOf<Q, K>, Kind0 = RootOf<Q>, Target = K>,
+    (RootOf<Q>, RouteOf<Q, K>): FkPlace<PartsOf<Q>, FkOf<Q, K>, Kind0 = RootOf<Q>, Target = K>
+        + AddressOf<FkOf<Q, K>, Kind0 = RootOf<Q>, Target = K>,
     K::Handler: HandleRequest<K, PriorityOf<Q>>,
     Handler: LendCall<Q, K, HandlerNeeds<Q, K>, EmptyPos>,
     PK: ChildOpsList<Q, FkOf<Q, K>, ChildrenOf<K>>,

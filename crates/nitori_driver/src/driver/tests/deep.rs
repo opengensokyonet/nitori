@@ -67,6 +67,8 @@ impl<Pr> HandleRequest<Root, Pr> for Shifter {
         let out = edit.move_grandchild::<Mid, _, Arm, _>(&r.from, &r.arm, &r.to);
         note(format!("move: {out:?}"));
     }
+
+    fn undelivered(_: Shift, _: crate::request::UndeliveredReason) {}
 }
 
 /// A bud's component: its key.

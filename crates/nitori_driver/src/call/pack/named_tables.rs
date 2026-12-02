@@ -4,7 +4,7 @@ use super::{KindDesc, KindList, KindOps, NoKind, NoKindPos, PackList, TableOf};
 use crate::{
     call::{Composition, RootOf},
     driver::{Core, context::RequestList},
-    request::NodeRequest,
+    request::{NodeRequest, UndeliveredReason},
     structure::resolve_ident,
 };
 
@@ -35,15 +35,21 @@ pub fn handle_named_request<Q, D, O>(
     let Some((_, request)) = request(&mut core.cx.requests).pop() else {
         return;
     };
-    let Some(ident) = resolve_ident(&core.root, request.at.route()) else {
+    let route = request.at.route();
+    let Some(ident) = resolve_ident(&core.root, route).filter(|&ident| core.nodes.has_ident(ident))
+    else {
+        let reason = if core.ended_routes.contains(route) {
+            UndeliveredReason::EndedThisBatch
+        } else {
+            UndeliveredReason::NoNode
+        };
+        O::undelivered(request.request, reason);
         return;
     };
-    if !core.nodes.has_ident(ident) {
-        return;
-    }
-    let Some(fk) = table(&mut core.tables).clone_key(ident.number) else {
-        return;
-    };
+    // The node is live and every live node has an entry in its kind table.
+    let fk = table(&mut core.tables)
+        .clone_key(ident.number)
+        .expect("a live node has an entry in its kind table");
     O::handle(core, ident.number, fk, request.request);
 }
 

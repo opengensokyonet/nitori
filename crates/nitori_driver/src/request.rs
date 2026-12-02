@@ -11,7 +11,9 @@
 //!
 //! The driver hands a request to its node's kind: the kind names its
 //! handler ([`NodeKind::Handler`]), which gets an edit handle at the
-//! node ([`Edit`]) and changes the node's own subtree with it.
+//! node ([`Edit`]) and changes the node's own subtree with it. If no live
+//! node is at the address, the driver passes the request and the reason
+//! to [`HandleRequest::undelivered`].
 use core::fmt;
 
 use nitori_hetero::list::List0;
@@ -21,6 +23,15 @@ use crate::{
     need::Need,
     structure::{KeyAddress, NodeKind},
 };
+
+/// Why a request could not be delivered to its address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UndeliveredReason {
+    /// The node at the address ended during this batch.
+    EndedThisBatch,
+    /// There is no node at the address, and none ended there this batch.
+    NoNode,
+}
 
 /// A request for the node of the kind `K` at the key address `at` from
 /// the root, of the kind `R`.
@@ -71,7 +82,7 @@ impl<R: NodeKind, K: NodeKind<Request: fmt::Debug>> fmt::Debug for NodeRequest<R
 ///     driver::{Edit, Driver, HandlerFor, OperateError},
 ///     id::Numbered,
 ///     nitori_hetero::list::List0,
-///     request::{HandleRequest, NodeRequest},
+///     request::{HandleRequest, NodeRequest, UndeliveredReason},
 ///     structure::{KeyAddress, NodeKind},
 /// };
 /// #[derive(Numbered)]
@@ -87,6 +98,8 @@ impl<R: NodeKind, K: NodeKind<Request: fmt::Debug>> fmt::Debug for NodeRequest<R
 ///     fn handle<P: HandlerFor<Top, Self, u8>>(edit: Edit<'_, Top, P>, _: u8) {
 ///         edit.end_self(());
 ///     }
+///
+///     fn undelivered(_request: u8, _reason: UndeliveredReason) {}
 /// }
 ///
 /// struct Q;
@@ -120,6 +133,8 @@ pub trait HandleRequest<K: NodeKind, Pr>: 'static {
     type Needs: Need;
     /// Handle `request`, for the node `edit` is at.
     fn handle<P: HandlerFor<K, Self, Pr>>(edit: Edit<'_, K, P>, request: K::Request);
+    /// Receive a request whose address has no live node when dispatched.
+    fn undelivered(request: K::Request, reason: UndeliveredReason);
 }
 
 /// The handler of a kind that cannot be asked anything: its `Request`
@@ -128,6 +143,10 @@ pub struct NoRequests;
 impl<K: NodeKind<Request: EmptyRequest>, Pr> HandleRequest<K, Pr> for NoRequests {
     type Needs = List0;
     fn handle<P: HandlerFor<K, Self, Pr>>(_: Edit<'_, K, P>, request: K::Request) {
+        request.never()
+    }
+
+    fn undelivered(request: K::Request, _: UndeliveredReason) {
         request.never()
     }
 }

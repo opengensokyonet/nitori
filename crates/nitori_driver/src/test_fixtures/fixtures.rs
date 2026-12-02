@@ -114,6 +114,8 @@ impl<K: NodeKind<Request = CloseConn, EndReason = ()>, Pr> crate::request::Handl
     ) {
         edit.end_self(());
     }
+
+    fn undelivered(_: CloseConn, _: crate::request::UndeliveredReason) {}
 }
 
 /// The part with the connection's, the links' and the entries' state.

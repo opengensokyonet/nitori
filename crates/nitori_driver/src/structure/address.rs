@@ -141,6 +141,10 @@ impl<K: NodeKind, T> KeyAddress<K, T> {
     pub fn route(&self) -> &KeyRoute<K> {
         &self.0
     }
+
+    pub(crate) fn into_route(self) -> KeyRoute<K> {
+        self.0
+    }
 }
 impl<K: NodeKind, T> Clone for KeyAddress<K, T> {
     fn clone(&self) -> Self {

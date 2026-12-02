@@ -167,6 +167,8 @@ impl HandleRequest<Top, Level> for Adding {
             let _ = edit.add::<Leaf, _>(key, ());
         }
     }
+
+    fn undelivered(_: u32, _: nitori_driver::request::UndeliveredReason) {}
 }
 
 /// A leaf's alarm: it notes its wakes.

@@ -69,7 +69,7 @@ impl<Q: Composition> Core<Q> {
         let Self {
             root, cx, tables, ..
         } = self;
-        <Q::Pack as PackList<Q, KindsOf<Q>>>::visit(
+        let ended = <Q::Pack as PackList<Q, KindsOf<Q>>>::visit(
             tables,
             kind,
             EndNode {
@@ -79,6 +79,7 @@ impl<Q: Composition> Core<Q> {
                 ending,
             },
         );
+        self.ended_routes.extend(ended.flatten());
         self.forget(number);
     }
 
@@ -138,6 +139,7 @@ impl<Q: Composition> Core<Q> {
         <O::Comps as CompList<Q, D, D::Comps>>::end_all(&mut self.root, fk, &mut self.cx, cause);
         // The root stays: it is the driver's, and goes with it.
         let _ = O::remove(&mut self.root, fk);
+        self.ended_routes.push(O::key_route(fk));
         self.forget(number);
     }
 

@@ -161,6 +161,10 @@ impl HandleRequest<Top, Level> for TopHandler {
         };
         note(format!("top: {out}"));
     }
+
+    fn undelivered(request: TopAsk, reason: crate::request::UndeliveredReason) {
+        note(format!("top request {request:?} undelivered: {reason:?}"));
+    }
 }
 /// A leaf's handler: it notes the code; from 100 it puts in the code less
 /// 100 for itself and the code for the top; from 200 it ends.
@@ -186,6 +190,10 @@ impl HandleRequest<Leaf, Level> for LeafHandler {
             edit.end_self(code);
         }
     }
+
+    fn undelivered(request: u8, reason: crate::request::UndeliveredReason) {
+        note(format!("leaf request {request} undelivered: {reason:?}"));
+    }
 }
 /// A twig's handler: it ends the twig.
 pub struct TwigHandler;
@@ -194,6 +202,8 @@ impl<Pr> HandleRequest<Twig, Pr> for TwigHandler {
     fn handle<P: HandlerFor<Twig, Self, Pr>>(edit: Edit<'_, Twig, P>, _: EndMe) {
         edit.end_self(());
     }
+
+    fn undelivered(_: EndMe, _: crate::request::UndeliveredReason) {}
 }
 
 /// A request for a node, as a step puts it in.

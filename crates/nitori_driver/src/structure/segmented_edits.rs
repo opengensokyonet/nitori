@@ -146,6 +146,8 @@ mod tests {
         fn handle<P: HandlerFor<Root, Self, u8>>(mut edit: Edit<'_, Root, P>, key: u32) {
             assert!(edit.add::<Last, _>(key, ()).is_ok());
         }
+
+        fn undelivered(_: u32, _: crate::request::UndeliveredReason) {}
     }
 
     #[derive(Numbered)]
@@ -163,6 +165,8 @@ mod tests {
         fn handle<P: HandlerFor<Last, Self, u8>>(mut edit: Edit<'_, Last, P>, value: u32) {
             edit.lend(|List0| assert_eq!(value, 5));
         }
+
+        fn undelivered(_: u32, _: crate::request::UndeliveredReason) {}
     }
 
     macro_rules! leaf {
