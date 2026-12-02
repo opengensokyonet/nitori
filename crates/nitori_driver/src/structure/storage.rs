@@ -137,27 +137,11 @@ impl<K> sealed::Sealed for SlotStorage<K> {}
 impl<K: Clone + Eq + 'static> ChildStorage for SlotStorage<K> {
     type Key = K;
     type Handle = usize;
-    type Store<N> = projected::SlotVecStore<K, N>;
-}
-
-mod projected {
-    use super::Store;
-
-    // Keep the concrete store private while exposing its Store interface.
-    pub type SlotVecStore<K: Clone + Eq, N> = impl Store<N, K, usize>;
-
-    #[expect(
-        dead_code,
-        reason = "defines the type of the public storage projection"
-    )]
-    #[define_opaque(SlotVecStore)]
-    fn store<K: Clone + Eq, N>() -> SlotVecStore<K, N> {
-        super::SlotVecStore::<K, N>::default()
-    }
+    type Store<N> = SlotVecStore<K, N>;
 }
 
 /// The store of [`SlotVec`], with an empty slot for each removed child.
-pub(crate) struct SlotVecStore<K, N> {
+pub struct SlotVecStore<K, N> {
     slots: Vec<Option<(K, N)>>,
 }
 impl<K, N> Default for SlotVecStore<K, N> {
