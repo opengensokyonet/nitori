@@ -386,9 +386,7 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
             .iter()
             .map(|field| field_type(field, &quote!('a)));
         let lifetime = lifetime_field(branch.fields.iter().map(|field| &field.binding));
-        let projection = if let Some(Source::Project(source_type)) = &source_ty
-            && branch.fields.iter().all(|field| field.mode != Mode::Clone)
-        {
+        let projection = if let Some(Source::Project(source_type)) = &source_ty {
             let source = if branch.fields.is_empty() {
                 quote!(_source)
             } else {
@@ -402,9 +400,7 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
                     Mode::Mut => value,
                     Mode::Ref => quote!(&*#value),
                     Mode::Copy => quote!({ let value = &#value; *value }),
-                    Mode::Clone => {
-                        unreachable!("clone loans keep their source alive through the callback")
-                    }
+                    Mode::Clone => quote!(::core::clone::Clone::clone(&#value)),
                 };
                 quote!(#binding: #value)
             });

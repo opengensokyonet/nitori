@@ -11,6 +11,10 @@ use syn::{
 
 pub(super) mod kw {
     syn::custom_keyword!(components);
+    syn::custom_keyword!(constructors);
+    syn::custom_keyword!(scoped);
+    syn::custom_keyword!(on);
+    syn::custom_keyword!(needs);
     syn::custom_keyword!(parts);
     syn::custom_keyword!(calls);
     syn::custom_keyword!(reactions);
@@ -167,16 +171,75 @@ impl Parse for ReactsTo {
     }
 }
 
+/// An entry of a share with explicitly ordered constructors.
+pub(super) enum Constructor {
+    One(Type),
+    Group { builder: Type, outputs: Vec<Type> },
+}
+
+impl Parse for Constructor {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let form: Ident = input.parse()?;
+        input.parse::<Token![<]>()?;
+        let builder: Type = input.parse()?;
+        input.parse::<Token![>]>()?;
+        match form.to_string().as_str() {
+            "One" => Ok(Self::One(builder)),
+            "Group" => {
+                input.parse::<Token![=>]>()?;
+                Ok(Self::Group {
+                    builder,
+                    outputs: bracket_list(input)?,
+                })
+            }
+            _ => Err(Error::new_spanned(
+                form,
+                "expected One<C> or Group<G> => [components]",
+            )),
+        }
+    }
+}
+
+impl Constructor {
+    fn declaration(&self) -> TokenStream {
+        match self {
+            Self::One(component) => quote!(One<#component>),
+            Self::Group { builder, outputs } => quote!(Group<#builder> => [#(#outputs),*]),
+        }
+    }
+
+    fn share_type(&self) -> TokenStream {
+        match self {
+            Self::One(component) => quote!(::nitori_driver::component::One<#component>),
+            Self::Group { builder, .. } => quote!(::nitori_driver::component::Group<#builder>),
+        }
+    }
+}
+
 pub(super) struct Shares {
     pub components: Vec<KindItems<Type>>,
+    pub constructors: Vec<KindItems<Constructor>>,
     pub calls: Vec<KindItems<Type>>,
     pub reactions: Vec<KindItems<ReactsTo>>,
 }
 impl Parse for Shares {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
-        input.parse::<kw::components>()?;
-        let components = bracket_list(input)?;
-        input.parse::<Token![;]>()?;
+        let components = if input.peek(kw::constructors) {
+            Vec::new()
+        } else {
+            input.parse::<kw::components>()?;
+            let components = bracket_list(input)?;
+            input.parse::<Token![;]>()?;
+            components
+        };
+        let constructors = if input.peek(kw::constructors) {
+            input.parse::<kw::constructors>()?;
+            let constructors = bracket_list(input)?;
+            input.parse::<Token![;]>()?;
+            constructors
+        } else {
+            Vec::new()
+        };
         let calls = if input.peek(kw::calls) {
             input.parse::<kw::calls>()?;
             let calls = bracket_list(input)?;
@@ -195,6 +258,7 @@ impl Parse for Shares {
         };
         Ok(Self {
             components,
+            constructors,
             calls,
             reactions,
         })
@@ -229,6 +293,7 @@ pub(crate) fn part(input: TokenStream) -> Result<TokenStream> {
         }
         let Shares {
             components,
+            constructors,
             calls,
             reactions,
         } = &shares;
@@ -236,6 +301,7 @@ pub(crate) fn part(input: TokenStream) -> Result<TokenStream> {
         for kind in components
             .iter()
             .map(|row| &row.kind)
+            .chain(constructors.iter().map(|row| &row.kind))
             .chain(calls.iter().map(|row| &row.kind))
             .chain(reactions.iter().map(|row| &row.kind))
         {
@@ -245,19 +311,29 @@ pub(crate) fn part(input: TokenStream) -> Result<TokenStream> {
         }
         let entries = kinds.iter().flat_map(|kind| {
             let components = rows_at(components, kind).collect::<Vec<_>>();
+            let constructors = rows_at(constructors, kind).collect::<Vec<_>>();
             let calls = rows_at(calls, kind).collect::<Vec<_>>();
             let reactions = rows_at(reactions, kind).collect::<Vec<_>>();
-            let occurrences = components.len().max(calls.len()).max(reactions.len());
+            let occurrences = (components.len() + constructors.len()).max(calls.len()).max(reactions.len());
             // Keep repeated declarations separate so the share proof rejects
             // them only when the composition actually contains that kind.
             (0..occurrences).map(move |index| {
-                let components = components.get(index).into_iter().flat_map(|row| &row.items);
+                let data = match index.checked_sub(components.len()).and_then(|index| constructors.get(index)) {
+                    Some(row) => {
+                        let entries = row.items.iter().map(Constructor::share_type);
+                        quote!(::nitori_driver::component::Constructors<::nitori_driver::nitori_hetero::List![#(#entries),*]>)
+                    }
+                    None => {
+                        let entries = components.get(index).into_iter().flat_map(|row| &row.items);
+                        quote!(::nitori_driver::nitori_hetero::List![#(#entries),*])
+                    }
+                };
                 let calls = calls.get(index).into_iter().flat_map(|row| &row.items);
                 let reactions = reactions.get(index).into_iter().flat_map(|row| &row.items)
                     .map(|ReactsTo { point, reaction }| quote!(::nitori_driver::react::ReactsTo<#point, #reaction>));
                 quote!(::nitori_driver::structure::Share<
                     #kind,
-                    ::nitori_driver::nitori_hetero::List![#(#components),*],
+                    #data,
                     ::nitori_driver::nitori_hetero::List![#(#calls),*],
                     ::nitori_driver::nitori_hetero::List![#(#reactions),*],
                 >)
@@ -291,6 +367,10 @@ fn input_tokens(shares: &Shares) -> TokenStream {
         .components
         .iter()
         .map(|KindItems { kind, items }| quote!(#kind: [#(#items),*]));
+    let constructors = shares.constructors.iter().map(|KindItems { kind, items }| {
+        let entries = items.iter().map(Constructor::declaration);
+        quote!(#kind: [#(#entries),*])
+    });
     let calls = shares
         .calls
         .iter()
@@ -301,7 +381,7 @@ fn input_tokens(shares: &Shares) -> TokenStream {
             .map(|ReactsTo { point, reaction }| quote!(#point => #reaction));
         quote!(#kind: [#(#items),*])
     });
-    quote!(components [#(#components),*]; calls [#(#calls),*]; reactions [#(#reactions),*];)
+    quote!(components [#(#components),*]; constructors [#(#constructors),*]; calls [#(#calls),*]; reactions [#(#reactions),*];)
 }
 
 fn rows_at<'a, T>(rows: &'a [KindItems<T>], kind: &Type) -> impl Iterator<Item = &'a KindItems<T>> {

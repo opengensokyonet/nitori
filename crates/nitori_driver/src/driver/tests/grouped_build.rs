@@ -10,11 +10,7 @@ use nitori_hetero::{List, list, list_pat};
 
 use super::fixture::clock;
 use crate::{
-    __migration_composition,
-    call::NoNeeds,
-    component::{
-        ArgsOf, Build, Component, ComponentView, Constructors, EndCause, Group, One, Part, PartList,
-    },
+    component::{ArgsOf, Build, Component, ComponentView, EndCause, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor, ViewField},
     export_needs,
@@ -22,7 +18,7 @@ use crate::{
     need::{Mut, OwnKey, Pos, View},
     part,
     request::{HandleRequest, NodeRequest},
-    structure::{KeyAddress, NodeKind, Share, SlotVec},
+    structure::{KeyAddress, NodeKind, SlotVec},
     test_fixtures::fixtures::TestClock,
 };
 
@@ -112,11 +108,13 @@ impl<O: Part<L, Args = ()>, L: PartList<L>> Build<O, L, Root> for Factory {
 
 #[derive(Numbered)]
 struct Ready;
+#[export_needs]
 impl<L: PartList<L>> Component<Mixed, L, Root> for Ready {
     type Needs = List![];
 }
 
 struct MakeRoot;
+#[export_needs]
 impl<L: PartList<L>> Build<Mixed, L, Root> for MakeRoot {
     type BuildNeeds = List![];
     type Output = List![Factory, Ready];
@@ -165,15 +163,18 @@ impl<L: PartList<L>> Build<Single, L, Leaf> for Primary {
 
 #[derive(Numbered)]
 struct Secondary(Token);
+#[export_needs]
 impl<L: PartList<L>> Component<Mixed, L, Leaf> for Secondary {
     type Needs = List![];
 }
 
 #[derive(Numbered)]
 struct Before;
+#[export_needs]
 impl<L: PartList<L>> Component<Mixed, L, Leaf> for Before {
     type Needs = List![];
 }
+#[export_needs]
 impl<L: PartList<L>> Build<Mixed, L, Leaf> for Before {
     type BuildNeeds = List![];
 
@@ -186,9 +187,11 @@ impl<L: PartList<L>> Build<Mixed, L, Leaf> for Before {
 
 #[derive(Numbered)]
 struct After;
+#[export_needs]
 impl<L: PartList<L>> Component<Mixed, L, Leaf> for After {
     type Needs = List![];
 }
+#[export_needs]
 impl<L: PartList<L>> Build<Mixed, L, Leaf> for After {
     type BuildNeeds = List![];
 
@@ -199,6 +202,7 @@ impl<L: PartList<L>> Build<Mixed, L, Leaf> for After {
 }
 
 struct Both;
+#[export_needs]
 impl<L: PartList<L>> Build<Mixed, L, Leaf> for Both {
     type BuildNeeds = List![Mut<Factory>, OwnKey<u32>];
     type Output = List![Primary, Secondary];
@@ -224,12 +228,14 @@ impl<L: PartList<L>> Build<Mixed, L, Leaf> for Both {
 
 #[derive(Numbered)]
 struct Mixed;
-impl<L> Part<L> for Mixed {
-    type Args = ();
-    type Shares = List![
-        Share<Root, Constructors<List![Group<MakeRoot>]>>,
-        Share<Leaf, Constructors<List![One<Before>, Group<Both>, One<After>]>>
-    ];
+part! {
+    impl<L> Part<L> for Mixed {
+        type Args = ();
+        constructors [
+            Root: [Group<MakeRoot> => [Factory, Ready]],
+            Leaf: [One<Before>, Group<Both> => [Primary, Secondary], One<After>],
+        ];
+    }
 }
 
 #[derive(Numbered)]
@@ -241,103 +247,17 @@ part! {
     }
 }
 
-macro_rules! mixed_share {
-    ([$($callback:tt)+] ($($state:tt)*) (root)) => {
-        $($callback)+! { $($state)* => [factory: Factory, ready: Ready] }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (leaf)) => {
-        $($callback)+! {
-            $($state)* => [before: Before, primary: Primary, secondary: Secondary, after: After]
-        }
-    };
-    (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
-        $($callback)+! {
-            $($state)* => [
-                component [GroupedFactory] [GroupedFactoryLoan] owner [Mixed] state [Factory]
-                    on [Root] from [GroupedRootView<'a>] output [list] {
-                        lend GroupedFactoryFields { mut factory: Factory }
-                    }
-                component [GroupedReady] [GroupedReadyLoan] owner [Mixed] state [Ready]
-                    on [Root] from [GroupedRootView<'a>] output [list] {
-                        lend GroupedReadyFields { mut ready: Ready }
-                    }
-                component [GroupedBefore] [GroupedBeforeLoan] owner [Mixed] state [Before]
-                    on [Leaf] from [GroupedLeafView<'a>] output [list] {
-                        lend GroupedBeforeFields { mut before: Before }
-                    }
-                component [GroupedPrimary] [GroupedPrimaryLoan] owner [Mixed] state [Primary]
-                    on [Leaf] from [GroupedLeafView<'a>] output [list] {
-                        lend GroupedPrimaryFields { mut primary: Primary, mut parent.factory: Factory }
-                    }
-                component [GroupedSecondary] [GroupedSecondaryLoan] owner [Mixed] state [Secondary]
-                    on [Leaf] from [GroupedLeafView<'a>] output [list] {
-                        lend GroupedSecondaryFields { mut secondary: Secondary }
-                    }
-                component [GroupedAfter] [GroupedAfterLoan] owner [Mixed] state [After]
-                    on [Leaf] from [GroupedLeafView<'a>] output [list] {
-                        lend GroupedAfterFields { mut after: After }
-                    }
-                build root [BuildGroupedRoot] on [Root] {
-                    |start, args| {
-                        let list_pat![own] = args;
-                        let list_pat![factory, ready] =
-                            <MakeRoot as Build<Mixed, crate::call::PartsOf<Grouped>, Root>>::build::<
-                                crate::need::EmptyPos
-                            >(start, own, args, list![]);
-                        GroupedRootStorage::from_fields(factory, ready)
-                    }
-                }
-                build child [BuildGroupedLeaf] on [Leaf] {
-                    |root, at, start, args, context| {
-                        use crate::driver::{OperationView, child_key_step};
-                        type Parts = crate::call::PartsOf<Grouped>;
-                        type Position = crate::need::EmptyPos;
-                        let list_pat![own] = args;
-                        let key = *child_key_step::<Root, Leaf, _>(at.route())?.key;
-                        let parent = <Grouped as OperationView<Root>>::view(
-                            root, &KeyAddress::here(), context,
-                        )?;
-                        let before = <Before as Build<Mixed, Parts, Leaf>>::build::<Position>(
-                            start, own, args, list![],
-                        );
-                        let list_pat![primary, secondary] =
-                            <Both as Build<Mixed, Parts, Leaf>>::build::<Position>(
-                                start, own, args, list![parent.factory, key],
-                            );
-                        let after = <After as Build<Mixed, Parts, Leaf>>::build::<Position>(
-                            start, own, args, list![],
-                        );
-                        Some(GroupedLeafStorage::from_fields(before, primary, secondary, after))
-                    }
-                }
-            ]
-        }
-    };
+struct Grouped;
+composition! {
+    impl for Grouped: Root, TestClock, u8;
+    parts [Mixed];
+    views {
+        GroupedRootView for Root;
+        GroupedLeafView for Leaf under Root key u32;
+    }
+    handlers [Root: Changing];
 }
 
-struct Grouped;
-__migration_composition! {
-    impl for Grouped: Root, List![Mixed], TestClock, u8;
-    root_view GroupedRootView, GroupedRootWakers from GroupedRootStorage {
-        [mixed_share](root),
-    }
-    operations GroupedOps { [mixed_share]() }
-    node_views {
-        GroupedLeafView, GroupedLeafWakers for [Leaf] from GroupedLeafStorage
-        via [[Root => Leaf; GroupedRootView]] { [mixed_share](leaf) }
-    }
-    component_rows GroupedRows {
-        GroupedRootStorage for [Root] { [mixed_share](root) }
-        GroupedLeafStorage for [Leaf] { [mixed_share](leaf) }
-    }
-    kind_tables GroupedPack, GroupedTables {
-        root: Root [(), ()] handler [NoNeeds] components [GroupedFactory, GroupedReady],
-        leaf: Leaf [(), ()] handler [NoNeeds]
-            components [GroupedBefore, GroupedPrimary, GroupedSecondary, GroupedAfter]
-            build [BuildGroupedLeaf],
-    }
-    root_build [BuildGroupedRoot]
-}
 struct Ungrouped;
 composition! {
     impl for Ungrouped: Root, TestClock, u8;
@@ -372,38 +292,35 @@ fn a_group_builds_once_per_added_key_and_its_members_lend_separately() {
         .unwrap()
         .unwrap();
     driver
-        .operate(
-            &KeyAddress::here(),
-            |GroupedRootView { factory, .. }| {
-                assert_eq!(factory.built, [1, 2]);
-            },
-        )
+        .operate(&KeyAddress::here(), |view| {
+            assert_eq!(ViewField::<Factory>::field(&view).built, [1, 2]);
+        })
         .unwrap()
         .unwrap();
 
     for (key, expected) in [(1, (11, 12)), (2, (21, 22))] {
         let actual = driver
-            .operate(
-                &leaf(key),
-                |GroupedLeafView {
-                     primary, secondary, ..
-                 }| { (primary.token.id, secondary.0.id) },
-            )
+            .operate(&leaf(key), |view| {
+                let primary = ViewField::<Primary>::field(&view);
+                let secondary = ViewField::<Secondary>::field(&view);
+                (primary.token.id, secondary.0.id)
+            })
             .unwrap()
             .unwrap();
         assert_eq!(actual, expected);
     }
 
     let wakes = driver
-        .operate(&leaf(1), |GroupedLeafView { wakers, wakes, .. }| {
-            wakes.wake(&wakers.primary, 0);
+        .operate(&leaf(1), |view| {
+            let waker = ViewField::<Primary>::waker(&view);
+            view.wakes.wake(&waker, 0);
         })
         .unwrap();
     assert_eq!(wakes, Some(()));
     assert!(super::poll(&mut driver, Waker::noop()).is_pending());
     for (key, expected) in [(1, 1), (2, 0)] {
         let actual = driver
-            .operate(&leaf(key), |GroupedLeafView { primary, .. }| primary.wakes)
+            .operate(&leaf(key), |view| ViewField::<Primary>::field(&view).wakes)
             .unwrap();
         assert_eq!(actual, Some(expected));
     }
@@ -418,12 +335,9 @@ fn a_group_builds_once_per_added_key_and_its_members_lend_separately() {
         .unwrap()
         .unwrap();
     driver
-        .operate(
-            &KeyAddress::here(),
-            |GroupedRootView { factory, .. }| {
-                assert_eq!(factory.ended, [(11, 7)]);
-            },
-        )
+        .operate(&KeyAddress::here(), |view| {
+            assert_eq!(ViewField::<Factory>::field(&view).ended, [(11, 7)]);
+        })
         .unwrap()
         .unwrap();
 }

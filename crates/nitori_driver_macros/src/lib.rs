@@ -49,8 +49,15 @@ pub fn export_needs(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// Use an impl header, including any generic parameters and `where` clause.
 /// Inside the impl, declare `type Args` and list the part's `components` by
 /// node kind. The optional `calls` and `reactions` rows also use node kinds.
-/// A reaction entry has the form `Point => Reaction`. Use `pub impl` to
-/// publish the declaration callback at the crate root.
+/// A reaction entry has the form `Point => Reaction`.
+///
+/// For a kind with grouped construction, write its row in `constructors`.
+/// List `One<Component>` and `Group<Builder> => [OutputA, OutputB]` in
+/// construction order. The output list gives the spellings to match and
+/// must agree with the builder's `Build::Output`. Export the builder's
+/// needs with `#[export_needs]` just as for a single component.
+///
+/// Use `pub impl` to publish the declaration callback at the crate root.
 #[proc_macro]
 pub fn part(input: TokenStream) -> TokenStream {
     composition::part(input.into())
@@ -62,7 +69,12 @@ pub fn part(input: TokenStream) -> TokenStream {
 ///
 /// List the concrete parts and the view of each node kind. Declare the root
 /// first, then each child after its parent. A `handlers` row names the
-/// request handlers to bind. Use `operations` for explicit scoped plans.
+/// request handlers to bind. For a typed scoped loan, write
+/// `scoped { read [Read] on [Kind] needs [List![Ref<A>, Mut<B>]]; }`
+/// after the view and handler declarations. The loan uses the same view
+/// shape as a call. A declaration without a method name supplies a plan
+/// for use by other operations or phases.
+///
 /// Needs for local loans match the registered component spelling after
 /// type substitution. Access components in the generated views by type.
 #[proc_macro]

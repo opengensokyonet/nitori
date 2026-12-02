@@ -14,15 +14,19 @@ use alloc::{vec, vec::Vec};
 use nitori_hetero::{List, Sum, list, list::List0, list_pat, sum::inject};
 
 use crate::{
-    __migration_composition,
     __private::calls::{Item, Root, StillClock},
-    call::{NoNeeds, PartsOf},
+    call::PartsOf,
     capability::{
         BranchOwner, BranchParts, Contribute, ContributionOf, DispatchBranch, DispatchByPart,
         DispatchRun, EachByPart, EachRun, EmptyBranch, PartContribution,
     },
     component::{ArgsOf, Build, Component, Part, PartList, PartSequenceOf},
-    driver::{Driver, ShortContribution, ShortReaction},
+    composition,
+    driver::{
+        Driver, Projection, ReactionPlan, ScopedProjection, ShortContribution, ShortReaction,
+        ViewField, check_reactions, compile_loans,
+    },
+    export_needs,
     id::Numbered,
     need::{EmptyPos, Mut, Need, Pos, Ref, View},
     part,
@@ -85,17 +89,16 @@ part! {
     }
 }
 macro_rules! root_default {
-    ($o:ty: $($c:ty),*) => {$(
+    ($o:ty: $($c:ident),*) => {$(
+        #[export_needs]
         impl<L: PartList<L>> Build<$o, L, Root> for $c {
-            type BuildNeeds = List0;
 
             fn build<P: Pos>(_: &mut (), _: &(), _: &ArgsOf<L>, _: View<'_, List0, P>) -> Self {
                 Self::default()
             }
         }
-        impl<L: PartList<L>> Component<$o, L, Root> for $c {
-            type Needs = List0;
-        }
+        #[export_needs]
+        impl<L: PartList<L>> Component<$o, L, Root> for $c {}
     )*};
 }
 root_default!(Proto: Value, Observed, Publisher, StreamQueue);
@@ -296,91 +299,92 @@ type Branch<Owner, Family> =
 type ExtSummaryNeeds =
     <ContributionOf<Ext, Summaries, TestComposition> as Contribute<Summaries>>::Needs;
 
-fn build_component<Owner, C>(start: &mut (), own: &(), args: &ArgsOf<PartsOf<TestComposition>>) -> C
-where
-    Owner: Part<PartsOf<TestComposition>, Args = ()>,
-    C: Build<Owner, PartsOf<TestComposition>, Root, BuildNeeds = List0, Output = C>,
-{
-    C::build::<EmptyPos>(start, own, args, List0)
+compile_loans! {
+    ChangedLoan [] {
+        read ChangedFields { ref value: Value, mut observed: Observed }
+    }
 }
 
-macro_rules! fields {
-    ([$($callback:tt)+] ($($state:tt)*) (proto)) => {
-        $($callback)+! {
-            $($state)* => [value: Value, observed: Observed, publisher: Publisher, stream: StreamQueue]
-        }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (ext)) => {
-        $($callback)+! { $($state)* => [acked: Acked, datagrams: DatagramQueue] }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (empty)) => {
-        $($callback)+! { $($state)* => [] }
-    };
+struct RunChanged;
+impl ReactionPlan for RunChanged {
+    type Point = Changed;
+    type Loan<'a> = ChangedLoan<'a>;
+
+    fn run(loan: &mut Self::Loan<'_>, (): ()) {
+        check_reactions::<TestComposition, Root, Changed, List![Observe]>();
+        let fields = loan.read();
+        Observe::run::<EmptyPos>(list![fields.value, fields.observed], ());
+    }
+}
+
+compile_loans! {
+    FrameLoans [] {
+        proto ProtoFrameFields { mut value: Value, mut observed: Observed, mut acked: Acked }
+        ext ExtFrameFields { mut value: Value }
+        observed FrameObserved { ref observed: Observed }
+    }
+}
+compile_loans! {
+    BumpLoans [] {
+        value BumpFields { mut value: Value }
+    }
+}
+compile_loans! {
+    SummaryLoans [] {
+        ext ExtSummaryFields { mut acked: Acked, mut value: Value }
+    }
+}
+compile_loans! {
+    WriterLoans [] {
+        stream StreamWriterFields { mut stream: StreamQueue, mut publisher: Publisher }
+        datagram DatagramWriterFields { mut datagrams: DatagramQueue, mut publisher: Publisher }
+    }
+}
+
+macro_rules! operations {
     (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
         $($callback)+! { $($state)* => [
-            build root [BuildRoot] on [Root] {
-                |start, args| {
-                    let list_pat![proto, ext, _] = args;
-                    RootStorage::from_fields(
-                        build_component::<Proto, Value>(start, proto, args),
-                        build_component::<Proto, Observed>(start, proto, args),
-                        build_component::<Proto, Publisher>(start, proto, args),
-                        build_component::<Proto, StreamQueue>(start, proto, args),
-                        build_component::<Ext, Acked>(start, ext, args),
-                        build_component::<Ext, DatagramQueue>(start, ext, args),
-                    )
+            scoped receive_frames [ReceiveFrames] [FrameLoans<'a>] on [Root] {
+                |root, at, context| {
+                    let list_pat![value, observed, acked] =
+                        <TestComposition as ScopedProjection<Root, FrameFields>>::project(
+                            Projection { root, at, context },
+                        )?;
+                    Some(FrameLoans::from_fields(value, observed, acked))
                 }
             }
-            build child [BuildItem] on [Item] {
-                |_root, _at, _start, _args, _context| { Some(ItemStorage::from_fields()) }
-            }
-            component [ValueState] [ValueLoan] owner [Proto] state [Value]
-                on [Root] from [RootView<'a>] output [list] {
-                    lend ValueFields { mut value: Value }
-                }
-            component [ObservedState] [ObservedLoan] owner [Proto] state [Observed]
-                on [Root] from [RootView<'a>] output [list] {
-                    lend ObservedFields { mut observed: Observed }
-                }
-            component [PublisherState] [PublisherLoan] owner [Proto] state [Publisher]
-                on [Root] from [RootView<'a>] output [list] {
-                    lend PublisherFields { mut publisher: Publisher }
-                }
-            component [StreamState] [StreamLoan] owner [Proto] state [StreamQueue]
-                on [Root] from [RootView<'a>] output [list] {
-                    lend StreamFields { mut stream: StreamQueue }
-                }
-            component [AckedState] [AckedLoan] owner [Ext] state [Acked]
-                on [Root] from [RootView<'a>] output [list] {
-                    lend AckedFields { mut acked: Acked }
-                }
-            component [DatagramState] [DatagramLoan] owner [Ext] state [DatagramQueue]
-                on [Root] from [RootView<'a>] output [list] {
-                    lend DatagramFields { mut datagrams: DatagramQueue }
-                }
-            reaction [RunChanged] [ChangedLoan] point [Changed] on [Root] from [RootView<'a>] {
-                [Observe] read ChangedFields output [list] {
-                    ref value: Value, mut observed: Observed,
+            scoped bump [RunBump] [BumpLoans<'a>] on [Root] {
+                |root, at, context| {
+                    let value = <TestComposition as ScopedProjection<Root, BumpValue>>::project(
+                        Projection { root, at, context },
+                    )?;
+                    Some(BumpLoans::from_fields(value))
                 }
             }
-            direct receive_frames [FrameLoans] on [Root] from [RootView<'a>] {
-                proto ProtoFrameFields { mut value: Value, mut observed: Observed, mut acked: Acked }
-                ext ExtFrameFields { mut value: Value }
-                observed FrameObserved { ref observed: Observed }
+            scoped summaries [SummariesByPart] [SummaryLoans<'a>] on [Root] {
+                |root, at, context| {
+                    let list_pat![acked, value] =
+                        <TestComposition as ScopedProjection<Root, SummaryFields>>::project(
+                            Projection { root, at, context },
+                        )?;
+                    Some(SummaryLoans::from_fields(acked, value))
+                }
             }
-            direct bump [BumpLoans] on [Root] from [RootView<'a>] {
-                value BumpFields { mut value: Value }
-            }
-            direct summaries [SummaryLoans] on [Root] from [RootView<'a>] {
-                ext ExtSummaryFields { mut acked: Acked, mut value: Value }
-            }
-            direct writers [WriterLoans] on [Root] from [RootView<'a>] {
-                stream StreamWriterFields { mut stream: StreamQueue, mut publisher: Publisher }
-                datagram DatagramWriterFields { mut datagrams: DatagramQueue, mut publisher: Publisher }
+            scoped writers [WritersByPart] [WriterLoans<'a>] on [Root] {
+                |root, at, context| {
+                    let list_pat![stream, publisher, datagrams] =
+                        <TestComposition as ScopedProjection<Root, WriterFields>>::project(
+                            Projection { root, at, context },
+                        )?;
+                    Some(WriterLoans::from_fields(stream, publisher, datagrams))
+                }
             }
             scoped fill_while_planning [FillWhilePlanning] [PlanningAndWriters<'a>] on [Root] {
-                |root, _at, _context| {
-                    let RootStorage { value, stream, datagrams, publisher, .. } = root.into_data();
+                |root, at, context| {
+                    let list_pat![value, stream, publisher, datagrams] =
+                        <TestComposition as ScopedProjection<Root, PlanningFields>>::project(
+                            Projection { root, at, context },
+                        )?;
                     Some(PlanningAndWriters {
                         planned: value,
                         writers: WriterLoans::from_fields(stream, publisher, datagrams),
@@ -392,20 +396,23 @@ macro_rules! fields {
 }
 
 struct TestComposition;
-__migration_composition! {
-    impl for TestComposition: Root, List![Proto, Ext, Trailing], StillClock, u8, Contributions;
-    root_view RootView, RootWakers from RootStorage { [fields](proto), [fields](ext) }
-    operations Operations { [fields]() }
-    component_rows Rows {
-        RootStorage for [Root] { [fields](proto), [fields](ext), [fields](empty) }
-        ItemStorage for [Item] { [fields](empty), [fields](empty), [fields](empty) }
+composition! {
+    impl for TestComposition: Root, StillClock, u8, Contributions;
+    parts [Proto, Ext, Trailing];
+    views {
+        RootView for Root;
+        ItemView for Item under Root key u32;
     }
-    kind_tables Pack, Tables {
-        root: Root [(), ()] handler [NoNeeds]
-            components [ValueState, ObservedState, PublisherState, StreamState, AckedState, DatagramState],
-        item: Item [(), ()] handler [NoNeeds] components [] build [BuildItem],
+    scoped {
+        [FrameFields] on [Root] needs [List![Mut<Value>, Mut<Observed>, Mut<Acked>]];
+        [BumpValue] on [Root] needs [Mut<Value>];
+        [SummaryFields] on [Root] needs [List![Mut<Acked>, Mut<Value>]];
+        [WriterFields] on [Root] needs [List![Mut<StreamQueue>, Mut<Publisher>, Mut<DatagramQueue>]];
+        [PlanningFields] on [Root] needs [
+            List![Mut<Value>, Mut<StreamQueue>, Mut<Publisher>, Mut<DatagramQueue>]
+        ];
     }
-    root_build [BuildRoot]
+    operations Operations { [operations]() }
 }
 
 struct ReceiveProto;
@@ -528,7 +535,10 @@ fn each_frame_lends_its_part_alone_and_the_protocol_part_borrows_in_steps() {
         Some(vec![(40, 40), (42, 40), (43, 43), (48, 43), (48, 48)])
     );
     let acked = driver
-        .operate(&KeyAddress::here(), |view| (view.acked.0, view.acked.1))
+        .operate(&KeyAddress::here(), |view| {
+            let acked = ViewField::<Acked>::field(&view);
+            (acked.0, acked.1)
+        })
         .unwrap();
     // Each summary saw the value the protocol part had just written.
     assert_eq!(acked, Some((8, 48)));
@@ -569,9 +579,13 @@ fn each_planned_item_lends_its_writer_alone_both_changing_the_publisher() {
     let mut driver = Driver::<TestComposition>::new(StillClock, (), list![(), (), ()], 0);
     let root = KeyAddress::here();
     driver
-        .operate(&root, |view| {
-            view.stream.0.extend([1, 2, 3]);
-            view.datagrams.0.extend([9, 8]);
+        .operate(&root, |mut view| {
+            ViewField::<StreamQueue>::field_mut(&mut view)
+                .0
+                .extend([1, 2, 3]);
+            ViewField::<DatagramQueue>::field_mut(&mut view)
+                .0
+                .extend([9, 8]);
         })
         .unwrap();
     let packet = driver
@@ -591,7 +605,10 @@ fn each_planned_item_lends_its_writer_alone_both_changing_the_publisher() {
         .unwrap();
     assert_eq!(packet, Some(vec![1, 2, 8, 3]));
     let publisher = driver
-        .operate(&root, |view| (view.publisher.changes, view.publisher.last))
+        .operate(&root, |view| {
+            let publisher = ViewField::<Publisher>::field(&view);
+            (publisher.changes, publisher.last)
+        })
         .unwrap();
     // The datagram, then the stream queue emptied.
     assert_eq!(publisher, Some((2, 0)));
@@ -602,7 +619,9 @@ fn packet_writer_reborrows_its_fields_while_the_planner_is_live() {
     let mut driver = Driver::<TestComposition>::new(StillClock, (), list![(), (), ()], 0);
     let root = KeyAddress::here();
     driver
-        .operate(&root, |view| view.stream.0.push(13))
+        .operate(&root, |mut view| {
+            ViewField::<StreamQueue>::field_mut(&mut view).0.push(13)
+        })
         .unwrap();
     let readback = driver.operate_named().fill_while_planning(&root, |loan| {
         let PlanningAndWriters {

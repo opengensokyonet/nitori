@@ -370,10 +370,21 @@ composition! {
         StreamView for Stream under Conn key u32;
     }
     handlers [Conn: ConnHandler];
+    scoped {
+        stream_state [StreamState] on [Stream] needs [List![Mut<Flow>, Ref<Tally>, OwnKey<u32>]];
+    }
     operations WalkOperations { [read_tally]() }
 }
 
 // ------------------------------------------------------------------ the walk
+
+fn take_flow(view: StreamView<'_>) -> &mut Flow {
+    ViewField::<Flow>::into_field(view)
+}
+
+fn take_tally(view: StreamView<'_>) -> &Tally {
+    ViewField::<Tally>::into_field(view)
+}
 
 fn stream(id: u32) -> KeyAddress<Conn, Stream> {
     KeyAddress::<Conn, Conn>::child::<Stream, _>(id)
@@ -419,6 +430,28 @@ fn walk() {
             "added stream 2: Ok(())",
             "call: settled",
         ]
+    );
+
+    assert_eq!(
+        driver.operate(&stream(2), |view| {
+            let flow = take_flow(view);
+            flow.credit += 1;
+            flow.id
+        }),
+        Ok(Some(2))
+    );
+    assert_eq!(
+        driver.operate(&stream(2), |view| take_tally(view).started),
+        Ok(Some(2))
+    );
+    assert_eq!(
+        driver
+            .operate_named()
+            .stream_state(&stream(2), |list_pat![flow, tally, key]| {
+                assert_eq!(key, 2);
+                (flow.id, flow.credit, tally.started)
+            }),
+        Ok(Some((2, 21, 2)))
     );
 
     // 3. From outside: the full view of stream 1 wakes its flow at Mid.

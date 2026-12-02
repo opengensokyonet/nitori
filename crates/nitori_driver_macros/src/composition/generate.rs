@@ -5,9 +5,10 @@ use quote::{format_ident, quote};
 use syn::{Ident, Result, Type};
 
 use super::{
-    Answers, Model, answer,
+    Answers, BuiltFields, Model, answer,
     declarations::spelling,
     needs::{BuildNeeds, Needs, prefix},
+    scoped,
 };
 
 pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenStream> {
@@ -140,7 +141,9 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
                 }
                 let field = &component.field;
                 view_fields.push(quote! {
-                    impl ::nitori_driver::driver::ViewField<#ty> for #view<'_> {
+                    impl<'a> ::nitori_driver::driver::ViewField<#ty> for #view<'a> {
+                        type Field = &'a mut #ty;
+                        fn into_field(self) -> Self::Field { self.#path #field }
                         fn field(&self) -> &#ty { self.#path #field }
                         fn field_mut(&mut self) -> &mut #ty { self.#path #field }
                         fn waker(&self) -> ::nitori_driver::need::ComponentWaker {
@@ -150,6 +153,23 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
                 });
             }
         }
+    }
+    if !model.composition.scoped.is_empty() {
+        let scoped::Plans {
+            helpers,
+            declarations,
+        } = scoped::generate(model)?;
+        let operations = format_ident!("__nitori_{q}_scoped_operations");
+        callbacks.push(quote! {
+            #(#helpers)*
+            #[allow(non_snake_case)]
+            macro_rules! #operations {
+                (operations [$($next:tt)+] ($($state:tt)*) ()) => {
+                    $($next)+! { $($state)* => [#(#declarations)*] }
+                };
+            }
+        });
+        operation_refs.push(quote!([#operations]()));
     }
     // Model::new ensures the first view exists and is the root.
     let root_view = child_views.remove(0);
@@ -287,13 +307,11 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
         .collect();
     let mut uses_key = false;
     let mut borrows_parent = false;
-    let mut fields = Vec::new();
     let mut constructors = Vec::new();
-    for component in &node.components {
-        let ty = component.ty;
-        let owner = &parts[component.owner];
-        let own = &own_args[component.owner];
-        let field = &component.field;
+    for step in &node.builders {
+        let ty = step.ty;
+        let owner = &parts[step.owner];
+        let own = &own_args[step.owner];
         let BuildNeeds {
             values,
             uses_key: key,
@@ -301,16 +319,32 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
         } = answer(answers, ty, "Build")?.build(model, index)?;
         uses_key |= key;
         borrows_parent |= parent;
-        constructors.push(quote! {
-            let #field = <#ty as ::nitori_driver::component::Build<
+        let constructor = quote! {
+            <#ty as ::nitori_driver::component::Build<
                 #owner, ::nitori_driver::call::PartsOf<#q>, #kind
             >>::build::<::nitori_driver::need::EmptyPos>(
                 _start, #own, args,
                 ::nitori_driver::need::LoanValues::into_view(::nitori_driver::nitori_hetero::list![#(#values),*]),
-            );
-        });
-        fields.push(field);
+            )
+        };
+        let construction = match &step.fields {
+            BuiltFields::One(index) => {
+                let field = &node.components[*index].field;
+                quote!(let #field = #constructor;)
+            }
+            BuiltFields::Group(range) => {
+                let outputs = &node.components[range.clone()];
+                let fields = outputs.iter().map(|component| &component.field);
+                let types = outputs.iter().map(|component| component.ty);
+                quote! {
+                    let ::nitori_driver::nitori_hetero::list_pat![#(#fields),*]:
+                        ::nitori_driver::nitori_hetero::List![#(#types),*] = #constructor;
+                }
+            }
+        };
+        constructors.push(construction);
     }
+    let fields = node.components.iter().map(|component| &component.field);
     let row = quote! {
         let ::nitori_driver::nitori_hetero::list_pat![#(#own_args),*] = args;
         #(#constructors)*

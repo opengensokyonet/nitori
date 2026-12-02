@@ -5,11 +5,12 @@ mod generate;
 pub(crate) mod migration;
 pub(crate) mod migration_binding;
 mod needs;
+mod scoped;
 mod substitution;
 
 use std::collections::{HashMap, HashSet};
 
-use declarations::{ReactsTo, Shares, at, bracket_list, callback_path, kw, spelling};
+use declarations::{Constructor, ReactsTo, Shares, at, bracket_list, callback_path, kw, spelling};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{
@@ -30,6 +31,7 @@ struct Composition {
     parts: Vec<Type>,
     views: Vec<View>,
     handlers: Vec<Handler>,
+    scoped: Vec<scoped::Plan>,
     operations: Option<Operations>,
     budget: Option<Type>,
 }
@@ -69,6 +71,18 @@ impl Parse for Composition {
         } else {
             Vec::new()
         };
+        let scoped = if input.peek(kw::scoped) {
+            input.parse::<kw::scoped>()?;
+            let declarations;
+            braced!(declarations in input);
+            let mut plans = Vec::new();
+            while !declarations.is_empty() {
+                plans.push(declarations.parse()?);
+            }
+            plans
+        } else {
+            Vec::new()
+        };
         let operations = if input.peek(kw::operations) {
             input.parse::<kw::operations>()?;
             let name = input.parse()?;
@@ -96,6 +110,7 @@ impl Parse for Composition {
             parts,
             views: parsed,
             handlers,
+            scoped,
             operations,
             budget,
         })
@@ -264,6 +279,20 @@ fn parts(composition: &Composition, tokens: TokenStream) -> Result<Vec<Shares>> 
                     *ty = substitute.resolve(ty);
                 }
             }
+            for row in &mut shares.constructors {
+                row.kind = composition.share_kind(substitute.resolve(&row.kind));
+                for entry in &mut row.items {
+                    match entry {
+                        Constructor::One(ty) => *ty = substitute.resolve(ty),
+                        Constructor::Group { builder, outputs } => {
+                            *builder = substitute.resolve(builder);
+                            for output in outputs {
+                                *output = substitute.resolve(output);
+                            }
+                        }
+                    }
+                }
+            }
             for row in &mut shares.reactions {
                 row.kind = composition.share_kind(substitute.resolve(&row.kind));
                 for reaction in &mut row.items {
@@ -299,10 +328,22 @@ struct Component<'a> {
     plan: Ident,
 }
 
+struct BuildStep<'a> {
+    ty: &'a Type,
+    owner: usize,
+    fields: BuiltFields,
+}
+
+enum BuiltFields {
+    One(usize),
+    Group(std::ops::Range<usize>),
+}
+
 struct Node<'a> {
     view: &'a View,
     parent: Option<usize>,
     components: Vec<Component<'a>>,
+    builders: Vec<BuildStep<'a>>,
     calls: Vec<&'a Type>,
     lifecycle: [Vec<&'a Type>; 2],
     handler: Option<&'a Type>,
@@ -356,9 +397,10 @@ impl<'a> Model<'a> {
             }
             let mut components = Vec::new();
             let mut calls = Vec::new();
+            let mut builders = Vec::new();
             let mut used = HashMap::new();
             for (owner, shares) in parts.iter().enumerate() {
-                for ty in at(&shares.components, &view.kind) {
+                let mut register = |components: &mut Vec<Component<'a>>, ty: &'a Type| {
                     if let Some(previous) = used.insert(spelling(ty), ty) {
                         let mut error = Error::new_spanned(
                             ty,
@@ -377,6 +419,35 @@ impl<'a> Model<'a> {
                         field: format_ident!("component_{column}"),
                         plan: format_ident!("{}Component{column}", view.name),
                     });
+                    Ok(column)
+                };
+                for ty in at(&shares.components, &view.kind) {
+                    builders.push(BuildStep {
+                        ty,
+                        owner,
+                        fields: BuiltFields::One(register(&mut components, ty)?),
+                    });
+                }
+                for constructor in at(&shares.constructors, &view.kind) {
+                    match constructor {
+                        Constructor::One(ty) => builders.push(BuildStep {
+                            ty,
+                            owner,
+                            fields: BuiltFields::One(register(&mut components, ty)?),
+                        }),
+                        Constructor::Group { builder, outputs } => {
+                            // Each constructor appends its output columns contiguously.
+                            let first = components.len();
+                            for ty in outputs {
+                                register(&mut components, ty)?;
+                            }
+                            builders.push(BuildStep {
+                                ty: builder,
+                                owner,
+                                fields: BuiltFields::Group(first..components.len()),
+                            });
+                        }
+                    }
                 }
                 calls.extend(at(&shares.calls, &view.kind));
             }
@@ -384,6 +455,7 @@ impl<'a> Model<'a> {
                 view,
                 parent,
                 components,
+                builders,
                 calls,
                 lifecycle: [Vec::new(), Vec::new()],
                 handler: handlers.remove(&kind),
@@ -448,7 +520,9 @@ impl<'a> Model<'a> {
         for node in &self.nodes {
             for component in &node.components {
                 push(component.ty, "Component")?;
-                push(component.ty, "Build")?;
+            }
+            for builder in &node.builders {
+                push(builder.ty, "Build")?;
             }
             for &call in &node.calls {
                 push(call, "CallKind")?;

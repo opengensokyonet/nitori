@@ -254,6 +254,18 @@ impl<Row, Fields: NonEmpty<Head = Row>> FirstPartRow for Fields {
 /// The view selects the nearest node with the requested type. Use its
 /// `parent` view to access components higher on the chain.
 pub trait ViewField<T> {
+    /// The component reference carried by the view. Generated operation
+    /// views carry an exclusive reference with the lifetime of the loan.
+    type Field: core::ops::Deref<Target = T>;
+
+    /// Consumes the view and returns its component reference.
+    ///
+    /// The reference keeps the original loan lifetime. Use `field` or
+    /// `field_mut` to keep the view for further access. To consume a view
+    /// for an ancestor explicitly, pass its `parent` view. A reference
+    /// returned from an exclusive view can also be coerced to a shared one.
+    fn into_field(self) -> Self::Field;
+
     /// Borrows the component.
     fn field(&self) -> &T;
     /// Borrows the component exclusively.
