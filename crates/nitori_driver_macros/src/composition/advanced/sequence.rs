@@ -151,7 +151,7 @@ fn steps(model: &Model<'_>, kind: usize, read: bool) -> (TokenStream, Vec<Ident>
     (steps, keys)
 }
 
-fn address(model: &Model<'_>, kind: usize, keys: &[Ident]) -> TokenStream {
+pub(super) fn address(model: &Model<'_>, kind: usize, keys: &[Ident]) -> TokenStream {
     let path = route(model, kind);
     let target = &model.nodes[kind].view.kind;
     let mut address = quote!(::nitori_driver::structure::KeyAddress::<#target, #target>::here());

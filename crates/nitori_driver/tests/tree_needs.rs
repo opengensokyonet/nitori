@@ -5,16 +5,23 @@
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
+    future::Future,
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    task::{Context, Wake, Waker},
 };
 
 use nitori_driver::{
     __private::calls::StillClock,
-    component::{ArgsOf, Build, Component, Part, PartList},
+    component::{ArgsOf, Build, Component, ComponentView, Part, PartList},
     composition,
-    driver::{Driver, Edit, HandlerFor},
+    driver::{Driver, Edit, HandlerFor, ViewField},
     export_needs,
     id::Numbered,
-    need::{At, Mut, Pos, Ref, SingleView, Under, View},
+    need::{At, EachChild, Members, Mut, OwnAddress, OwnKey, Pos, Ref, SingleView, Under, View},
     nitori_hetero::{List, list, list_pat},
     part,
     request::{HandleRequest, NodeRequest, UndeliveredReason},
@@ -148,15 +155,44 @@ macro_rules! value_at {
                 Self(*value)
             }
         }
-
-        #[export_needs]
-        impl<L: PartList<L>> Component<Fields, L, $kind> for $component {}
     };
 }
 value_at!(OptionalValue, OptionalChild);
 value_at!(LeafValue, Leaf);
 
+#[export_needs]
+impl<L: PartList<L>> Component<Fields, L, OptionalChild> for OptionalValue {}
+
+#[export_needs]
+impl<L: PartList<L>> Component<Fields, L, Leaf> for LeafValue {
+    type Needs = List![
+        Under<RootMark, Ref<OptionalValue>>,
+        OwnKey<u32>,
+        OwnAddress<KeyAddress<Root, Leaf>>,
+    ];
+
+    fn wake<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>) {
+        let ComponentView {
+            state,
+            needs: list_pat![optional, key, address],
+        } = view;
+        assert_eq!(address, leaf_at(key));
+        state.0 += optional.iter().map(|(_, node)| node.0).sum::<u32>() + key;
+    }
+}
+
 struct Q;
+
+fn leaf_at(key: u32) -> KeyAddress<Root, Leaf> {
+    KeyAddress::child::<Leaf, _>(key)
+}
+
+fn select_leaf(
+    _: &nitori_driver::call::RootMut<'_, Q>,
+    _: &nitori_driver::structure::KeyRoute<Root>,
+) -> KeyAddress<Root, Leaf> {
+    leaf_at(3)
+}
 composition! {
     impl for Q: Root, StillClock, u8;
     parts [Fields];
@@ -166,7 +202,10 @@ composition! {
         LeafView for Leaf under Root key u32;
     }
     handlers [Root: AddNodes];
-    locators { [RootMark] on [Root] => |_root, _from| KeyAddress::here(); }
+    locators {
+        [RootMark] on [Root] => |_root, _from| KeyAddress::here();
+        [LeafValue] on [Leaf] => select_leaf;
+    }
     scoped {
         shapes [Shapes] on [Root]
             needs [List![Under<RootMark, Ref<RootMark>>, Under<RootMark, Ref<OptionalValue>>]];
@@ -174,6 +213,15 @@ composition! {
         optional [ReadOptional] on [Root] needs [Under<RootMark, Ref<OptionalValue>>];
         nested_optional [ReadNested] on [Root]
             needs [Under<RootMark, Under<OptionalValue, Ref<OptionalValue>>>];
+        below_key [BelowKey] on [Leaf] needs [
+            List![Under<RootMark, Ref<OptionalValue>>, OwnKey<u32>, OwnAddress<KeyAddress<Root, Leaf>>]
+        ];
+        located_leaf [LocatedLeaf] on [Leaf] needs [
+            At<LeafValue, List![Mut<LeafValue>, OwnKey<u32>, OwnAddress<KeyAddress<Root, Leaf>>]>
+        ];
+        each_fixed [EachFixed] on [Root] needs [
+            EachChild<RootMark, LeafValue, List![Under<RootMark, Ref<OptionalValue>>, OwnKey<u32>]>
+        ];
         leaves [Leaves] on [Leaf] needs [Under<RootMark, Mut<LeafValue>>];
         both [Both] on [Root]
             needs [List![Under<RootMark, Mut<LeafValue>>, Under<RootMark, Mut<OptionalValue>>]];
@@ -246,11 +294,11 @@ fn keyed_members_split_own_branch_and_share_a_reused_at_target() {
         Ok(Some(35))
     );
     assert_eq!(
-        driver
+        without_allocations(|| driver
             .operate_named()
             .shared_root(&at, |list_pat![first, second]| {
                 (first.0, core::ptr::eq(first, second))
-            }),
+            })),
         Ok(Some((41, true)))
     );
 }
@@ -287,4 +335,98 @@ fn single_and_optional_paths_do_not_allocate() {
         }),
         Ok(Some(Some(17))),
     );
+}
+
+#[test]
+fn loans_below_a_key_and_at_a_selected_sibling_do_not_allocate() {
+    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    add(&mut driver, Add::Leaf(9, 90));
+    add(&mut driver, Add::Leaf(3, 30));
+    add(&mut driver, Add::Optional(17));
+
+    let from = leaf_at(9);
+    assert_eq!(
+        without_allocations(|| driver
+            .operate_named()
+            .below_key(&from, |list_pat![optional, key, address]| {
+                (optional.map(|node| node.0), key, address)
+            })),
+        Ok(Some((Some(17), 9, leaf_at(9)))),
+    );
+    assert_eq!(
+        without_allocations(|| driver.operate_named().located_leaf(
+            &from,
+            |list_pat![leaf, key, address]| {
+                leaf.0 += 1;
+                (leaf.0, key, address)
+            }
+        )),
+        Ok(Some((31, 3, leaf_at(3)))),
+    );
+}
+
+#[test]
+fn each_child_fixed_projection_does_not_allocate() {
+    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    add(&mut driver, Add::Leaf(9, 90));
+    add(&mut driver, Add::Leaf(3, 30));
+    add(&mut driver, Add::Optional(17));
+
+    assert_eq!(
+        without_allocations(|| driver.operate_named().each_fixed(
+            &KeyAddress::here(),
+            |mut scope| {
+                let mut total = 0;
+                scope.for_each_mut(|&key, list_pat![optional, own_key]| {
+                    assert_eq!(key, own_key);
+                    total += key + optional.unwrap().0;
+                });
+                total
+            }
+        )),
+        Ok(Some(46)),
+    );
+}
+
+#[derive(Default)]
+struct TestWaker(AtomicBool);
+
+impl Wake for TestWaker {
+    fn wake(self: Arc<Self>) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+#[test]
+fn component_projection_below_a_key_does_not_allocate() {
+    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    add(&mut driver, Add::Leaf(9, 90));
+    add(&mut driver, Add::Optional(17));
+    let at = leaf_at(9);
+
+    let signal = Arc::new(TestWaker::default());
+    let waker = Waker::from(signal.clone());
+    let mut cx = Context::from_waker(&waker);
+    assert!(Pin::new(&mut driver).poll(&mut cx).is_pending());
+    driver
+        .operate(&at, |view| {
+            view.wakes.wake(&ViewField::<LeafValue>::waker(&view), 0)
+        })
+        .unwrap();
+    assert!(signal.0.load(Ordering::Relaxed));
+    assert!(without_allocations(|| Pin::new(&mut driver).poll(&mut cx)).is_pending());
+    assert_eq!(
+        driver.operate(&at, |view| ViewField::<LeafValue>::field(&view).0),
+        Ok(Some(116))
+    );
+}
+
+#[test]
+#[should_panic(
+    expected = "At selector `select_leaf` plan `tree_needs::LocatedLeaf` for kind `tree_needs::Leaf`"
+)]
+fn selector_panic_names_the_locator_plan_and_kind() {
+    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    add(&mut driver, Add::Leaf(9, 90));
+    let _ = driver.operate_named().located_leaf(&leaf_at(9), |_| ());
 }

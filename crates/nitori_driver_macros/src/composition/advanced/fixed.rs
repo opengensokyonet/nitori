@@ -7,8 +7,12 @@ use quote::{format_ident, quote};
 
 use super::{
     Model,
-    emit::{children, column_name, edge_storage, kind_context, lent_clock, member_route, wake_box},
+    emit::{
+        children, column_name, edge_storage, kind_context, lent_clock, locator_label, member_route,
+        wake_box,
+    },
     resolve::{Borrow, Column, Plan, Selection},
+    selector_name, sequence,
 };
 
 pub(super) fn projection(
@@ -17,17 +21,71 @@ pub(super) fn projection(
     plan: &Plan<'_>,
     state: Option<Column>,
 ) -> Option<(TokenStream, TokenStream)> {
-    let mut routes = BTreeSet::new();
-    if !plan
-        .needs
-        .iter()
-        .all(|selection| fixed(selection, &mut routes))
-        || routes.is_empty()
-    {
-        return None;
+    let mut leaves = Vec::new();
+    for selection in &plan.needs {
+        leaves_at_lend_point(selection, &mut leaves);
     }
+    let locators = leaves
+        .iter()
+        .filter_map(|selection| match selection {
+            Selection::At {
+                target, selector, ..
+            } => Some((*target, *selector)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let initial =
+        quote!(let address = ::nitori_driver::structure::resolve_node(&root, at.route())?;);
+    let (path_origin, locate) = if locators.iter().all(|(target, _)| *target == 0) {
+        // A root selector cannot introduce a second instance of a kind.
+        let check = locators
+            .iter()
+            .map(|&(target, locator)| locator_address(model, target, locator));
+        (
+            origin,
+            quote! {
+                #initial
+                #(let _ = { #check };)*
+            },
+        )
+    } else if let [(target, locator)] = locators.as_slice()
+        && state.is_none_or(|state| state.kind == 0)
+        && leaves.iter().all(|need| match need {
+            Selection::At { .. }
+            | Selection::Requests(_)
+            | Selection::Clock(_)
+            | Selection::Wakes(_)
+            | Selection::Address(0) => true,
+            Selection::Component(column, _) | Selection::Waker(column) => column.kind == 0,
+            _ => false,
+        })
+    {
+        // All fields are borrowed relative to the one selected path.
+        let check = locator_address(model, *target, locator);
+        (
+            *target,
+            quote! {
+                ::nitori_driver::structure::resolve_node(&root, at.route())?;
+                let (selected, address) = { #check };
+                let at = &selected;
+            },
+        )
+    } else {
+        return None;
+    };
 
-    let mut kinds: BTreeSet<_> = model.chain(origin).collect();
+    let mut routes = BTreeSet::new();
+    let mut keys = BTreeSet::new();
+    for selection in leaves {
+        let need = match selection {
+            Selection::At { need, .. } => need,
+            other => other,
+        };
+        if !fixed(model, need, &mut routes, &mut keys) {
+            return None;
+        }
+    }
+    let mut kinds: BTreeSet<_> = model.chain(path_origin).collect();
     for &(anchor, member) in &routes {
         kinds.extend(model.chain(member).take_while(|&kind| kind != anchor));
         kinds.insert(anchor);
@@ -36,17 +94,26 @@ pub(super) fn projection(
         let route = member_route(model, anchor, member);
         quote!(<#route as ::nitori_driver::need::MemberRoute>::HAS_KEYS)
     });
-    let steps = model.chain(origin).collect::<Vec<_>>();
+    let steps = model.chain(path_origin).collect::<Vec<_>>();
+    let read_keys = steps.iter().any(|kind| keys.contains(kind));
+    let read_route = read_keys.then(|| quote!(let _route = at.route();));
     let steps = steps.windows(2).rev().map(|edge| {
         let (child, parent) = (edge[0], edge[1]);
         let handle = handle(child);
         let parent_kind = &model.nodes[parent].view.kind;
         let child_kind = &model.nodes[child].view.kind;
+        let key = key_binding(child);
+        let read_key = read_keys.then(|| quote! {
+            let step = ::nitori_driver::driver::child_key_step::<#parent_kind, #child_kind, _>(_route)?;
+            let #key = Some(step.key);
+            let _route = step.below;
+        });
         quote! {
             let (#handle, address) = ::nitori_driver::driver::child_address::<#parent_kind, #child_kind, _>(&address)?;
+            #read_key
         }
     });
-    let row = rows(model, plan, 0, origin, &kinds);
+    let row = rows(model, plan, 0, path_origin, &kinds, &keys);
     let q = &model.composition.name;
     let contexts = model.nodes.iter().enumerate().map(|(i, node)| {
         let kind = &node.view.kind;
@@ -64,7 +131,8 @@ pub(super) fn projection(
         values
     };
     let body = quote! {
-        let address = ::nitori_driver::structure::resolve_node(&root, at.route())?;
+        #locate
+        #read_route
         #(#steps)*
         let _ = address;
         let _node_0 = Some(root.into_parts());
@@ -76,9 +144,45 @@ pub(super) fn projection(
     Some((quote!(false #(|| #keyed)*), body))
 }
 
-fn fixed(selection: &Selection<'_>, routes: &mut BTreeSet<(usize, usize)>) -> bool {
+fn locator_address(model: &Model<'_>, target: usize, locator: &super::Locator) -> TokenStream {
+    let label = locator_label(locator);
+    let selector = selector_name(model, locator);
+    let kind = &model.nodes[target].view.kind;
+    quote! {
+        let selected = #selector(&root, at.route());
+        let selected_address = ::nitori_driver::driver::expect_live_plan::<#kind, __NitoriPlan, _>(
+            ::nitori_driver::structure::resolve_node(&root, selected.route()), #label
+        );
+        (selected, selected_address)
+    }
+}
+
+fn leaves_at_lend_point<'s, 'a>(selection: &'s Selection<'a>, leaves: &mut Vec<&'s Selection<'a>>) {
+    if let Selection::List(items) = selection {
+        for item in items {
+            leaves_at_lend_point(item, leaves);
+        }
+    } else {
+        leaves.push(selection);
+    }
+}
+
+fn fixed(
+    model: &Model<'_>,
+    selection: &Selection<'_>,
+    routes: &mut BTreeSet<(usize, usize)>,
+    keys: &mut BTreeSet<usize>,
+) -> bool {
     match selection {
-        Selection::At { .. } | Selection::Key(..) | Selection::Address(_) => false,
+        Selection::At { .. } => false,
+        Selection::Key(kind, _) => {
+            keys.insert(*kind);
+            true
+        }
+        Selection::Address(kind) => {
+            keys.extend(model.chain(*kind).filter(|kind| *kind != 0));
+            true
+        }
         Selection::Under {
             anchor,
             member,
@@ -86,11 +190,15 @@ fn fixed(selection: &Selection<'_>, routes: &mut BTreeSet<(usize, usize)>) -> bo
             ..
         } => {
             routes.insert((*anchor, *member));
-            fixed(need, routes)
+            fixed(model, need, routes, keys)
         }
-        Selection::List(items) => items.iter().all(|item| fixed(item, routes)),
+        Selection::List(items) => items.iter().all(|item| fixed(model, item, routes, keys)),
         _ => true,
     }
+}
+
+fn key_binding(kind: usize) -> Ident {
+    format_ident!("_key_{kind}")
 }
 
 fn handle(kind: usize) -> Ident {
@@ -111,6 +219,7 @@ fn rows(
     kind: usize,
     origin: usize,
     kinds: &BTreeSet<usize>,
+    keys: &BTreeSet<usize>,
 ) -> TokenStream {
     let current = node(kind);
     let exists = present(kind);
@@ -122,11 +231,11 @@ fn rows(
         match borrow {
             Borrow::Shared => {
                 bindings.push(quote!(#name));
-                values.push(quote!(Some(&_row.data.#field)));
+                values.push((quote!(Some(&_row.data.#field)), quote!(None)));
             }
             Borrow::Exclusive => {
                 bindings.push(quote!(mut #name));
-                values.push(quote!(Some(&mut _row.data.#field)));
+                values.push((quote!(Some(&mut _row.data.#field)), quote!(None)));
             }
         }
     }
@@ -136,7 +245,7 @@ fn rows(
         let ty = component.ty;
         let name = column_name(column, "waker");
         bindings.push(quote!(#name));
-        values.push(quote!(Some(#name)));
+        values.push((quote!(Some(#name)), quote!(None)));
         quote!(let #name = ::nitori_driver::driver::waker_source(&_row).component::<#ty>(&_row.data.#field);)
     }).collect::<Vec<_>>();
     let descendants = children(model, kind)
@@ -154,12 +263,23 @@ fn rows(
     });
     for (&child, store) in descendants.iter().zip(&stores) {
         let next = node(child);
-        bindings.push(quote!(#next));
         if model.chain(origin).any(|on_path| child == on_path) {
             let handle = handle(child);
-            values.push(quote!(#store.get_mut(#handle)));
+            bindings.push(quote!(#next));
+            values.push((quote!(#store.get_mut(#handle)), quote!(None)));
+        } else if keys.contains(&child) {
+            let key = key_binding(child);
+            bindings.push(quote!((#key, #next)));
+            values.push((
+                quote!(#store.iter_mut().next().map_or((None, None), |(key, node)| (Some(key), Some(node)))),
+                quote!((None, None)),
+            ));
         } else {
-            values.push(quote!(#store.iter_mut().next().map(|(_, node)| node)));
+            bindings.push(quote!(#next));
+            values.push((
+                quote!(#store.iter_mut().next().map(|(_, node)| node)),
+                quote!(None),
+            ));
         }
     }
     if bindings.is_empty() {
@@ -174,10 +294,10 @@ fn rows(
             let ::nitori_driver::nitori_hetero::list_pat![#(#stores),*] = stores;
         }
     };
-    let empty = values.iter().map(|_| quote!(None));
+    let (values, empty): (Vec<_>, Vec<_>) = values.into_iter().unzip();
     let rest = descendants
         .into_iter()
-        .map(|child| rows(model, plan, child, origin, kinds));
+        .map(|child| rows(model, plan, child, origin, kinds, keys));
     quote! {
         let #exists = #current.is_some();
         let (#(#bindings,)*) = if let Some(_row) = #current {
@@ -204,6 +324,27 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>) -> TokenStream {
             let name = column_name(*column, "waker");
             quote!(#name?)
         }
+        Selection::Key(kind, ty) => {
+            let key = key_binding(*kind);
+            quote!({
+                let key: #ty = ::core::clone::Clone::clone(#key?);
+                key
+            })
+        }
+        Selection::Address(kind) => {
+            let keys = model
+                .chain(*kind)
+                .rev()
+                .skip(1)
+                .map(key_binding)
+                .collect::<Vec<_>>();
+            let address = sequence::address(model, *kind, &keys);
+            quote!({
+                #(let #keys = #keys?;)*
+                #address
+            })
+        }
+        Selection::At { need, .. } => materialize(model, need),
         Selection::Requests(kind) => {
             let cx = kind_context(*kind);
             quote!(#cx.requests)
@@ -228,6 +369,5 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>) -> TokenStream {
                 <#route as ::nitori_driver::need::MemberRoute>::from_single(value)
             })
         }
-        _ => unreachable!("the fixed projection only emits fixed selections"),
     }
 }
