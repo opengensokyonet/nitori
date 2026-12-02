@@ -57,16 +57,18 @@ impl Needs {
                 if let Ok((word, args)) = type_word(&need.resolved)
                     && let ("OwnKey", [ty]) = (word.as_str(), args.as_slice())
                 {
-                    return match &child.view.child {
-                        Some(child) if spelling(ty) == spelling(&child.key) => Ok(None),
-                        Some(child) => Err(Error::new_spanned(
+                    return match child
+                        .view
+                        .child
+                        .as_ref()
+                        .and_then(|child| child.key.as_ref())
+                    {
+                        Some(key) if spelling(ty) == spelling(key) => Ok(None),
+                        Some(key) => Err(Error::new_spanned(
                             ty,
-                            format!(
-                                "the new node's key is registered as `{}`",
-                                spelling(&child.key)
-                            ),
+                            format!("the new node's key is registered as `{}`", spelling(key)),
                         )),
-                        None => Err(Error::new_spanned(ty, "the root has no key")),
+                        None => Err(Error::new_spanned(ty, "the new node has no declared key")),
                     };
                 }
                 let parent = child.parent.ok_or_else(|| {
@@ -276,7 +278,14 @@ fn field(
             let (node, _) = component(model, at, anchor, None)?;
             return field(model, start, node, inner, None);
         }
-        ("OwnKey", [ty]) if owner.is_none() && model.nodes[at].view.child.is_some() => {
+        ("OwnKey", [ty])
+            if owner.is_none()
+                && model.nodes[at]
+                    .view
+                    .child
+                    .as_ref()
+                    .is_some_and(|child| child.key.is_some()) =>
+        {
             let prefix = prefix(model, start, at);
             (quote!(clone), quote!(#prefix key), quote!(#ty))
         }

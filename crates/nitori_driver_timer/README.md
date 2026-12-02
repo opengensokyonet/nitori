@@ -13,50 +13,21 @@ they were set with; the driver itself knows nothing of timers.
 
 `nitori_driver_timer::Part<Q>` keeps the table and that call at the root of
 the composition `Q`, with its clock and priority. Add it to the
-composition's list of parts, include the timer field in the root view and
-component row, and register the timer poll in `operations`. Declare the
-timer table's component loan and list it in the root's `kind_tables` row.
+composition's list of parts. The composition generates the root row and
+the timer call's loan.
 
 ```rust,ignore
-use nitori_driver::{call::NoNeeds, composition, nitori_hetero::List};
-use nitori_driver_timer::TimerTable;
-
-type Timers = nitori_driver_timer::Part<Conn>;
-type Table = TimerTable<SysClock, ConnPriority>;
-
-macro_rules! timer_state {
-    (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
-        $($callback)+! { $($state)* => [
-            component [TimerState] [TimerLoan] owner [Timers] state [Table]
-                on [ConnRoot] from [ConnView<'a>] output [list] {
-                    lend TimerFields { mut timers: Table }
-                }
-        ] }
-    };
-}
+use nitori_driver::composition;
 
 composition! {
-    impl for Conn: ConnRoot, List![Base, Timers], SysClock, ConnPriority;
-    root_view ConnView, ConnWakers from ConnStorage {
-        [base_share](), [nitori_driver_timer::__timer_root_view](Conn),
-    }
-    operations ConnOperations {
-        [base_share](), [timer_state](), [nitori_driver_timer::__timer_operations](Conn),
-    }
-    component_rows ConnRows {
-        ConnStorage for [ConnRoot] {
-            [base_share](), [nitori_driver_timer::__timer_root_view](Conn),
-        }
-    }
-    kind_tables ConnPack, ConnTables {
-        conn: ConnRoot [(), ()] handler [NoNeeds] components [BaseState, TimerState],
-    }
-    root_build [BuildConn]
+    impl for Conn: ConnRoot, SysClock, ConnPriority;
+    parts [Base, nitori_driver_timer::Part<Conn>];
+    views { ConnView for ConnRoot; }
 }
 ```
 
-The [crate example](src/lib.rs) defines the component loans and root
-constructor and shows how to set a timer through the root view.
+The [crate example](src/lib.rs) uses `ViewField` to set a timer through the
+root view.
 `Part<Q>` has the same type-level number in every composition. The
 composition type needs no number.
 

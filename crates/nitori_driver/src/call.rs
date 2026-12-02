@@ -24,7 +24,7 @@
 //! driver's reaction points are proved once, where it is written, into
 //! the opaque [`Composition::Pack`], through which the driver lends them.
 //!
-//! A call whose plan borrows a single named component of the root:
+//! A call whose plan borrows a single component of the root:
 //!
 //! ```
 //! #![feature(impl_trait_in_assoc_type)]
@@ -33,13 +33,14 @@
 //! use nitori_driver::{
 //!     __private::calls::StillClock,
 //!     call::{CallFamily, CallKind, Composition, Declared, LoanNeeds},
-//!     component::{Component, Part, PartList},
-//!     __migration_composition,
-//!     driver::Driver,
+//!     component::{ArgsOf, Build, Component, Part, PartList},
+//!     composition, export_needs,
+//!     driver::{Driver, ViewField},
 //!     id::Numbered,
-//!     need::Mut,
+//!     need::{Mut, Pos, View},
 //!     nitori_hetero::{List, list, list::List0},
-//!     structure::{KeyAddress, NodeKind, Share},
+//!     part,
+//!     structure::{KeyAddress, NodeKind},
 //! };
 //!
 //! #[derive(Numbered)]
@@ -49,14 +50,19 @@
 //! }
 //! #[derive(Numbered)]
 //! struct Total(u32);
-//! impl<L: PartList<L>> Component<Counter, L, Root> for Total {
-//!     type Needs = List0;
+//! #[export_needs]
+//! impl<L: PartList<L>> Build<Counter, L, Root> for Total {
+//!     fn build<P: Pos>(_: &mut (), _: &(), _: &ArgsOf<L>, _: View<'_, Self::BuildNeeds, P>) -> Self {
+//!         Self(0)
+//!     }
 //! }
+//! #[export_needs]
+//! impl<L: PartList<L>> Component<Counter, L, Root> for Total {}
 //!
-//! struct CountPlan;
+//! #[export_needs]
 //! impl<Q: Composition> CallKind<Q, Root> for Counting {
 //!     type Needs = Mut<Total>;
-//!     type Plan = Declared<CountPlan>;
+//!     type Plan = Declared<Self>;
 //!     type Op = Self;
 //!     fn start(_: &mut ()) -> Self {
 //!         Counting::new()
@@ -72,45 +78,24 @@
 //!
 //! #[derive(Numbered)]
 //! struct Counter;
-//! impl<L> Part<L> for Counter {
-//!     type Args = ();
-//!     type Shares = List![Share<Root, List![Total], List![Counting]>];
-//! }
-//!
-//! macro_rules! counter_share {
-//!     ([$($callback:tt)+] ($($state:tt)*) ()) => {
-//!         $($callback)+! { $($state)* => [total: Total] }
-//!     };
-//!     (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
-//!         $($callback)+! { $($state)* => [
-//!             call [CountPlan] [CountLoan] needs [Mut<Total>] on [Root]
-//!                 from [RootView<'a>] output [scalar] {
-//!                     lend CountFields { mut total: Total }
-//!                 }
-//!             component [TotalState] [TotalLoan] owner [Counter] state [Total] on [Root]
-//!                 from [RootView<'a>] output [list] {
-//!                     lend TotalFields { mut total: Total }
-//!                 }
-//!             build root [BuildRoot] on [Root] {
-//!                 |_start, _args| { RootStorage::from_fields(Total(0)) }
-//!             }
-//!         ] }
-//!     };
+//! part! {
+//!     impl<L> Part<L> for Counter {
+//!         type Args = ();
+//!         components [Root: [Total]];
+//!         calls [Root: [Counting]];
+//!     }
 //! }
 //!
 //! struct Q;
-//! __migration_composition! {
-//!     impl for Q: Root, List![Counter], StillClock, u8;
-//!     root_view RootView, RootWakers from RootStorage { [counter_share]() }
-//!     operations Ops { [counter_share]() }
-//!     component_rows Rows { RootStorage for [Root] { [counter_share]() } }
-//!     kind_tables Pack, Tables { root: Root [(), ()] components [TotalState] }
-//!     root_build [BuildRoot]
+//! composition! {
+//!     impl for Q: Root, StillClock, u8;
+//!     parts [Counter];
+//!     views { RootView for Root; }
 //! }
 //!
 //! let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
 //! let _ = Pin::new(&mut driver).poll(&mut Context::from_waker(Waker::noop()));
-//! let total = driver.operate(&KeyAddress::here(), |RootView { total, .. }| total.0);
+//! let total = driver.operate(&KeyAddress::here(), |view| ViewField::<Total>::field(&view).0);
 //! assert_eq!(total, Ok(Some(1)));
 //! ```
 

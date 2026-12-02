@@ -13,7 +13,7 @@ use declarations::{ReactsTo, Shares, at, bracket_list, callback_path, kw, spelli
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{
-    Error, GenericParam, Ident, Path, Result, Token, Type, braced, bracketed,
+    Error, GenericParam, Ident, Path, Result, Token, Type, Visibility, braced, bracketed,
     parse::{Parse, ParseStream, Parser},
     punctuated::Punctuated,
 };
@@ -26,6 +26,7 @@ struct Composition {
     root: Type,
     clock: Type,
     priority: Type,
+    contributions: Option<Type>,
     parts: Vec<Type>,
     views: Vec<View>,
     handlers: Vec<Handler>,
@@ -43,6 +44,12 @@ impl Parse for Composition {
         let clock = input.parse()?;
         input.parse::<Token![,]>()?;
         let priority = input.parse()?;
+        let contributions = if input.peek(Token![,]) {
+            input.parse::<Token![,]>()?;
+            Some(input.parse()?)
+        } else {
+            None
+        };
         input.parse::<Token![;]>()?;
         input.parse::<kw::parts>()?;
         let parts = bracket_list(input)?;
@@ -85,6 +92,7 @@ impl Parse for Composition {
             root,
             clock,
             priority,
+            contributions,
             parts,
             views: parsed,
             handlers,
@@ -100,32 +108,41 @@ struct Operations {
 }
 
 struct View {
+    visibility: Visibility,
     name: Ident,
     kind: Type,
     child: Option<ChildView>,
 }
 struct ChildView {
     parent: Type,
-    key: Type,
+    key: Option<Type>,
 }
 impl Parse for View {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let visibility = input.parse()?;
         let name = input.parse()?;
         input.parse::<Token![for]>()?;
         let kind = input.parse()?;
         let child = if input.peek(kw::under) {
             input.parse::<kw::under>()?;
             let parent = input.parse()?;
-            input.parse::<kw::key>()?;
-            Some(ChildView {
-                parent,
-                key: input.parse()?,
-            })
+            let key = if input.peek(kw::key) {
+                input.parse::<kw::key>()?;
+                Some(input.parse()?)
+            } else {
+                None
+            };
+            Some(ChildView { parent, key })
         } else {
             None
         };
         input.parse::<Token![;]>()?;
-        Ok(Self { name, kind, child })
+        Ok(Self {
+            visibility,
+            name,
+            kind,
+            child,
+        })
     }
 }
 
@@ -146,12 +163,6 @@ impl Parse for Handler {
 
 pub(crate) fn collect_parts(input: TokenStream) -> Result<TokenStream> {
     let composition: Composition = syn::parse2(input.clone())?;
-    if composition.parts.is_empty() {
-        return Err(Error::new_spanned(
-            &composition.name,
-            "declare at least one part",
-        ));
-    }
     let paths = composition
         .parts
         .iter()
@@ -248,13 +259,13 @@ fn parts(composition: &Composition, tokens: TokenStream) -> Result<Vec<Shares>> 
                 Substitution::for_receiver(&exported.parameters, &exported.receiver, actual);
             let mut shares = exported.declaration;
             for row in shares.components.iter_mut().chain(&mut shares.calls) {
-                row.kind = substitute.resolve(&row.kind);
+                row.kind = composition.share_kind(substitute.resolve(&row.kind));
                 for ty in &mut row.items {
                     *ty = substitute.resolve(ty);
                 }
             }
             for row in &mut shares.reactions {
-                row.kind = substitute.resolve(&row.kind);
+                row.kind = composition.share_kind(substitute.resolve(&row.kind));
                 for reaction in &mut row.items {
                     reaction.point = substitute.resolve(&reaction.point);
                     reaction.reaction = substitute.resolve(&reaction.reaction);
@@ -263,6 +274,18 @@ fn parts(composition: &Composition, tokens: TokenStream) -> Result<Vec<Shares>> 
             shares
         })
         .collect())
+}
+
+impl Composition {
+    fn share_kind(&self, kind: Type) -> Type {
+        let name = &self.name;
+        let root_of_composition: Type = syn::parse_quote!(nitori_driver::call::RootOf<#name>);
+        if spelling(&kind) == spelling(&root_of_composition) {
+            self.root.clone()
+        } else {
+            kind
+        }
+    }
 }
 
 fn path_spelling(path: &Path) -> String {

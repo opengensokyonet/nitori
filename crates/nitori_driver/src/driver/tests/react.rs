@@ -29,53 +29,49 @@ use super::{
 use crate::{
     component::{Build, Part},
     driver::{Driver, OperateError, ShortReaction},
+    export_needs,
     id::Numbered,
     need::{ComponentWaker, Mut, OwnKey, Pos, Ref, RequestBox, Requests, View, WakeBox},
-    react::{NodeEnding, NodeStarted, Reaction, ReactionPoint, ReactsTo},
+    part,
+    react::{NodeEnding, NodeStarted, Reaction, ReactionPoint},
     request::{HandleRequest, NodeRequest},
-    structure::{KeyAddress, Share},
+    structure::KeyAddress,
 };
 
 /// Notes the nodes added and ending, below the top.
 #[derive(Numbered)]
 struct Watch;
-impl<L> Part<L> for Watch {
-    type Args = ();
-    type Shares = List![
-        Share<
-            Top,
-            List![],
-            List![],
-            List![
-                ReactsTo<NodeStarted<Leaf>, LeafStarted>,
-                ReactsTo<NodeEnding<Leaf>, LeafEnding>,
-                ReactsTo<ObserveLeaves, CountLeaves>,
-                ReactsTo<ObserveLeaves, FinishObservation>,
-                ReactsTo<InspectLeaf, WatchFromTop>,
+part! {
+    impl<L> Part<L> for Watch {
+        type Args = ();
+        components [];
+        reactions [
+            Top: [
+                NodeStarted<Leaf> => LeafStarted,
+                NodeEnding<Leaf> => LeafEnding,
+                ObserveLeaves => CountLeaves,
+                ObserveLeaves => FinishObservation,
+                InspectLeaf => WatchFromTop,
             ],
-        >,
-        Share<
-            Leaf,
-            List![],
-            List![],
-            List![
-                ReactsTo<NodeEnding<Leaf>, LeafEndingHere>,
-                ReactsTo<NodeStarted<Twig>, TwigStarted>,
-                ReactsTo<NodeEnding<Twig>, TwigEnding>,
-                ReactsTo<InspectLeaf, WatchFromLeaf>,
-                ReactsTo<AdjustLeaf, AdjustPolls>,
+            Leaf: [
+                NodeEnding<Leaf> => LeafEndingHere,
+                NodeStarted<Twig> => TwigStarted,
+                NodeEnding<Twig> => TwigEnding,
+                InspectLeaf => WatchFromLeaf,
+                AdjustLeaf => AdjustPolls,
             ],
-        >,
-    ];
+        ];
+    }
 }
 /// Notes the top added, and ends it.
 #[derive(Numbered)]
 pub struct Quit;
-impl<L> Part<L> for Quit {
-    type Args = ();
-    type Shares = List![
-        Share<Top, List![], List![], List![ReactsTo<NodeStarted<Top>, EndTopAtStart>]>,
-    ];
+part! {
+    impl<L> Part<L> for Quit {
+        type Args = ();
+        components [];
+        reactions [Top: [NodeStarted<Top> => EndTopAtStart]];
+    }
 }
 
 /// At the top, to a leaf added.
@@ -127,6 +123,7 @@ impl Reaction<NodeEnding<Twig>> for TwigEnding {
 }
 /// At the top, to the top added: it asks the top to end.
 pub struct EndTopAtStart;
+#[export_needs]
 impl Reaction<NodeStarted<Top>> for EndTopAtStart {
     type Needs = nitori_hetero::List![Requests<NodeRequest<Top, Top>>];
     fn run<Q: Pos>(view: View<'_, Self::Needs, Q>, _: ()) {
@@ -280,12 +277,12 @@ impl Reaction<AdjustLeaf> for AdjustPolls {
 
 #[derive(Numbered)]
 struct Audit;
-impl<L> Part<L> for Audit {
-    type Args = ();
-    type Shares = List![
-        Share<Top, List![], List![], List![ReactsTo<InspectLeaf, AuditFromTop>]>,
-        Share<Leaf, List![], List![], List![ReactsTo<InspectLeaf, AuditFromLeaf>]>,
-    ];
+part! {
+    impl<L> Part<L> for Audit {
+        type Args = ();
+        components [];
+        reactions [Top: [InspectLeaf => AuditFromTop], Leaf: [InspectLeaf => AuditFromLeaf]];
+    }
 }
 
 struct AuditFromTop;

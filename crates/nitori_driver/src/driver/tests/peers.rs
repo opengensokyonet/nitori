@@ -12,8 +12,9 @@ use crate::{
     component::{Component, Part, PartList},
     driver::{BuildChild, child_key_step, child_storage},
     id::Numbered,
+    part,
     react::NodeStarted,
-    structure::{KeyAddress, NodeKind, Share, SlotVec},
+    structure::{KeyAddress, NodeKind, SlotVec},
 };
 
 #[derive(Numbered)]
@@ -44,9 +45,11 @@ impl NodeKind for Claim {
 
 #[derive(Numbered)]
 struct PartWithStates;
-impl<P> Part<P> for PartWithStates {
-    type Args = ();
-    type Shares = List![Share<Source, List![State]>, Share<Claim, List![State]>];
+part! {
+    impl<P> Part<P> for PartWithStates {
+        type Args = ();
+        components [Source: [State], Claim: [State]];
+    }
 }
 
 #[derive(Numbered)]

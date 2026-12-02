@@ -13,8 +13,7 @@ use super::parts::*;
 use crate::{
     component::Held,
     id::Numbered,
-    react::{NodeEnding, NodeStarted, ReactsTo},
-    structure::{AtMostOne, End, Node, NodeKind, Share, SlotVec, insert},
+    structure::{AtMostOne, End, Node, NodeKind, SlotVec, insert},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,44 +127,6 @@ pub struct Loss;
 #[derive(Numbered)]
 pub struct Watch;
 pub type Parts = List![Core, Loss, Watch];
-
-/// What the core reacts to at the connection, of either structure.
-type CoreAtConnReacts = List![
-    ReactsTo<NodeStarted<LinkPath>, StartedAtConn>,
-    ReactsTo<NodeEnding<LinkPath>, EndingAtConn>,
-];
-/// The shares of the core part.
-pub type CoreShares = List![
-    Share<Conn1, List![ConnCore, Keys], List![], CoreAtConnReacts>,
-    Share<Conn2, List![ConnCore, Keys], List![], CoreAtConnReacts>,
-    Share<Entry, List![Credit, LinkLimit]>,
-    Share<
-        LinkPath,
-        List![LinkCore, Planner],
-        crate::call::tests::CoreLinkCalls,
-        List![
-            ReactsTo<PacketsSent, RA1>,
-            ReactsTo<NodeStarted<LinkPath>, StartedAtLink>,
-            ReactsTo<NodeEnding<LinkPath>, EndingAtLink>,
-        ],
-    >,
-];
-/// The shares of the loss part.
-pub type LossShares = List![
-    Share<Conn1, List![RecoveryFactory], List![], List![ReactsTo<PacketsSent, RA2>]>,
-    Share<Conn2, List![SentRecords, RecoveryFactory], List![], List![ReactsTo<PacketsSent, RA2>]>,
-    Share<LogicalPath, List![SentRecords]>,
-    Share<
-        LinkPath,
-        List![],
-        crate::call::tests::LossLinkCalls,
-    >,
-    Share<Recovery, List![Congestion]>,
-];
-/// The shares of the watch.
-pub type WatchShares = List![
-    Share<LinkPath, List![Held<Rtt>]>,
-];
 
 fn entry(l: u32) -> Node<Entry, Parts> {
     Node::new(list![

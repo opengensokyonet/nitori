@@ -13,18 +13,19 @@ use std::{
 };
 
 use nitori_driver::{
-    call::{NoNeeds, PartsOf},
-    component::{ArgsOf, Build, Component, ComponentView, EndCause, PartList},
+    component::{ArgsOf, Build, Component, ComponentView, EndCause, Part, PartList},
     composition,
-    driver::{Driver, Edit, HandlerFor, child_key_step},
+    driver::{Driver, Edit, HandlerFor, ViewField},
+    export_needs,
     id::Numbered,
-    need::{ComponentWaker, EmptyPos, Mut, OwnKey, Pos, View, WakerOf},
+    need::{Mut, OwnKey, Pos, View, WakerOf},
     nitori_hetero::{List, list, list::List0, list_pat},
+    part,
     request::{HandleRequest, NodeRequest},
-    structure::{KeyAddress, NodeKind, Share, SlotVec},
+    structure::{KeyAddress, NodeKind, SlotVec},
 };
 
-type Table = nitori_driver_timer::TimerTable<FakeClock, Level>;
+pub type Table = nitori_driver_timer::TimerTable<FakeClock, Level>;
 
 std::thread_local! {
     static LOG: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
@@ -158,8 +159,9 @@ impl NodeKind for Leaf {
 }
 /// Adds the leaf of the number it is asked.
 pub struct Adding;
+#[export_needs]
 impl HandleRequest<Top, Level> for Adding {
-    type Needs = List0;
+    type Needs = List![];
     fn handle<P: HandlerFor<Top, Self, Level>>(mut edit: Edit<'_, Top, P>, key: u32) {
         if key >= 1000 {
             let _ = edit.end::<Leaf, _>(&(key - 1000), ());
@@ -174,6 +176,7 @@ impl HandleRequest<Top, Level> for Adding {
 /// A leaf's alarm: it notes its wakes.
 #[derive(Numbered)]
 pub struct Alarm(pub u32);
+#[export_needs]
 impl<L: PartList<L>> Build<Run, L, Leaf> for Alarm {
     type BuildNeeds = List![OwnKey<u32>];
     fn build<P: Pos>(
@@ -187,8 +190,17 @@ impl<L: PartList<L>> Build<Run, L, Leaf> for Alarm {
     }
 }
 
+#[export_needs]
 impl<L: PartList<L>> Component<Run, L, Leaf> for Alarm {
-    type Needs = List![Mut<Table>, WakerOf<Alarm>];
+    // Match the spelling registered by the timer part.
+    #[rustfmt::skip]
+    type Needs = List![
+        Mut<nitori_driver_timer::TimerTable<
+            nitori_driver::call::ClockOf<AlarmDriver>,
+            nitori_driver::call::PriorityOf<AlarmDriver>
+        >>,
+        WakerOf<Alarm>
+    ];
     fn wake<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>) {
         let ComponentView {
             state: me,
@@ -217,79 +229,22 @@ impl<L: PartList<L>> Component<Run, L, Leaf> for Alarm {
 /// The part with the alarms.
 #[derive(Numbered)]
 pub struct Run;
-impl<L> nitori_driver::component::Part<L> for Run {
-    type Args = ();
-    type Shares = List![Share<Leaf, List![Alarm]>];
-}
-
-macro_rules! alarms {
-    ([$($callback:tt)+] ($($state:tt)*) (root)) => {
-        $($callback)+! { $($state)* => [] }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (leaf)) => {
-        $($callback)+! { $($state)* => [alarm: Alarm] }
-    };
-    (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
-        $($callback)+! { $($state)* => [
-            component [TimerState] [TimerStateLoan]
-                owner [nitori_driver_timer::Part<AlarmDriver>] state [Table]
-                on [Top] from [AlarmRootView<'a>] output [list] {
-                    lend TimerStateFields { mut timers: Table }
-                }
-            component [AlarmState] [AlarmStateLoan] owner [Run] state [Alarm]
-                on [Leaf] from [AlarmLeafView<'a>] output [list] {
-                    lend AlarmStateFields {
-                        mut alarm: Alarm,
-                        mut parent.timers as timers: Table,
-                        copy wakers.alarm as alarm_waker: ComponentWaker,
-                    }
-                }
-            build root [BuildAlarmRoot] on [Top] {
-                |start, args| {
-                    let list_pat![_, timer_args] = args;
-                    let timers = <Table as Build<
-                        nitori_driver_timer::Part<AlarmDriver>, PartsOf<AlarmDriver>, Top,
-                    >>::build::<EmptyPos>(start, timer_args, args, List0);
-                    AlarmRootStorage::from_fields(timers)
-                }
-            }
-            build child [BuildAlarmLeaf] on [Leaf] {
-                |_root, at, start, args, _context| {
-                    let list_pat![own, _] = args;
-                    let key = *child_key_step::<Top, Leaf, _>(at.route())?.key;
-                    let alarm = <Alarm as Build<Run, PartsOf<AlarmDriver>, Leaf>>::build::<EmptyPos>(
-                        start, own, args, list![key],
-                    );
-                    Some(AlarmLeafStorage::from_fields(alarm))
-                }
-            }
-        ] }
-    };
+part! {
+    impl<L> Part<L> for Run {
+        type Args = ();
+        components [Leaf: [Alarm]];
+    }
 }
 
 pub struct AlarmDriver;
 composition! {
-    impl for AlarmDriver: Top, List![Run, nitori_driver_timer::Part<AlarmDriver>], FakeClock, Level;
-    pub root_view AlarmRootView, AlarmRootWakers from AlarmRootStorage {
-        [nitori_driver_timer::__timer_root_view](AlarmDriver),
+    impl for AlarmDriver: Top, FakeClock, Level;
+    parts [Run, nitori_driver_timer::Part<AlarmDriver>];
+    views {
+        pub AlarmRootView for Top;
+        pub AlarmLeafView for Leaf under Top key u32;
     }
-    pub operations AlarmOperations {
-        [nitori_driver_timer::__timer_operations](AlarmDriver),
-        [alarms](),
-    }
-    node_views {
-        pub AlarmLeafView, AlarmLeafWakers for [Leaf] from AlarmLeafStorage
-            via [[Top => Leaf; AlarmRootView]] { [alarms](leaf) }
-    }
-    component_rows pub AlarmRows {
-        pub AlarmRootStorage for [Top] { [alarms](root), [nitori_driver_timer::__timer_root_view](AlarmDriver) }
-        pub AlarmLeafStorage for [Leaf] { [alarms](leaf), [alarms](root) }
-    }
-    kind_tables pub AlarmPack, AlarmTables {
-        root: Top [(), ()] handler [NoNeeds] components [TimerState],
-        leaf: Leaf [(), ()] handler [NoNeeds] components [AlarmState] build [BuildAlarmLeaf],
-    }
-    root_build [BuildAlarmRoot]
+    handlers [Top: Adding];
 }
 
 pub fn leaf(id: u32) -> KeyAddress<Top, Leaf> {
@@ -314,16 +269,18 @@ pub fn poll(d: &mut Driver<AlarmDriver>, waker: &Waker) {
 }
 
 pub fn set(d: &mut Driver<AlarmDriver>, id: u32, at: Duration, priority: Level) {
-    d.operate(&leaf(id), |view| {
-        view.parent.timers.set(at, &view.wakers.alarm, priority);
+    d.operate(&leaf(id), |mut view| {
+        let waker = ViewField::<Alarm>::waker(&view);
+        ViewField::<Table>::field_mut(&mut view).set(at, &waker, priority);
     })
     .unwrap()
     .unwrap();
 }
 
 pub fn clear(d: &mut Driver<AlarmDriver>, id: u32) {
-    d.operate(&leaf(id), |view| {
-        view.parent.timers.clear(&view.wakers.alarm);
+    d.operate(&leaf(id), |mut view| {
+        let waker = ViewField::<Alarm>::waker(&view);
+        ViewField::<Table>::field_mut(&mut view).clear(&waker);
     })
     .unwrap()
     .unwrap();

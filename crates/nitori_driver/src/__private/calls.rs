@@ -31,7 +31,8 @@ pub struct Total(pub u32);
 #[derive(Debug, Default, Numbered)]
 pub struct Count(pub u32);
 macro_rules! from_default {
-    ($($c:ty),*) => {$(
+    ($($c:ident),*) => {$(
+        #[crate::export_needs]
         impl<O: Part<L>, L: PartList<L>, K: NodeKind> Build<O, L, K> for $c {
             fn build<P: Pos>(
                 _: &mut K::Start,
@@ -43,10 +44,16 @@ macro_rules! from_default {
             }
         }
 
+        #[crate::export_needs]
         impl<O: Part<L>, L: PartList<L>, K: NodeKind> Component<O, L, K> for $c {}
     )*};
 }
 from_default!(Total, Count);
+
+#[cfg(test)]
+pub(crate) use {
+    __nitori_Build_Count, __nitori_Build_Total, __nitori_Component_Count, __nitori_Component_Total,
+};
 
 /// A clock that stands still at zero.
 #[derive(Clone, Debug)]

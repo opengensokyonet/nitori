@@ -2,21 +2,23 @@
 //! find another part's arguments, and the composition can have its own
 //! list of contributions.
 #![feature(impl_trait_in_assoc_type)]
+#[macro_use]
 mod common;
 
 use std::{future::Future, pin::Pin, task::Context};
 
 use nitori_driver::{
-    call::{NoNeeds, PartsOf},
     capability::{Contribute, ContributionOf, EachRun, PartContribution},
     component::{ArgsOf, Build, Component, FindArgs, Part, PartList, part_args},
     composition,
-    driver::{Driver, ShortContribution},
+    driver::{Driver, ShortContribution, ViewField},
+    export_needs,
     id::Numbered,
-    need::{EmptyPos, Pos, View},
-    nitori_hetero::{List, list, list::List0, list_pat},
+    need::{Pos, View},
+    nitori_hetero::{List, list, list::List0},
+    part,
     request::NodeRequest,
-    structure::{KeyAddress, Share},
+    structure::KeyAddress,
 };
 
 use common::*;
@@ -24,15 +26,20 @@ use common::*;
 /// The part whose component reads its own arguments and another part's.
 #[derive(Numbered)]
 pub struct Base;
-impl<L> Part<L> for Base {
-    type Args = u64;
-    type Shares = List![Share<Leaf, List![Reads]>];
+part! {
+    impl<L> Part<L> for Base {
+        type Args = u64;
+        components [Leaf: [Reads]];
+    }
 }
 /// The part whose arguments are read.
 #[derive(Numbered)]
 pub struct Other;
-impl<L> Part<L> for Other {
-    type Args = u32;
+part! {
+    impl<L> Part<L> for Other {
+        type Args = u32;
+        components [];
+    }
 }
 /// A leaf's component: what it was handed, and what it found.
 #[derive(Numbered)]
@@ -40,8 +47,9 @@ pub struct Reads {
     own: u64,
     other: Option<u32>,
 }
+#[export_needs]
 impl<L: PartList<L> + FindArgs<Other, L>> Build<Base, L, Leaf> for Reads {
-    type BuildNeeds = List0;
+    type BuildNeeds = List![];
 
     fn build<P: Pos>(_: &mut (), own: &u64, args: &ArgsOf<L>, _: View<'_, List0, P>) -> Self {
         Reads {
@@ -51,8 +59,9 @@ impl<L: PartList<L> + FindArgs<Other, L>> Build<Base, L, Leaf> for Reads {
     }
 }
 
+#[export_needs]
 impl<L: PartList<L> + FindArgs<Other, L>> Component<Base, L, Leaf> for Reads {
-    type Needs = List0;
+    type Needs = List![];
 }
 
 /// A family, and what the composition's list gives for `Other`.
@@ -68,45 +77,11 @@ impl EachRun<Tally, u32> for OtherTally {
     }
 }
 
-type TimerPart = nitori_driver_timer::Part<Q>;
-type Table = nitori_driver_timer::TimerTable<FakeClock, Level>;
 type TallyHandle = ShortContribution<Tally, ContributionOf<Other, Tally, Q>>;
 
-macro_rules! parts_fields {
-    ([$($callback:tt)+] ($($state:tt)*) (empty)) => {
-        $($callback)+! { $($state)* => [] }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (leaf)) => {
-        $($callback)+! { $($state)* => [reads: Reads] }
-    };
+macro_rules! tally_operation {
     (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
         $($callback)+! { $($state)* => [
-            component [TimerState] [TimerLoan] owner [TimerPart] state [Table]
-                on [Top] from [RootView<'a>] output [list] {
-                    lend TimerFields { mut timers: Table }
-                }
-            component [ReadsState] [ReadsLoan] owner [Base] state [Reads]
-                on [Leaf] from [LeafView<'a>] output [list] {
-                    lend ReadFields { mut reads: Reads }
-                }
-            build root [BuildRoot] on [Top] {
-                |start, args| {
-                    let list_pat![_, _, own] = args;
-                    let timers = <Table as Build<TimerPart, PartsOf<Q>, Top>>::build::<EmptyPos>(
-                        start, own, args, List0,
-                    );
-                    RootStorage::from_fields(timers)
-                }
-            }
-            build child [BuildLeaf] on [Leaf] {
-                |_root, _at, start, args, _context| {
-                    let list_pat![own, _, _] = args;
-                    let reads = <Reads as Build<Base, PartsOf<Q>, Leaf>>::build::<EmptyPos>(
-                        start, own, args, List0,
-                    );
-                    Some(LeafStorage::from_fields(reads))
-                }
-            }
             scoped tally [TallyPlan] [TallyHandle] on [Top] {
                 |_root, _at, _context| { Some(TallyHandle::HANDLE) }
             }
@@ -116,23 +91,14 @@ macro_rules! parts_fields {
 
 struct Q;
 composition! {
-    impl for Q: Top, List![Base, Other, TimerPart], FakeClock, Level,
-        List![PartContribution<Other, Tally, OtherTally>];
-    root_view RootView, RootWakers from RootStorage { [nitori_driver_timer::__timer_root_view](Q) }
-    operations Operations { [nitori_driver_timer::__timer_operations](Q), [parts_fields]() }
-    node_views {
-        LeafView, LeafWakers for [Leaf] from LeafStorage
-            via [[Top => Leaf; RootView]] { [parts_fields](leaf) }
+    impl for Q: Top, FakeClock, Level, List![PartContribution<Other, Tally, OtherTally>];
+    parts [Base, Other, nitori_driver_timer::Part<Q>];
+    views {
+        RootView for Top;
+        LeafView for Leaf under Top key u32;
     }
-    component_rows Rows {
-        RootStorage for [Top] { [parts_fields](empty), [parts_fields](empty), [nitori_driver_timer::__timer_root_view](Q) }
-        LeafStorage for [Leaf] { [parts_fields](leaf), [parts_fields](empty), [parts_fields](empty) }
-    }
-    kind_tables Pack, Tables {
-        root: Top [(), ()] handler [NoNeeds] components [TimerState],
-        leaf: Leaf [(), ()] handler [NoNeeds] components [ReadsState] build [BuildLeaf],
-    }
-    root_build [BuildRoot]
+    handlers [Top: Adding];
+    operations Operations { [tally_operation]() }
 }
 
 #[test]
@@ -147,7 +113,10 @@ fn timer_part_with_part_args_and_listed_contributions() {
     let (_, w) = outer();
     let _ = Pin::new(&mut d).poll(&mut Context::from_waker(&w));
     let read = d
-        .operate(&leaf(1), |view| (view.reads.own, view.reads.other))
+        .operate(&leaf(1), |view| {
+            let reads = ViewField::<Reads>::field(&view);
+            (reads.own, reads.other)
+        })
         .unwrap()
         .unwrap();
     assert_eq!(read, (7, Some(9)));

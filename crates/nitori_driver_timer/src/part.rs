@@ -2,14 +2,9 @@
 
 use core::marker::PhantomData;
 
-use nitori_driver::{
-    call::{ClockOf, Composition, PriorityOf, RootOf},
-    id::Numbered,
-    nitori_hetero::List,
-    structure::Share,
-};
+use nitori_driver::{id::Numbered, part};
 
-use crate::{TimerCallPriority, TimerTable, fire::FireTimers};
+use crate::TimerCallPriority;
 
 /// The part that keeps the timer table, and the call that wakes what is
 /// due, at the root of the composition `Q`, with its clock and its
@@ -25,10 +20,6 @@ use crate::{TimerCallPriority, TimerTable, fire::FireTimers};
 /// number.
 pub struct Part<Q>(PhantomData<fn() -> Q>);
 
-/// The static declaration of the timer poll's loan.
-#[doc(hidden)]
-pub struct TimerPoll;
-
 mod number {
     use nitori_driver::id::Numbered;
     /// What the number of [`Part`](super::Part) is: one for every
@@ -41,19 +32,26 @@ impl<Q> Numbered for Part<Q> {
     type Number = <number::TimerPart as Numbered>::Number;
 }
 
-impl<L, Q> nitori_driver::component::Part<L> for Part<Q>
-where
-    Q: Composition,
-    PriorityOf<Q>: TimerCallPriority,
-{
-    type Args = ();
-    type Shares = List![
-        Share<
-            RootOf<Q>,
-            List![TimerTable<ClockOf<Q>, PriorityOf<Q>>],
-            List![FireTimers<ClockOf<Q>, PriorityOf<Q>>],
-        >
-    ];
+part! {
+    pub impl<L, Q> nitori_driver::component::Part<L> for Part<Q>
+    where
+        Q: nitori_driver::call::Composition,
+        nitori_driver::call::PriorityOf<Q>: TimerCallPriority,
+    {
+        type Args = ();
+        components [nitori_driver::call::RootOf<Q>: [
+            nitori_driver_timer::TimerTable<
+                nitori_driver::call::ClockOf<Q>,
+                nitori_driver::call::PriorityOf<Q>
+            >
+        ]];
+        calls [nitori_driver::call::RootOf<Q>: [
+            nitori_driver_timer::FireTimers<
+                nitori_driver::call::ClockOf<Q>,
+                nitori_driver::call::PriorityOf<Q>
+            >
+        ]];
+    }
 }
 
 /// Publishes the timer call's named borrowing plan.
@@ -63,7 +61,10 @@ macro_rules! __timer_operations {
     (operations [$($callback:tt)+] ($($state:tt)*) ($composition:ty)) => {
         $($callback)+! {
             $($state)* => [
-                call [$crate::TimerPoll] [TimerPollLoan]
+                call [$crate::FireTimers<
+                    $crate::__driver::call::ClockOf<$composition>,
+                    $crate::__driver::call::PriorityOf<$composition>,
+                >] [TimerPollLoan]
                     needs [$crate::TimerNeeds<
                         $crate::__driver::call::ClockOf<$composition>,
                         $crate::__driver::call::PriorityOf<$composition>

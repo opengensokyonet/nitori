@@ -4,7 +4,7 @@ mod common;
 
 use std::time::Duration;
 
-use nitori_driver::driver::Driver;
+use nitori_driver::driver::{Driver, ViewField};
 
 use common::*;
 
@@ -14,7 +14,7 @@ const fn s(n: u64) -> Duration {
 
 fn wake(d: &mut Driver<AlarmDriver>, id: u32, priority: Level) {
     d.operate(&leaf(id), |view| {
-        view.wakes.wake(&view.wakers.alarm, priority)
+        view.wakes.wake(&ViewField::<Alarm>::waker(&view), priority)
     })
     .unwrap()
     .unwrap();

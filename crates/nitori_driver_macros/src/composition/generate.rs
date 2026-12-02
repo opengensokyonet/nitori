@@ -15,6 +15,12 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
     let root = &model.composition.root;
     let clock = &model.composition.clock;
     let priority = &model.composition.priority;
+    let contributions = model
+        .composition
+        .contributions
+        .as_ref()
+        .map(|ty| quote!(, #ty));
+    let visibility = &model.nodes[0].view.visibility;
     let parts = &model.composition.parts;
     let layout = format_ident!("{q}Rows");
     let default_operations = format_ident!("{q}Operations");
@@ -45,6 +51,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
     let root_build = format_ident!("{q}Build0");
     for (index, node) in model.nodes.iter().enumerate() {
         let view = &node.view.name;
+        let view_visibility = &node.view.visibility;
         let kind = &node.view.kind;
         let storage = format_ident!("{view}Storage");
         let wakers = format_ident!("{view}Wakers");
@@ -71,7 +78,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
                 quote!([#share]())
             })
             .collect::<Vec<_>>();
-        rows.push(quote!(#storage for [#kind] { #(#field_callbacks),* }));
+        rows.push(quote!(#view_visibility #storage for [#kind] { #(#field_callbacks),* }));
         if let Some(child) = &node.view.child {
             let path = route(model, index);
             let via = path.iter().map(|&(parent, child)| {
@@ -81,15 +88,15 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
                 let child = &model.nodes[child].view.kind;
                 quote!([#parent => #child; #ancestor])
             });
-            let key = &child.key;
+            let key = child.key.as_ref().map(|ty| quote!(key [#ty]));
             child_views.push(quote! {
-                #view, #wakers for [#kind] from #storage key [#key]
+                #view_visibility #view, #wakers for [#kind] from #storage #key
                     via [#(#via)*] { #(#field_callbacks),* }
             });
         } else {
             child_views.insert(
                 0,
-                quote!(root_view #view, #wakers from #storage { #(#field_callbacks),* }),
+                quote!(#view_visibility root_view #view, #wakers from #storage { #(#field_callbacks),* }),
             );
         }
 
@@ -150,12 +157,12 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
         #(#callbacks)*
         ::nitori_driver::__compose_registered! {
             component_visibility [fields];
-            impl for #q: #root, ::nitori_driver::nitori_hetero::List![#(#parts),*], #clock, #priority;
+            impl for #q: #root, ::nitori_driver::nitori_hetero::List![#(#parts),*], #clock, #priority #contributions;
             #root_view
-            operations #operation_set { #(#operation_refs,)* #explicit_operations }
+            #visibility operations #operation_set { #(#operation_refs,)* #explicit_operations }
             node_views { #(#child_views)* }
-            component_rows #layout { #(#rows)* }
-            kind_tables #pack, #tables { #(#kind_tables),* }
+            component_rows #visibility #layout { #(#rows)* }
+            kind_tables #visibility #pack, #tables { #(#kind_tables),* }
             root_build [#root_build]
             #budget
         }
@@ -298,7 +305,7 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
             let #field = <#ty as ::nitori_driver::component::Build<
                 #owner, ::nitori_driver::call::PartsOf<#q>, #kind
             >>::build::<::nitori_driver::need::EmptyPos>(
-                start, #own, args,
+                _start, #own, args,
                 ::nitori_driver::need::LoanValues::into_view(::nitori_driver::nitori_hetero::list![#(#values),*]),
             );
         });
@@ -310,7 +317,7 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
         #storage::from_fields(#(#fields),*)
     };
     if node.parent.is_none() {
-        return Ok(quote! { build root [#plan] on [#kind] { |start, args| { #row } } });
+        return Ok(quote! { build root [#plan] on [#kind] { |_start, args| { #row } } });
     }
     let mut ancestors = Vec::new();
     let path = route(model, index);
@@ -359,7 +366,7 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
     };
     Ok(quote! {
         build child [#plan] on [#kind] {
-            |_root, _at, start, args, _context| {
+            |_root, _at, _start, args, _context| {
                 #lookup
                 #parent_view
                 Some({ #row })

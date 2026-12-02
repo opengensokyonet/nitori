@@ -15,9 +15,12 @@ use crate::{
     component::{
         ArgsOf, Build, Component, ComponentView, Constructors, EndCause, Group, One, Part, PartList,
     },
-    driver::{Driver, Edit, HandlerFor},
+    composition,
+    driver::{Driver, Edit, HandlerFor, ViewField},
+    export_needs,
     id::Numbered,
-    need::{EmptyPos, Mut, OwnKey, Pos, View},
+    need::{Mut, OwnKey, Pos, View},
+    part,
     request::{HandleRequest, NodeRequest},
     structure::{KeyAddress, NodeKind, Share, SlotVec},
     test_fixtures::fixtures::TestClock,
@@ -45,6 +48,7 @@ enum Change {
 }
 
 struct Changing;
+#[export_needs]
 impl HandleRequest<Root, u8> for Changing {
     type Needs = List![];
 
@@ -93,9 +97,11 @@ struct Factory {
     built: Vec<u32>,
     ended: Vec<(u32, u8)>,
 }
+#[export_needs]
 impl<O: Part<L, Args = ()>, L: PartList<L>> Component<O, L, Root> for Factory {
     type Needs = List![];
 }
+#[export_needs]
 impl<O: Part<L, Args = ()>, L: PartList<L>> Build<O, L, Root> for Factory {
     type BuildNeeds = List![];
 
@@ -125,6 +131,7 @@ struct Primary {
     token: Token,
     wakes: u32,
 }
+#[export_needs]
 impl<O: Part<L>, L: PartList<L>> Component<O, L, Leaf> for Primary {
     type Needs = List![Mut<Factory>];
 
@@ -144,6 +151,7 @@ impl<O: Part<L>, L: PartList<L>> Component<O, L, Leaf> for Primary {
         }
     }
 }
+#[export_needs]
 impl<L: PartList<L>> Build<Single, L, Leaf> for Primary {
     type BuildNeeds = List![];
 
@@ -226,9 +234,11 @@ impl<L> Part<L> for Mixed {
 
 #[derive(Numbered)]
 struct Single;
-impl<L> Part<L> for Single {
-    type Args = ();
-    type Shares = List![Share<Root, List![Factory]>, Share<Leaf, List![Primary]>];
+part! {
+    impl<L> Part<L> for Single {
+        type Args = ();
+        components [Root: [Factory], Leaf: [Primary]];
+    }
 }
 
 macro_rules! mixed_share {
@@ -328,63 +338,15 @@ __migration_composition! {
     }
     root_build [BuildGroupedRoot]
 }
-macro_rules! single_share {
-    ([$($callback:tt)+] ($($state:tt)*) (root)) => {
-        $($callback)+! { $($state)* => [factory: Factory] }
-    };
-    ([$($callback:tt)+] ($($state:tt)*) (leaf)) => {
-        $($callback)+! { $($state)* => [primary: Primary] }
-    };
-    (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
-        $($callback)+! { $($state)* => [
-            build root [BuildSingleRoot] on [Root] {
-                |start, args| {
-                    let list_pat![own] = args;
-                    type Parts = crate::call::PartsOf<Ungrouped>;
-                    SingleRootStorage::from_fields(
-                        <Factory as Build<Single, Parts, Root>>::build::<EmptyPos>(start, own, args, list![])
-                    )
-                }
-            }
-            build child [BuildSingleLeaf] on [Leaf] {
-                |_root, _at, start, args, _context| {
-                    let list_pat![own] = args;
-                    type Parts = crate::call::PartsOf<Ungrouped>;
-                    Some(SingleLeafStorage::from_fields(
-                        <Primary as Build<Single, Parts, Leaf>>::build::<EmptyPos>(start, own, args, list![])
-                    ))
-                }
-            }
-            component [SingleFactory] [SingleFactoryLoan] owner [Single] state [Factory]
-                on [Root] from [SingleRootView<'a>] output [list] {
-                    lend SingleFactoryFields { mut factory: Factory }
-                }
-            component [SinglePrimary] [SinglePrimaryLoan] owner [Single] state [Primary]
-                on [Leaf] from [SingleLeafView<'a>] output [list] {
-                    lend SinglePrimaryFields { mut primary: Primary, mut parent.factory: Factory }
-                }
-        ] }
-    };
-}
-
 struct Ungrouped;
-__migration_composition! {
-    impl for Ungrouped: Root, List![Single], TestClock, u8;
-    root_view SingleRootView, SingleRootWakers from SingleRootStorage { [single_share](root) }
-    operations SingleOps { [single_share]() }
-    node_views {
-        SingleLeafView, SingleLeafWakers for [Leaf] from SingleLeafStorage
-        via [[Root => Leaf; SingleRootView]] { [single_share](leaf) }
+composition! {
+    impl for Ungrouped: Root, TestClock, u8;
+    parts [Single];
+    views {
+        SingleRootView for Root;
+        SingleLeafView for Leaf under Root key u32;
     }
-    component_rows SingleRows {
-        SingleRootStorage for [Root] { [single_share](root) }
-        SingleLeafStorage for [Leaf] { [single_share](leaf) }
-    }
-    kind_tables SinglePack, SingleTables {
-        root: Root [(), ()] handler [NoNeeds] components [SingleFactory],
-        leaf: Leaf [(), ()] handler [NoNeeds] components [SinglePrimary] build [BuildSingleLeaf],
-    }
-    root_build [BuildSingleRoot]
+    handlers [Root: Changing];
 }
 
 fn leaf(key: u32) -> KeyAddress<Root, Leaf> {
@@ -482,14 +444,15 @@ fn a_group_member_uses_the_same_operations_when_built_on_its_own() {
         .unwrap()
         .unwrap();
     driver
-        .operate(&leaf(1), |SingleLeafView { wakers, wakes, .. }| {
-            wakes.wake(&wakers.primary, 0)
+        .operate(&leaf(1), |view| {
+            view.wakes.wake(&ViewField::<Primary>::waker(&view), 0)
         })
         .unwrap()
         .unwrap();
     assert!(super::poll(&mut driver, Waker::noop()).is_pending());
     let primary = driver
-        .operate(&leaf(1), |SingleLeafView { primary, .. }| {
+        .operate(&leaf(1), |view| {
+            let primary = ViewField::<Primary>::field(&view);
             (primary.token.id, primary.wakes)
         })
         .unwrap();
@@ -505,7 +468,8 @@ fn a_group_member_uses_the_same_operations_when_built_on_its_own() {
         .unwrap()
         .unwrap();
     driver
-        .operate(&KeyAddress::here(), |SingleRootView { factory, .. }| {
+        .operate(&KeyAddress::here(), |view| {
+            let factory = ViewField::<Factory>::field(&view);
             assert!(factory.built.is_empty());
             assert_eq!(factory.ended, [(11, 7)]);
         })

@@ -11,7 +11,7 @@ use nitori_hetero::{List, list_pat};
 
 use super::fixtures::*;
 use crate::{
-    call::tests::contributed as wire,
+    call::tests::{BudgetA, BudgetB, Closing, Sending, Waiting, contributed as wire},
     capability::Contribution,
     component::{
         ArgsOf, Build, Component, ComponentView, EndCause, FindArgs, Held, Part, PartList,
@@ -45,21 +45,33 @@ pub struct LossArgs {
 }
 /// The watch's arguments: nothing.
 pub struct WatchArgs;
-impl<L> Part<L> for Core {
-    type Args = CoreArgs;
-    type Shares = CoreShares;
-    type Contributions = List![
-        Contribution<wire::WireFrames, wire::CoreFrames>,
-    ];
+crate::part! {
+    impl<L> Part<L> for Core {
+        type Args = CoreArgs;
+        type Contributions = List![Contribution<wire::WireFrames, wire::CoreFrames>];
+        components [Conn1: [ConnCore, Keys], Conn2: [ConnCore, Keys], Entry: [Credit, LinkLimit], LinkPath: [LinkCore, Planner]];
+        calls [LinkPath: [Sending, BudgetA, Waiting, Closing, wire::Receiving]];
+        reactions [
+            Conn1: [NodeStarted<LinkPath> => StartedAtConn, NodeEnding<LinkPath> => EndingAtConn],
+            Conn2: [NodeStarted<LinkPath> => StartedAtConn, NodeEnding<LinkPath> => EndingAtConn],
+            LinkPath: [PacketsSent => RA1, NodeStarted<LinkPath> => StartedAtLink, NodeEnding<LinkPath> => EndingAtLink],
+        ];
+    }
 }
-impl<L> Part<L> for Loss {
-    type Args = LossArgs;
-    type Shares = LossShares;
-    type Contributions = List![Contribution<wire::WireFrames, wire::LossFrames>];
+crate::part! {
+    impl<L> Part<L> for Loss {
+        type Args = LossArgs;
+        type Contributions = List![Contribution<wire::WireFrames, wire::LossFrames>];
+        components [Conn1: [RecoveryFactory], Conn2: [SentRecords, RecoveryFactory], LogicalPath: [SentRecords], LinkPath: [], Recovery: [Congestion]];
+        calls [LinkPath: [BudgetB]];
+        reactions [Conn1: [PacketsSent => RA2], Conn2: [PacketsSent => RA2]];
+    }
 }
-impl<L> Part<L> for Watch {
-    type Args = WatchArgs;
-    type Shares = WatchShares;
+crate::part! {
+    impl<L> Part<L> for Watch {
+        type Args = WatchArgs;
+        components [LinkPath: [Held<Rtt>]];
+    }
 }
 // ------------------------------------------------------------------ components
 

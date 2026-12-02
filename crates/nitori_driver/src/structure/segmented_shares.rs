@@ -100,17 +100,18 @@ for_list_shapes!(listed_shares);
 #[allow(dead_code)] // These probes use only the views required by the assertions.
 mod tests {
     use core::marker::PhantomData;
-    use nitori_hetero::{List, list, list::List0};
+    use nitori_hetero::{list, list::List0};
 
     use crate::{
-        __migration_composition,
         __private::calls::StillClock,
-        call::NoNeeds,
         component::{ArgsOf, Build, Component, Part, PartList},
-        driver::Driver,
+        composition,
+        driver::{Driver, OperationView, ViewField},
+        export_needs,
         id::Numbered,
         need::{Pos, View},
-        structure::{KeyAddress, NodeKind, Share},
+        part,
+        structure::{KeyAddress, NodeKind},
     };
 
     #[derive(Numbered)]
@@ -126,11 +127,14 @@ mod tests {
     #[derive(Numbered)]
     struct CounterPart;
 
-    impl<L> Part<L> for CounterPart {
-        type Args = u8;
-        type Shares = List![Share<Root, List![Counter]>];
+    part! {
+        impl<L> Part<L> for CounterPart {
+            type Args = u8;
+            components [Root: [Counter]];
+        }
     }
 
+    #[export_needs]
     impl<L: PartList<L>> Build<CounterPart, L, Root> for Counter {
         fn build<P: Pos>(
             _: &mut (),
@@ -142,14 +146,17 @@ mod tests {
         }
     }
 
+    #[export_needs]
     impl<L: PartList<L>> Component<CounterPart, L, Root> for Counter {}
 
     #[derive(Numbered)]
     struct Empty<X>(PhantomData<X>);
 
-    impl<L, X: 'static> Part<L> for Empty<X> {
-        type Args = ();
-        type Shares = List0;
+    part! {
+        impl<L, X: 'static> Part<L> for Empty<X> {
+            type Args = ();
+            components [];
+        }
     }
 
     macro_rules! markers {
@@ -160,59 +167,27 @@ mod tests {
     }
     markers!(A, B, C, D, E, F, G);
 
-    type Parts = List![
-        Empty<A>,
-        Empty<B>,
-        Empty<C>,
-        Empty<D>,
-        Empty<E>,
-        Empty<F>,
-        Empty<G>,
-        CounterPart
-    ];
-
-    macro_rules! empty_share {
-        ([$($callback:tt)+] ($($state:tt)*) ()) => {
-            $($callback)+! { $($state)* => [] }
-        };
-    }
-
-    macro_rules! counter_share {
-        ([$($callback:tt)+] ($($state:tt)*) ()) => {
-            $($callback)+! { $($state)* => [counter: Counter] }
-        };
+    macro_rules! count_operation {
         (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
-            $($callback)+! {
-                $($state)* => [
-                    component [CounterPlan] [CounterLoan] owner [CounterPart] state [Counter]
-                        on [Root] from [RootView<'a>] {
-                            lend CounterFields { mut counter: Counter }
-                        }
-                    direct count [CountLoan] on [Root] from [RootView<'a>] {
-                        read CountFields { ref counter: Counter }
+            $($callback)+! { $($state)* => [
+                scoped count [Count] [u8] on [Root] {
+                    |root, at, context| {
+                        let view = <Q as OperationView<Root>>::view(root, at, context)?;
+                        Some(ViewField::<Counter>::field(&view).0)
                     }
-                ]
-            }
+                }
+            ] }
         };
     }
 
     struct Q;
-    __migration_composition! {
-        impl for Q: Root, Parts, StillClock, u8;
-        root_view RootView, RootWakers from CounterStorage {
-            [empty_share](), [empty_share](), [empty_share](), [empty_share](),
-            [empty_share](), [empty_share](), [empty_share](), [counter_share](),
-        }
-        operations Ops { [counter_share]() }
-        component_rows CounterRows {
-            CounterStorage for [Root] {
-                [empty_share](), [empty_share](), [empty_share](), [empty_share](),
-                [empty_share](), [empty_share](), [empty_share](), [counter_share](),
-            }
-        }
-        kind_tables Pack, Tables {
-            root: Root [(), ()] handler [NoNeeds] components [CounterPlan],
-        }
+    composition! {
+        impl for Q: Root, StillClock, u8;
+        parts [
+            Empty<A>, Empty<B>, Empty<C>, Empty<D>, Empty<E>, Empty<F>, Empty<G>, CounterPart
+        ];
+        views { RootView for Root; }
+        operations Ops { [count_operation]() }
     }
 
     #[test]
@@ -221,7 +196,7 @@ mod tests {
         assert_eq!(
             driver
                 .operate_named()
-                .count(&KeyAddress::here(), |mut loan| loan.read().counter.0),
+                .count(&KeyAddress::here(), core::convert::identity),
             Ok(Some(23)),
         );
     }

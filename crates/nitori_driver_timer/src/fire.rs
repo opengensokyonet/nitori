@@ -10,12 +10,13 @@ use nitori_call::{LentAccess, call};
 use nitori_clock::MonotonicClock;
 use nitori_driver::{
     call::{CallFamily, CallKind, Composition, Declared, LoanHost, LoanNeeds},
+    export_needs,
     need::{Clock, Mut, Wakes},
     nitori_hetero::{List, list_pat},
     structure::NodeKind,
 };
 
-use crate::{TimerPoll, TimerTable};
+use crate::TimerTable;
 
 /// The priority the timer call is woken at, given by the composition's
 /// priority type.
@@ -42,6 +43,7 @@ pub type TimerNeeds<Ck, Pr> = List![Mut<TimerTable<Ck, Pr>>, Clock<Ck>, Wakes<Pr
 /// The timer call at the root, for the clock `Ck` and the priority `Pr`
 /// of the composition: it wakes what is due, and sleeps until the next
 /// instant, or until a `set` moves it earlier.
+#[export_needs(export)]
 impl<Q, K, Ck, Pr> CallKind<Q, K> for FireTimers<Ck, Pr>
 where
     Q: Composition<Clock = Ck, Priority = Pr>,
@@ -49,8 +51,12 @@ where
     Ck: MonotonicClock + 'static,
     Pr: TimerCallPriority,
 {
-    type Needs = TimerNeeds<Ck, Pr>;
-    type Plan = Declared<TimerPoll>;
+    type Needs = List![
+        Mut<nitori_driver_timer::TimerTable<Ck, Pr>>,
+        Clock<Ck>,
+        Wakes<Pr>
+    ];
+    type Plan = Declared<Self>;
     type Op = Self;
     fn start(_: &mut K::Start) -> Self {
         FireTimers::new()

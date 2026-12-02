@@ -12,13 +12,16 @@ use nitori_hetero::{List, list};
 
 use super::{core, outer, poll};
 use crate::{
-    __migration_composition,
-    __private::calls::{Count, Total},
-    call::NoNeeds,
+    __private::calls::{
+        __nitori_Build_Count, __nitori_Build_Total, __nitori_Component_Count,
+        __nitori_Component_Total, Count, Total,
+    },
     component::Part,
-    driver::{Driver, PollBudget, PollWork},
+    composition,
+    driver::{Driver, PollBudget, PollWork, ViewField},
     id::Numbered,
-    structure::{KeyAddress, NodeKind, Share},
+    part,
+    structure::{KeyAddress, NodeKind},
 };
 
 #[derive(Clone, Default)]
@@ -55,51 +58,29 @@ impl NodeKind for Root {
 
 #[derive(Numbered)]
 struct Counters;
-impl<L> Part<L> for Counters {
-    type Args = ();
-    type Shares = List![Share<Root, List![Total, Count]>];
-}
-
-macro_rules! fields {
-    ([$($callback:tt)+] ($($state:tt)*) ()) => {
-        $($callback)+! { $($state)* => [total: Total, count: Count] }
-    };
-    (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
-        $($callback)+! { $($state)* => [
-            component [TotalState] [TotalLoan] owner [Counters] state [Total]
-                on [Root] from [RootView<'a>] output [list] {
-                    lend TotalFields { mut total: Total }
-                }
-            component [CountState] [CountLoan] owner [Counters] state [Count]
-                on [Root] from [RootView<'a>] output [list] {
-                    lend CountFields { mut count: Count }
-                }
-        ] }
-    };
+part! {
+    impl<L> Part<L> for Counters {
+        type Args = ();
+        components [Root: [Total, Count]];
+    }
 }
 
 macro_rules! test_composition {
-    ($budget:ty) => {
+    ($budget:ident) => {
         struct Q;
 
-        __migration_composition! {
-            impl for Q: Root, List![Counters], TickingClock, u8;
-            root_view RootView, RootWakers from RootStorage { [fields]() }
-            operations Operations { [fields]() }
-            component_rows Rows {
-                RootStorage for [Root] { [fields]() }
-            }
-            kind_tables Pack, Tables {
-                root: Root [(), ()] handler [NoNeeds] components [TotalState, CountState],
-            }
+        composition! {
+            impl for Q: Root, TickingClock, u8;
+            parts [Counters];
+            views { RootView for Root; }
             budget [$budget]
         }
 
         fn with_wakes(first: u8, second: u8) -> Driver<Q> {
             let mut d = Driver::<Q>::new(TickingClock::default(), (), list![()], 0);
             d.operate(&KeyAddress::here(), |view| {
-                view.wakes.wake(&view.wakers.total, first);
-                view.wakes.wake(&view.wakers.count, second);
+                view.wakes.wake(&ViewField::<Total>::waker(&view), first);
+                view.wakes.wake(&ViewField::<Count>::waker(&view), second);
             })
             .unwrap();
             d

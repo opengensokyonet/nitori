@@ -682,10 +682,10 @@ macro_rules! __compose_operations {
             ) -> Option<R> {
                 let source = <$q as $crate::driver::OperationView<$kind>>::view(root, at, context)?;
                 $crate::__compose_operations!(@loan_kind [$crate::__compose_operations] [
-                    [source branch; $union, $method, $branch] {
+                    [source _branch; $union, $method, $branch] {
                         Some(f($crate::__compose_operations!(
                             @values [$($output)?]
-                            [$($crate::__compose_operations!(@argument [branch] [$($field).+] [$($binding)?])),*]
+                            [$($crate::__compose_operations!(@argument [_branch] [$($field).+] [$($binding)?])),*]
                         )))
                     }
                 ]; $($mode)*)

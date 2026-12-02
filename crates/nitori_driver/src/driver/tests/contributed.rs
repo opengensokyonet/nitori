@@ -25,8 +25,9 @@ use crate::{
     driver::{Driver, ShortContribution, ShortReaction},
     id::Numbered,
     need::{EmptyPos, Mut, Need, Pos, Ref, View},
-    react::{Reaction, ReactionPoint, ReactsTo},
-    structure::{KeyAddress, Share},
+    part,
+    react::{Reaction, ReactionPoint},
+    structure::KeyAddress,
 };
 
 /// The value both parts' frames write.
@@ -58,27 +59,30 @@ impl Reaction<Changed> for Observe {
 /// The protocol part: the value, what was observed, and the reaction.
 #[derive(Numbered)]
 pub struct Proto;
-impl<L> Part<L> for Proto {
-    type Args = ();
-    type Shares = List![Share<
-        Root,
-        List![Value, Observed, Publisher, StreamQueue],
-        List0,
-        List![ReactsTo<Changed, Observe>],
-    >];
+part! {
+    impl<L> Part<L> for Proto {
+        type Args = ();
+        components [Root: [Value, Observed, Publisher, StreamQueue]];
+        reactions [Root: [Changed => Observe]];
+    }
 }
 /// The extension part: what it was told was acknowledged.
 #[derive(Numbered)]
 pub struct Ext;
-impl<L> Part<L> for Ext {
-    type Args = ();
-    type Shares = List![Share<Root, List![Acked, DatagramQueue]>];
+part! {
+    impl<L> Part<L> for Ext {
+        type Args = ();
+        components [Root: [Acked, DatagramQueue]];
+    }
 }
 /// A part after the last frame and plan alternative.
 #[derive(Numbered)]
 pub struct Trailing;
-impl<L> Part<L> for Trailing {
-    type Args = ();
+part! {
+    impl<L> Part<L> for Trailing {
+        type Args = ();
+        components [];
+    }
 }
 macro_rules! root_default {
     ($o:ty: $($c:ty),*) => {$(

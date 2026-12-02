@@ -7,13 +7,14 @@
 //! use nitori_driver::{
 //!     __private::calls::StillClock,
 //!     component::Part,
-//!     __migration_composition,
+//!     composition, export_needs,
 //!     driver::ScopedNeed,
 //!     id::Numbered,
 //!     need::{Pos, View},
-//!     nitori_hetero::{List, list::List0},
-//!     react::{Reaction, ReactionPoint, ReactsTo},
-//!     structure::{NodeKind, Share},
+//!     nitori_hetero::list::List0,
+//!     part,
+//!     react::{Reaction, ReactionPoint},
+//!     structure::NodeKind,
 //! };
 //!
 //! #[derive(Numbered)]
@@ -26,6 +27,7 @@
 //! impl ReactionPoint for Changed { type Payload<'a> = (); }
 //!
 //! struct Observe;
+//! #[export_needs]
 //! impl Reaction<Changed> for Observe {
 //!     type Needs = ScopedNeed<Q, Root, Notify>;
 //!     fn run<P: Pos>(_: View<'_, Self::Needs, P>, _: ()) {}
@@ -33,20 +35,17 @@
 //!
 //! #[derive(Numbered)]
 //! struct Observer;
-//! impl<L> Part<L> for Observer {
-//!     type Args = ();
-//!     type Shares = List![Share<Root, List0, List0, List![ReactsTo<Changed, Observe>]>];
+//! part! {
+//!     impl<L> Part<L> for Observer {
+//!         type Args = ();
+//!         components [];
+//!         reactions [Root: [Changed => Observe]];
+//!     }
 //! }
 //!
 //! macro_rules! observer {
-//!     ([$($callback:tt)+] ($($state:tt)*) ()) => {
-//!         $($callback)+! { $($state)* => [] }
-//!     };
 //!     (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
 //!         $($callback)+! { $($state)* => [
-//!             build root [BuildRoot] on [Root] {
-//!                 |_start, _args| { RootStorage::from_fields() }
-//!             }
 //!             scoped [Notify] [NotifyLoan<'a>] on [Root] {
 //!                 phases { fire => [FireChanged] }
 //!             }
@@ -57,13 +56,11 @@
 //!     };
 //! }
 //!
-//! __migration_composition! {
-//!     impl for Q: Root, List![Observer], StillClock, u8;
-//!     root_view RootView, RootWakers from RootStorage { [observer]() }
+//! composition! {
+//!     impl for Q: Root, StillClock, u8;
+//!     parts [Observer];
+//!     views { RootView for Root; }
 //!     operations Ops { [observer]() }
-//!     component_rows Rows { RootStorage for [Root] { [observer]() } }
-//!     kind_tables Pack, Tables { root: Root [(), ()] }
-//!     root_build [BuildRoot]
 //! }
 //! ```
 

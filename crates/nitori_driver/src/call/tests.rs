@@ -11,8 +11,6 @@ use core::{
     time::Duration,
 };
 
-use nitori_hetero::List;
-
 use super::{Composition, ContextOf, context};
 use crate::component::Held;
 use crate::{
@@ -213,16 +211,7 @@ mod two {
 }
 pub use two::{ConnTwoLinkView, ConnTwoView, Q2};
 
-/// The core's calls at a link path, in the order they start.
-pub type CoreLinkCalls = List![
-    calls::Sending,
-    calls::BudgetA,
-    calls::Waiting,
-    calls::Closing,
-    contributed::Receiving,
-];
-/// The loss part's calls at a link path.
-pub type LossLinkCalls = List![calls::BudgetB];
+pub(crate) use calls::{BudgetA, BudgetB, Closing, Sending, Waiting};
 
 /// The context of a lending under `Q`, read at one second, with empty
 /// boxes.

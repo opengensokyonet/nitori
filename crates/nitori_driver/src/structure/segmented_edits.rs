@@ -117,11 +117,12 @@ mod tests {
     use nitori_hetero::{List, list, list::List0};
 
     use crate::{
-        __migration_composition,
-        call::{Composition, ContextOf, NoNeeds, PartsOf, RootMut},
-        component::{ArgsOf, Part},
-        driver::{BuildChild, Driver, Edit, HandlerFor},
+        component::Part,
+        composition,
+        driver::{Driver, Edit, HandlerFor},
+        export_needs,
         id::Numbered,
+        part,
         request::{HandleRequest, NodeRequest},
         structure::{AtMostOne, KeyAddress, NodeKind, SlotVec},
         test_fixtures::fixtures::TestClock,
@@ -140,8 +141,9 @@ mod tests {
     }
 
     struct AddLast;
+    #[export_needs]
     impl HandleRequest<Root, u8> for AddLast {
-        type Needs = List0;
+        type Needs = List![];
 
         fn handle<P: HandlerFor<Root, Self, u8>>(mut edit: Edit<'_, Root, P>, key: u32) {
             assert!(edit.add::<Last, _>(key, ()).is_ok());
@@ -159,8 +161,9 @@ mod tests {
     }
 
     struct Record;
+    #[export_needs]
     impl HandleRequest<Last, u8> for Record {
-        type Needs = List0;
+        type Needs = List![];
 
         fn handle<P: HandlerFor<Last, Self, u8>>(mut edit: Edit<'_, Last, P>, value: u32) {
             edit.lend(|List0| assert_eq!(value, 5));
@@ -183,29 +186,11 @@ mod tests {
 
     #[derive(Numbered)]
     struct Empty;
-    impl<L> Part<L> for Empty {
-        type Args = ();
-    }
-
-    struct BuildEmpty;
-    impl<K: NodeKind + super::super::KindFor<PartsOf<Q>, Data = List![List0]>> BuildChild<Q, K>
-        for BuildEmpty
-    {
-        fn construct(
-            _: RootMut<'_, Q>,
-            _: &KeyAddress<<Q as Composition>::Root, K>,
-            _: &mut K::Start,
-            _: &ArgsOf<PartsOf<Q>>,
-            _: &mut ContextOf<Q>,
-        ) -> Option<List![List0]> {
-            Some(list![List0])
+    part! {
+        impl<L> Part<L> for Empty {
+            type Args = ();
+            components [];
         }
-    }
-
-    macro_rules! empty {
-        ([$($callback:tt)+] ($($state:tt)*) ()) => {
-            $($callback)+! { $($state)* => [] }
-        };
     }
 
     macro_rules! operations {
@@ -221,24 +206,22 @@ mod tests {
     }
 
     struct Q;
-    __migration_composition! {
-        impl for Q: Root, List![Empty], TestClock, u8;
-        root_view RootView, Wakers { [empty]() }
+    composition! {
+        impl for Q: Root, TestClock, u8;
+        parts [Empty];
+        views {
+            RootView for Root;
+            AView for A under Root key ();
+            BView for B under Root key ();
+            CView for C under Root key ();
+            DView for D under Root key ();
+            EView for E under Root key ();
+            FView for F under Root key ();
+            GView for G under Root key ();
+            LastView for Last under Root key u32;
+        }
+        handlers [Root: AddLast, Last: Record];
         operations Ops { [operations]() }
-        node_views {
-            LastView, LastWakers for [Last] via [[Root => Last; RootView]] { [empty]() }
-        }
-        kind_tables Pack, Tables {
-            root: Root [(), ()] handler [NoNeeds] components [],
-            a: A [(), ()] handler [NoNeeds] components [] build [BuildEmpty],
-            b: B [(), ()] handler [NoNeeds] components [] build [BuildEmpty],
-            c: C [(), ()] handler [NoNeeds] components [] build [BuildEmpty],
-            d: D [(), ()] handler [NoNeeds] components [] build [BuildEmpty],
-            e: E [(), ()] handler [NoNeeds] components [] build [BuildEmpty],
-            f: F [(), ()] handler [NoNeeds] components [] build [BuildEmpty],
-            g: G [(), ()] handler [NoNeeds] components [] build [BuildEmpty],
-            last: Last [(), ()] handler [NoNeeds] components [] build [BuildEmpty],
-        }
     }
 
     #[test]

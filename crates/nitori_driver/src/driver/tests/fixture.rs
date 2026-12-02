@@ -25,7 +25,7 @@ use crate::{
         ComponentWaker, Mut, OwnKey, Pos, Ref, RequestBox, Requests, View, WakeBox, WakerOf, Wakes,
     },
     request::{HandleRequest, NodeRequest},
-    structure::{KeyAddress, NodeKind, Share, SlotVec},
+    structure::{KeyAddress, NodeKind, SlotVec},
     test_fixtures::fixtures::TestClock,
 };
 
@@ -262,13 +262,12 @@ pub struct Hub;
 /// The one part.
 #[derive(Numbered)]
 pub struct Run;
-impl<L> Part<L> for Run {
-    type Args = ();
-    type Shares = List![
-        Share<Top, List![Hub]>,
-        Share<Leaf, List![Ctl], List![Script]>,
-        Share<Twig, List![Tip], List![Tidy]>,
-    ];
+crate::part! {
+    impl<L> Part<L> for Run {
+        type Args = ();
+        components [Top: [Hub], Leaf: [Ctl], Twig: [Tip]];
+        calls [Leaf: [Script], Twig: [Tidy]];
+    }
 }
 
 /// A twig's component: its number, and whether its call ends it.

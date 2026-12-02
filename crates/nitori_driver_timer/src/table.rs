@@ -146,6 +146,7 @@ impl<C: MonotonicClock, P: Ord + Copy> Default for TimerTable<C, P> {
 
 /// The table is built empty, by the timer part, at whichever kind it keeps
 /// it at.
+#[nitori_driver::export_needs(export)]
 impl<Q, L, K, C, P> Build<crate::Part<Q>, L, K> for TimerTable<C, P>
 where
     crate::Part<Q>: Part<L, Args = ()>,
@@ -154,13 +155,12 @@ where
     C: MonotonicClock + 'static,
     P: Ord + Copy + 'static,
 {
-    type BuildNeeds = List0;
-
     fn build<Ps: Pos>(_: &mut K::Start, _: &(), _: &ArgsOf<L>, _: View<'_, List0, Ps>) -> Self {
         Self::new()
     }
 }
 
+#[nitori_driver::export_needs(export)]
 impl<Q, L, K, C, P> Component<crate::Part<Q>, L, K> for TimerTable<C, P>
 where
     crate::Part<Q>: Part<L, Args = ()>,
@@ -169,5 +169,4 @@ where
     C: MonotonicClock + 'static,
     P: Ord + Copy + 'static,
 {
-    type Needs = List0;
 }

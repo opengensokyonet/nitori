@@ -78,10 +78,10 @@ impl<R: NodeKind, K: NodeKind<Request: fmt::Debug>> fmt::Debug for NodeRequest<R
 /// #![feature(impl_trait_in_assoc_type)]
 /// use nitori_driver::{
 ///     __private::calls::StillClock,
-///     __migration_composition,
-///     driver::{Edit, Driver, HandlerFor, OperateError},
+///     composition, export_needs,
+///     driver::{Driver, Edit, HandlerFor, OperateError},
 ///     id::Numbered,
-///     nitori_hetero::list::List0,
+///     nitori_hetero::{List, list::List0},
 ///     request::{HandleRequest, NodeRequest, UndeliveredReason},
 ///     structure::{KeyAddress, NodeKind},
 /// };
@@ -93,8 +93,9 @@ impl<R: NodeKind, K: NodeKind<Request: fmt::Debug>> fmt::Debug for NodeRequest<R
 ///     type Handler = Closing;
 /// }
 /// struct Closing;
+/// #[export_needs]
 /// impl HandleRequest<Top, u8> for Closing {
-///     type Needs = List0;
+///     type Needs = List![];
 ///     fn handle<P: HandlerFor<Top, Self, u8>>(edit: Edit<'_, Top, P>, _: u8) {
 ///         edit.end_self(());
 ///     }
@@ -103,11 +104,11 @@ impl<R: NodeKind, K: NodeKind<Request: fmt::Debug>> fmt::Debug for NodeRequest<R
 /// }
 ///
 /// struct Q;
-/// __migration_composition! {
-///     impl for Q: Top, List0, StillClock, u8;
-///     root_view TopView, TopWakers {}
-///     operations Ops {}
-///     kind_tables Pack, Tables { top: Top [(), ()] }
+/// composition! {
+///     impl for Q: Top, StillClock, u8;
+///     parts [];
+///     views { TopView for Top; }
+///     handlers [Top: Closing];
 /// }
 ///
 /// let at = KeyAddress::here();

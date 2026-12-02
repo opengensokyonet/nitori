@@ -44,7 +44,7 @@ pub trait RowLayout<K, Raw> {
 macro_rules! __compose_component_row {
     (
         $parts:ty; $layout:ident; $vis:vis $storage:ident; $kind:ty;
-        $([$($field:ident: $ty:ty),* $(,)?]),+ $(,)?
+        $([$($field:ident: $ty:ty),* $(,)?]),* $(,)?
     ) => {
         /// The components of this kind stored in their named fields.
         #[allow(non_camel_case_types)]

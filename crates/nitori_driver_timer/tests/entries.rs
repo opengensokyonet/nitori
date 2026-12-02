@@ -5,7 +5,11 @@ mod common;
 
 use std::{sync::atomic::Ordering::SeqCst, task::Waker, time::Duration};
 
-use nitori_driver::{driver::Driver, need::ComponentWaker, structure::KeyAddress};
+use nitori_driver::{
+    driver::{Driver, ViewField},
+    need::ComponentWaker,
+    structure::KeyAddress,
+};
 
 use common::*;
 
@@ -14,15 +18,17 @@ const fn s(n: u64) -> Duration {
 }
 
 fn waker_of(d: &mut Driver<AlarmDriver>, id: u32) -> ComponentWaker {
-    d.operate(&leaf(id), |view| view.wakers.alarm)
+    d.operate(&leaf(id), |view| ViewField::<Alarm>::waker(&view))
         .unwrap()
         .unwrap()
 }
 
 fn get(d: &mut Driver<AlarmDriver>, waker: ComponentWaker) -> Option<Duration> {
-    d.operate(&KeyAddress::here(), |view| view.timers.get(&waker))
-        .unwrap()
-        .unwrap()
+    d.operate(&KeyAddress::here(), |view| {
+        ViewField::<Table>::field(&view).get(&waker)
+    })
+    .unwrap()
+    .unwrap()
 }
 
 fn no_instants() -> [Duration; 0] {
