@@ -1,5 +1,7 @@
 //! Emit the current named-plan DSL, with field names assigned by the composition.
 
+use std::collections::HashSet;
+
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{Ident, Result, Type};
@@ -35,6 +37,18 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
 
     let mut callbacks = advanced::locator_helpers(model);
     let mut view_fields = Vec::new();
+    let ambiguous = model
+        .nodes
+        .iter()
+        .map(|node| {
+            let mut seen = HashSet::new();
+            node.components
+                .iter()
+                .map(|component| spelling(component.ty))
+                .filter(|ty| !seen.insert(ty.clone()))
+                .collect::<HashSet<_>>()
+        })
+        .collect::<Vec<_>>();
     let mut child_views = Vec::new();
     let mut rows = Vec::new();
     let mut operation_refs = Vec::new();
@@ -123,12 +137,14 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
             #table: #kind [#started, #ending] handler [#handler] components [#(#plans),*] #build
         });
 
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         for node in model.chain(index) {
             let path = prefix(model, index, node);
             for component in &model.nodes[node].components {
                 let ty = component.ty;
-                if !seen.insert(spelling(ty)) {
+                let name = spelling(ty);
+                let is_ambiguous = ambiguous[node].contains(&name);
+                if !seen.insert(name) || is_ambiguous {
                     continue;
                 }
                 let field = &component.field;
@@ -168,7 +184,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
     Ok(quote! {
         #(#callbacks)*
         ::nitori_driver::__compose_registered! {
-            component_visibility [fields];
+            component_visibility [fields slots];
             impl for #q: #root, ::nitori_driver::nitori_hetero::List![#(#parts),*], #clock, #priority #contributions;
             #root_view
             #visibility operations #operation_set { #(#operation_refs,)* }

@@ -298,13 +298,15 @@ fn borrowed_rows(model: &Model<'_>, plan: &Plan<'_>, kind: usize) -> TokenStream
                 Borrow::Exclusive => quote!(#target.push(Some(&mut _node.data.#field));),
             }
         });
-    let wakers = plan.wakers.iter().filter(|column| column.kind == kind).map(|&col| {
-        let component = &model.nodes[kind].components[col.slot];
-        let field = &component.field;
-        let ty = component.ty;
-        let target = column_name(col, "waker");
-        quote!(#target.push(::nitori_driver::driver::waker_source(&_node).component::<#ty>(&_node.data.#field));)
-    });
+    let wakers = plan
+        .wakers
+        .iter()
+        .filter(|column| column.kind == kind)
+        .map(|&col| {
+            let target = column_name(col, "waker");
+            let slot = col.slot;
+            quote!(#target.push(::nitori_driver::driver::waker_source(&_node).component_at(#slot));)
+        });
     let descendants = children(model, kind)
         .filter(|&child| {
             plan.fields

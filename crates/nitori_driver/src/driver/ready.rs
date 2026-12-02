@@ -2,6 +2,8 @@
 use alloc::{collections::BTreeMap, vec::Vec};
 use core::cmp::Reverse;
 
+use crate::need::ComponentTarget;
+
 /// What is woken: a call of a node, by its place among the node's calls,
 /// or a component of a node, by its number.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -9,7 +11,7 @@ pub(crate) enum Target {
     /// The call at this place.
     Call(u32),
     /// The component with this number.
-    Component(u64),
+    Component(ComponentTarget),
 }
 
 /// One item of the queue: a target at the node kept under a number.
@@ -96,7 +98,7 @@ impl<P: Ord + Copy> ReadyQueue<P> {
         };
         let last = Item {
             node,
-            target: Target::Component(u64::MAX),
+            target: Target::Component(ComponentTarget::Slot(usize::MAX)),
         };
         let gone: Vec<(Item, (P, u64))> = self
             .items

@@ -181,7 +181,7 @@ macro_rules! __compose_child_view {
     (
         @bind [
             $q:ty; $vis:vis $view:ident, $wakers:ident; $kind:ty; $storage:tt; [$($key:ty)?];
-            [$([$anchor:ty => $child_kind:ty; $ancestor:ident])+]; $field_vis:vis fields
+            [$([$anchor:ty => $child_kind:ty; $ancestor:ident])+]; $field_vis:vis fields $waker_mode:ident
         ]
         [$([[$($name:ident: $ty:ty),*] [$($handle:ident: $handle_ty:ty = $value:expr),*]])*]
     ) => {
@@ -286,8 +286,10 @@ macro_rules! __compose_child_view {
                 key: Option<$crate::__compose_child_view!(@key_type [$($key)?])>,
             ) -> Self {
                 $crate::__bind_operation_fields!(data, $storage; $([$($name),*]),*);
+                let mut slots = 0..;
+                let _ = &mut slots;
                 let wakers = $wakers {
-                    $($($name: source.component::<$ty>($name),)*)*
+                    $($($name: $crate::__compose_root_view!(@waker $waker_mode source slots $name),)*)*
                 };
                 let $crate::driver::RootContext { clock, wakes, requests } = context;
                 $crate::__compose_child_view!(@consume_key key [$($key)?]);

@@ -41,7 +41,16 @@ pub struct WakerSource(NodeIdent);
 impl WakerSource {
     /// Creates the waker for one component of this node.
     pub fn component<X: Numbered<Number: NumberValue>>(self, _: &X) -> ComponentWaker {
-        ComponentWaker::new(self.0, number_of::<X>())
+        ComponentWaker::new(
+            self.0,
+            crate::need::ComponentTarget::Number(number_of::<X>()),
+        )
+    }
+
+    /// Creates the waker for a generated row's component slot.
+    #[doc(hidden)]
+    pub fn component_at(self, slot: usize) -> ComponentWaker {
+        ComponentWaker::new(self.0, crate::need::ComponentTarget::Slot(slot))
     }
 }
 /// Reads the node identity without borrowing its data.
@@ -52,6 +61,12 @@ pub fn waker_source<K: KindFor<P>, P>(node: &impl NodeRead<K, P>) -> WakerSource
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __compose_root_view {
+    (@waker numbered $source:ident $slots:ident $name:ident) => {
+        $source.component($name)
+    };
+    (@waker slots $source:ident $slots:ident $name:ident) => {
+        $source.component_at($slots.next().expect("component slots fit in usize"))
+    };
     (
         @collect $definition:tt $rows:tt;
         [$($share:ident)::+]($($args:tt)*) $(, $($remaining:tt)*)?
@@ -84,7 +99,7 @@ macro_rules! __compose_root_view {
         $crate::__compose_child_view!(@bind $definition $rows);
     };
     (
-        @collect [$q:ty; $root:ty; $vis:vis $view:ident; $wakers:ident; $storage:tt; $field_vis:vis fields]
+        @collect [$q:ty; $root:ty; $vis:vis $view:ident; $wakers:ident; $storage:tt; $field_vis:vis fields $waker_mode:ident]
         [$([[$($name:ident: $ty:ty),*] [$($handle:ident: $handle_ty:ty = $value:expr),*]])*];
     ) => {
         /// An external operation's view of the root.
@@ -146,8 +161,10 @@ macro_rules! __compose_root_view {
                 _: Option<()>,
             ) -> Self {
                 $crate::__bind_operation_fields!(data, $storage; $([$($name),*]),*);
+                let mut slots = 0..;
+                let _ = &mut slots;
                 let wakers = $wakers {
-                    $($($name: source.component::<$ty>($name),)*)*
+                    $($($name: $crate::__compose_root_view!(@waker $waker_mode source slots $name),)*)*
                 };
                 let $crate::driver::RootContext { clock, wakes, requests } = context;
                 Self {
@@ -252,7 +269,10 @@ impl<Row, Fields: NonEmpty<Head = Row>> FirstPartRow for Fields {
 /// Access to a component in a composition's operation view.
 ///
 /// The view selects the nearest node with the requested type. Use its
-/// `parent` view to access components higher on the chain.
+/// `parent` view to access components higher on the chain. When multiple
+/// parts register the type at the nearest node, the generated view has no
+/// `ViewField<T>` implementation for it. Use a declared need qualified with
+/// [`FromPart`](crate::need::FromPart) to select the owning part.
 pub trait ViewField<T> {
     /// The component reference carried by the view. Generated operation
     /// views carry an exclusive reference with the lifetime of the loan.

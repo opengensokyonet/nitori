@@ -43,7 +43,7 @@ pub(super) struct WakeComponent<'a, Q: Composition> {
     pub(super) root: &'a mut RootNode<Q>,
     pub(super) cx: &'a mut ContextOf<Q>,
     pub(super) number: u32,
-    pub(super) component: u64,
+    pub(super) component: crate::need::ComponentTarget,
 }
 impl<Q: Composition> KindVisit<Q> for WakeComponent<'_, Q> {
     type Out = ();
@@ -52,12 +52,14 @@ impl<Q: Composition> KindVisit<Q> for WakeComponent<'_, Q> {
             return;
         };
         // A waker of a component the node does not have wakes nothing.
-        let _ = <O::Comps as CompList<Q, D, D::Comps>>::wake_number(
-            self.root,
-            &e.fk,
-            self.cx,
-            self.component,
-        );
+        match self.component {
+            crate::need::ComponentTarget::Number(number) => {
+                let _ = O::Comps::wake_number(self.root, &e.fk, self.cx, number);
+            }
+            crate::need::ComponentTarget::Slot(slot) => {
+                let _ = O::Comps::wake_slot(self.root, &e.fk, self.cx, slot);
+            }
+        }
     }
 }
 

@@ -239,15 +239,18 @@ fn rows(
             }
         }
     }
-    let wakers = plan.wakers.iter().filter(|column| column.kind == kind).map(|&column| {
-        let component = &model.nodes[kind].components[column.slot];
-        let field = &component.field;
-        let ty = component.ty;
-        let name = column_name(column, "waker");
-        bindings.push(quote!(#name));
-        values.push((quote!(Some(#name)), quote!(None)));
-        quote!(let #name = ::nitori_driver::driver::waker_source(&_row).component::<#ty>(&_row.data.#field);)
-    }).collect::<Vec<_>>();
+    let wakers = plan
+        .wakers
+        .iter()
+        .filter(|column| column.kind == kind)
+        .map(|&column| {
+            let name = column_name(column, "waker");
+            bindings.push(quote!(#name));
+            values.push((quote!(Some(#name)), quote!(None)));
+            let slot = column.slot;
+            quote!(let #name = ::nitori_driver::driver::waker_source(&_row).component_at(#slot);)
+        })
+        .collect::<Vec<_>>();
     let descendants = children(model, kind)
         .filter(|child| kinds.contains(child))
         .collect::<Vec<_>>();

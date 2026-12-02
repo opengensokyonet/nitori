@@ -72,6 +72,7 @@ pub use view::{Below, Here, MemberEdge, MemberKeys, MemberRoute, MemberStorage};
 pub use view::{
     EmptyPos, Keyed, KeyedView, Members, Need, Optional, Pos, Shape, Single, SingleView, View,
 };
+pub(crate) use waker::ComponentTarget;
 pub use waker::{ComponentWaker, WakerOf};
 
 /// A structural position for an automatically selected node or collection.

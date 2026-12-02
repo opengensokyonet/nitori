@@ -24,20 +24,25 @@ impl<X: 'static> MemberNeed for WakerOf<X> {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ComponentWaker {
     node: NodeIdent,
-    component: u64,
+    component: ComponentTarget,
 }
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub(crate) enum ComponentTarget {
+    // Explicit legacy views identify components by their type number.
+    Number(u64),
+    // A generated view follows the part/constructor order of the node.
+    Slot(usize),
+}
+
 impl ComponentWaker {
-    /// The waker of the component numbered `component` of the node
-    /// `node`.
-    pub(crate) fn new(node: NodeIdent, component: u64) -> Self {
+    pub(crate) fn new(node: NodeIdent, component: ComponentTarget) -> Self {
         Self { node, component }
     }
     /// The node it wakes.
     pub(crate) fn node(&self) -> NodeIdent {
         self.node
     }
-    /// The number of the component it wakes.
-    pub(crate) fn component(&self) -> u64 {
+    pub(crate) fn component(&self) -> ComponentTarget {
         self.component
     }
 }

@@ -407,10 +407,10 @@ impl<'a> Model<'a> {
             let mut used = HashMap::new();
             for (owner, shares) in parts.iter().enumerate() {
                 let mut register = |components: &mut Vec<Component<'a>>, ty: &'a Type| {
-                    if let Some(previous) = used.insert(spelling(ty), ty) {
+                    if let Some(previous) = used.insert((owner, spelling(ty)), ty) {
                         let mut error = Error::new_spanned(
                             ty,
-                            "this component type is declared twice on the same node kind",
+                            "this part declares the component type twice on the same node kind",
                         );
                         error.combine(Error::new_spanned(
                             previous,
