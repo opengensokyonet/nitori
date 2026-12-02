@@ -2,13 +2,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use proc_macro2::Span;
 use syn::{Error, Result, Type};
 
 use super::{Locator, Model, kind_index, request_kind};
 use crate::composition::{
     Component,
     declarations::spelling,
-    needs::{Needs, component, diagnostic, items, type_word},
+    needs::{Needs, component, diagnostic, diagnostic_span, items, type_word},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -33,6 +34,7 @@ pub(super) enum Selection<'a> {
     Wakes,
     List(Vec<Selection<'a>>),
     Under {
+        span: Span,
         anchor: usize,
         member: usize,
         need: Box<Selection<'a>>,
@@ -193,6 +195,7 @@ impl<'a> Plan<'a> {
                 let need = self.resolve(model, *member, inner, &nested, None)?;
                 check_scope(model, ty, members, anchor, &need)?;
                 Ok(Selection::Under {
+                    span: diagnostic_span(ty),
                     anchor,
                     member: *member,
                     need: Box::new(need),

@@ -64,13 +64,13 @@ composition! {
     }
     scoped {
         two_anchors_over_one_kind [TwoAnchors] on [LinkPath]
-            needs [List![Under<SentRecords, Ref<Planner>>, Under<ConnCore, Ref<Planner>>]];
+            needs [Under<ConnCore, Ref<Planner>>];
         a_lend_point_missing_on_the_way_down [MissingLendPoint] on [LinkPath]
             needs [Under<ConnCore, Ref<Planner>>];
         nested_unders_at_and_above_each_member [NestedUnders] on [Conn1]
-            needs [Under<ConnCore, List![Ref<SentRecords>, Under<SentRecords, Ref<Planner>>, Under<ConnCore, Ref<Planner>>]>];
+            needs [Under<ConnCore, List![Ref<SentRecords>, Under<SentRecords, Ref<Planner>>]>];
         nested_unders_one_member_at_a_time [NestedUndersOne] on [Conn1]
-            needs [Under<ConnCore, List![Ref<SentRecords>, Under<SentRecords, Ref<Planner>>, Under<ConnCore, Ref<Planner>>]>];
+            needs [EachChild<ConnCore, SentRecords, Under<SentRecords, Ref<Planner>>>];
         a_plus_at_each_member_reads_above_it [PlusReadsAbove] on [Conn1]
             needs [Under<ConnCore, List![Mut<SentRecords>, Under<ConnCore, Ref<LinkCore>>]>];
         a_plus_one_member_at_a_time_reads_above_it [PlusReadsAboveOne] on [Conn1]
@@ -84,9 +84,9 @@ composition! {
         on_the_way_up_in_a_plus_beside_an_under [PlusBesideUnder] on [LinkPath]
             needs [List![Mut<Planner>, Under<ConnCore, Ref<LinkCore>>]];
         an_anchor_inside_above_the_one_outside [NestedAnchorAbove] on [LinkPath]
-            needs [Under<SentRecords, List![Ref<LinkCore>, Under<ConnCore, Ref<Planner>>]>];
+            needs [Under<ConnCore, List![Ref<LinkCore>, Ref<Planner>]>];
         nested_unders_lent_at_a_link [NestedUndersAtLink] on [LinkPath]
-            needs [Under<ConnCore, List![Ref<SentRecords>, Under<SentRecords, Ref<Planner>>, Under<ConnCore, Ref<Planner>>]>];
+            needs [Under<ConnCore, List![Ref<SentRecords>, Under<SentRecords, Ref<Planner>>]>];
         read_link_cores [ReadLinkCores] on [Conn1] needs [Under<ConnCore, Ref<LinkCore>>];
         read_planners_and_records [ReadPlannersAndRecords] on [Conn1]
             needs [List![Under<ConnCore, Ref<Planner>>, Under<ConnCore, Ref<SentRecords>>]];
@@ -156,14 +156,18 @@ fn walk_driver() -> Driver<WalkComposition> {
 #[test]
 fn two_anchors_over_one_kind() {
     let mut driver = walk_driver();
+    let local = PathKey(10);
     let got = driver
         .operate_named()
-        .two_anchors_over_one_kind(&link_at(10, 1), |list_pat![near, all]| {
-            let path: Vec<_> = near.iter().map(|(key, p)| (*key, p.next_pn)).collect();
+        .two_anchors_over_one_kind(&link_at(local.0, 1), |all| {
             let conn: Vec<_> = all
                 .iter()
-                .map(|(list_pat![path, link], p)| ((*path, *link), p.next_pn))
+                .map(|(list_pat![path, link], planner)| ((*path, *link), planner.next_pn))
                 .collect();
+            let path = conn
+                .iter()
+                .filter_map(|&((path, link), pn)| (path == local).then_some((link, pn)))
+                .collect::<Vec<_>>();
             (path, conn)
         })
         .unwrap();
@@ -196,8 +200,12 @@ fn nested_unders_at_and_above_each_member() {
     let got = driver
         .operate_named()
         .nested_unders_at_and_above_each_member(&KeyAddress::here(), |loan| {
+            let all = loan
+                .iter()
+                .map(|(_, list_pat![_records, near])| near.len())
+                .sum::<usize>();
             loan.iter()
-                .map(|(key, list_pat![_records, near, all])| (*key, near.len(), all.len()))
+                .map(|(key, list_pat![_records, near])| (*key, near.len(), all))
                 .collect::<Vec<_>>()
         })
         .unwrap();
@@ -209,11 +217,14 @@ fn nested_unders_one_member_at_a_time() {
     let mut driver = walk_driver();
     let got = driver
         .operate_named()
-        .nested_unders_one_member_at_a_time(&KeyAddress::here(), |loan| {
-            loan.iter()
-                .map(|(key, list_pat![_records, near, all])| {
-                    (*key, near.keys().copied().collect::<Vec<_>>(), all.len())
-                })
+        .nested_unders_one_member_at_a_time(&KeyAddress::here(), |mut paths| {
+            let mut seen = Vec::new();
+            paths.for_each_mut(|&key, near| {
+                seen.push((key, near.keys().copied().collect::<Vec<_>>()));
+            });
+            let all = seen.iter().map(|(_, near)| near.len()).sum::<usize>();
+            seen.into_iter()
+                .map(|(key, near)| (key, near, all))
                 .collect::<Vec<_>>()
         })
         .unwrap();
@@ -351,11 +362,13 @@ fn on_the_way_up_in_a_plus_beside_an_under() {
 #[test]
 fn an_anchor_inside_above_the_one_outside() {
     let mut driver = walk_driver();
+    let local = PathKey(10);
     let got = driver
         .operate_named()
-        .an_anchor_inside_above_the_one_outside(&link_at(10, 1), |loan| {
-            loan.iter()
-                .map(|(key, list_pat![_link, all])| (*key, all.len()))
+        .an_anchor_inside_above_the_one_outside(&link_at(local.0, 1), |loan| {
+            let all = loan.len();
+            loan.keys()
+                .filter_map(|list_pat![path, link]| (*path == local).then_some((*link, all)))
                 .collect::<Vec<_>>()
         })
         .unwrap();
@@ -368,8 +381,12 @@ fn nested_unders_lent_at_a_link() {
     let got = driver
         .operate_named()
         .nested_unders_lent_at_a_link(&link_at(10, 1), |loan| {
+            let all = loan
+                .iter()
+                .map(|(_, list_pat![_records, near])| near.len())
+                .sum::<usize>();
             loan.iter()
-                .map(|(key, list_pat![_records, near, all])| (*key, near.len(), all.len()))
+                .map(|(key, list_pat![_records, near])| (*key, near.len(), all))
                 .collect::<Vec<_>>()
         })
         .unwrap();

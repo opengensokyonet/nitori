@@ -129,11 +129,14 @@ pub(super) fn items(ty: &Type) -> Result<Vec<Type>> {
     Ok(vec![ty.clone()])
 }
 
-pub(super) fn diagnostic(need: &Type, error: impl std::fmt::Display) -> Error {
+pub(super) fn diagnostic_span(need: &Type) -> proc_macro2::Span {
     let span = need.span().unwrap();
-    // Rustc normally hides diagnostics in external macro expansions. Keep the
-    // location in the declaring crate and use the caller's source context.
-    Error::new(span.resolved_at(span.source()).into(), error)
+    // Preserve external macro locations while using the caller's context.
+    span.resolved_at(span.source()).into()
+}
+
+pub(super) fn diagnostic(need: &Type, error: impl std::fmt::Display) -> Error {
+    Error::new(diagnostic_span(need), error)
 }
 
 pub(super) fn type_word(ty: &Type) -> Result<(String, Vec<&Type>)> {

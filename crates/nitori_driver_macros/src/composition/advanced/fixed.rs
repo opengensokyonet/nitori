@@ -83,6 +83,7 @@ fn fixed(selection: &Selection<'_>, routes: &mut BTreeSet<(usize, usize)>) -> bo
             anchor,
             member,
             need,
+            ..
         } => {
             routes.insert((*anchor, *member));
             fixed(need, routes)
@@ -217,6 +218,7 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>) -> TokenStream {
             anchor,
             member,
             need,
+            ..
         } => {
             let route = member_route(model, *anchor, *member);
             let exists = present(*member);

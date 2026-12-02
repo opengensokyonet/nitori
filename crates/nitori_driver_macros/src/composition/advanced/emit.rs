@@ -1,7 +1,8 @@
 //! Generate a selection pass followed by disjoint row borrows.
 
 use proc_macro2::TokenStream;
-use quote::{format_ident, quote};
+use quote::{format_ident, quote, quote_spanned};
+use std::collections::BTreeMap;
 use syn::Ident;
 
 use super::{
@@ -25,6 +26,53 @@ pub(super) fn top_position(
     }
 }
 
+/// A physical storage may be optional even when its view declares a key.
+pub(super) fn check_keyed_members(model: &Model<'_>, selections: &[Selection<'_>]) -> TokenStream {
+    fn visit(
+        model: &Model<'_>,
+        selection: &Selection<'_>,
+        earlier: &mut BTreeMap<usize, Vec<TokenStream>>,
+        checks: &mut TokenStream,
+    ) {
+        match selection {
+            Selection::Under {
+                span,
+                anchor,
+                member,
+                need,
+            } => {
+                let route = member_route(model, *anchor, *member);
+                let keyed = quote!(<#route as ::nitori_driver::need::MemberRoute>::HAS_KEYS);
+                let routes = earlier.entry(*member).or_default();
+                if !routes.is_empty() {
+                    checks.extend(quote_spanned! { *span=>
+                        const _: () = ::core::assert!(
+                            !(#keyed && (#(#routes)||*)),
+                            "overlapping keyed Under loans select the same member kind; merge the needs into one Under<A, List![...]>"
+                        );
+                    });
+                }
+                routes.push(keyed);
+                visit(model, need, earlier, checks);
+            }
+            Selection::At { need, .. } => visit(model, need, earlier, checks),
+            Selection::List(items) => {
+                for item in items {
+                    visit(model, item, earlier, checks);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut checks = TokenStream::new();
+    let mut earlier = BTreeMap::new();
+    for selection in selections {
+        visit(model, selection, &mut earlier, &mut checks);
+    }
+    checks
+}
+
 fn position(model: &Model<'_>, selection: &Selection<'_>) -> TokenStream {
     match selection {
         Selection::List(items) => top_position(model, items, true),
@@ -32,6 +80,7 @@ fn position(model: &Model<'_>, selection: &Selection<'_>) -> TokenStream {
             anchor,
             member,
             need,
+            ..
         } => {
             let route = member_route(model, *anchor, *member);
             let inside = position(model, need);
@@ -343,6 +392,7 @@ fn select(
             anchor,
             member,
             need,
+            ..
         } => {
             let members_rows = points(*member);
             let selected = format_ident!("_member_{}", members.len());
@@ -426,6 +476,7 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>, index: &Ident) -> TokenS
             anchor,
             member,
             need,
+            ..
         } => {
             let path = member_route(model, *anchor, *member);
             let selected = format_ident!("_member");

@@ -195,6 +195,8 @@ fn project_with_state(
     } else {
         body
     };
+    let checks = emit::check_keyed_members(model, &resolved.needs);
+    let body = quote! { #checks #body };
     Ok(Projection { position, body })
 }
 

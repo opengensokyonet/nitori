@@ -110,6 +110,10 @@ impl<X: 'static> Need for Ref<X> {
 /// `T`. The route's storage determines the result: a [`SingleView`], an
 /// [`Option`], or a [`KeyedView`]. Each result supports [`Members`].
 /// An exclusive member need stays within that member's subtree.
+///
+/// A single loan can have only one keyed `Under` per member kind, even
+/// when different anchors reach that kind. To take several components at
+/// each member, put their needs in one `Under<A, List![...]>`.
 pub struct Under<A, T>(PhantomData<fn() -> (A, T)>);
 impl<A: 'static, T: MemberNeed> Need for Under<A, T> {
     type View<'t, P: Pos> = T::Collected<'t, P>;
