@@ -1,0 +1,90 @@
+//! The entry point used to lend a call its needs.
+
+use core::marker::PhantomData;
+
+use nitori_hetero::list::List0;
+
+use super::{
+    Composition, ContextOf, RootMut, RootNode, RootOf,
+    pack::{Desc, FkOf, IlOf, KindDesc},
+};
+use crate::{
+    driver::checked_plan_result,
+    need::{EmptyPos, Need, Pos, View},
+    structure::{
+        KeyAddress, NodeKind,
+        route::{AddressOf, Locate},
+    },
+};
+
+/// A lending bound to a composition's named field declaration.
+pub struct Declared<Name>(PhantomData<fn() -> Name>);
+
+/// A declaration that gives the call its view by borrowing named fields.
+#[doc(hidden)]
+pub trait BindLoan<Q: Composition, K: NodeKind, N: Need> {
+    /// Binds the view for one poll or callback. Only an absent anchor node
+    /// gives `None`. Optional inputs belong in the view.
+    fn bind<R>(
+        root: RootMut<'_, Q>,
+        at: &KeyAddress<RootOf<Q>, K>,
+        context: &mut ContextOf<Q>,
+        f: impl for<'a> FnOnce(View<'a, N, EmptyPos>) -> R,
+    ) -> Option<R>;
+}
+
+/// A declared binding for empty inputs represented by `List0`.
+#[doc(hidden)]
+pub struct NoNeeds;
+
+impl<Q: Composition, K: NodeKind> crate::driver::PlanDepth<Q, K> for NoNeeds {
+    const DEPTH: usize = 0;
+}
+
+impl<Q: Composition, K: NodeKind> BindLoan<Q, K, List0> for NoNeeds {
+    fn bind<R>(
+        _: RootMut<'_, Q>,
+        _: &KeyAddress<RootOf<Q>, K>,
+        _: &mut ContextOf<Q>,
+        f: impl FnOnce(List0) -> R,
+    ) -> Option<R> {
+        Some(f(List0))
+    }
+}
+
+/// The lending selected for a call at its composition.
+pub(crate) trait LendCall<Q: Composition, K: NodeKind, N: Need, P: Pos>
+where
+    Desc<K>: KindDesc<Q>,
+{
+    fn lend<R>(
+        root: &mut RootNode<Q>,
+        at: &FkOf<Q, K>,
+        context: &mut ContextOf<Q>,
+        f: impl for<'a> FnOnce(View<'a, N, P>) -> R,
+    ) -> Option<R>;
+}
+
+type RouteOf<Q, K> = <RootOf<Q> as Locate<K, IlOf<Q, K>>>::Route;
+
+impl<Q, K, N, Name> LendCall<Q, K, N, EmptyPos> for Declared<Name>
+where
+    Q: Composition,
+    K: NodeKind,
+    Desc<K>: KindDesc<Q, Kind = K>,
+    RootOf<Q>: Locate<K, IlOf<Q, K>>,
+    (RootOf<Q>, RouteOf<Q, K>): AddressOf<FkOf<Q, K>, Kind0 = RootOf<Q>, Target = K>,
+    N: Need,
+    Name: BindLoan<Q, K, N> + 'static,
+{
+    fn lend<R>(
+        root: &mut RootNode<Q>,
+        at: &FkOf<Q, K>,
+        context: &mut ContextOf<Q>,
+        f: impl for<'a> FnOnce(View<'a, N, EmptyPos>) -> R,
+    ) -> Option<R> {
+        let address = <(RootOf<Q>, RouteOf<Q, K>) as AddressOf<_>>::address(at);
+        let result = Name::bind(root.view_root_mut(), &address, context, f);
+        checked_plan_result::<Q, K, Name, _>(root, &address, result, "loan")
+    }
+}

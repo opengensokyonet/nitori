@@ -1,7 +1,6 @@
-//! Construction order and its flat component list.
-use core::ops::Add;
+//! Construction order and the canonical list of components it produces.
 
-use frunk_core::hlist::{HCons, HList, HNil};
+use nitori_hetero::list::{Concat, FullList, List, List0, List1, NonEmpty, for_list_shapes};
 
 use super::{ArgsOf, Build, Constructors, Group, One, Part, PartList};
 use crate::{
@@ -9,60 +8,106 @@ use crate::{
     structure::NodeKind,
 };
 
-/// The component list and the constructors declared by a share.
+mod root;
+
+pub(crate) use root::{BuildRootShares, build_root};
+
+/// The components and their constructors in one part's share.
 pub trait ShareData<O, L, K> {
-    type Data: HList + 'static;
-    type Constructors: HList + 'static;
+    type Data: List + 'static;
+    type Constructors: List + 'static;
 }
 
-/// A frunk list of components. Its concatenation is determined by its
-/// `HCons` and `HNil` structure.
-pub trait ComponentList: HList + 'static {
-    type SingleConstructors: HList + 'static;
-}
-impl ComponentList for HNil {
-    type SingleConstructors = HNil;
-}
-impl<C: 'static, T: ComponentList> ComponentList for HCons<C, T> {
-    type SingleConstructors = HCons<One<C>, T::SingleConstructors>;
-}
+pub trait FullComponents<O, L, K>: FullList + ShareData<O, L, K, Constructors: FullList> {}
 
-impl<O, L, K> ShareData<O, L, K> for HNil {
-    type Data = HNil;
-    type Constructors = HNil;
+macro_rules! share_components {
+    (empty $empty:path) => {
+        impl<O, L, K> ShareData<O, L, K> for $empty {
+            type Data = Self;
+            type Constructors = Self;
+        }
+        impl<O, L, K> FullComponents<O, L, K> for $empty {}
+    };
+    (segment $krate:ident::list::$shape:ident; $tail:ident $value:ident;
+        $(($component:ident $field:ident))+
+    ) => {
+        impl<O, L, K, $($component: 'static,)+ $tail: FullComponents<O, L, K> + 'static>
+            ShareData<O, L, K> for $krate::list::$shape<$($component,)+ $tail>
+        {
+            type Data = Self;
+            type Constructors = $krate::list::$shape<$(One<$component>,)+ $tail::Constructors>;
+        }
+        share_components!(@full [$krate $shape] [$($component,)+] [$tail]);
+    };
+    (@full [$krate:ident List7] [$($component:ident,)+] [$tail:ident]) => {
+        impl<O, L, K, $($component: 'static,)+ $tail: FullComponents<O, L, K> + 'static>
+            FullComponents<O, L, K> for $krate::list::List7<$($component,)+ $tail>
+        {}
+    };
+    (@full [$krate:ident $shape:ident] [$($component:ident,)+] [$tail:ident]) => {};
 }
-impl<O, L, K, C: 'static, T: ComponentList> ShareData<O, L, K> for HCons<C, T> {
-    type Data = Self;
-    type Constructors = <Self as ComponentList>::SingleConstructors;
-}
-impl<O, L, K, List: Constructed<O, L, K>> ShareData<O, L, K> for Constructors<List> {
-    type Data = List::Data;
-    type Constructors = List;
-}
+for_list_shapes!(share_components);
 
-/// The flat list of components produced by a constructor list.
-pub trait Constructed<O, L, K>: HList + 'static {
-    type Data: HList + 'static;
-}
-impl<O, L, K> Constructed<O, L, K> for HNil {
-    type Data = HNil;
-}
-impl<O, L, K, C, T> Constructed<O, L, K> for HCons<C, T>
+impl<O, L, K, ConstructorsList> ShareData<O, L, K> for Constructors<ConstructorsList>
 where
-    O: Part<L>,
-    L: PartList<L>,
-    K: NodeKind,
-    C: Construct<O, L, K> + 'static,
-    T: Constructed<O, L, K>,
-    C::Output: Add<T::Data, Output: HList + 'static>,
+    ConstructorsList: Constructed<O, L, K> + 'static,
 {
-    type Data = <C::Output as Add<T::Data>>::Output;
+    type Data = ConstructorsList::Data;
+    type Constructors = ConstructorsList;
 }
 
-/// Run a single constructor and hand its components back as a list.
+/// The component list produced by a list of constructors.
+pub trait Constructed<O, L, K>: List {
+    type Data: List + 'static;
+}
+
+macro_rules! construction_outputs {
+    (empty $empty:path) => {
+        impl<O, L, K> Constructed<O, L, K> for $empty {
+            type Data = Self;
+        }
+    };
+    (segment $krate:ident::list::$shape:ident; $tail:ident $value:ident;
+        ($first:ident $first_field:ident) $(($other:ident $field:ident))*
+    ) => {
+        impl<O, L, K, $first, $($other,)* $tail: FullList, Remaining> Constructed<O, L, K>
+            for $krate::list::$shape<$first, $($other,)* $tail>
+        where
+            O: Part<L>,
+            L: PartList<L>,
+            K: NodeKind,
+            $first: ConstructorItems<O, L, K>,
+            Self: NonEmpty<Tail = Remaining>,
+            Remaining: Constructed<O, L, K>,
+            $first::Items: Concat<Remaining::Data, Output: 'static>,
+        {
+            type Data = <$first::Items as Concat<Remaining::Data>>::Output;
+        }
+    };
+}
+for_list_shapes!(construction_outputs);
+
+/// The field types of a constructor, known before running it.
+pub trait ConstructorItems<O: Part<L>, L: PartList<L>, K: NodeKind> {
+    type Items: List + 'static;
+}
+
+impl<O: Part<L>, L: PartList<L>, K: NodeKind, C: Build<O, L, K, Output = C>>
+    ConstructorItems<O, L, K> for One<C>
+{
+    type Items = List1<C>;
+}
+
+impl<O: Part<L>, L: PartList<L>, K: NodeKind, G: Build<O, L, K, Output: List>>
+    ConstructorItems<O, L, K> for Group<G>
+{
+    type Items = G::Output;
+}
+
+/// Runs a constructor and hands its components back in field order.
 pub trait Construct<O: Part<L>, L: PartList<L>, K: NodeKind> {
     type BuildNeeds: Need;
-    type Output: HList + 'static;
+    type Output: List + 'static;
 
     fn construct<P: Pos>(
         start: &mut K::Start,
@@ -71,11 +116,12 @@ pub trait Construct<O: Part<L>, L: PartList<L>, K: NodeKind> {
         view: View<'_, Self::BuildNeeds, P>,
     ) -> Self::Output;
 }
+
 impl<O: Part<L>, L: PartList<L>, K: NodeKind, C: Build<O, L, K, Output = C>> Construct<O, L, K>
     for One<C>
 {
     type BuildNeeds = C::BuildNeeds;
-    type Output = HCons<C, HNil>;
+    type Output = List1<C>;
 
     fn construct<P: Pos>(
         start: &mut K::Start,
@@ -83,14 +129,12 @@ impl<O: Part<L>, L: PartList<L>, K: NodeKind, C: Build<O, L, K, Output = C>> Con
         args: &ArgsOf<L>,
         view: View<'_, Self::BuildNeeds, P>,
     ) -> Self::Output {
-        HCons {
-            head: C::build::<P>(start, own, args, view),
-            tail: HNil,
-        }
+        List1(C::build::<P>(start, own, args, view), List0)
     }
 }
-impl<O: Part<L>, L: PartList<L>, K: NodeKind, G: Build<O, L, K, Output: ComponentList>>
-    Construct<O, L, K> for Group<G>
+
+impl<O: Part<L>, L: PartList<L>, K: NodeKind, G: Build<O, L, K, Output: List>> Construct<O, L, K>
+    for Group<G>
 {
     type BuildNeeds = G::BuildNeeds;
     type Output = G::Output;

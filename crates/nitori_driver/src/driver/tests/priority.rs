@@ -3,7 +3,7 @@
 //! woken by itself, and a call that never stops waking itself.
 use alloc::{vec, vec::Vec};
 
-use frunk_core::hlist;
+use nitori_hetero::list;
 
 use super::{
     core,
@@ -16,10 +16,10 @@ use crate::driver::Driver;
 /// with its script, and the notes of adding them dropped.
 fn with_leaves(leaves: Vec<(u32, Vec<Step>)>) -> Driver<QT> {
     notes();
-    let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     for (k, script) in leaves {
         core(&mut d)
-            .add::<super::fixture::Leaf, _>(hlist![k], script, Level::Low)
+            .add::<super::fixture::Leaf, _>(nitori_hetero::list![k], script, Level::Low)
             .expect("the key is free");
         core(&mut d).after_lend();
     }

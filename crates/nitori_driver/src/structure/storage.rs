@@ -26,6 +26,16 @@ pub trait Store<N, K, H>: Default {
     fn find(&self, key: &K) -> Option<H>;
     /// The handles of every node now kept.
     fn handles(&self) -> impl Iterator<Item = H>;
+    /// Every node now kept with its key.
+    fn iter<'s>(&'s self) -> impl Iterator<Item = (&'s K, &'s N)>
+    where
+        H: Copy,
+        K: 's,
+        N: 's,
+    {
+        self.handles()
+            .filter_map(|handle| Some((self.key(handle)?, self.get(handle)?)))
+    }
     /// Every node now kept with its key, exclusive.
     fn iter_mut<'s>(&'s mut self) -> impl Iterator<Item = (&'s K, &'s mut N)>
     where

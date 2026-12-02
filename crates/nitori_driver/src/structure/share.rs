@@ -2,30 +2,29 @@
 //! and the share of a part at a kind, found by the kind's number.
 use core::marker::PhantomData;
 
-use frunk_core::hlist::{HCons, HList, HNil};
+use nitori_hetero::list::{List, List0};
 
 use crate::{
-    call::__pack::Or,
     component::{Part, construction::ShareData},
-    id::{False, NumberEq, Numbered, True},
+    id::{False, True},
 };
 
 /// The share a part keeps in each node of the kind `K`: an item of its
 /// [`Part::Shares`], one per kind it extends. On a kind it does not list,
 /// the part keeps nothing: no components, no calls and no reactions.
 ///
-/// - `Data`: a component list (`HNil` for none) or
+/// - `Data`: a component list (`List0` for none) or
 ///   [`Constructors`](crate::component::Constructors). The components of
 ///   each constructor enter the share in order.
 /// - `Calls`: the kinds of the calls the part keeps at each node of this
-///   kind, an `HList`; none by default. A new node's calls start after its
+///   kind, a canonical list; none by default. A new node's calls start after its
 ///   components are built, in the order of the parts, then in this order
 ///   ([`CallKind::start`](crate::call::CallKind::start)).
 /// - `Reacts`: the reactions of the part at the nodes of this kind: a list
 ///   of [`ReactsTo`](crate::react::ReactsTo)`<point, reaction>`, none by
 ///   default.
 ///
-/// The kind is found by its number ([`Numbered`]): a kind of a part's
+/// The kind is found by its number ([`Numbered`](crate::id::Numbered)): a kind of a part's
 /// list is `#[derive(Numbered)]`. A part that lists a kind of the
 /// structure twice does not compile. A share at a kind the structure does
 /// not have is left out, not refused, and such a kind listed twice is not
@@ -35,7 +34,7 @@ use crate::{
 /// that share nowhere, which a need taking one of its components then
 /// fails to find, while its calls and reactions are just not there.
 #[allow(clippy::type_complexity)]
-pub struct Share<K, Data, Calls = HNil, Reacts = HNil>(
+pub struct Share<K, Data, Calls = List0, Reacts = List0>(
     PhantomData<fn() -> (K, Data, Calls, Reacts)>,
 );
 
@@ -44,11 +43,11 @@ pub struct Share<K, Data, Calls = HNil, Reacts = HNil>(
 #[doc(hidden)]
 pub trait ShareAt<K, L> {
     /// The components.
-    type Data: HList + 'static;
+    type Data: List + 'static;
     /// The constructors in the share's construction order.
-    type Constructors: HList + 'static;
+    type Constructors: List + 'static;
     /// The kinds of the calls.
-    type Calls: HList + 'static;
+    type Calls: 'static;
     /// The reactions.
     type Reacts: 'static;
 }
@@ -72,26 +71,9 @@ pub trait FindShare<O, K> {
     /// The declared component or constructor list.
     type Data: 'static;
     /// The kinds of the calls.
-    type Calls: HList + 'static;
+    type Calls: 'static;
     /// The reactions.
     type Reacts: 'static;
-}
-impl<O, K> FindShare<O, K> for HNil {
-    type Data = HNil;
-    type Calls = HNil;
-    type Reacts = HNil;
-}
-impl<O, K: Numbered, J: Numbered, D, C, R, T> FindShare<O, K> for HCons<Share<J, D, C, R>, T>
-where
-    J::Number: NumberEq<K::Number>,
-    <J::Number as NumberEq<K::Number>>::Out: PickShare<O, K, Share<J, D, C, R>, T>,
-{
-    type Data =
-        <<J::Number as NumberEq<K::Number>>::Out as PickShare<O, K, Share<J, D, C, R>, T>>::Data;
-    type Calls =
-        <<J::Number as NumberEq<K::Number>>::Out as PickShare<O, K, Share<J, D, C, R>, T>>::Calls;
-    type Reacts =
-        <<J::Number as NumberEq<K::Number>>::Out as PickShare<O, K, Share<J, D, C, R>, T>>::Reacts;
 }
 /// The item `S` (`Self` is [`True`]: it is at `K`, and none of the
 /// items `T` after it is), or the item at `K` among `T`.
@@ -100,14 +82,14 @@ pub trait PickShare<O, K, S, T> {
     /// The declared component or constructor list.
     type Data: 'static;
     /// The kinds of the calls.
-    type Calls: HList + 'static;
+    type Calls: 'static;
     /// The reactions.
     type Reacts: 'static;
 }
 impl<O, K, J, D, C, R, T> PickShare<O, K, Share<J, D, C, R>, T> for True
 where
     D: 'static,
-    C: HList + 'static,
+    C: 'static,
     R: 'static,
     T: ShareListed<K>,
     T::Out: OneShare<O, K>,
@@ -128,17 +110,6 @@ impl<O, K, S, T: FindShare<O, K>> PickShare<O, K, S, T> for False {
 pub trait ShareListed<K> {
     /// The answer.
     type Out;
-}
-impl<K> ShareListed<K> for HNil {
-    type Out = False;
-}
-impl<K: Numbered, J: Numbered, D, C, R, T: ShareListed<K>> ShareListed<K>
-    for HCons<Share<J, D, C, R>, T>
-where
-    J::Number: NumberEq<K::Number>,
-    <J::Number as NumberEq<K::Number>>::Out: Or<T::Out>,
-{
-    type Out = <<J::Number as NumberEq<K::Number>>::Out as Or<T::Out>>::Out;
 }
 /// No second share of the part `O` at the kind `K`: [`False`] only.
 #[diagnostic::on_unimplemented(
@@ -167,9 +138,10 @@ pub trait SharesIn<K, L> {
     /// The list of the shares.
     type Data: 'static;
 }
-impl<K, L> SharesIn<K, L> for HNil {
-    type Data = HNil;
-}
-impl<K, L, O: ShareAt<K, L> + 'static, Os: SharesIn<K, L>> SharesIn<K, L> for HCons<O, Os> {
-    type Data = HCons<O::Data, Os::Data>;
+impl<K, Parts, Layout> SharesIn<K, super::PartsWithRows<Parts, Layout>>
+    for super::PartsWithRows<Parts, Layout>
+where
+    Layout: super::StoredRow<K, Parts>,
+{
+    type Data = Layout::Stored;
 }

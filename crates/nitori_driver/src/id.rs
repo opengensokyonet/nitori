@@ -35,7 +35,7 @@
 //! ```
 use core::marker::PhantomData;
 
-use frunk_core::hlist::{HCons, HNil};
+use nitori_hetero::list::{FullList, List0, NonEmpty, for_list_shapes};
 
 /// The type-level number of a type: `#[derive(Numbered)]` for a
 /// component, and for every type a generic component is generic over.
@@ -226,24 +226,46 @@ pub trait MixParams {
     /// The mixed numbers.
     type Out;
 }
-impl<N: Scramble> MixParams for HCons<N, HNil>
+impl<L> MixParams for L
+where
+    L: NonEmpty,
+    L::Tail: MixTail<L::Head>,
+{
+    type Out = <L::Tail as MixTail<L::Head>>::Out;
+}
+
+/// Combines the scrambled head of the parameter list with its mixed tail.
+#[doc(hidden)]
+pub trait MixTail<N> {
+    /// The mixed parameter numbers.
+    type Out;
+}
+
+impl<N: Scramble> MixTail<N> for List0
 where
     N::Out: RotateLeft,
 {
     type Out = <N::Out as RotateLeft>::Out;
 }
-impl<N, M, T> MixParams for HCons<N, HCons<M, T>>
-where
-    HCons<M, T>: MixParams,
-    N: Scramble,
-    N::Out: Xor<<HCons<M, T> as MixParams>::Out>,
-    <N::Out as Xor<<HCons<M, T> as MixParams>::Out>>::Out: RotateLeft,
-{
-    type Out = <<N::Out as Xor<<HCons<M, T> as MixParams>::Out>>::Out as RotateLeft>::Out;
+
+macro_rules! mix_segment {
+    (empty $empty:path) => {};
+    (segment $krate:ident::list::$shape:ident; $r:ident $tail:ident; $(($ty:ident $value:ident))+) => {
+        impl<N, $($ty,)+ $r: FullList> MixTail<N> for $krate::list::$shape<$($ty,)+ $r>
+        where
+            Self: MixParams,
+            N: Scramble,
+            N::Out: Xor<<Self as MixParams>::Out>,
+            <N::Out as Xor<<Self as MixParams>::Out>>::Out: RotateLeft,
+        {
+            type Out = <<N::Out as Xor<<Self as MixParams>::Out>>::Out as RotateLeft>::Out;
+        }
+    };
 }
+for_list_shapes!(mix_segment);
 
 /// The number of a generic type: its own number `Own` exclusive-or the
-/// numbers of its type parameters `Params` (an `HList`), each scrambled
+/// numbers of its type parameters `Params` (a segmented list), each scrambled
 /// and rotated by its position ([`MixParams`]).
 ///
 /// Rotating keeps the parameters' places apart, so `Pair<A, B>` and

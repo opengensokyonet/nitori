@@ -3,89 +3,28 @@
 #![feature(impl_trait_in_assoc_type)]
 mod common;
 
-use nitori_driver::composition;
+use std::{sync::atomic::Ordering::SeqCst, task::Waker, time::Duration};
 
-pub struct Q;
-composition!(impl for Q: common::Top, nitori_driver::frunk_core::HList![common::Run, nitori_driver_timer::Part<Q>], common::FakeClock, common::Level);
-use std::{future::Future, pin::Pin, task::Context, time::Duration};
-
-use nitori_driver::{
-    driver::Driver,
-    frunk_core::{HList, hlist, hlist_pat},
-    need::{Mut, Requests, WakerOf},
-    request::NodeRequest,
-    structure::KeyAddress,
-};
-use nitori_driver_timer::TimerTable;
+use nitori_driver::{driver::Driver, need::ComponentWaker, structure::KeyAddress};
 
 use common::*;
 
-type Table = TimerTable<FakeClock, Level>;
 const fn s(n: u64) -> Duration {
     Duration::from_secs(n)
 }
 
-/// A driver with the leaves `keys`, polled until it waits.
-fn driver(clock: &FakeClock, keys: &[u32]) -> (Driver<Q>, std::task::Waker) {
-    let mut d = Driver::<Q>::new(clock.clone(), (), hlist![(), ()], Level::Low);
-    for &k in keys {
-        d.operate::<Top, HList![Requests<NodeRequest<Top, Top>>], _, _, _>(
-            &KeyAddress::here(),
-            |hlist_pat![r]| r.push(NodeRequest::new(KeyAddress::here(), k)),
-        )
+fn waker_of(d: &mut Driver<AlarmDriver>, id: u32) -> ComponentWaker {
+    d.operate(&leaf(id), |view| view.wakers.alarm)
         .unwrap()
-        .unwrap();
-    }
-    let (_, w) = outer();
-    poll(&mut d, &w);
-    woken();
-    clock.made();
-    (d, w)
-}
-fn poll(d: &mut Driver<Q>, w: &std::task::Waker) {
-    let _ = Pin::new(d).poll(&mut Context::from_waker(w));
-}
-fn set(d: &mut Driver<Q>, leaf: u32, at: Duration, p: Level) {
-    d.operate::<Leaf, HList![Mut<Table>, WakerOf<Alarm>], _, _, _>(
-        &KeyAddress::<Top, Top>::child::<Leaf, _>(leaf),
-        |hlist_pat![t, w]| t.set(at, &w, p),
-    )
-    .unwrap()
-    .unwrap();
-}
-fn clear(d: &mut Driver<Q>, leaf: u32) {
-    d.operate::<Leaf, HList![Mut<Table>, WakerOf<Alarm>], _, _, _>(
-        &KeyAddress::<Top, Top>::child::<Leaf, _>(leaf),
-        |hlist_pat![t, w]| t.clear(&w),
-    )
-    .unwrap()
-    .unwrap();
+        .unwrap()
 }
 
-use nitori_driver::need::ComponentWaker;
-use std::{sync::atomic::Ordering::SeqCst, task::Waker};
+fn get(d: &mut Driver<AlarmDriver>, waker: ComponentWaker) -> Option<Duration> {
+    d.operate(&KeyAddress::here(), |view| view.timers.get(&waker))
+        .unwrap()
+        .unwrap()
+}
 
-fn waker_of(d: &mut Driver<Q>, leaf: u32) -> ComponentWaker {
-    d.operate::<Leaf, HList![WakerOf<Alarm>], _, _, _>(
-        &KeyAddress::<Top, Top>::child::<Leaf, _>(leaf),
-        |hlist_pat![w]| w,
-    )
-    .unwrap()
-    .unwrap()
-}
-fn get(d: &mut Driver<Q>, w: ComponentWaker) -> Option<Duration> {
-    d.operate::<Top, HList![Mut<Table>], _, _, _>(&KeyAddress::here(), |hlist_pat![t]| t.get(&w))
-        .unwrap()
-        .unwrap()
-}
-fn request(d: &mut Driver<Q>, k: u32) {
-    d.operate::<Top, HList![Requests<NodeRequest<Top, Top>>], _, _, _>(
-        &KeyAddress::here(),
-        |hlist_pat![r]| r.push(NodeRequest::new(KeyAddress::here(), k)),
-    )
-    .unwrap()
-    .unwrap();
-}
 fn no_instants() -> [Duration; 0] {
     []
 }

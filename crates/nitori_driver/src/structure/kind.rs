@@ -1,11 +1,7 @@
 //! Node kinds and their children.
 use core::marker::PhantomData;
 
-use frunk_core::{
-    coproduct::{CNil, Coproduct},
-    hlist::{HCons, HNil},
-    indices::{Here, There},
-};
+use nitori_hetero::list::List0;
 
 use super::{Address, ChildStorage, KeyRoute};
 
@@ -14,7 +10,7 @@ use super::{Address, ChildStorage, KeyRoute};
 /// A kind names the same children wherever it is used; two structures
 /// that need different children use different kinds.
 pub trait NodeKind: 'static + Sized {
-    /// The children, an `HList` of [`Child`]`<kind, storage kind>`.
+    /// The children, a canonical list of [`Child`]`<kind, storage kind>`.
     type Children: ChildList;
     /// Why a node of this kind is asked to end, when the one ending it
     /// gives a reason; `()` by default.
@@ -41,7 +37,7 @@ pub trait NodeKind: 'static + Sized {
 /// structure can never be added, since its key and start have no value.
 pub enum NoChild {}
 impl NodeKind for NoChild {
-    type Children = HNil;
+    type Children = List0;
     type Start = !;
 }
 impl super::storage::sealed::Sealed for NoChild {}
@@ -104,39 +100,10 @@ pub trait ChildList: 'static {
     type HeadStorage: ChildStorage;
     /// The other children.
     type Tail: ChildList;
+    /// The children in the remaining segments.
+    #[doc(hidden)]
+    type SegmentTail: ChildList;
 }
-impl ChildList for HNil {
-    type HeadKind = NoChild;
-    type HeadStorage = NoChild;
-    type Tail = HNil;
-    type Addr = CNil;
-    type KeyAddr = CNil;
-    fn splice(addr: &CNil, _: &CNil, _: usize) -> Option<CNil> {
-        match *addr {}
-    }
-}
-impl<K: NodeKind, S: ChildStorage, T: ChildList> ChildList for HCons<Child<K, S>, T> {
-    type HeadKind = K;
-    type HeadStorage = S;
-    type Tail = T;
-    type Addr = Coproduct<(S::Handle, Address<K>), T::Addr>;
-    type KeyAddr = Coproduct<(S::Key, KeyRoute<K>), T::KeyAddr>;
-    fn splice(addr: &Self::Addr, prefix: &Self::Addr, levels: usize) -> Option<Self::Addr> {
-        match (addr, prefix) {
-            (Coproduct::Inl((_, below)), Coproduct::Inl((h, from))) => Some(Coproduct::Inl((
-                *h,
-                if levels <= 1 {
-                    *below
-                } else {
-                    below.splice(from, levels - 1)?
-                },
-            ))),
-            (Coproduct::Inr(a), Coproduct::Inr(b)) => T::splice(a, b, levels).map(Coproduct::Inr),
-            _ => None,
-        }
-    }
-}
-
 /// The child at the position `I` of a list.
 pub trait ChildIndex<I>: ChildList {
     /// Its kind.
@@ -161,56 +128,15 @@ pub trait ChildIndex<I>: ChildList {
         key: <Self::Storage as ChildStorage>::Key,
         below: KeyRoute<Self::Kind>,
     ) -> Self::KeyAddr;
-}
-impl<K: NodeKind, S: ChildStorage, T: ChildList> ChildIndex<Here> for HCons<Child<K, S>, T> {
-    type Kind = K;
-    type Storage = S;
-    fn inject(handle: S::Handle, below: Address<K>) -> Self::Addr {
-        Coproduct::Inl((handle, below))
-    }
-    fn project(addr: &Self::Addr) -> Option<(S::Handle, Address<K>)> {
-        match addr {
-            Coproduct::Inl(at) => Some(*at),
-            Coproduct::Inr(_) => None,
-        }
-    }
-    fn inject_key(key: S::Key, below: KeyRoute<K>) -> Self::KeyAddr {
-        Coproduct::Inl((key, below))
-    }
-}
-impl<I, K: NodeKind, S: ChildStorage, T: ChildIndex<I>> ChildIndex<There<I>>
-    for HCons<Child<K, S>, T>
-{
-    type Kind = T::Kind;
-    type Storage = T::Storage;
-    fn inject(handle: <T::Storage as ChildStorage>::Handle, below: Address<T::Kind>) -> Self::Addr {
-        Coproduct::Inr(T::inject(handle, below))
-    }
-    fn project(
-        addr: &Self::Addr,
-    ) -> Option<(<T::Storage as ChildStorage>::Handle, Address<T::Kind>)> {
-        match addr {
-            Coproduct::Inl(_) => None,
-            Coproduct::Inr(rest) => T::project(rest),
-        }
-    }
-    fn inject_key(
-        key: <T::Storage as ChildStorage>::Key,
-        below: KeyRoute<T::Kind>,
-    ) -> Self::KeyAddr {
-        Coproduct::Inr(T::inject_key(key, below))
-    }
-}
 
-/// The child of the kind `CK` is at the position `I`; `I` is inferred, as
-/// for frunk's `Selector`.
+    /// The key and remaining route when this child's alternative is active.
+    #[allow(clippy::type_complexity)]
+    fn project_key(
+        addr: &Self::KeyAddr,
+    ) -> Option<(&<Self::Storage as ChildStorage>::Key, &KeyRoute<Self::Kind>)>;
+}
+/// The child of kind `CK` is at the inferred position `I`.
 pub trait ChildOfKind<CK, I>: ChildIndex<I, Kind = CK> {}
-impl<CK: NodeKind, S: ChildStorage, T: ChildList> ChildOfKind<CK, Here> for HCons<Child<CK, S>, T> {}
-impl<CK, I, HK: NodeKind, HS: ChildStorage, T: ChildOfKind<CK, I>> ChildOfKind<CK, There<I>>
-    for HCons<Child<HK, HS>, T>
-{
-}
-
 /// The children of the kind `K`.
 pub type ChildrenOf<K> = <K as NodeKind>::Children;
 /// The kind of the child at `I` of the list `L`.

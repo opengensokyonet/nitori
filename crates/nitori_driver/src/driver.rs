@@ -7,16 +7,16 @@
 //! ended. A call's standard waker, the one its `.await`s register, wakes
 //! it at the priority it set ([`Loan::set_wake_priority`]); a component's
 //! waker ([`ComponentWaker`]) wakes it through [`Wakes`] at the priority
-//! given there. Each item handled lends once; after it, the driver handles
-//! the requests put in during the lending in the order they were put in,
-//! then the wakes, then ranks the calls that settled
+//! given there. An item can make several short loans. After the item,
+//! the driver handles their requests in submission order, then their
+//! wakes, then ranks the calls that settled
 //! ([`Loan::settle`]), and takes the highest item again.
 //!
 //! Dropping the driver ends every node, the nodes below before the node
-//! above, for [`EndCause::Dropped`]. When a component's operation or a
-//! call panics through an entry of the driver, the driver calls no
-//! operation of any component after: the next poll is ready, and dropping
-//! it drops the tree without ending it.
+//! above, for [`EndCause::Dropped`]. A panic unwinding through any driver
+//! entry, including an external operation's closure, stops the driver.
+//! The next poll is ready, and dropping the driver drops the tree without
+//! ending its components.
 //!
 //! [`Loan::set_wake_priority`]: crate::call::Loan::set_wake_priority
 //! [`Loan::settle`]: crate::call::Loan::settle
@@ -43,34 +43,74 @@ use crate::{
 };
 
 mod add;
+mod component_plan;
+mod construction_plan;
+pub(crate) mod context;
 mod edit;
 mod end;
+mod named_operation;
 mod nodes;
 mod operate;
+mod operation_capability;
+mod operation_path;
+mod operation_view;
 mod place;
 mod ready;
 mod run;
+mod scoped_plan;
 mod table;
 mod visit;
 mod wake;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::core as test_core;
 
 pub(crate) use add::AddRefused;
+#[doc(hidden)]
+pub use construction_plan::{BuildChild, BuildRoot};
 #[doc(hidden)]
 pub use edit::{
     ChildEditAt, ChildOps, ChildOpsList, ChildPos, FkAppend, FkStep, HandlerAt, NoChildEdit,
     NoChildOps, NthChildOps,
 };
 pub use edit::{Edit, EditPos, HandlerFor, HandlerPos, NoChildError};
+pub use named_operation::ScopedNeed;
+#[doc(hidden)]
+pub use named_operation::{
+    GeneratedProjection, MatchedPeers, OperationSet, Projection, ScopedOperation, ScopedProjection,
+    peer_fields,
+};
+#[doc(hidden)]
+pub use nitori_driver_macros::compile_loans;
 pub use operate::OperateError;
+pub(crate) use operate::missing_live_plan;
+#[doc(hidden)]
+pub use operate::{OperationView, checked_plan_result, expect_live_plan};
+#[doc(hidden)]
+pub use operation_capability::{
+    FiresReaction, LifecyclePoint, ReactionPlan, RunLifecycle, check_lifecycle,
+    check_reaction_order, check_reaction_point, check_reactions,
+};
+pub use operation_capability::{
+    PreparedReaction, ReactionLoan, ShortCapability, ShortContribution, ShortReaction,
+};
+#[doc(hidden)]
+pub use operation_path::{
+    ChildKeyStep, OperationContext, OperationStep, child_address, child_key_step, child_storage,
+    child_storage_ref, kind_operation_context, operation_context, operation_step,
+};
+#[doc(hidden)]
+pub use operation_view::{
+    FirstPartRow, OperationRow, RootContext, WakerSource, root_context, waker_source,
+};
 #[doc(hidden)]
 pub use place::FkPlace;
 #[doc(hidden)]
-pub use table::{
-    AllLists, AllTables, KindEntry, KindTable, ListsAt, TablesAt, TailLists, TailTables,
-};
+pub use scoped_plan::PlanDepth;
+#[doc(hidden)]
+pub use table::{KindEntry, KindTable};
 pub(crate) use wake::NodeHead;
 
 use nodes::Nodes;
@@ -95,12 +135,11 @@ pub(crate) type Tables<Q> = <Q as Composition>::Tables;
 /// The driver of a tree of the composition `Q`: a future that runs its
 /// calls and components by priority until the root ended.
 ///
-/// A component's operation or a call that panics unwinds through the
-/// entry it ran in (`poll`, [`operate`](Driver::operate)) to whoever
-/// called it. Nothing of a component runs after that: when the panic is
-/// caught, the driver is ready on its next poll, as when the root ended,
-/// and [`operate`](Driver::operate) gives
-/// [`OperateError::Panicked`]; dropping it ends nothing.
+/// If a driver entry unwinds, no component operations run afterwards.
+/// This includes a panic in the caller's closure of [`operate`](Driver::operate)
+/// or [`operate_named`](Driver::operate_named). If the panic is caught,
+/// the driver is ready on its next poll and further operations return
+/// [`OperateError::Panicked`]. Dropping it ends nothing.
 pub struct Driver<Q: Composition> {
     phase: Phase<Q>,
 }
@@ -113,13 +152,13 @@ enum Phase<Q: Composition> {
     Live(alloc::boxed::Box<Core<Q>>),
     /// The root ended, or the driver was dropped.
     Ended,
-    /// A component's operation or a call panicked through an entry: the
-    /// tree was dropped without ending it.
+    /// An entry unwound. The tree was dropped without ending it.
     Panicked,
 }
 
 /// What a live driver keeps.
-pub(crate) struct Core<Q: Composition> {
+#[doc(hidden)]
+pub struct Core<Q: Composition> {
     /// An entry runs: still set at the next entry, an operation or a call
     /// panicked through the last one.
     pub(crate) running: bool,

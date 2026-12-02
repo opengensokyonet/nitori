@@ -5,48 +5,45 @@ extern crate std;
 use alloc::vec;
 use core::sync::atomic::Ordering;
 
-use frunk_core::{HList, hlist, hlist_pat};
+use nitori_hetero::list;
 
 use super::{
     core,
-    fixture::{Leaf, Level, QT, Step, Top, TopAsk, clock, notes},
+    fixture::{FixtureLeafView, FixtureRootView, Leaf, Level, QT, Step, Top, TopAsk, clock, notes},
     outer, poll,
 };
 use crate::{
-    call::tests::{Q1, Q2},
+    call::tests::{ConnOneView, ConnTwoLinkView, ConnTwoView, Q1, Q2},
     driver::{Driver, OperateError},
-    lend::tests::fixtures::{CloseConn, Conn1, Conn2, LinkCore, LinkId, LinkPath, TestClock},
-    need::{Mut, Requests},
     request::NodeRequest,
     structure::KeyAddress,
+    test_fixtures::fixtures::{CloseConn, Conn2, LinkId, LinkPath, TestClock},
 };
 
 #[test]
 fn it_lends_at_the_node_or_finds_none() {
     notes();
-    let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     core(&mut d)
-        .add::<Leaf, _>(hlist![1], vec![], Level::Low)
+        .add::<Leaf, _>(nitori_hetero::list![1], vec![], Level::Low)
         .unwrap();
     let at = |k| KeyAddress::<Top, Top>::child::<Leaf, _>(k);
-    let key =
-        d.operate::<Leaf, HList![Mut<super::fixture::Ctl>], _, _, _>(&at(1), |hlist_pat![c]| c.key);
+    let key = d.operate(&at(1), |FixtureLeafView { ctl, .. }| ctl.key);
     assert_eq!(key, Ok(Some(1)));
-    let none =
-        d.operate::<Leaf, HList![Mut<super::fixture::Ctl>], _, _, _>(&at(9), |hlist_pat![c]| c.key);
+    let none = d.operate(&at(9), |FixtureLeafView { ctl, .. }| ctl.key);
     assert_eq!(none, Ok(None));
 }
 
 #[test]
 fn it_wakes_the_driver_when_something_is_ready() {
     notes();
-    let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     let (count, w) = outer();
     let _ = poll(&mut d, &w);
     let before = count.0.load(Ordering::SeqCst);
-    let out = d.operate::<Top, HList![Requests<NodeRequest<Top, Top>>], _, _, _>(
+    let out = d.operate(
         &KeyAddress::here(),
-        |hlist_pat![tops]| {
+        |FixtureRootView { requests: tops, .. }| {
             tops.push(NodeRequest::new(
                 KeyAddress::here(),
                 TopAsk::Add(3, vec![], Level::Low),
@@ -63,14 +60,16 @@ fn it_wakes_the_driver_when_something_is_ready() {
 #[test]
 fn ending_the_root_in_operate_wakes_the_pending_driver() {
     notes();
-    let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     let (count, waker) = outer();
     assert!(poll(&mut d, &waker).is_pending());
     let before = count.0.load(Ordering::SeqCst);
 
-    let out = d.operate::<Top, HList![Requests<NodeRequest<Top, Top>>], _, _, _>(
+    let out = d.operate(
         &KeyAddress::here(),
-        |hlist_pat![requests]| requests.push(NodeRequest::new(KeyAddress::here(), TopAsk::EndSelf)),
+        |FixtureRootView { requests, .. }| {
+            requests.push(NodeRequest::new(KeyAddress::here(), TopAsk::EndSelf))
+        },
     );
     assert_eq!(out, Ok(Some(())));
     assert_eq!(notes(), ["top EndSelf", "end top Reason(())"]);
@@ -86,14 +85,14 @@ fn ending_the_root_in_operate_wakes_the_pending_driver() {
 #[test]
 fn after_a_panic_it_is_refused() {
     notes();
-    let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     core(&mut d)
-        .add::<Leaf, _>(hlist![1], vec![Step::Panic], Level::Low)
+        .add::<Leaf, _>(nitori_hetero::list![1], vec![Step::Panic], Level::Low)
         .unwrap();
     let (_, w) = outer();
     let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| poll(&mut d, &w)));
     assert!(unwound.is_err());
-    let out = d.operate::<Top, HList![], _, _, _>(&KeyAddress::here(), |_| ());
+    let out = d.operate(&KeyAddress::here(), |_| ());
     assert_eq!(out, Err(OperateError::Panicked));
     notes();
     drop(d);
@@ -103,10 +102,10 @@ fn after_a_panic_it_is_refused() {
 #[test]
 fn asked_to_close_either_connection_ends_the_driver() {
     let args = || {
-        hlist![
-            crate::lend::tests::parts::CoreArgs,
-            crate::lend::tests::parts::LossArgs { window: 4 },
-            crate::lend::tests::parts::WatchArgs
+        list![
+            crate::test_fixtures::parts::CoreArgs,
+            crate::test_fixtures::parts::LossArgs { window: 4 },
+            crate::test_fixtures::parts::WatchArgs
         ]
     };
     let clock = || TestClock {
@@ -114,30 +113,49 @@ fn asked_to_close_either_connection_ends_the_driver() {
     };
     let (_, w) = outer();
     let mut d = Driver::<Q1>::new(clock(), (), args(), 0);
-    let out = d.operate::<Conn1, HList![Requests<NodeRequest<Conn1, Conn1>>], _, _, _>(
-        &KeyAddress::here(),
-        |hlist_pat![r]| r.push(NodeRequest::new(KeyAddress::here(), CloseConn(1))),
-    );
+    let out = d.operate(&KeyAddress::here(), |ConnOneView { requests, .. }| {
+        requests.push(NodeRequest::new(KeyAddress::here(), CloseConn(1)))
+    });
     assert_eq!(out, Ok(Some(())));
     assert!(poll(&mut d, &w).is_ready());
     let mut d = Driver::<Q2>::new(clock(), (), args(), 0);
     core(&mut d)
-        .add::<LinkPath, _>(hlist![LinkId(1)], 5, 0)
+        .add::<LinkPath, _>(nitori_hetero::list![LinkId(1)], 5, 0)
         .unwrap();
     // a link path's core, lent from outside, then the connection closed
-    let id = d.operate::<LinkPath, HList![Mut<LinkCore>], _, _, _>(
+    let id = d.operate(
         &KeyAddress::<Conn2, Conn2>::child::<LinkPath, _>(LinkId(1)),
-        |hlist_pat![c]| c.rx,
+        |ConnTwoLinkView { link_core, .. }| link_core.rx,
     );
     assert!(matches!(id, Ok(Some(_))));
-    let out = d.operate::<Conn2, HList![Requests<NodeRequest<Conn2, Conn2>>], _, _, _>(
-        &KeyAddress::here(),
-        |hlist_pat![r]| r.push(NodeRequest::new(KeyAddress::here(), CloseConn(1))),
-    );
+    let out = d.operate(&KeyAddress::here(), |ConnTwoView { requests, .. }| {
+        requests.push(NodeRequest::new(KeyAddress::here(), CloseConn(1)))
+    });
     assert_eq!(out, Ok(Some(())));
     assert_eq!(
-        d.operate::<Conn2, HList![], _, _, _>(&KeyAddress::here(), |_| ()),
+        d.operate(&KeyAddress::here(), |_| ()),
         Err(OperateError::Ended)
     );
     assert!(poll(&mut d, &w).is_ready());
+}
+
+#[test]
+fn short_phases_keep_one_request_batch() {
+    notes();
+    let mut driver = Driver::<QT>::new(clock(), (), list![()], Level::Low);
+    core(&mut driver)
+        .add::<Leaf, _>(nitori_hetero::list![2], vec![], Level::Low)
+        .unwrap();
+    let root = KeyAddress::here();
+    let leaf = KeyAddress::<Top, Top>::child::<Leaf, _>(2);
+    let result = driver.operate_named().leaf_batch(&root, |mut batch| {
+        assert_eq!(batch.hub(|_| ()), Some(()));
+        assert_eq!(batch.leaf_present(|present| present), Some(true));
+        batch.requests(|requests| {
+            requests.push(NodeRequest::new(root.clone(), TopAsk::End(2, 0)));
+        });
+        batch.leaf_present(|present| present).unwrap()
+    });
+    assert_eq!(result, Ok(Some(true)));
+    assert_eq!(driver.operate(&leaf, |_| ()), Ok(None));
 }

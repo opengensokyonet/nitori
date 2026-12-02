@@ -30,6 +30,16 @@ use proc_macro::TokenStream;
 use quote::quote;
 use syn::{DeriveInput, GenericParam, parse_macro_input, parse_quote};
 
+mod loans;
+
+#[doc(hidden)]
+#[proc_macro]
+pub fn compile_loans(input: TokenStream) -> TokenStream {
+    loans::expand(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
 /// The type-level number of a type: `nitori_driver::id::Numbered`; and,
 /// the type being a component, what `At` makes of the node that has it:
 /// `nitori_driver::need::AtTarget`, the one node.
@@ -68,7 +78,7 @@ fn numbered(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
         bits
     } else {
         let numbers = quote! {
-            ::nitori_driver::frunk_core::HList![
+            ::nitori_driver::nitori_hetero::List![
                 #(<#params as ::nitori_driver::id::Numbered>::Number),*
             ]
         };

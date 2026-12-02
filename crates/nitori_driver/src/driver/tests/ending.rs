@@ -4,7 +4,7 @@ extern crate std;
 
 use alloc::{string::String, vec, vec::Vec};
 
-use frunk_core::hlist;
+use nitori_hetero::list;
 
 use super::{
     core,
@@ -14,7 +14,7 @@ use super::{
 use crate::{
     call::tests::{Q1, Q2},
     driver::Driver,
-    lend::tests::{
+    test_fixtures::{
         fixtures::{LinkId, LinkPath, LogicalPath, PathKey, TestClock},
         parts::take_log,
     },
@@ -23,10 +23,10 @@ use crate::{
 #[test]
 fn dropped_ends_the_nodes_below_first() {
     notes();
-    let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     for k in [1, 2] {
         core(&mut d)
-            .add::<Leaf, _>(hlist![k], vec![], Level::Low)
+            .add::<Leaf, _>(nitori_hetero::list![k], vec![], Level::Low)
             .unwrap();
     }
     drop(d);
@@ -39,9 +39,9 @@ fn dropped_ends_the_nodes_below_first() {
 #[test]
 fn ended_for_a_reason_the_nodes_below_end_for_above() {
     notes();
-    let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     let n = core(&mut d)
-        .add::<Leaf, _>(hlist![4], vec![], Level::Low)
+        .add::<Leaf, _>(nitori_hetero::list![4], vec![], Level::Low)
         .unwrap();
     core(&mut d).end_for::<Leaf, _>(n, &9);
     assert_eq!(notes(), ["end 4 Reason(9)"]);
@@ -52,9 +52,9 @@ fn ended_for_a_reason_the_nodes_below_end_for_above() {
 #[test]
 fn after_a_panic_the_drop_ends_nothing() {
     notes();
-    let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     core(&mut d)
-        .add::<Leaf, _>(hlist![1], vec![Step::Panic], Level::Low)
+        .add::<Leaf, _>(nitori_hetero::list![1], vec![Step::Panic], Level::Low)
         .unwrap();
     let (_, w) = outer();
     let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| poll(&mut d, &w)));
@@ -76,10 +76,10 @@ fn ends() -> Vec<String> {
 #[test]
 fn dropped_on_both_structures() {
     let args = || {
-        hlist![
-            crate::lend::tests::parts::CoreArgs,
-            crate::lend::tests::parts::LossArgs { window: 4 },
-            crate::lend::tests::parts::WatchArgs
+        list![
+            crate::test_fixtures::parts::CoreArgs,
+            crate::test_fixtures::parts::LossArgs { window: 4 },
+            crate::test_fixtures::parts::WatchArgs
         ]
     };
     let clock = || TestClock {
@@ -88,9 +88,10 @@ fn dropped_on_both_structures() {
     take_log();
     let mut d = Driver::<Q1>::new(clock(), (), args(), 0);
     let c = core(&mut d);
-    c.add::<LogicalPath, _>(hlist![PathKey(10)], (), 0).unwrap();
+    c.add::<LogicalPath, _>(nitori_hetero::list![PathKey(10)], (), 0)
+        .unwrap();
     for l in [1, 2] {
-        c.add::<LinkPath, _>(hlist![PathKey(10), LinkId(l)], 5, 0)
+        c.add::<LinkPath, _>(nitori_hetero::list![PathKey(10), LinkId(l)], 5, 0)
             .unwrap();
     }
     drop(d);
@@ -99,11 +100,12 @@ fn dropped_on_both_structures() {
     let mut d = Driver::<Q2>::new(clock(), (), args(), 0);
     let c = core(&mut d);
     for l in [1, 2] {
-        c.add::<LinkPath, _>(hlist![LinkId(l)], 5, 0).unwrap();
+        c.add::<LinkPath, _>(nitori_hetero::list![LinkId(l)], 5, 0)
+            .unwrap();
     }
     drop(d);
     let two = ends();
-    crate::lend::tests::fixtures::same_on_both(
+    crate::test_fixtures::fixtures::same_on_both(
         one,
         two,
         vec![

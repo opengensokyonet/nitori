@@ -3,16 +3,18 @@
 //! ending the driver, and the order of what a handler puts in.
 use alloc::{vec, vec::Vec};
 
-use frunk_core::{HList, hlist, hlist_pat};
+use nitori_hetero::list;
 
 use super::{
     core,
-    fixture::{Ask, Leaf, Level, QT, Step, Tip, Top, TopAsk, Twig, clock, notes},
+    fixture::{
+        Ask, FixtureRootView, FixtureTwigView, Leaf, Level, QT, Step, Top, TopAsk, Twig, clock,
+        notes,
+    },
     outer, poll,
 };
 use crate::{
     driver::{Driver, OperateError},
-    need::{Requests, WakerOf, Wakes},
     request::NodeRequest,
     structure::KeyAddress,
 };
@@ -21,10 +23,10 @@ use crate::{
 /// notes dropped.
 fn with_leaves(leaves: &[u32]) -> Driver<QT> {
     notes();
-    let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     for &k in leaves {
         core(&mut d)
-            .add::<Leaf, _>(hlist![k], vec![], Level::Low)
+            .add::<Leaf, _>(nitori_hetero::list![k], vec![], Level::Low)
             .expect("the key is free");
     }
     d
@@ -39,9 +41,9 @@ fn twig_at(l: u32, t: u32) -> KeyAddress<Top, Twig> {
 }
 /// Ask the top `asks`, in order, from outside.
 fn ask(d: &mut Driver<QT>, asks: Vec<TopAsk>) {
-    let out = d.operate::<Top, HList![Requests<NodeRequest<Top, Top>>], _, _, _>(
+    let out = d.operate(
         &KeyAddress::here(),
-        |hlist_pat![tops]| {
+        |FixtureRootView { requests: tops, .. }| {
             for a in asks {
                 tops.push(NodeRequest::new(KeyAddress::here(), a));
             }
@@ -51,14 +53,13 @@ fn ask(d: &mut Driver<QT>, asks: Vec<TopAsk>) {
 }
 /// Ask the leaf `k` the codes `codes`, in order, from outside.
 fn ask_leaf(d: &mut Driver<QT>, k: u32, codes: &[u8]) {
-    let out = d.operate::<Top, HList![Requests<NodeRequest<Top, Leaf>>], _, _, _>(
-        &KeyAddress::here(),
-        |hlist_pat![leaves]| {
+    let out = d
+        .operate_named()
+        .leaf_requests(&KeyAddress::here(), |leaves| {
             for &c in codes {
                 leaves.push(NodeRequest::new(leaf_at(k), c));
             }
-        },
-    );
+        });
     assert_eq!(out, Ok(Some(())));
 }
 
@@ -95,17 +96,17 @@ fn adding_under_a_key_kept_is_refused() {
 #[test]
 fn a_node_added_runs_at_the_priority_it_was_added_with() {
     notes();
-    let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     let add = TopAsk::Add(5, vec![], Level::High);
     core(&mut d)
         .add::<Leaf, _>(
-            hlist![1],
+            nitori_hetero::list![1],
             vec![Step::Settle(Ask::Top(add), Level::Low)],
             Level::Low,
         )
         .unwrap();
     core(&mut d)
-        .add::<Leaf, _>(hlist![2], vec![], Level::Low)
+        .add::<Leaf, _>(nitori_hetero::list![2], vec![], Level::Low)
         .unwrap();
     let (_, w) = outer();
     let _ = poll(&mut d, &w);
@@ -129,11 +130,11 @@ fn a_node_added_runs_at_the_priority_it_was_added_with() {
 #[test]
 fn a_call_settled_sees_the_node_added_before_it_settled() {
     notes();
-    let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     let add = Ask::Top(TopAsk::AddTwig(1, 7, false));
     core(&mut d)
         .add::<Leaf, _>(
-            hlist![1],
+            nitori_hetero::list![1],
             vec![Step::SettleSee(add, Level::Low)],
             Level::Low,
         )
@@ -161,7 +162,7 @@ fn moved_a_twig_is_the_same_node_under_another_leaf() {
     let mut d = with_leaves(&[1, 2]);
     ask(&mut d, vec![TopAsk::AddTwig(1, 7, false)]);
     let waker = d
-        .operate::<Twig, HList![WakerOf<Tip>], _, _, _>(&twig_at(1, 7), |hlist_pat![w]| w)
+        .operate(&twig_at(1, 7), |FixtureTwigView { wakers, .. }| wakers.tip)
         .unwrap()
         .unwrap();
     notes();
@@ -198,13 +199,13 @@ fn moved_a_twig_is_the_same_node_under_another_leaf() {
         ]
     );
     let at = |d: &mut Driver<QT>, l| {
-        d.operate::<Twig, HList![WakerOf<Tip>], _, _, _>(&twig_at(l, 7), |hlist_pat![w]| w)
+        d.operate(&twig_at(l, 7), |FixtureTwigView { wakers, .. }| wakers.tip)
             .unwrap()
     };
     assert_eq!(at(&mut d, 1), None);
     // the same node: its waker from before wakes it, lent where it is now
     assert_eq!(at(&mut d, 2), Some(waker));
-    d.operate::<Top, HList![Wakes<Level>], _, _, _>(&KeyAddress::here(), |hlist_pat![wakes]| {
+    d.operate(&KeyAddress::here(), |FixtureRootView { wakes, .. }| {
         wakes.wake(&waker, Level::Low)
     })
     .unwrap();
@@ -277,7 +278,7 @@ fn a_call_for_any_structure_ends_its_own_node_by_its_address() {
     let (_, w) = outer();
     let _ = poll(&mut d, &w);
     assert_eq!(notes(), ["call 1 #1", "tidy 8", "end twig 8 Reason(())"]);
-    let gone = d.operate::<Twig, HList![WakerOf<Tip>], _, _, _>(&twig_at(1, 8), |hlist_pat![w]| w);
+    let gone = d.operate(&twig_at(1, 8), |FixtureTwigView { wakers, .. }| wakers.tip);
     assert_eq!(gone, Ok(None));
 }
 
@@ -304,7 +305,7 @@ fn the_root_ended_the_driver_is_done() {
         notes(),
         ["top EndSelf", "end 1 Above", "end top Reason(())"]
     );
-    let again = d.operate::<Top, HList![], _, _, _>(&KeyAddress::here(), |_| ());
+    let again = d.operate(&KeyAddress::here(), |_| ());
     assert_eq!(again, Err(OperateError::Ended));
     let (_, w) = outer();
     assert!(poll(&mut d, &w).is_ready());

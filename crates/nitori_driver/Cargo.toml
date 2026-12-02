@@ -14,8 +14,8 @@ default = ["std"]
 std = ["nitori_call/std"]
 
 [dependencies]
-frunk_core.workspace = true
 nitori_call.workspace = true
 nitori_clock.workspace = true
 nitori_driver_macros.workspace = true
+nitori_hetero.workspace = true
 snafu.workspace = true

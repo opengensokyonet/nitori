@@ -5,9 +5,9 @@ use core::time::Duration;
 
 use crate::{
     component::{ArgsOf, Build, Component, Part, PartList},
-    frunk_core::HList,
     id::Numbered,
     need::{Pos, View},
+    nitori_hetero::List,
     structure::{Child, NodeKind, SlotVec},
 };
 
@@ -15,13 +15,13 @@ use crate::{
 #[derive(Numbered)]
 pub struct Root;
 impl NodeKind for Root {
-    type Children = HList![Child<Item, SlotVec<u32>>];
+    type Children = List![Child<Item, SlotVec<u32>>];
 }
 /// An item, kept by number.
 #[derive(Numbered)]
 pub struct Item;
 impl NodeKind for Item {
-    type Children = HList![];
+    type Children = List![];
 }
 
 /// The root's total.
@@ -37,7 +37,7 @@ macro_rules! from_default {
                 _: &mut K::Start,
                 _: &O::Args,
                 _: &ArgsOf<L>,
-                _: View<'_, HList![], P>,
+                _: View<'_, nitori_hetero::list::List0, P>,
             ) -> Self {
                 Self::default()
             }

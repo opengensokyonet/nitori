@@ -6,23 +6,22 @@ extern crate std;
 use alloc::vec;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use frunk_core::{HList, hlist, hlist_pat};
+use nitori_hetero::list;
 
 use super::{
     core,
-    fixture::{Leaf, Level, QT, Step, Top, TopAsk, clock, notes},
+    fixture::{FixtureRootView, Leaf, Level, QT, Step, TopAsk, clock, notes},
     outer, poll,
 };
 use crate::{
     driver::{Driver, OperateError},
-    need::Requests,
     request::NodeRequest,
     structure::KeyAddress,
 };
 
 /// What a driver that panicked does: refuse, be ready, end nothing.
 fn assert_dead(mut d: Driver<QT>) {
-    let out = d.operate::<Top, HList![], _, _, _>(&KeyAddress::here(), |_| {
+    let out = d.operate(&KeyAddress::here(), |_| {
         unreachable!("nothing is lent after a panic")
     });
     assert_eq!(out, Err(OperateError::Panicked));
@@ -36,14 +35,14 @@ fn assert_dead(mut d: Driver<QT>) {
 #[test]
 fn a_handler_that_panics_in_operate_leaves_the_driver_refusing() {
     notes();
-    let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     core(&mut d)
-        .add::<Leaf, _>(hlist![1], vec![], Level::Low)
+        .add::<Leaf, _>(nitori_hetero::list![1], vec![], Level::Low)
         .unwrap();
     let unwound = catch_unwind(AssertUnwindSafe(|| {
-        d.operate::<Top, HList![Requests<NodeRequest<Top, Top>>], _, _, _>(
+        d.operate(
             &KeyAddress::here(),
-            |hlist_pat![tops]| {
+            |FixtureRootView { requests: tops, .. }| {
                 tops.push(NodeRequest::new(KeyAddress::here(), TopAsk::Panic));
             },
         )
@@ -56,11 +55,11 @@ fn a_handler_that_panics_in_operate_leaves_the_driver_refusing() {
 #[test]
 fn a_component_operation_that_panics_in_a_poll_leaves_the_driver_refusing() {
     notes();
-    let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     // the call wakes its leaf's component, whose wake panics
     core(&mut d)
         .add::<Leaf, _>(
-            hlist![1],
+            nitori_hetero::list![1],
             vec![Step::Wake(vec![Level::Low]), Step::PanicOnWake],
             Level::Low,
         )

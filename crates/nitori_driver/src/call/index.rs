@@ -1,63 +1,97 @@
-//! Positions in the kinds of a composition: the kind at one, what was
-//! proved of it, and the driver's table of its nodes, reached through the
-//! position alone.
-//!
-//! The pack names what it proved by these positions, inferred where the
-//! composition is written; reaching the item through the position, never
-//! through a bound on the pack, keeps the pack's proof from needing the
-//! pack.
-use frunk_core::indices::{Here, There};
+//! Segment positions in a composition's generated kind tables.
+
+use nitori_hetero::position::{In, Next};
 
 use super::{
     Composition, KindsOf,
-    pack::{KindDesc, KindList, KindOps, PackList, TableOf},
+    pack::{EmptyTable, KindDesc, KindList, KindOps, PackList, PackRows, TableOf},
 };
 
-/// A position in a list of kinds, the first being [`Here`].
+/// A position in the canonical list of a composition's kinds.
 pub trait PackIndex: 'static {
-    /// The position as a number, the first being 0.
-    const N: usize;
-    /// The kind there, in the list `L`.
+    /// Where this position lies in the original kind order.
+    fn number<Q: Composition, L: KindList<Q>>() -> usize;
+    /// The kind at this position.
     type Desc<Q: Composition, L: KindList<Q>>: KindDesc<Q>;
-    /// What was proved of it, in the pack `P` of `L`.
-    type Ops<Q: Composition, L: KindList<Q>, P: PackList<Q, L>>: KindOps<Q, Self::Desc<Q, L>>;
-    /// The table of its nodes, among the tables of `P`.
+    /// The kind's declared operations.
+    type Ops<Q: Composition, L: KindList<Q>, P: PackRows<Q, L>>: KindOps<Q, Self::Desc<Q, L>>;
+    /// Selects the node table at this position.
     #[allow(clippy::type_complexity)]
-    fn table<Q: Composition, L: KindList<Q>, P: PackList<Q, L>>(
-        tables: &mut P::Tables,
-    ) -> &mut TableOf<Q, Self::Desc<Q, L>, Self::Ops<Q, L, P>>;
+    fn table<'a, Q: Composition, L: KindList<Q>, P: PackRows<Q, L>>(
+        refs: P::Refs<'a>,
+        end: &'a mut EmptyTable<Q>,
+    ) -> &'a mut TableOf<Q, Self::Desc<Q, L>, Self::Ops<Q, L, P>>;
 }
-impl PackIndex for Here {
-    const N: usize = 0;
-    type Desc<Q: Composition, L: KindList<Q>> = L::Head;
-    type Ops<Q: Composition, L: KindList<Q>, P: PackList<Q, L>> = P::Head;
-    fn table<Q: Composition, L: KindList<Q>, P: PackList<Q, L>>(
-        tables: &mut P::Tables,
-    ) -> &mut TableOf<Q, L::Head, P::Head> {
-        P::head_table(tables)
+
+impl PackIndex for In<0> {
+    fn number<Q: Composition, L: KindList<Q>>() -> usize {
+        0
     }
-}
-impl<I: PackIndex> PackIndex for There<I> {
-    const N: usize = I::N + 1;
-    type Desc<Q: Composition, L: KindList<Q>> = I::Desc<Q, L::Tail>;
-    type Ops<Q: Composition, L: KindList<Q>, P: PackList<Q, L>> = I::Ops<Q, L::Tail, P::Tail>;
-    #[allow(clippy::type_complexity)]
-    fn table<Q: Composition, L: KindList<Q>, P: PackList<Q, L>>(
-        tables: &mut P::Tables,
-    ) -> &mut TableOf<Q, I::Desc<Q, L::Tail>, I::Ops<Q, L::Tail, P::Tail>> {
-        I::table::<Q, L::Tail, P::Tail>(P::tail_tables(tables))
+    type Desc<Q: Composition, L: KindList<Q>> = L::Head;
+    type Ops<Q: Composition, L: KindList<Q>, P: PackRows<Q, L>> = P::Head;
+
+    fn table<'a, Q: Composition, L: KindList<Q>, P: PackRows<Q, L>>(
+        refs: P::Refs<'a>,
+        end: &'a mut EmptyTable<Q>,
+    ) -> &'a mut TableOf<Q, L::Head, P::Head> {
+        P::head_ref(refs, end)
     }
 }
 
-/// The kind at the position `I` of `Q`'s kinds.
+macro_rules! in_segment {
+    ($slot:literal, $previous:literal) => {
+        impl PackIndex for In<$slot> {
+            fn number<Q: Composition, L: KindList<Q>>() -> usize {
+                $slot
+            }
+            type Desc<Q: Composition, L: KindList<Q>> =
+                <In<$previous> as PackIndex>::Desc<Q, L::Tail>;
+            type Ops<Q: Composition, L: KindList<Q>, P: PackRows<Q, L>> =
+                <In<$previous> as PackIndex>::Ops<Q, L::Tail, P::Tail>;
+
+            fn table<'a, Q: Composition, L: KindList<Q>, P: PackRows<Q, L>>(
+                refs: P::Refs<'a>,
+                end: &'a mut EmptyTable<Q>,
+            ) -> &'a mut TableOf<Q, Self::Desc<Q, L>, Self::Ops<Q, L, P>> {
+                In::<$previous>::table::<Q, L::Tail, P::Tail>(P::tail_refs(refs), end)
+            }
+        }
+    };
+}
+in_segment!(1, 0);
+in_segment!(2, 1);
+in_segment!(3, 2);
+in_segment!(4, 3);
+in_segment!(5, 4);
+in_segment!(6, 5);
+
+impl<I: PackIndex> PackIndex for Next<I> {
+    fn number<Q: Composition, L: KindList<Q>>() -> usize {
+        L::WIDTH + I::number::<Q, L::SegmentTail>()
+    }
+    type Desc<Q: Composition, L: KindList<Q>> = I::Desc<Q, L::SegmentTail>;
+    type Ops<Q: Composition, L: KindList<Q>, P: PackRows<Q, L>> =
+        I::Ops<Q, L::SegmentTail, P::SegmentTail>;
+
+    fn table<'a, Q: Composition, L: KindList<Q>, P: PackRows<Q, L>>(
+        refs: P::Refs<'a>,
+        end: &'a mut EmptyTable<Q>,
+    ) -> &'a mut TableOf<Q, Self::Desc<Q, L>, Self::Ops<Q, L, P>> {
+        I::table::<Q, L::SegmentTail, P::SegmentTail>(P::segment_refs(refs), end)
+    }
+}
+
+/// The rows of a composition in kind order.
+pub type RowsOf<Q> = <<Q as Composition>::Pack as PackList<Q, KindsOf<Q>>>::Rows;
+/// The kind at the position `I`.
 pub type IxDesc<Q, I> = <I as PackIndex>::Desc<Q, KindsOf<Q>>;
-/// What `Q` proved of the kind at `I`.
-pub type IxOps<Q, I> = <I as PackIndex>::Ops<Q, KindsOf<Q>, <Q as Composition>::Pack>;
-/// The full key of the nodes of the kind at `I`.
+/// The operations at the position `I`.
+pub type IxOps<Q, I> = <I as PackIndex>::Ops<Q, KindsOf<Q>, RowsOf<Q>>;
+/// The full key of nodes of this kind.
 pub type IxFk<Q, I> = <IxDesc<Q, I> as KindDesc<Q>>::Fk;
-/// What a node of the kind at `I` starts from.
+/// What a node starts from.
 pub type IxStart<Q, I> = <<IxDesc<Q, I> as KindDesc<Q>>::Kind as crate::structure::NodeKind>::Start;
-/// Why a node of the kind at `I` ends.
+/// Why a node ends.
 pub type IxEndReason<Q, I> =
     <<IxDesc<Q, I> as KindDesc<Q>>::Kind as crate::structure::NodeKind>::EndReason;
 
@@ -66,5 +100,6 @@ pub type IxEndReason<Q, I> =
 pub(crate) fn ix_table<Q: Composition, I: PackIndex>(
     tables: &mut <Q::Pack as PackList<Q, KindsOf<Q>>>::Tables,
 ) -> &mut TableOf<Q, IxDesc<Q, I>, IxOps<Q, I>> {
-    I::table::<Q, KindsOf<Q>, Q::Pack>(tables)
+    let (refs, end) = Q::Pack::table_refs(tables);
+    I::table::<Q, KindsOf<Q>, RowsOf<Q>>(refs, end)
 }

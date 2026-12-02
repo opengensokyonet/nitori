@@ -51,34 +51,10 @@ impl<C: MonotonicClock> LentClock<C> {
     }
 }
 
-/// Putting requests `R` in the box the lending's context holds for them;
-/// the driver handles the requests of one lending in the order they were
-/// put in, whatever their types.
+/// The handle that adds requests of type `R` to the current batch.
 ///
-/// Putting in only adds, so it overlaps no other need: a list may take
-/// `Requests<R>` more than once, and every member of an
-/// [`Under`](super::Under) may take it, all putting in the one box.
-///
-/// ```
-/// # use nitori_driver::{__private::doc::*, frunk_core::HList, need::*};
-/// lends_in!(
-///     HList![RequestList<Ping>, RequestList<Close>],
-///     LinkPath,
-///     HList![Mut<LinkCore>, Requests<Ping>, Requests<Close>, At<SentRecords, HList![Requests<Ping>]>]
-/// );
-/// lends_in!(
-///     HList![RequestList<Ping>],
-///     Conn,
-///     HList![Under<ConnCore, At<LinkCore, HList![Mut<LinkCore>, Requests<Ping>]>>, Requests<Ping>]
-/// );
-/// ```
-///
-/// A context without its box does not compile:
-///
-/// ```compile_fail,E0277
-/// # use nitori_driver::{__private::doc::*, frunk_core::HList, need::*};
-/// lends_in!(HList![RequestList<Close>], LinkPath, HList![Requests<Ping>]);
-/// ```
+/// Views can copy the handle. Each request is ordered with requests
+/// sent to any other box in the batch.
 pub struct Requests<R>(PhantomData<fn() -> R>);
 impl<R: 'static> Need for Requests<R> {
     type View<'t, P: Pos> = RequestBox<'t, R>;
@@ -115,36 +91,9 @@ impl<'t, R> RequestBox<'t, R> {
     }
 }
 
-/// Waking components at a priority `P`: the wakes put in during a
-/// lending, which the driver ranks in its ready queue after the lending's
-/// requests.
+/// The handle that wakes components with priority `P`.
 ///
-/// `P` is the composition's priority; a context without a list for it
-/// does not compile. Waking only adds, so it overlaps no other need: a list
-/// may take `Wakes<P>` more than once, and every member of an
-/// [`Under`](super::Under) may take it, all waking through the one list.
-///
-/// ```
-/// # use nitori_driver::{__private::doc::*, frunk_core::HList, need::*};
-/// lends_in!(
-///     HList![WakeList<u8>],
-///     LinkPath,
-///     HList![
-///         Mut<LinkCore>,
-///         WakerOf<Planner>,
-///         Wakes<u8>,
-///         Under<ConnCore, HList![WakerOf<LinkCore>, Wakes<u8>]>,
-///         Under<ConnCore, OneAtATime<HList![Mut<Planner>, Wakes<u8>]>>
-///     ]
-/// );
-/// ```
-///
-/// Another priority than the context's does not compile:
-///
-/// ```compile_fail,E0277
-/// # use nitori_driver::{__private::doc::*, frunk_core::HList, need::*};
-/// lends_in!(HList![WakeList<u8>], LinkPath, HList![Wakes<u16>]);
-/// ```
+/// The driver applies these wakes after handling the batch's requests.
 pub struct Wakes<P>(PhantomData<fn() -> P>);
 impl<P: 'static> Need for Wakes<P> {
     type View<'t, Q: Pos> = WakeBox<'t, P>;

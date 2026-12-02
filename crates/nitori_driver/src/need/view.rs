@@ -1,16 +1,16 @@
 //! What a need is lent as: positions, the shapes of a result and the
 //! member-by-member access every shape gives.
+#[cfg(test)]
 use alloc::vec::Vec;
-use core::marker::PhantomData;
 
-use frunk_core::hlist::{HCons, HNil};
+use nitori_hetero::list::{FullList, NonEmpty, for_list_shapes};
 
 /// Where a list of needs is lent: what follows from the structure for each
 /// need, so that the view's type comes from the need alone, with the
 /// position as a parameter ([`Need::View`]).
 ///
-/// The driver infers the position where the structure is known; code that
-/// is generic over the structure takes it as an opaque parameter and uses
+/// The composition supplies the position where the structure is known;
+/// code generic over it takes an opaque parameter and uses
 /// only what is declared here. An item a need does not use is
 /// [`EmptyPos`].
 pub trait Pos: 'static {
@@ -28,21 +28,11 @@ pub trait Pos: 'static {
     /// What [`OwnAddress`](super::OwnAddress) is lent as: the address of
     /// the lend point by keys, from the root.
     type Address: 'static = ();
-    /// What a view lent for `'t` holds to make the views it hands out one
-    /// at a time: those of the branches of a [`Plus`](super::Plus), or of
-    /// the members of a [`OneAtATime`](super::OneAtATime).
-    type Held<'t> = ();
 }
 
 /// The position of nothing: every item of [`Pos`] unused.
 pub struct EmptyPos;
 impl Pos for EmptyPos {}
-
-impl Pos for HNil {}
-impl<H: Pos, T: Pos> Pos for HCons<H, T> {
-    type Head = H;
-    type Tail = T;
-}
 
 /// A need: what is taken from the tree around a lend point, and the view
 /// it is lent as at the position `P`.
@@ -51,23 +41,84 @@ impl<H: Pos, T: Pos> Pos for HCons<H, T> {
 /// `P`, so a call written for any structure names its view from its
 /// needs.
 pub trait Need: 'static {
-    /// The view, borrowed for `'t`, at the position `P`.
+    /// The view, borrowed for `'t`, at the position `P`. It can be a
+    /// single value, a canonical list, or a named structure.
     type View<'t, P: Pos>;
 }
 
 /// The view of the needs `N` at the position `P`, borrowed for `'t`.
 pub type View<'t, N, P> = <N as Need>::View<'t, P>;
 
-impl Need for HNil {
-    type View<'t, P: Pos> = HNil;
+/// A list tail whose lent view is also a canonical list tail.
+#[doc(hidden)]
+pub trait FullListNeed: FullList + 'static {
+    /// The view projected at the remaining position.
+    type FullView<'t, P: Pos>: FullList;
 }
-impl<N: Need, T: Need> Need for HCons<N, T> {
-    type View<'t, P: Pos> = HCons<N::View<'t, P::Head>, T::View<'t, P::Tail>>;
+
+macro_rules! list_need {
+    (empty $empty:path) => {
+        impl Pos for $empty {}
+
+        impl Need for $empty {
+            type View<'t, P: Pos> = Self;
+        }
+
+        impl FullListNeed for $empty {
+            type FullView<'t, P: Pos> = Self;
+        }
+    };
+    (segment $krate:ident::list::$shape:ident; $r:ident $tail:ident;
+        ($first:ident $value:ident) $(($rest:ident $other:ident))*
+    ) => {
+        impl<$first: Pos, $($rest: Pos,)* $r: FullList + Pos> Pos for
+            $krate::list::$shape<$first, $($rest,)* $r>
+        where
+            Self: NonEmpty<Head = $first, Tail: Pos>,
+        {
+            type Head = $first;
+            type Tail = <Self as NonEmpty>::Tail;
+        }
+
+        list_need!(@needs [$krate::list::$shape] [$r] [$first $( $rest )*]);
+    };
+    (@needs [$krate:ident::list::$shape:ident] [$r:ident] [$($item:ident)+]) => {
+        impl<$($item: Need,)+ $r: FullListNeed> Need for
+            $krate::list::$shape<$($item,)+ $r>
+        {
+            type View<'t, P: Pos> = list_need!(
+                @views [$krate::list::$shape] [$r, 't, P] [] [$($item)+]
+            );
+        }
+
+        list_need!(@full [$krate::list::$shape] [$r] [$($item)+]);
+    };
+    (@full [$krate:ident::list::List7] [$r:ident] [$($item:ident)+]) => {
+        impl<$($item: Need,)+ $r: FullListNeed> FullListNeed for
+            $krate::list::List7<$($item,)+ $r>
+        {
+            type FullView<'t, P: Pos> = <Self as Need>::View<'t, P>;
+        }
+    };
+    (@full [$krate:ident::list::$shape:ident] [$r:ident] [$($item:ident)+]) => {};
+    (@views [$krate:ident::list::$shape:ident] [$r:ident, $lt:lifetime, $pos:ty]
+        [$($view:ty,)*] [$head:ident $($rest:ident)*]
+    ) => {
+        list_need!(@views [$krate::list::$shape] [$r, $lt, <$pos as Pos>::Tail]
+            [$($view,)* <$head as Need>::View<$lt, <$pos as Pos>::Head>,] [$($rest)*])
+    };
+    (@views [$krate:ident::list::$shape:ident] [$r:ident, $lt:lifetime, $pos:ty]
+        [$($view:ty,)*] []
+    ) => {
+        $krate::list::$shape<$($view,)* <$r as FullListNeed>::FullView<$lt, $pos>>
+    };
 }
+
+for_list_shapes!(list_need);
 
 /// The shape of the result of an [`Under`](super::Under), which the
 /// structure decides: the anchor itself ([`Single`]), at most one node
-/// ([`Optional`]), or nodes told apart by keys ([`KeyedBy`]).
+/// ([`Optional`]).
 pub trait Shape: 'static {
     /// What tells the members apart.
     type Key: Clone + PartialEq + 'static;
@@ -88,10 +139,6 @@ impl Shape for Single {
 /// of [`Members`].
 pub struct SingleView<V>(V);
 impl<V> SingleView<V> {
-    /// A result made of `v`.
-    pub(crate) fn new(v: V) -> Self {
-        Self(v)
-    }
     /// The value itself.
     pub fn into_inner(self) -> V {
         self.0
@@ -115,15 +162,6 @@ pub struct Optional;
 impl Shape for Optional {
     type Key = ();
     type Out<V> = Option<V>;
-}
-
-/// Some level between the anchor and the members keeps children by key:
-/// the result is a [`KeyedView`] by the keys `K` of those levels, the key
-/// itself when there is one level and a tuple when there are more.
-pub struct KeyedBy<K>(PhantomData<fn() -> K>);
-impl<K: Clone + PartialEq + 'static> Shape for KeyedBy<K> {
-    type Key = K;
-    type Out<V> = KeyedView<K, V>;
 }
 
 /// The members of a result, one by one, whatever its shape: a single
@@ -206,11 +244,13 @@ impl<V> Members<V> for Option<V> {
 ///
 /// The members are in the order the driver keeps them; finding a key is
 /// linear, as it is in the stores.
-pub struct KeyedView<K, V> {
+#[cfg(test)]
+pub(crate) struct KeyedView<K, V> {
     members: Vec<(K, V)>,
     /// For each member, whether it is in the lend point's own branch.
     own: Vec<bool>,
 }
+#[cfg(test)]
 impl<K, V> KeyedView<K, V> {
     /// A view of `members`, none of them under the same key, each with
     /// whether it is in the lend point's own branch.
@@ -225,10 +265,6 @@ impl<K, V> KeyedView<K, V> {
     /// How many members there are.
     pub fn len(&self) -> usize {
         self.members.len()
-    }
-    /// Whether there is no member.
-    pub fn is_empty(&self) -> bool {
-        self.members.is_empty()
     }
     /// Every member with its key.
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
@@ -262,6 +298,7 @@ impl<K, V> KeyedView<K, V> {
         (KeyedView::new(own), KeyedView::new(rest))
     }
 }
+#[cfg(test)]
 impl<K: PartialEq, V> KeyedView<K, V> {
     /// The member under `key`.
     pub fn get(&self, key: &K) -> Option<&V> {
@@ -275,6 +312,7 @@ impl<K: PartialEq, V> KeyedView<K, V> {
             .map(|(_, v)| v)
     }
 }
+#[cfg(test)]
 impl<K: PartialEq, V> Members<V> for KeyedView<K, V> {
     type Key = K;
     fn len(&self) -> usize {
@@ -297,5 +335,63 @@ impl<K: PartialEq, V> Members<V> for KeyedView<K, V> {
     }
     fn get_mut(&mut self, key: &K) -> Option<&mut V> {
         KeyedView::get_mut(self, key)
+    }
+}
+
+#[cfg(test)]
+mod list_tests {
+    use core::marker::PhantomData;
+
+    use nitori_hetero::list::{List, list, list_pat};
+
+    use super::*;
+    use crate::need::{Mut, OwnAddress, Ref};
+
+    struct AddressPos<T>(PhantomData<T>);
+    impl<T: 'static> Pos for AddressPos<T> {
+        type Address = T;
+    }
+
+    #[test]
+    fn list_view_carries_positions_across_segments() {
+        type Needs = List![
+            Ref<u8>,
+            OwnAddress,
+            OwnAddress,
+            Mut<u16>,
+            Ref<u8>,
+            Ref<u8>,
+            Ref<u8>,
+            Ref<u8>,
+            OwnAddress,
+        ];
+        type Position = List![
+            EmptyPos,
+            AddressPos<u16>,
+            AddressPos<u32>,
+            EmptyPos,
+            EmptyPos,
+            EmptyPos,
+            EmptyPos,
+            EmptyPos,
+            AddressPos<u64>,
+        ];
+
+        let shared = 2u8;
+        let mut exclusive = 3u16;
+        let view: View<'_, Needs, Position> = list![
+            &shared,
+            5u16,
+            7u32,
+            &mut exclusive,
+            &shared,
+            &shared,
+            &shared,
+            &shared,
+            11u64,
+        ];
+        let list_pat![shared, before, after, exclusive_ref, _, _, _, _, last] = view;
+        *exclusive_ref += u16::from(*shared);
+        assert_eq!((exclusive, before, after, last), (5, 5, 7, 11));
     }
 }

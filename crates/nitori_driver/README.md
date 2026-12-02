@@ -19,19 +19,15 @@ and what each kind of node can be asked.
   a share (`Share`) for each kind of node it extends, in `Part::Shares`:
   components, the calls that run there, and its reactions; in the other
   kinds it keeps nothing. Key addresses follow from the kinds alone.
-- `need`: what is taken from the tree around a lend point, in terms of
-  components: on the way up to the root (`Mut`, `Ref`), at every node of
-  one kind below an anchor (`Under`), from another lend point (`At`, or a
-  `Locator`), one member at a time (`OneAtATime`), and the lend point's
-  own key and address (`OwnKey`, `OwnAddress`); from the lending, the
-  clock (`Clock`), the request boxes (`Requests`) and component wakes
-  (`WakerOf`, `Wakes`). A list of needs is proved where the structure is
-  known: a component no node or more than one node has, and two needs that
-  overlap, do not compile, and the error says why. A view's type follows
-  from the needs, so code generic over the structure names no position.
+- `need`: a callback's needs declare the shape of its borrowed inputs.
+  A callback can take a scalar, a canonical list or a named structure.
+  At the composition, named plans borrow components, keys, addresses,
+  the clock, request boxes and wakers. An operation spanning multiple
+  nodes uses a declared projection. Successive phases can reborrow
+  fields after the preceding phase returns.
 - `component`: a `Build` runs when the node is added. An ordinary
   component list builds each component in order. A share can also list
-  `Constructors<HList![One<A>, Group<B>]>` to run single and grouped
+  `Constructors<List![One<A>, Group<B>]>` to run single and grouped
   builds. A group returns a list whose members enter the share as
   independent components. Each `Component` declares its `wake` and
   `end` needs. A constructor gets its part's arguments and can find
@@ -46,10 +42,8 @@ and what each kind of node can be asked.
   standard waker wakes it at, and `settle`s to wait for the requests it
   put in. A composition (`composition!`) names a root kind, the parts, a
   clock, a priority type and, when it has one, its own list of
-  contributions, and proves every call, every component's
-  operations and every reaction once; when one of them does not compile,
-  `explain!` proves it on its own, and its error says which need fails
-  and why. Use the `build` form for a constructor's needs.
+  contributions. Named loans for calls, component operations,
+  constructors, handlers and reactions are checked at the composition.
 - `request`: a request names its node by key address; the node's kind
   names its handler (`HandleRequest`), which gets an edit handle
   (`Edit`) that adds, ends, replaces and moves nodes in the node's own
@@ -58,13 +52,12 @@ and what each kind of node can be asked.
   handles what was woken, the highest priority first, until the root
   ended. After each lending it handles the requests put in, in order,
   before anything else runs.
-  `Driver::operate` lends at a node by key address from outside.
+  `Driver::operate` borrows the selected kind's named view, with the components and handles of the selected node and its ancestors.
+  `Driver::operate_named` runs a cross-node loan declared by a part.
   Dropping the driver ends every node, the nodes below first; after a
   panic through it, no component's operation runs again.
 - `id`: the type-level numbers (`#[derive(Numbered)]`) of components,
-  node kinds, parts and families of contributed capabilities, by which
-  needs are checked and shares, contributions and arguments found; the
-  proof of a composition checks that every part has one.
+  node kinds, parts and families of contributed capabilities, used to find shares, contributions and arguments.
+  The composition checks that every part has one.
 
-The crate re-exports `frunk_core`, whose lists the structure, the needs and
-the views are made of.
+The crate re-exports `nitori_hetero` for canonical lists, sums and positions.

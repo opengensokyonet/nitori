@@ -1,23 +1,24 @@
 //! Find each part's contribution to a family in the part's list or in
 //! the composition's list, by the numbers of the part and family. Collect
 //! their needs in part order for the branches of a contributed capability.
+mod segmented;
+
 use core::marker::PhantomData;
 
-use frunk_core::hlist::{HCons, HNil};
+use nitori_hetero::list::List;
 
 use super::Contribute;
 use crate::{
-    call::{__pack::AnyIs, Composition},
+    call::Composition,
     component::Part,
-    id::{False, NumberEq, Numbered, True},
-    need::{Branches, Need},
+    id::{False, True},
 };
 
 /// An item of a part's [`Contributions`](Part::Contributions): the
 /// part's contribution `C` to the family `F`, `C` implementing
 /// [`Contribute<F>`](Contribute).
 ///
-/// The family is found by its number ([`Numbered`]).
+/// The family is found by its number ([`Numbered`](crate::id::Numbered)).
 pub struct Contribution<F, C>(PhantomData<fn() -> (F, C)>);
 
 /// An item of a composition's
@@ -28,17 +29,14 @@ pub struct Contribution<F, C>(PhantomData<fn() -> (F, C)>);
 /// It is written for a part that does not know the family. An item of the
 /// composition's list may also be a whole list of these, spliced in: what
 /// the crate of a family exports for the parts it knows. The part and the
-/// family are found by their numbers ([`Numbered`]); a part that is not
+/// family are found by their numbers ([`Numbered`](crate::id::Numbered)); a part that is not
 /// one of the composition's does not compile.
 #[allow(clippy::type_complexity)]
 pub struct PartContribution<O, F, C>(PhantomData<fn() -> (O, F, C)>);
 
 /// The composition's parts and its own list of contributions.
 #[doc(hidden)]
-#[diagnostic::on_unimplemented(
-    message = "`{Self}` is not a composition",
-    note = "`Contributed<F, Q>` takes the composition `Q` the need is lent under"
-)]
+#[diagnostic::on_unimplemented(message = "`{Self}` is not a composition")]
 pub trait ContributionLists: 'static {
     /// The parts.
     type Parts;
@@ -50,31 +48,31 @@ impl<Q: Composition> ContributionLists for Q {
     type Contributions = Q::Contributions;
 }
 
-/// The needs of every part's contribution to the family `F`, one branch
-/// per part of the composition `Self`, in part order: what
-/// [`Contributed<F, Self>`](super::Contributed) takes.
-pub trait ContributionNeeds<F>: 'static {
-    /// Every part's needs.
-    type Needs: Need + Branches;
-}
-impl<F, Q: ContributionLists> ContributionNeeds<F> for Q
-where
-    Q::Parts: PartBranches<F, Q>,
-{
-    type Needs = <Q::Parts as PartBranches<F, Q>>::Needs;
+/// The resolved contributions to family `F`, in composition part order.
+pub trait CompositionContributions<F> {
+    /// A canonical list with one entry per part. A part without a
+    /// contribution has the entry `()`.
+    type Contributions: List;
 }
 
-/// The branches of needs of the parts `Self` of `Q` for the family `F`.
+impl<F, Q: ContributionLists> CompositionContributions<F> for Q
+where
+    Q::Parts: PartContributions<F, Q>,
+{
+    type Contributions = <Q::Parts as PartContributions<F, Q>>::Resolved;
+}
+
+/// Resolves a list of parts of composition `Q` in order.
 #[doc(hidden)]
-pub trait PartBranches<F, Q> {
-    /// Every part's needs.
-    type Needs: Need + Branches;
+pub trait PartContributions<F, Q> {
+    /// The contribution of each part.
+    type Resolved: List;
 }
-impl<F, Q> PartBranches<F, Q> for HNil {
-    type Needs = HNil;
-}
-impl<F, Q, O: ContributionTo<F, Q>, T: PartBranches<F, Q>> PartBranches<F, Q> for HCons<O, T> {
-    type Needs = HCons<<O::Contribution as Contribute<F>>::Needs, T::Needs>;
+
+impl<F, Q, Parts: PartContributions<F, Q>, Layout> PartContributions<F, Q>
+    for crate::structure::PartsWithRows<Parts, Layout>
+{
+    type Resolved = Parts::Resolved;
 }
 
 /// The contribution of the part `Self` of the composition `Q` to the
@@ -120,17 +118,6 @@ pub trait FindOwn<F> {
     /// [`Unlisted`], [`Listed`] or [`ListedTwice`].
     type Out;
 }
-impl<F> FindOwn<F> for HNil {
-    type Out = Unlisted;
-}
-impl<F: Numbered, G: Numbered, C, T: FindOwn<F>> FindOwn<F> for HCons<Contribution<G, C>, T>
-where
-    G::Number: NumberEq<F::Number>,
-    <G::Number as NumberEq<F::Number>>::Out: Hit<C, T::Out>,
-{
-    type Out = <<G::Number as NumberEq<F::Number>>::Out as Hit<C, T::Out>>::Out;
-}
-
 /// The item at the part `O` and the family `F` of a composition's list
 /// `Self`, by their numbers; an item that is a list is searched in turn.
 #[doc(hidden)]
@@ -138,37 +125,6 @@ pub trait FindListed<O, F> {
     /// [`Unlisted`], [`Listed`] or [`ListedTwice`].
     type Out;
 }
-impl<O, F> FindListed<O, F> for HNil {
-    type Out = Unlisted;
-}
-impl<O: Numbered, F: Numbered, P: Numbered, G: Numbered, C, T> FindListed<O, F>
-    for HCons<PartContribution<P, G, C>, T>
-where
-    T: FindListed<O, F>,
-    P::Number: NumberEq<O::Number>,
-    G::Number: NumberEq<F::Number>,
-    <P::Number as NumberEq<O::Number>>::Out: Both<<G::Number as NumberEq<F::Number>>::Out>,
-    <<P::Number as NumberEq<O::Number>>::Out as Both<<G::Number as NumberEq<F::Number>>::Out>>::Out:
-        Hit<C, T::Out>,
-{
-    type Out = <<<P::Number as NumberEq<O::Number>>::Out as Both<
-        <G::Number as NumberEq<F::Number>>::Out,
-    >>::Out as Hit<C, T::Out>>::Out;
-}
-/// A list spliced in: searched, then the items after it.
-impl<O, F, H, HT, T> FindListed<O, F> for HCons<HCons<H, HT>, T>
-where
-    HCons<H, HT>: FindListed<O, F>,
-    T: FindListed<O, F>,
-    <HCons<H, HT> as FindListed<O, F>>::Out: Join<T::Out>,
-{
-    type Out = <<HCons<H, HT> as FindListed<O, F>>::Out as Join<T::Out>>::Out;
-}
-/// An empty list spliced in.
-impl<O, F, T: FindListed<O, F>> FindListed<O, F> for HCons<HNil, T> {
-    type Out = T::Out;
-}
-
 /// Both answers yes.
 #[doc(hidden)]
 pub trait Both<B> {
@@ -255,22 +211,6 @@ impl<O, F, C: Contribute<F>> Settle<O, F, Listed<C>> for Unlisted {
     note = "the parts and the families are found by their numbers: every part of the composition, and every family it lists, is `#[derive(Numbered)]`"
 )]
 pub trait ListedKnown<Parts, All> {}
-impl<Parts, All> ListedKnown<Parts, All> for HNil {}
-impl<Parts, All, O, F, C, T> ListedKnown<Parts, All> for HCons<PartContribution<O, F, C>, T>
-where
-    Parts: AnyIs<O>,
-    <Parts as AnyIs<O>>::Out: PartOfComposition<O> + ListedOnce<O, F, Parts, All>,
-    T: ListedKnown<Parts, All>,
-{
-}
-impl<Parts, All, H, HT, T> ListedKnown<Parts, All> for HCons<HCons<H, HT>, T>
-where
-    HCons<H, HT>: ListedKnown<Parts, All>,
-    T: ListedKnown<Parts, All>,
-{
-}
-impl<Parts, All, T: ListedKnown<Parts, All>> ListedKnown<Parts, All> for HCons<HNil, T> {}
-
 /// The contribution of the part `O` for the family `F`, listed in the
 /// composition's whole list `All`, is written there once and not in the
 /// part's own list: checked when `O` is one of the parts `Parts` (`Self`
@@ -291,12 +231,8 @@ impl<O, F, Parts, All> ListedOnce<O, F, Parts, All> for False {}
 /// lists each family once in its own list.
 #[doc(hidden)]
 pub trait OwnListedOnce<Parts> {}
-impl<Parts> OwnListedOnce<Parts> for HNil {}
-impl<Parts, O, Os> OwnListedOnce<Parts> for HCons<O, Os>
-where
-    O: Part<Parts>,
-    O::Contributions: OwnOnce<O, O::Contributions>,
-    Os: OwnListedOnce<Parts>,
+impl<All, Parts: OwnListedOnce<All>, Layout> OwnListedOnce<All>
+    for crate::structure::PartsWithRows<Parts, Layout>
 {
 }
 /// Every family of the items `Self` of the part `O`'s own list `All` is
@@ -307,15 +243,6 @@ where
     note = "a part's `Contributions` lists `Contribution<F, C>`, one per family; every family it lists is `#[derive(Numbered)]`"
 )]
 pub trait OwnOnce<O, All> {}
-impl<O, All> OwnOnce<O, All> for HNil {}
-impl<O, All, G, C, T> OwnOnce<O, All> for HCons<Contribution<G, C>, T>
-where
-    All: FindOwn<G>,
-    <All as FindOwn<G>>::Out: WrittenOnce<O, G, Unlisted>,
-    T: OwnOnce<O, All>,
-{
-}
-
 /// What the part's own list found (`Self`) and what the composition's
 /// found (`G`) are one item between them: checked where the composition
 /// is written, whether or not a need takes the family.

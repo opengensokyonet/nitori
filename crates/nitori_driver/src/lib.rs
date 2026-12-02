@@ -8,23 +8,20 @@
 extern crate alloc;
 extern crate self as nitori_driver;
 
-/// The lists and sums of frunk, which the structure, the needs and the
-/// views are made of; the one re-export of it among the crates that use
-/// this one.
-pub use frunk_core;
+/// The segmented types used by the driver and its generated code.
+pub use nitori_hetero;
 
 pub mod call;
 pub mod capability;
 pub mod component;
 pub mod driver;
-mod explain;
 pub mod id;
-mod ix;
-pub(crate) mod lend;
 pub mod need;
 pub mod react;
 pub mod request;
 pub mod structure;
+#[cfg(test)]
+mod test_fixtures;
 
 /// What the examples of the documentation prove needs with. Not for use;
 /// nothing here is stable.

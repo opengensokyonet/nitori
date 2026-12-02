@@ -4,7 +4,7 @@
 use alloc::vec::Vec;
 
 #[cfg(test)]
-use frunk_core::hlist::Selector;
+use nitori_hetero::list::Lookup;
 
 use super::{
     Core,
@@ -95,7 +95,7 @@ impl<Q: Composition> Core<Q> {
     #[cfg(test)]
     pub(crate) fn end_for<K, I>(&mut self, number: u32, reason: &IxEndReason<Q, I>)
     where
-        KindsOf<Q>: Selector<K, I>,
+        KindsOf<Q>: Lookup<K, I>,
         I: PackIndex,
     {
         self.end_at::<I>(number, reason);

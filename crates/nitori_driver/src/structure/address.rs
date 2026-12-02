@@ -2,14 +2,9 @@
 //! the kinds alone.
 use core::{fmt, marker::PhantomData};
 
-use frunk_core::{
-    coproduct::{CNil, Coproduct},
-    hlist::{HCons, HNil},
-};
-
 use super::{
-    Child, ChildIndex, ChildList, ChildOfKind, ChildStorage, ChildStores, KeyAt, KindAt, KindFor,
-    Node, NodeIdent, NodeKind, Store,
+    ChildIndex, ChildList, ChildOfKind, ChildStores, KeyAt, KindAt, KindFor, Node, NodeIdent,
+    NodeKind, NodeRead,
 };
 
 /// The driver's address of a node at or below a node of the kind `K`.
@@ -179,48 +174,22 @@ pub trait ChildAddresses<P>: ChildStores<P> {
     #[doc(hidden)]
     fn ident(stores: &Self::Stores, key: &Self::KeyAddr) -> Option<NodeIdent>;
 }
-impl<P> ChildAddresses<P> for HNil {
-    fn resolve(_: &HNil, key: &CNil) -> Option<CNil> {
-        match *key {}
-    }
-    fn ident(_: &HNil, key: &CNil) -> Option<NodeIdent> {
-        match *key {}
-    }
-}
-impl<P, CK, S: ChildStorage, T: ChildAddresses<P>> ChildAddresses<P> for HCons<Child<CK, S>, T>
-where
-    CK: KindFor<P, Children: ChildAddresses<P>>,
-{
-    fn resolve(stores: &Self::Stores, key: &Self::KeyAddr) -> Option<Self::Addr> {
-        match key {
-            Coproduct::Inl((k, below)) => {
-                let h = stores.head.find(k)?;
-                let below = resolve_node(stores.head.get(h)?, below)?;
-                Some(Coproduct::Inl((h, below)))
-            }
-            Coproduct::Inr(r) => T::resolve(&stores.tail, r).map(Coproduct::Inr),
-        }
-    }
-    fn ident(stores: &Self::Stores, key: &Self::KeyAddr) -> Option<NodeIdent> {
-        match key {
-            Coproduct::Inl((k, below)) => {
-                let h = stores.head.find(k)?;
-                resolve_ident(stores.head.get(h)?, below)
-            }
-            Coproduct::Inr(r) => T::ident(&stores.tail, r),
-        }
-    }
-}
-
 /// The address of the node the key address `key` leads to from `n`, when
 /// it is there.
 pub fn resolve_node<K: KindFor<P, Children: ChildAddresses<P>>, P>(
-    n: &Node<K, P>,
+    n: &impl NodeRead<K, P>,
+    key: &KeyRoute<K>,
+) -> Option<Address<K>> {
+    n.resolve(key)
+}
+
+pub(crate) fn resolve_stores<K: KindFor<P, Children: ChildAddresses<P>>, P>(
+    stores: &<K::Children as ChildStores<P>>::Stores,
     key: &KeyRoute<K>,
 ) -> Option<Address<K>> {
     match &key.0 {
         None => Some(Address::here()),
-        Some(k) => K::Children::resolve(&n.children, k).map(Address::below),
+        Some(k) => K::Children::resolve(stores, k).map(Address::below),
     }
 }
 

@@ -4,12 +4,12 @@ use core::marker::PhantomData;
 
 use nitori_driver::{
     call::{ClockOf, Composition, PriorityOf, RootOf},
-    frunk_core::HList,
     id::Numbered,
+    nitori_hetero::List,
     structure::Share,
 };
 
-use crate::{FireTimers, TimerCallPriority, TimerTable};
+use crate::{TimerCallPriority, TimerTable, fire::FireTimers};
 
 /// The part that keeps the timer table, and the call that wakes what is
 /// due, at the root of the composition `Q`, with its clock and its
@@ -24,6 +24,10 @@ use crate::{FireTimers, TimerCallPriority, TimerTable};
 /// compositions having one number does not matter; `Q` need not have a
 /// number.
 pub struct Part<Q>(PhantomData<fn() -> Q>);
+
+/// The static declaration of the timer poll's loan.
+#[doc(hidden)]
+pub struct TimerPoll;
 
 mod number {
     use nitori_driver::id::Numbered;
@@ -43,11 +47,59 @@ where
     PriorityOf<Q>: TimerCallPriority,
 {
     type Args = ();
-    type Shares = HList![
+    type Shares = List![
         Share<
             RootOf<Q>,
-            HList![TimerTable<ClockOf<Q>, PriorityOf<Q>>],
-            HList![FireTimers<ClockOf<Q>, PriorityOf<Q>>],
+            List![TimerTable<ClockOf<Q>, PriorityOf<Q>>],
+            List![FireTimers<ClockOf<Q>, PriorityOf<Q>>],
         >
     ];
+}
+
+/// Publishes the timer call's named borrowing plan.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __timer_operations {
+    (operations [$($callback:tt)+] ($($state:tt)*) ($composition:ty)) => {
+        $($callback)+! {
+            $($state)* => [
+                call [$crate::TimerPoll] [TimerPollLoan]
+                    needs [$crate::TimerNeeds<
+                        $crate::__driver::call::ClockOf<$composition>,
+                        $crate::__driver::call::PriorityOf<$composition>
+                    >]
+                    on [$crate::__driver::call::RootOf<$composition>]
+                    from_root output [list] {
+                        poll TimerPollView {
+                            mut timers: $crate::TimerTable<
+                                $crate::__driver::call::ClockOf<$composition>,
+                                $crate::__driver::call::PriorityOf<$composition>
+                            >,
+                            ref clock: $crate::__driver::need::LentClock<
+                                $crate::__driver::call::ClockOf<$composition>
+                            >,
+                            copy wakes: $crate::__driver::need::WakeBox<
+                                'a, $crate::__driver::call::PriorityOf<$composition>
+                            >,
+                        }
+                    }
+            ]
+        }
+    };
+}
+
+/// Publishes the timer part's root component name and type.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __timer_root_view {
+    ([$($callback:tt)+] ($($state:tt)*) ($composition:ty)) => {
+        $($callback)+! {
+            $($state)* => [
+                timers: $crate::TimerTable<
+                    $crate::__driver::call::ClockOf<$composition>,
+                    $crate::__driver::call::PriorityOf<$composition>
+                >,
+            ]
+        }
+    };
 }

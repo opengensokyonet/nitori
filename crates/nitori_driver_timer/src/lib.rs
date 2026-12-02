@@ -27,12 +27,13 @@
 //! use core::{pin::Pin, task::{Context, Waker}, time::Duration};
 //!
 //! use nitori_driver::{
+//!     call::{NoNeeds, PartsOf},
 //!     component::{ArgsOf, Build, Component, Part, PartList},
 //!     composition,
 //!     driver::Driver,
-//!     frunk_core::{HList, hlist, hlist::HNil, hlist_pat},
 //!     id::Numbered,
-//!     need::{Clock, Mut, Pos, View, WakerOf},
+//!     need::{EmptyPos, Pos, View},
+//!     nitori_hetero::{List, list, list::List0, list_pat},
 //!     structure::{KeyAddress, NodeKind, Share},
 //! };
 //! use nitori_driver_timer::TimerTable;
@@ -56,38 +57,87 @@
 //! #[derive(Numbered)]
 //! struct Conn;
 //! impl NodeKind for Conn {
-//!     type Children = HList![];
+//!     type Children = List0;
 //! }
 //! /// A component that waits for an instant.
 //! #[derive(Numbered)]
 //! struct Idle;
 //! impl<L: PartList<L>> Build<Base, L, Conn> for Idle {
-//!     fn build<P: Pos>(_: &mut (), _: &(), _: &ArgsOf<L>, _: View<'_, HNil, P>) -> Self {
+//!     type BuildNeeds = List0;
+//!     fn build<P: Pos>(_: &mut (), _: &(), _: &ArgsOf<L>, _: View<'_, List0, P>) -> Self {
 //!         Idle
 //!     }
 //! }
 //!
-//! impl<L: PartList<L>> Component<Base, L, Conn> for Idle {}
+//! impl<L: PartList<L>> Component<Base, L, Conn> for Idle {
+//!     type Needs = List0;
+//! }
 //! #[derive(Numbered)]
 //! struct Base;
 //! impl<L> Part<L> for Base {
 //!     type Args = ();
-//!     type Shares = HList![Share<Conn, HList![Idle]>];
+//!     type Shares = List![Share<Conn, List![Idle]>];
+//! }
+//!
+//! type Timers = nitori_driver_timer::Part<Q>;
+//! type Table = TimerTable<Stopped, Level>;
+//!
+//! macro_rules! base_share {
+//!     ([$($callback:tt)+] ($($state:tt)*) ()) => {
+//!         $($callback)+! { $($state)* => [idle: Idle] }
+//!     };
+//!     (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
+//!         $($callback)+! { $($state)* => [
+//!             component [IdleState] [IdleLoan] owner [Base] state [Idle]
+//!                 on [Conn] from [ConnView<'a>] output [list] {
+//!                     lend IdleFields { mut idle: Idle }
+//!                 }
+//!             component [TimerState] [TimerLoan] owner [Timers] state [Table]
+//!                 on [Conn] from [ConnView<'a>] output [list] {
+//!                     lend TimerFields { mut timers: Table }
+//!                 }
+//!             build root [BuildConn] on [Conn] {
+//!                 |start, args| {
+//!                     let list_pat![idle_args, timer_args] = args;
+//!                     let idle = <Idle as Build<Base, PartsOf<Q>, Conn>>::build::<EmptyPos>(
+//!                         start, idle_args, args, List0,
+//!                     );
+//!                     let timers = <Table as Build<Timers, PartsOf<Q>, Conn>>::build::<EmptyPos>(
+//!                         start, timer_args, args, List0,
+//!                     );
+//!                     ConnStorage::from_fields(idle, timers)
+//!                 }
+//!             }
+//!         ] }
+//!     };
 //! }
 //!
 //! struct Q;
-//! composition!(impl for Q: Conn, HList![Base, nitori_driver_timer::Part<Q>], Stopped, Level);
+//! composition! {
+//!     impl for Q: Conn, List![Base, Timers], Stopped, Level;
+//!     root_view ConnView, ConnWakers from ConnStorage {
+//!         [base_share](),
+//!         [nitori_driver_timer::__timer_root_view](Q),
+//!     }
+//!     operations ConnOperations { [base_share](), [nitori_driver_timer::__timer_operations](Q) }
+//!     component_rows ConnRows {
+//!         ConnStorage for [Conn] {
+//!             [base_share](),
+//!             [nitori_driver_timer::__timer_root_view](Q),
+//!         }
+//!     }
+//!     kind_tables ConnPack, ConnTables {
+//!         conn: Conn [(), ()] handler [NoNeeds] components [IdleState, TimerState],
+//!     }
+//!     root_build [BuildConn]
+//! }
 //!
-//! type Table = TimerTable<Stopped, Level>;
-//! let mut driver = Driver::<Q>::new(Stopped, (), hlist![(), ()], Level(0));
+//! let mut driver = Driver::<Q>::new(Stopped, (), list![(), ()], Level(0));
 //! driver
-//!     .operate::<Conn, HList![Mut<Table>, Clock<Stopped>, WakerOf<Idle>], _, _, _>(
-//!         &KeyAddress::here(),
-//!         |hlist_pat![table, clock, waker]| {
-//!             let at = clock.checked_add(clock.now(), Duration::from_secs(30)).unwrap();
-//!             table.set(at, &waker, Level(1));
-//!         },
-//!     )
+//!     .operate(&KeyAddress::here(), |ConnView { timers, clock, wakers, .. }| {
+//!         let at = clock.checked_add(clock.now(), Duration::from_secs(30)).unwrap();
+//!         timers.set(at, &wakers.idle, Level(1));
+//!     })
 //!     .unwrap()
 //!     .unwrap();
 //! let _ = Pin::new(&mut driver).poll(&mut Context::from_waker(Waker::noop()));
@@ -102,8 +152,16 @@ mod fire;
 mod part;
 mod table;
 
+#[doc(hidden)]
+pub use nitori_driver as __driver;
+
+#[doc(hidden)]
+pub use fire::TimerNeeds;
 pub use fire::{FireTimers, TimerCallPriority};
 pub use part::Part;
+#[doc(hidden)]
+pub use part::TimerPoll;
+
 pub use table::TimerTable;
 #[doc(hidden)]
 pub use table::TimerTableNumber;

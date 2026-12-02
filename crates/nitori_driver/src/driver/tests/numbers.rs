@@ -3,7 +3,7 @@
 //! a call that settled in the batch its node ended in does not wake.
 use alloc::vec;
 
-use frunk_core::hlist;
+use nitori_hetero::list;
 
 use super::{
     core,
@@ -18,9 +18,13 @@ use crate::driver::Driver;
 #[test]
 fn a_number_is_given_again_once_the_old_waker_is_dropped() {
     notes();
-    let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     let first = core(&mut d)
-        .add::<Leaf, _>(hlist![1], vec![Step::Hand(Level::Low)], Level::Low)
+        .add::<Leaf, _>(
+            nitori_hetero::list![1],
+            vec![Step::Hand(Level::Low)],
+            Level::Low,
+        )
         .unwrap();
     let (_, w) = outer();
     let _ = poll(&mut d, &w);
@@ -30,7 +34,7 @@ fn a_number_is_given_again_once_the_old_waker_is_dropped() {
     notes();
     // the old waker lives: its node's number is not given out
     let second = core(&mut d)
-        .add::<Leaf, _>(hlist![2], vec![], Level::Low)
+        .add::<Leaf, _>(nitori_hetero::list![2], vec![], Level::Low)
         .unwrap();
     assert_ne!(second, first);
     let _ = poll(&mut d, &w);
@@ -44,7 +48,7 @@ fn a_number_is_given_again_once_the_old_waker_is_dropped() {
     assert!(notes().is_empty());
     // dropped (`wake` took it), the number is free
     let third = core(&mut d)
-        .add::<Leaf, _>(hlist![3], vec![], Level::Low)
+        .add::<Leaf, _>(nitori_hetero::list![3], vec![], Level::Low)
         .unwrap();
     assert_eq!(third, first);
     let _ = poll(&mut d, &w);
@@ -56,10 +60,10 @@ fn a_number_is_given_again_once_the_old_waker_is_dropped() {
 #[test]
 fn a_call_that_settled_is_not_woken_once_its_node_ended() {
     notes();
-    let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     core(&mut d)
         .add::<Leaf, _>(
-            hlist![1],
+            nitori_hetero::list![1],
             vec![Step::Settle(Ask::Leaf(1, 200), Level::High)],
             Level::Low,
         )
@@ -72,7 +76,7 @@ fn a_call_that_settled_is_not_woken_once_its_node_ended() {
     );
     // the number is given again, and what runs is the new call only
     core(&mut d)
-        .add::<Leaf, _>(hlist![3], vec![], Level::Low)
+        .add::<Leaf, _>(nitori_hetero::list![3], vec![], Level::Low)
         .unwrap();
     let _ = poll(&mut d, &w);
     assert_eq!(notes(), ["call 3 #1"]);

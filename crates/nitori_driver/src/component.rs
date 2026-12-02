@@ -38,7 +38,7 @@
 //! ```
 //! use nitori_driver::{
 //!     component::{ArgsOf, Build, FindArgs, Part, PartList, part_args},
-//!     frunk_core::{HList, hlist::HNil, hlist},
+//!     nitori_hetero::{List, list::List0, list},
 //!     id::Numbered,
 //!     need::{EmptyPos, Pos, View},
 //!     structure::NodeKind,
@@ -46,7 +46,7 @@
 //!
 //! struct Root;
 //! impl NodeKind for Root {
-//!     type Children = HNil;
+//!     type Children = List0;
 //! }
 //! /// Two parts and their arguments.
 //! #[derive(Numbered)]
@@ -80,27 +80,27 @@
 //!         _: &mut K::Start,
 //!         own: &BaseArgs,
 //!         args: &ArgsOf<L>,
-//!         _: View<'_, HNil, P>,
+//!         _: View<'_, nitori_hetero::list::List0, P>,
 //!     ) -> Self {
 //!         let resets = part_args::<Reset, L>(args).map(|r| r.after);
 //!         Streams { window: own.window, resets }
 //!     }
 //! }
 //!
-//! type With = HList![Base, Reset];
+//! type With = List![Base, Reset];
 //! let s = <Streams as Build<Base, With, Root>>::build::<EmptyPos>(
 //!     &mut (),
 //!     &BaseArgs { window: 8 },
-//!     &hlist![BaseArgs { window: 8 }, ResetArgs { after: 3 }],
-//!     HNil,
+//!     &list![BaseArgs { window: 8 }, ResetArgs { after: 3 }],
+//!     nitori_hetero::list::List0,
 //! );
 //! assert_eq!((s.window, s.resets), (8, Some(3)));
-//! type Without = HList![Base];
+//! type Without = List![Base];
 //! let s = <Streams as Build<Base, Without, Root>>::build::<EmptyPos>(
 //!     &mut (),
 //!     &BaseArgs { window: 8 },
-//!     &hlist![BaseArgs { window: 8 }],
-//!     HNil,
+//!     &list![BaseArgs { window: 8 }],
+//!     nitori_hetero::list::List0,
 //! );
 //! assert_eq!((s.window, s.resets), (8, None));
 //! ```
@@ -110,7 +110,7 @@
 //! ```compile_fail,E0210
 //! use nitori_driver::{
 //!     component::{ArgsOf, Build, Part, PartList},
-//!     frunk_core::hlist::HNil,
+//!     nitori_hetero::list::List0,
 //!     id::Numbered,
 //!     need::{Pos, View},
 //!     structure::NodeKind,
@@ -124,7 +124,7 @@
 //!     type Args = ();
 //! }
 //! impl<X: Estimator + 'static, L: PartList<L>, K: NodeKind> Build<Base, L, K> for X {
-//!     fn build<P: Pos>(_: &mut K::Start, _: &(), _: &ArgsOf<L>, _: View<'_, HNil, P>) -> Self {
+//!     fn build<P: Pos>(_: &mut K::Start, _: &(), _: &ArgsOf<L>, _: View<'_, nitori_hetero::list::List0, P>) -> Self {
 //!         X::new()
 //!     }
 //! }
@@ -135,7 +135,7 @@
 //! ```
 //! use nitori_driver::{
 //!     component::{ArgsOf, Build, Held, Part, PartList},
-//!     frunk_core::hlist::HNil,
+//!     nitori_hetero::list::List0,
 //!     id::Numbered,
 //!     need::{Pos, View},
 //!     structure::NodeKind,
@@ -154,31 +154,51 @@
 //!     L: PartList<L>,
 //!     K: NodeKind,
 //! {
-//!     fn build<P: Pos>(_: &mut K::Start, _: &(), _: &ArgsOf<L>, _: View<'_, HNil, P>) -> Self {
+//!     fn build<P: Pos>(_: &mut K::Start, _: &(), _: &ArgsOf<L>, _: View<'_, nitori_hetero::list::List0, P>) -> Self {
 //!         Held(X::new())
 //!     }
 //! }
 //! ```
 //!
-//! The needs of a component's operations do not overlap the component
-//! itself, which the view holds exclusive: a link core of the doc
-//! structure that also asks for itself does not compile.
+//! A component's operation borrows its state exclusively. A plan that
+//! also borrows the same field as an input fails to compile.
 //!
-//! ```compile_fail,E0277
-//! # use nitori_driver::{__private::doc::*, frunk_core::HList, need::*};
-//! component_lends!(LinkPath, LinkCore, HList![Ref<LinkCore>]);
+//! ```compile_fail
+//! # use nitori_driver::driver::compile_loans;
+//! struct LinkView<'a> { core: &'a mut u32 }
+//! compile_loans! {
+//!     LinkLoan [LinkView<'a>] {
+//!         wake LinkWake { mut core: u32, ref core as input: u32 }
+//!     }
+//! }
 //! ```
 //!
+//! A plan can borrow the state and independent inputs together.
+//!
 //! ```
-//! # use nitori_driver::{__private::doc::*, frunk_core::HList, need::*};
-//! component_lends!(LinkPath, LinkCore, HList![Ref<Planner>, Ref<ConnCore>]);
+//! # use nitori_driver::driver::compile_loans;
+//! struct LinkView<'a> {
+//!     core: &'a mut u32,
+//!     planner: &'a u32,
+//!     connection: &'a u32,
+//! }
+//! compile_loans! {
+//!     LinkLoan [LinkView<'a>] {
+//!         wake LinkWake { mut core: u32, ref planner: u32, ref connection: u32 }
+//!     }
+//! }
+//! let mut core = 0;
+//! let mut loan = LinkLoan::from_view(LinkView { core: &mut core, planner: &2, connection: &3 });
+//! let wake = loan.wake();
+//! *wake.core = *wake.planner + *wake.connection;
+//! assert_eq!(core, 5);
 //! ```
 use core::marker::PhantomData;
 
-use frunk_core::hlist::{HCons, HNil};
+use nitori_hetero::list::{List, List0};
 
 use crate::{
-    id::{False, NumberEq, Numbered, True},
+    id::Numbered,
     need::{Need, Pos, View},
     structure::NodeKind,
 };
@@ -191,24 +211,16 @@ pub(crate) mod construction;
 /// Every part of a composition is `#[derive(Numbered)]` ([`Numbered`]),
 /// checked where the composition is written: its contributions and its
 /// arguments ([`part_args`]) are found by its number. A part without one
-/// does not compile, whatever it lists:
+/// does not compile:
 ///
 /// ```compile_fail,E0277
-/// #![feature(impl_trait_in_assoc_type)]
-/// use nitori_driver::{
-///     __private::calls::{Count, Item, Root, StillClock, Total},
-///     component::Part,
-///     composition,
-///     frunk_core::HList,
-///     structure::Share,
-/// };
+/// use nitori_driver::{component::{Part, PartsNumbered}, nitori_hetero::List};
 /// struct Counter;
 /// impl<L> Part<L> for Counter {
 ///     type Args = ();
-///     type Shares = HList![Share<Root, HList![Total]>, Share<Item, HList![Count]>];
 /// }
-/// struct Q;
-/// composition!(impl for Q: Root, HList![Counter], StillClock, u8);
+/// fn require_numbered<P: PartsNumbered>() {}
+/// require_numbered::<List![Counter]>();
 /// ```
 pub trait Part<L> {
     /// The arguments.
@@ -220,29 +232,35 @@ pub trait Part<L> {
     /// not compile; the shares at a kind the structure it is composed in
     /// does not have are left out, not refused, and not checked for being
     /// listed twice.
-    type Shares = HNil;
+    type Shares = List0;
     /// The part's contributions to the families of contributed
     /// capabilities, one [`Contribution`](crate::capability::Contribution)
     /// per family; none by default. To a family it does not list, and the
     /// composition's [`Contributions`](crate::call::Composition::Contributions)
     /// does not list for it either, it contributes `()`. See
     /// [`capability`](crate::capability).
-    type Contributions = HNil;
+    type Contributions = List0;
 }
 /// The arguments of a list of parts `Self` in a composition of the parts
 /// `L`: one per part, in order.
 pub trait PartList<L> {
+    /// The canonical part sequence without its storage layout.
+    type Sequence: List;
     /// The list of arguments.
     type Args;
 }
-impl<L> PartList<L> for HNil {
-    type Args = HNil;
+impl<Actual, Parts: PartList<Actual>, Layout> PartList<Actual>
+    for crate::structure::PartsWithRows<Parts, Layout>
+{
+    type Sequence = Parts::Sequence;
+    type Args = Parts::Args;
 }
-impl<L, P: Part<L>, Ps: PartList<L>> PartList<L> for HCons<P, Ps> {
-    type Args = HCons<P::Args, Ps::Args>;
-}
+
 /// The arguments of every part of the list `L`.
 pub type ArgsOf<L> = <L as PartList<L>>::Args;
+
+/// The canonical part sequence without a composition's storage layout.
+pub type PartSequenceOf<L> = <L as PartList<L>>::Sequence;
 
 /// The arguments of the part `O` in `args`, those of every part of the
 /// list `L`, found by the part's number; `None` when `L` does not have
@@ -262,8 +280,10 @@ where
 /// proof of a composition asks of its parts.
 #[doc(hidden)]
 pub trait PartsNumbered {}
-impl PartsNumbered for HNil {}
-impl<P: Numbered, Ps: PartsNumbered> PartsNumbered for HCons<P, Ps> {}
+impl<Parts: PartsNumbered, Layout> PartsNumbered
+    for crate::structure::PartsWithRows<Parts, Layout>
+{
+}
 
 /// The arguments of the part `O` in those of a list `Self` of parts, in a
 /// composition of the parts `L`, by the parts' numbers: the first part of
@@ -279,45 +299,57 @@ pub trait FindArgs<O: Part<L>, L>: PartList<L> {
     /// The arguments of `O` in `args`, if the list has it.
     fn find(args: &Self::Args) -> Option<&O::Args>;
 }
-impl<O: Part<L>, L> FindArgs<O, L> for HNil {
-    fn find(_: &HNil) -> Option<&O::Args> {
-        None
-    }
-}
-impl<O, L, P, Ps> FindArgs<O, L> for HCons<P, Ps>
-where
-    O: Part<L> + Numbered,
-    P: Part<L> + Numbered,
-    Ps: FindArgs<O, L>,
-    P::Number: NumberEq<O::Number>,
-    <P::Number as NumberEq<O::Number>>::Out: PickArgs<O, L, P, Ps>,
+impl<O: Part<L>, L, Parts: FindArgs<O, L>, Layout> FindArgs<O, L>
+    for crate::structure::PartsWithRows<Parts, Layout>
 {
     fn find(args: &Self::Args) -> Option<&O::Args> {
-        <<P::Number as NumberEq<O::Number>>::Out as PickArgs<O, L, P, Ps>>::pick(args)
+        Parts::find(args)
     }
 }
-/// The arguments of `O` in those of the parts `HCons<P, Ps>`, by whether
-/// `P` has the number of `O` (`Self`: [`True`] or [`False`]).
-#[doc(hidden)]
-pub trait PickArgs<O: Part<L>, L, P: Part<L>, Ps: PartList<L>> {
-    /// The head's arguments, or what the tail has.
-    fn pick(args: &HCons<P::Args, Ps::Args>) -> Option<&O::Args>;
-}
-impl<O: Part<L>, L, P: Part<L, Args = O::Args>, Ps: PartList<L>> PickArgs<O, L, P, Ps> for True {
-    fn pick(args: &HCons<P::Args, Ps::Args>) -> Option<&O::Args> {
-        Some(&args.head)
-    }
-}
-impl<O: Part<L>, L, P: Part<L>, Ps: FindArgs<O, L>> PickArgs<O, L, P, Ps> for False {
-    fn pick(args: &HCons<P::Args, Ps::Args>) -> Option<&O::Args> {
-        Ps::find(&args.tail)
-    }
-}
-
 /// The view a component's [`wake`](Component::wake) and
-/// [`end`](Component::end) are lent for `'t`: the component `C`,
-/// exclusive, then the view of its needs `N` at the position `P`.
-pub type ComponentView<'t, C, N, P> = HCons<&'t mut C, View<'t, N, P>>;
+/// [`end`](Component::end) are lent for `'a`: the component's state and
+/// its declared needs at the position `P`.
+///
+/// Destructure `state` together with the shape given by the need:
+///
+/// ```
+/// use nitori_driver::{
+///     component::ComponentView,
+///     need::{Mut, Need, Pos, Ref},
+///     nitori_hetero::{List, list_pat},
+/// };
+///
+/// fn scalar<P: Pos>(ComponentView { state, needs }: ComponentView<'_, u32, Mut<u32>, P>) {
+///     *state += *needs;
+/// }
+///
+/// fn segmented<P: Pos>(
+///     ComponentView { state, needs: list_pat![limit, used] }:
+///         ComponentView<'_, u32, List![Ref<u32>, Mut<u32>], P>,
+/// ) {
+///     *used += (*state).min(*limit);
+/// }
+///
+/// struct Budget;
+/// struct BudgetView<'a> { remaining: &'a mut u32 }
+/// impl Need for Budget {
+///     type View<'a, P: Pos> = BudgetView<'a>;
+/// }
+///
+/// fn named<P: Pos>(
+///     ComponentView { state, needs: BudgetView { remaining } }:
+///         ComponentView<'_, u32, Budget, P>,
+/// ) {
+///     *state = *remaining;
+///     *remaining = 0;
+/// }
+/// ```
+pub struct ComponentView<'a, C, N: Need, P: Pos> {
+    /// The component's own state, borrowed exclusively.
+    pub state: &'a mut C,
+    /// The view of the component's declared needs.
+    pub needs: View<'a, N, P>,
+}
 
 /// Why a node ends, as its components' [`end`](Component::end) is told;
 /// `R` is its kind's reason ([`NodeKind::EndReason`]).
@@ -348,7 +380,7 @@ pub trait Component<O: Part<L>, L: PartList<L>, K: NodeKind>: Sized + 'static {
     /// What [`wake`](Component::wake) and [`end`](Component::end) take
     /// around the node besides the component: needs, lent at the node;
     /// none by default.
-    type Needs: Need = HNil;
+    type Needs: Need = List0;
     /// The component's waker was woken.
     fn wake<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>) {
         let _ = view;
@@ -367,12 +399,12 @@ pub trait Component<O: Part<L>, L: PartList<L>, K: NodeKind>: Sized + 'static {
 /// `O` at the new node of kind `K`.
 ///
 /// A component listed directly in a [`Share`](crate::structure::Share)
-/// or as [`One`] builds itself. A [`Group`] builds an `HList` whose
-/// members enter the share as independent components.
+/// or as [`One`] builds itself. A [`Group`] builds a list whose members enter
+/// the share as independent components.
 pub trait Build<O: Part<L>, L: PartList<L>, K: NodeKind>: Sized + 'static {
     /// The needs lent at the new node from the nodes above it. A root
     /// constructor has no build needs.
-    type BuildNeeds: Need = HNil;
+    type BuildNeeds: Need = List0;
     /// The component for a single build, or the component list for a group.
     type Output: 'static = Self;
 
@@ -395,7 +427,7 @@ pub struct Constructors<List>(PhantomData<fn() -> List>);
 /// Construct the component `C` using its [`Build`] implementation.
 pub struct One<C>(PhantomData<fn() -> C>);
 
-/// Construct a frunk list of components with one call to `G`'s [`Build`].
+/// Construct a canonical list of components with one call to `G`'s [`Build`].
 pub struct Group<G>(PhantomData<fn() -> G>);
 
 /// A component whose type is a type parameter the host chooses, kept so

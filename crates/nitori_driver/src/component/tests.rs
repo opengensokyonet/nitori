@@ -1,6 +1,6 @@
 //! A component reads its own part's arguments, and another part's by the
 //! part's number.
-use frunk_core::{HList, hlist, hlist::HNil};
+use nitori_hetero::{List, list, list::List0};
 
 use super::{ArgsOf, Build, Component, FindArgs, Part, PartList, part_args};
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
 
 struct Root;
 impl NodeKind for Root {
-    type Children = HNil;
+    type Children = List0;
 }
 
 #[derive(Numbered)]
@@ -40,7 +40,12 @@ impl<L, K: NodeKind> Build<Base, L, K> for Reads
 where
     L: PartList<L> + FindArgs<Extra, L>,
 {
-    fn build<P: Pos>(_: &mut K::Start, own: &u32, args: &ArgsOf<L>, _: View<'_, HNil, P>) -> Self {
+    fn build<P: Pos>(
+        _: &mut K::Start,
+        own: &u32,
+        args: &ArgsOf<L>,
+        _: View<'_, nitori_hetero::list::List0, P>,
+    ) -> Self {
         Reads {
             own: *own,
             extra: part_args::<Extra, L>(args).copied(),
@@ -52,21 +57,26 @@ impl<L, K: NodeKind> Component<Base, L, K> for Reads where L: PartList<L> + Find
 
 #[test]
 fn own_arguments() {
-    type L = HList![Other, Base, Extra];
-    let args = hlist![(), 7, "x"];
-    let r = <Reads as Build<Base, L, Root>>::build::<EmptyPos>(&mut (), &7, &args, HNil);
+    type L = List![Other, Base, Extra];
+    let args = list![(), 7, "x"];
+    let r = <Reads as Build<Base, L, Root>>::build::<EmptyPos>(
+        &mut (),
+        &7,
+        &args,
+        nitori_hetero::list::List0,
+    );
     assert_eq!((r.own, r.extra), (7, Some("x")));
 }
 
 #[test]
 fn another_part_found_or_not() {
-    type With = HList![Base, Other, Extra];
-    let with = hlist![1, (), "e"];
+    type With = List![Base, Other, Extra];
+    let with = list![1, (), "e"];
     assert_eq!(part_args::<Extra, With>(&with), Some(&"e"));
     assert_eq!(part_args::<Base, With>(&with), Some(&1));
     assert_eq!(part_args::<Other, With>(&with), Some(&()));
-    type Without = HList![Base, Other];
-    let without = hlist![1, ()];
+    type Without = List![Base, Other];
+    let without = list![1, ()];
     assert_eq!(part_args::<Extra, Without>(&without), None);
-    assert_eq!(part_args::<Base, HList![]>(&HNil), None);
+    assert_eq!(part_args::<Base, List![]>(&List0), None);
 }

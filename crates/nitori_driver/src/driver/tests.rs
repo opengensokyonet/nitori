@@ -24,13 +24,15 @@ mod grouped_build;
 mod numbers;
 mod operate;
 mod panics;
+mod peers;
 mod priority;
 mod react;
 mod requests;
+mod scoped_batches;
 mod wakers;
 
 /// The live core of `d`.
-fn core<Q: Composition>(d: &mut Driver<Q>) -> &mut Core<Q> {
+pub(crate) fn core<Q: Composition>(d: &mut Driver<Q>) -> &mut Core<Q> {
     match &mut d.phase {
         Phase::Live(core) => core,
         Phase::Ended | Phase::Panicked => panic!("the driver is not live"),

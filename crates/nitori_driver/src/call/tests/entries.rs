@@ -3,21 +3,21 @@
 //! structures.
 use alloc::{string::String, vec::Vec};
 
-use frunk_core::{HList, hlist, hlist_pat};
-
-use super::{Q1, Q2, cx, start::args};
+use super::{
+    Q1, Q2, cx,
+    link::{LinkLoans, one_address, two_address},
+    start::args,
+};
 use crate::{
     call::{Composition, build, end, node_ending, node_started, wake},
     component::EndCause,
-    lend::tests::{
+    structure::{End, Node, insert},
+    test_fixtures::{
         fixtures::{
-            Core, LinkCore, LinkId, LinkPath, LogicalPath, Parts, PathKey, Planner,
-            RecoveryFactory, lend, same_on_both,
+            Core, LinkCore, LinkId, LinkPath, LogicalPath, Parts, PathKey, Planner, same_on_both,
         },
         parts::take_log,
     },
-    need::{At, Ref},
-    structure::{End, Node, insert},
 };
 
 /// What link 7 went through: the log, the link's count and the factory's,
@@ -28,9 +28,14 @@ type Lived = (Vec<String>, Option<(u32, u32)>, bool);
 fn started_woken_ended() {
     let mut cx1 = cx::<Q1>();
     let mut root = Q1::root(&mut (), &args());
-    let data =
-        build::<Q1, LogicalPath, _>(&mut root, &hlist![PathKey(10)], &mut (), &args(), &mut cx1)
-            .expect("the root is there");
+    let data = build::<Q1, LogicalPath, _>(
+        &mut root,
+        &nitori_hetero::list![PathKey(10)],
+        &mut (),
+        &args(),
+        &mut cx1,
+    )
+    .expect("the root is there");
     let path = insert(
         &mut root,
         End,
@@ -39,7 +44,7 @@ fn started_woken_ended() {
     )
     .ok()
     .expect("the key is free");
-    let at = hlist![PathKey(10), LinkId(7)];
+    let at = nitori_hetero::list![PathKey(10), LinkId(7)];
     let data = build::<Q1, LinkPath, _>(&mut root, &at, &mut 5, &args(), &mut cx1)
         .expect("the logical path is there");
     insert(
@@ -59,22 +64,18 @@ fn started_woken_ended() {
     node_ending::<Q1, LinkPath, _>(&mut root, &at, &mut cx1).expect("the link is there");
     let missing = wake::<Q1, LinkPath, Core, LinkCore, _, _>(
         &mut root,
-        &hlist![PathKey(10), LinkId(9)],
+        &nitori_hetero::list![PathKey(10), LinkId(9)],
         &mut cx1,
     )
     .is_none();
-    let counts = lend!(
-        &mut root,
-        LinkPath,
-        HList![Ref<LinkCore>, At<RecoveryFactory, Ref<RecoveryFactory>>],
-        at,
-        |hlist_pat![l, f]| (l.rx, f.made)
-    );
+    let made = root.data.1.0.made;
+    let counts = Q1::link_fields(root.view_root_mut(), &one_address(PathKey(10), LinkId(7)))
+        .map(|fields| (fields.core.rx, made));
     let one: Lived = (take_log(), counts, missing);
 
     let mut cx2 = cx::<Q2>();
     let mut root = Q2::root(&mut (), &args());
-    let at = hlist![LinkId(7)];
+    let at = nitori_hetero::list![LinkId(7)];
     let data = build::<Q2, LinkPath, _>(&mut root, &at, &mut 5, &args(), &mut cx2)
         .expect("the root is there");
     insert(
@@ -92,16 +93,15 @@ fn started_woken_ended() {
     end::<Q2, LinkPath, Core, Planner, _, _>(&mut root, &at, &mut cx2, EndCause::Reason(&3))
         .expect("the link is there");
     node_ending::<Q2, LinkPath, _>(&mut root, &at, &mut cx2).expect("the link is there");
-    let missing =
-        wake::<Q2, LinkPath, Core, LinkCore, _, _>(&mut root, &hlist![LinkId(9)], &mut cx2)
-            .is_none();
-    let counts = lend!(
+    let missing = wake::<Q2, LinkPath, Core, LinkCore, _, _>(
         &mut root,
-        LinkPath,
-        HList![Ref<LinkCore>, At<RecoveryFactory, Ref<RecoveryFactory>>],
-        at,
-        |hlist_pat![l, f]| (l.rx, f.made)
-    );
+        &nitori_hetero::list![LinkId(9)],
+        &mut cx2,
+    )
+    .is_none();
+    let made = root.data.1.1.made;
+    let counts = Q2::link_fields(root.view_root_mut(), &two_address(LinkId(7)))
+        .map(|fields| (fields.core.rx, made));
     let two: Lived = (take_log(), counts, missing);
 
     // The link core starts at the loss part's window and adds the key

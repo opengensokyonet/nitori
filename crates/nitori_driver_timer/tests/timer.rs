@@ -2,69 +2,20 @@
 #![feature(impl_trait_in_assoc_type)]
 mod common;
 
-use nitori_driver::composition;
+use std::time::Duration;
 
-pub struct Q;
-composition!(impl for Q: common::Top, nitori_driver::frunk_core::HList![common::Run, nitori_driver_timer::Part<Q>], common::FakeClock, common::Level);
-use std::{future::Future, pin::Pin, task::Context, time::Duration};
-
-use nitori_driver::{
-    driver::Driver,
-    frunk_core::{HList, hlist, hlist_pat},
-    need::{Mut, Requests, WakerOf, Wakes},
-    request::NodeRequest,
-    structure::KeyAddress,
-};
-use nitori_driver_timer::TimerTable;
+use nitori_driver::driver::Driver;
 
 use common::*;
 
-type Table = TimerTable<FakeClock, Level>;
 const fn s(n: u64) -> Duration {
     Duration::from_secs(n)
 }
 
-/// A driver with the leaves `keys`, polled until it waits.
-fn driver(clock: &FakeClock, keys: &[u32]) -> (Driver<Q>, std::task::Waker) {
-    let mut d = Driver::<Q>::new(clock.clone(), (), hlist![(), ()], Level::Low);
-    for &k in keys {
-        d.operate::<Top, HList![Requests<NodeRequest<Top, Top>>], _, _, _>(
-            &KeyAddress::here(),
-            |hlist_pat![r]| r.push(NodeRequest::new(KeyAddress::here(), k)),
-        )
-        .unwrap()
-        .unwrap();
-    }
-    let (_, w) = outer();
-    poll(&mut d, &w);
-    woken();
-    clock.made();
-    (d, w)
-}
-fn poll(d: &mut Driver<Q>, w: &std::task::Waker) {
-    let _ = Pin::new(d).poll(&mut Context::from_waker(w));
-}
-fn set(d: &mut Driver<Q>, leaf: u32, at: Duration, p: Level) {
-    d.operate::<Leaf, HList![Mut<Table>, WakerOf<Alarm>], _, _, _>(
-        &KeyAddress::<Top, Top>::child::<Leaf, _>(leaf),
-        |hlist_pat![t, w]| t.set(at, &w, p),
-    )
-    .unwrap()
-    .unwrap();
-}
-fn wake(d: &mut Driver<Q>, leaf: u32, p: Level) {
-    d.operate::<Leaf, HList![Wakes<Level>, WakerOf<Alarm>], _, _, _>(
-        &KeyAddress::<Top, Top>::child::<Leaf, _>(leaf),
-        |hlist_pat![wakes, w]| wakes.wake(&w, p),
-    )
-    .unwrap()
-    .unwrap();
-}
-fn clear(d: &mut Driver<Q>, leaf: u32) {
-    d.operate::<Leaf, HList![Mut<Table>, WakerOf<Alarm>], _, _, _>(
-        &KeyAddress::<Top, Top>::child::<Leaf, _>(leaf),
-        |hlist_pat![t, w]| t.clear(&w),
-    )
+fn wake(d: &mut Driver<AlarmDriver>, id: u32, priority: Level) {
+    d.operate(&leaf(id), |view| {
+        view.wakes.wake(&view.wakers.alarm, priority)
+    })
     .unwrap()
     .unwrap();
 }
@@ -188,5 +139,5 @@ fn a_higher_instant_set_into_a_low_table_goes_before_mid_work() {
 #[test]
 fn a_driver_with_the_part_is_send() {
     fn send<T: Send>() {}
-    send::<Driver<Q>>();
+    send::<Driver<AlarmDriver>>();
 }

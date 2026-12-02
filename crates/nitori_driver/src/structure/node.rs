@@ -1,17 +1,10 @@
 //! Nodes: the parts' shares and the stores of the children.
 use core::{
     marker::PhantomData,
-    ops::Add,
     sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
 
-use frunk_core::{
-    hlist::{HCons, HList, HNil},
-    indices::{Here, There},
-    traits::{ToMut, ToRef},
-};
-
-use super::{Child, ChildIndex, ChildList, ChildStorage, NodeKind, StoreOf, share::Shares};
+use super::{ChildIndex, ChildList, NodeKind, StoreOf, share::Shares};
 
 /// A kind whose nodes are built for the list of parts `P`: every part has
 /// a share in it and in every kind below it.
@@ -31,15 +24,22 @@ where
 /// store of the child kind's nodes.
 pub trait ChildStores<P>: ChildList {
     /// One store per child, in the order of the list.
-    type Stores: Default + HList;
+    type Stores: Default;
 }
-impl<P> ChildStores<P> for HNil {
-    type Stores = HNil;
-}
-impl<P, CK: KindFor<P>, S: ChildStorage, T: ChildStores<P>> ChildStores<P>
-    for HCons<Child<CK, S>, T>
-{
-    type Stores = HCons<S::Store<Node<CK, P>>, T::Stores>;
+
+/// The borrowed stores of a list of children.
+#[doc(hidden)]
+pub trait ChildViews<'a, P>: ChildStores<P> {
+    /// Shared element access to each store.
+    type Read;
+    /// Exclusive element access to each store.
+    type Write;
+
+    /// Borrows the stores for reading.
+    fn read(stores: &'a Self::Stores) -> Self::Read;
+
+    /// Borrows the stores for reading and writing.
+    fn write(stores: &'a mut Self::Stores) -> Self::Write;
 }
 
 /// Which node a node is: the number its driver keeps it under, which the
@@ -77,19 +77,262 @@ pub struct Node<K: KindFor<P>, P> {
     /// The parts' shares, one list per part.
     pub data: K::Data,
     /// The stores of the children, one per child of the kind.
-    pub children: <K::Children as ChildStores<P>>::Stores,
+    pub(crate) children: <K::Children as ChildStores<P>>::Stores,
     /// Which node it is.
     pub(crate) ident: NodeIdent,
     _parts: PhantomData<fn() -> P>,
 }
 impl<K: KindFor<P>, P> Node<K, P> {
     /// A node with the shares `data` and no children.
-    pub fn new(data: K::Data) -> Self {
+    pub(crate) fn new(data: K::Data) -> Self {
         Self {
             data,
             children: Default::default(),
             ident: NodeIdent::fresh(),
             _parts: PhantomData,
+        }
+    }
+
+    /// Views of the child stores in their declared order.
+    pub fn children<'a>(&'a self) -> <K::Children as ChildViews<'a, P>>::Read
+    where
+        K::Children: ChildViews<'a, P>,
+    {
+        K::Children::read(&self.children)
+    }
+
+    pub(crate) fn view_root_mut(&mut self) -> RootBorrow<'_, Self> {
+        RootBorrow { node: self }
+    }
+
+    pub(crate) fn view_mut(&mut self) -> NodeMut<'_, K, P> {
+        NodeMut {
+            data: &mut self.data,
+            children: ChildrenMut {
+                stores: &mut self.children,
+            },
+            ident: self.ident,
+        }
+    }
+}
+
+/// Exclusive access to a root without lending the owning node itself.
+///
+/// Only the component row and existing child elements can be borrowed from it.
+/// Keeping the owning reference private prevents replacing or swapping nodes.
+///
+/// ```compile_fail,E0614
+/// use nitori_driver::call::{Composition, RootMut, RootNode};
+///
+/// fn replace<Q: Composition>(mut loan: RootMut<'_, Q>, replacement: RootNode<Q>) {
+///     *loan = replacement;
+/// }
+/// ```
+#[doc(hidden)]
+pub struct RootBorrow<'a, N> {
+    node: &'a mut N,
+}
+
+impl<N> RootBorrow<'_, N> {
+    /// Reborrows the root for a shorter period.
+    pub fn reborrow(&mut self) -> RootBorrow<'_, N> {
+        RootBorrow { node: self.node }
+    }
+}
+
+impl<'a, K: KindFor<P>, P> RootBorrow<'a, Node<K, P>> {
+    /// Reads the root's component row.
+    pub fn data(&self) -> &K::Data {
+        &self.node.data
+    }
+
+    /// Changes the root's component row through a short borrow.
+    pub fn data_mut(&mut self) -> &mut K::Data {
+        &mut self.node.data
+    }
+
+    /// Gives the component row for the lifetime of the root loan.
+    pub fn into_data(self) -> &'a mut K::Data {
+        &mut self.node.data
+    }
+
+    /// Reads the child stores in their declared order.
+    pub fn children<'s>(&'s self) -> <K::Children as ChildViews<'s, P>>::Read
+    where
+        K::Children: ChildViews<'s, P>,
+    {
+        self.node.children()
+    }
+
+    /// Gives disjoint access to the component row and existing child elements.
+    pub fn into_parts(self) -> NodeMut<'a, K, P> {
+        self.node.view_mut()
+    }
+}
+
+/// Mutable component data and child access at one node.
+///
+/// The whole node cannot be replaced through a component loan.
+///
+/// ```compile_fail,E0614
+/// use nitori_driver::structure::{KindFor, Node, NodeMut};
+///
+/// fn replace<K: KindFor<P>, P>(mut loan: NodeMut<'_, K, P>, replacement: Node<K, P>) {
+///     *loan = replacement;
+/// }
+/// ```
+pub struct NodeMut<'a, K: KindFor<P>, P> {
+    /// The component row.
+    pub data: &'a mut K::Data,
+    /// Exclusive element access to the child stores.
+    pub children: ChildrenMut<'a, K, P>,
+    pub(crate) ident: NodeIdent,
+}
+
+impl<K: KindFor<P>, P> NodeMut<'_, K, P> {
+    /// Borrows the child stores for reading in their declared order.
+    pub fn children<'a>(&'a self) -> <K::Children as ChildViews<'a, P>>::Read
+    where
+        K::Children: ChildViews<'a, P>,
+    {
+        self.children.borrow()
+    }
+
+    /// Borrows this view for a shorter period.
+    pub fn reborrow(&mut self) -> NodeMut<'_, K, P> {
+        NodeMut {
+            data: self.data,
+            children: ChildrenMut {
+                stores: self.children.stores,
+            },
+            ident: self.ident,
+        }
+    }
+}
+
+/// Disjoint access to the child stores without structural edits.
+pub struct ChildrenMut<'a, K: KindFor<P>, P> {
+    pub(crate) stores: &'a mut <K::Children as ChildStores<P>>::Stores,
+}
+
+impl<'a, K: KindFor<P>, P> ChildrenMut<'a, K, P> {
+    /// Borrows the child stores for reading in their declared order.
+    pub fn borrow<'s>(&'s self) -> <K::Children as ChildViews<'s, P>>::Read
+    where
+        K::Children: ChildViews<'s, P>,
+    {
+        K::Children::read(self.stores)
+    }
+
+    /// Borrows the child stores for reading for the lifetime of the view.
+    pub fn into_read(self) -> <K::Children as ChildViews<'a, P>>::Read
+    where
+        K::Children: ChildViews<'a, P>,
+    {
+        K::Children::read(self.stores)
+    }
+
+    /// Borrows the child stores for reading and writing in their declared order.
+    pub fn borrow_mut<'s>(&'s mut self) -> <K::Children as ChildViews<'s, P>>::Write
+    where
+        K::Children: ChildViews<'s, P>,
+    {
+        K::Children::write(self.stores)
+    }
+
+    /// Gives disjoint child store views for the lifetime of the node view.
+    pub fn into_mut(self) -> <K::Children as ChildViews<'a, P>>::Write
+    where
+        K::Children: ChildViews<'a, P>,
+    {
+        K::Children::write(self.stores)
+    }
+}
+
+pub(crate) mod access {
+    use super::{ChildStores, KindFor, Node, NodeIdent, NodeMut, RootBorrow};
+    use crate::structure::{Address, ChildAddresses, KeyRoute, resolve_stores};
+
+    /// Shared access to a node for route lookup and component wake identity.
+    #[doc(hidden)]
+    pub trait NodeRead<K: KindFor<P>, P> {
+        /// The identity used by the driver to address wakes.
+        fn ident(&self) -> NodeIdent;
+
+        /// Resolves a route from this node.
+        fn resolve(&self, route: &KeyRoute<K>) -> Option<Address<K>>
+        where
+            K::Children: ChildAddresses<P>;
+
+        /// The child row, borrowed for shared access only.
+        fn shared_stores(&self) -> &<K::Children as ChildStores<P>>::Stores;
+    }
+
+    impl<K: KindFor<P>, P, N: NodeRead<K, P>> NodeRead<K, P> for &N {
+        fn ident(&self) -> NodeIdent {
+            N::ident(self)
+        }
+
+        fn resolve(&self, route: &KeyRoute<K>) -> Option<Address<K>>
+        where
+            K::Children: ChildAddresses<P>,
+        {
+            N::resolve(self, route)
+        }
+
+        fn shared_stores(&self) -> &<K::Children as ChildStores<P>>::Stores {
+            N::shared_stores(self)
+        }
+    }
+
+    impl<K: KindFor<P>, P> NodeRead<K, P> for Node<K, P> {
+        fn ident(&self) -> NodeIdent {
+            self.ident
+        }
+
+        fn resolve(&self, route: &KeyRoute<K>) -> Option<Address<K>>
+        where
+            K::Children: ChildAddresses<P>,
+        {
+            resolve_stores(&self.children, route)
+        }
+
+        fn shared_stores(&self) -> &<K::Children as ChildStores<P>>::Stores {
+            &self.children
+        }
+    }
+
+    impl<K: KindFor<P>, P> NodeRead<K, P> for RootBorrow<'_, Node<K, P>> {
+        fn ident(&self) -> NodeIdent {
+            self.node.ident
+        }
+
+        fn resolve(&self, route: &KeyRoute<K>) -> Option<Address<K>>
+        where
+            K::Children: ChildAddresses<P>,
+        {
+            resolve_stores::<K, P>(&self.node.children, route)
+        }
+
+        fn shared_stores(&self) -> &<K::Children as ChildStores<P>>::Stores {
+            &self.node.children
+        }
+    }
+
+    impl<K: KindFor<P>, P> NodeRead<K, P> for NodeMut<'_, K, P> {
+        fn ident(&self) -> NodeIdent {
+            self.ident
+        }
+
+        fn resolve(&self, route: &KeyRoute<K>) -> Option<Address<K>>
+        where
+            K::Children: ChildAddresses<P>,
+        {
+            resolve_stores(self.children.stores, route)
+        }
+
+        fn shared_stores(&self) -> &<K::Children as ChildStores<P>>::Stores {
+            self.children.stores
         }
     }
 }
@@ -100,72 +343,4 @@ pub trait ChildAt<I, P>: ChildIndex<I, Kind: KindFor<P>> + ChildStores<P> {
     fn store(stores: &Self::Stores) -> &StoreOf<Self::Storage, Node<Self::Kind, P>>;
     /// The store, exclusive.
     fn store_mut(stores: &mut Self::Stores) -> &mut StoreOf<Self::Storage, Node<Self::Kind, P>>;
-}
-impl<P, CK: KindFor<P>, S: ChildStorage, T: ChildStores<P>> ChildAt<Here, P>
-    for HCons<Child<CK, S>, T>
-{
-    fn store(stores: &Self::Stores) -> &S::Store<Node<CK, P>> {
-        &stores.head
-    }
-    fn store_mut(stores: &mut Self::Stores) -> &mut S::Store<Node<CK, P>> {
-        &mut stores.head
-    }
-}
-impl<P, I, CK: KindFor<P>, S: ChildStorage, T: ChildAt<I, P>> ChildAt<There<I>, P>
-    for HCons<Child<CK, S>, T>
-{
-    fn store(stores: &Self::Stores) -> &StoreOf<T::Storage, Node<T::Kind, P>> {
-        T::store(&stores.tail)
-    }
-    fn store_mut(stores: &mut Self::Stores) -> &mut StoreOf<T::Storage, Node<T::Kind, P>> {
-        T::store_mut(&mut stores.tail)
-    }
-}
-
-/// A node's data, a list of the parts' lists, borrowed exclusive as one
-/// flat list of components.
-pub trait FlatMut<'a> {
-    /// The flat list of `&mut` components.
-    type Out;
-    /// Borrow every component.
-    fn flat_mut(&'a mut self) -> Self::Out;
-}
-impl<'a> FlatMut<'a> for HNil {
-    type Out = HNil;
-    fn flat_mut(&'a mut self) -> HNil {
-        HNil
-    }
-}
-impl<'a, S: ToMut<'a> + 'a, Ss: FlatMut<'a> + 'a> FlatMut<'a> for HCons<S, Ss>
-where
-    S::Output: Add<Ss::Out>,
-{
-    type Out = <S::Output as Add<Ss::Out>>::Output;
-    fn flat_mut(&'a mut self) -> Self::Out {
-        let HCons { head, tail } = self;
-        head.to_mut() + tail.flat_mut()
-    }
-}
-
-/// A node's data borrowed shared as one flat list of components.
-pub trait FlatRef<'a> {
-    /// The flat list of `&` components.
-    type Out;
-    /// Borrow every component.
-    fn flat_ref(&'a self) -> Self::Out;
-}
-impl<'a> FlatRef<'a> for HNil {
-    type Out = HNil;
-    fn flat_ref(&'a self) -> HNil {
-        HNil
-    }
-}
-impl<'a, S: ToRef<'a> + 'a, Ss: FlatRef<'a> + 'a> FlatRef<'a> for HCons<S, Ss>
-where
-    S::Output: Add<Ss::Out>,
-{
-    type Out = <S::Output as Add<Ss::Out>>::Output;
-    fn flat_ref(&'a self) -> Self::Out {
-        self.head.to_ref() + self.tail.flat_ref()
-    }
 }

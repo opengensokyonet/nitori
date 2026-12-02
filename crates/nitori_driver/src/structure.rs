@@ -15,15 +15,26 @@
 //! a typed path ([`Step`], [`End`]) and an address ([`Address`]) follow from
 //! the kinds alone, whatever the parts are.
 mod address;
+mod child_access;
 mod edit;
 mod kind;
+mod layout;
 mod node;
 mod path;
+pub(crate) mod route;
+mod route_info;
+mod segmented;
+mod segmented_edits;
+mod segmented_parts;
+mod segmented_routes;
+mod segmented_shares;
+mod segmented_stores;
 mod share;
 mod storage;
 
-pub(crate) use address::resolve_ident;
 pub use address::{Address, ChildAddresses, KeyAddress, KeyRoute, resolve_node};
+pub(crate) use address::{resolve_ident, resolve_stores};
+pub use child_access::{ChildMut, ChildRef};
 #[cfg(test)]
 pub(crate) use edit::insert;
 pub use edit::{MoveError, OccupiedError};
@@ -31,11 +42,17 @@ pub use kind::{
     Child, ChildIndex, ChildList, ChildOfKind, ChildrenOf, HandleAt, KeyAt, KindAt, NoChild,
     NoStore, NodeKind, StorageAt,
 };
+#[doc(hidden)]
+pub use layout::{PartsWithRows, RowLayout, StoredRow, check_stored_row};
 pub(crate) use node::NodeIdent;
-pub use node::{ChildAt, ChildStores, FlatMut, FlatRef, KindFor, Node};
+#[doc(hidden)]
+pub use node::RootBorrow;
+pub use node::access::NodeRead;
+pub use node::{ChildAt, ChildStores, ChildViews, ChildrenMut, KindFor, Node, NodeMut};
 pub use path::{
     Append, End, FromAddress, KeyedPath, NodePath, ParentPath, PathFrom, SplitLast, Step,
 };
+pub(crate) use route_info::RouteInfo;
 pub use share::Share;
-pub(crate) use share::{ShareAt, Shares};
+pub(crate) use share::ShareAt;
 pub use storage::{AtMostOne, ChildStorage, Occupied, SlotVec, SlotVecStore, Store, StoreOf};

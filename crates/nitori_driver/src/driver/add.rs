@@ -2,9 +2,9 @@
 //! given a number, its calls started and woken, and `NodeStarted` fired.
 use alloc::{sync::Arc, vec, vec::Vec};
 
-use frunk_core::hlist::HNil;
+use nitori_hetero::list::List0;
 #[cfg(test)]
-use frunk_core::hlist::Selector;
+use nitori_hetero::list::Lookup;
 
 use super::{
     Core,
@@ -14,9 +14,9 @@ use super::{
     wake::NodeHead,
 };
 use crate::call::{
-    __pack::{CallList, KindDesc, KindList, KindOps, PackIndex, PackList},
+    __pack::{CallList, KindDesc, KindList, KindOps, PackIndex, PackList, PackRows},
     CallHost, Composition, KindsOf, PriorityOf,
-    pack_at::{IxDesc, IxFk, IxOps, IxStart, ix_table},
+    pack_at::{IxDesc, IxFk, IxOps, IxStart, RowsOf, ix_table},
 };
 
 /// Why a node was not added.
@@ -83,7 +83,7 @@ impl<Q: Composition> Core<Q> {
         p: PriorityOf<Q>,
     ) {
         type D<Q> = <KindsOf<Q> as KindList<Q>>::Head;
-        type O<Q> = <<Q as Composition>::Pack as PackList<Q, KindsOf<Q>>>::Head;
+        type O<Q> = <RowsOf<Q> as PackRows<Q, KindsOf<Q>>>::Head;
         let count = <<O<Q> as KindOps<Q, D<Q>>>::Calls as CallList<
             Q,
             D<Q>,
@@ -100,9 +100,9 @@ impl<Q: Composition> Core<Q> {
         >>::start_slots(&mut start);
         <Q::Pack as PackList<Q, KindsOf<Q>>>::head_table(&mut self.tables)
             .nodes
-            .insert(number, KindEntry { fk: HNil, calls });
+            .insert(number, KindEntry { fk: List0, calls });
         self.wake_calls(number, count, p);
-        let _ = <O<Q> as KindOps<Q, D<Q>>>::started(&mut self.root, &HNil, &mut self.cx);
+        let _ = <O<Q> as KindOps<Q, D<Q>>>::started(&mut self.root, &List0, &mut self.cx);
     }
 
     /// Add a node of the kind `K` (at `I`, inferred), as
@@ -115,7 +115,7 @@ impl<Q: Composition> Core<Q> {
         p: PriorityOf<Q>,
     ) -> Result<u32, AddRefused>
     where
-        KindsOf<Q>: Selector<K, I>,
+        KindsOf<Q>: Lookup<K, I>,
         I: PackIndex,
     {
         self.add_at::<I>(fk, start, p)
@@ -146,7 +146,7 @@ impl<Q: Composition> Core<Q> {
             &self.args,
             &mut self.cx,
         )
-        .ok_or(AddRefused::NoParent)?;
+        .expect("the parent of the new node was checked before construction");
         let number = self.nodes.free_number();
         let (own, parent) =
             <O<Q, I> as KindOps<Q, D<Q, I>>>::insert(&mut self.root, &fk, data, number)
@@ -154,7 +154,14 @@ impl<Q: Composition> Core<Q> {
         type Calls<Q, I> = <O<Q, I> as KindOps<Q, D<Q, I>>>::Calls;
         type Cs<Q, I> = <D<Q, I> as KindDesc<Q>>::Calls;
         let count = <Calls<Q, I> as CallList<Q, D<Q, I>, Cs<Q, I>>>::COUNT;
-        self.keep(number, I::N, own.serial, Some(parent.number), count, p);
+        self.keep(
+            number,
+            I::number::<Q, KindsOf<Q>>(),
+            own.serial,
+            Some(parent.number),
+            count,
+            p,
+        );
         let calls = <Calls<Q, I> as CallList<Q, D<Q, I>, Cs<Q, I>>>::start_slots(&mut start);
         ix_table::<Q, I>(&mut self.tables).nodes.insert(
             number,

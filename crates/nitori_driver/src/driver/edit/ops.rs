@@ -4,12 +4,9 @@
 //! to a kind at run time.
 use core::marker::PhantomData;
 
-use frunk_core::{
-    hlist::{HCons, HNil},
-    indices::{Here, There},
-};
-
 use super::{ChildEditAt, EditPos, NoChildEdit};
+use nitori_hetero::list::{Append, FullList, List0, for_list_shapes};
+
 use crate::{
     call::{
         __pack::{KindDesc, KindOps, PackIndex},
@@ -18,8 +15,7 @@ use crate::{
     },
     driver::{AddRefused, Core},
     structure::{
-        AtMostOne, Child, ChildList, ChildStorage, MoveError, NoChild, NodeKind, OccupiedError,
-        SlotVec,
+        AtMostOne, ChildList, ChildStorage, MoveError, NoChild, NodeKind, OccupiedError, SlotVec,
     },
 };
 
@@ -60,30 +56,58 @@ pub trait FkAppend<K> {
     /// The key appended last to `out`.
     fn last(out: &Self::Out) -> &K;
 }
-impl<K: Clone + 'static> FkAppend<K> for HNil {
-    type Out = HCons<K, HNil>;
-    fn append(&self, key: K) -> HCons<K, HNil> {
-        HCons {
-            head: key,
-            tail: HNil,
-        }
-    }
-    fn last(out: &HCons<K, HNil>) -> &K {
-        &out.head
-    }
-}
-impl<K, H: Clone + 'static, T: FkAppend<K>> FkAppend<K> for HCons<H, T> {
-    type Out = HCons<H, T::Out>;
+impl<K, F> FkAppend<K> for F
+where
+    F: Clone + Append<K>,
+    F::Output: Clone + 'static + LastKey<Key = K>,
+{
+    type Out = F::Output;
     fn append(&self, key: K) -> Self::Out {
-        HCons {
-            head: self.head.clone(),
-            tail: self.tail.append(key),
-        }
+        Append::append(self.clone(), key)
     }
     fn last(out: &Self::Out) -> &K {
-        T::last(&out.tail)
+        out.last_key()
     }
 }
+
+trait LastKey {
+    type Key;
+    fn last_key(&self) -> &Self::Key;
+}
+
+macro_rules! last_key {
+    (empty $empty:path) => {};
+    (segment $krate:ident::list::$shape:ident; $tail:ident $value:ident; $($slot:tt)+) => {
+        last_key!(@last [$krate $shape $tail $value] [] []; $($slot)+);
+    };
+    (@last $shape:tt [$($item:ident,)*] [$($field:tt,)*];
+        ($next:ident $name:ident) $($rest:tt)+
+    ) => {
+        last_key!(@last $shape [$($item,)* $next,] [$($field,)* _,]; $($rest)+);
+    };
+    (@last [$krate:ident $shape:ident $tail:ident $value:ident] [$($item:ident,)*] [$($ignored:tt,)*];
+        ($last:ident $last_field:ident)
+    ) => {
+        impl<$($item,)* Key> LastKey for $krate::list::$shape<$($item,)* Key, List0> {
+            type Key = Key;
+            fn last_key(&self) -> &Key {
+                let $krate::list::$shape($($ignored,)* $last_field, _) = self;
+                $last_field
+            }
+        }
+
+        impl<$($item,)* $last, $tail: FullList + LastKey> LastKey
+            for $krate::list::$shape<$($item,)* $last, $tail>
+        {
+            type Key = $tail::Key;
+            fn last_key(&self) -> &Self::Key {
+                let $krate::list::$shape($($ignored,)* _, $value) = self;
+                $value.last_key()
+            }
+        }
+    };
+}
+for_list_shapes!(last_key);
 
 /// What an edit handle does on the children of the kind `CK` kept by
 /// `S`, of a node whose full key is `PF`, under `Q`.
@@ -94,7 +118,7 @@ pub trait ChildOps<Q: Composition, PF, CK: NodeKind, S: ChildStorage> {
     /// The position of a child's edit handle.
     type Edit: EditPos<CK, Q = Q, Fk = Self::Fk>;
     /// The number of the children's kind among `Q`'s kinds.
-    const KIND: usize;
+    fn kind() -> usize;
     /// The full key of the child under `key` of the node `parent`.
     fn fk(parent: &PF, key: S::Key) -> Self::Fk;
     /// Which child the driver keeps at `fk`.
@@ -123,42 +147,17 @@ pub trait ChildOpsList<Q: Composition, PF, L: ChildList> {
     type Head: ChildOps<Q, PF, L::HeadKind, L::HeadStorage>;
     /// The others'.
     type Tail: ChildOpsList<Q, PF, L::Tail>;
+    /// The operations for the remaining child segments.
+    #[doc(hidden)]
+    type SegmentTail: ChildOpsList<Q, PF, L::SegmentTail>;
     /// The child `child`, of the kind numbered `kind`, is below a node
     /// whose full key is now `parent`: give it and the nodes below it their
     /// new full keys.
     fn rekey_child(core: &mut Core<Q>, parent: &PF, child: u32, kind: usize);
 }
-impl<Q: Composition, PF> ChildOpsList<Q, PF, HNil> for HNil {
-    type Head = NoChildOps;
-    type Tail = HNil;
-    #[allow(private_interfaces)]
-    fn rekey_child(_: &mut Core<Q>, _: &PF, _: u32, _: usize) {}
-}
-impl<Q, PF, CK, S, LT, IC, T> ChildOpsList<Q, PF, HCons<Child<CK, S>, LT>>
-    for HCons<ChildPos<IC>, T>
-where
-    Q: Composition,
-    CK: NodeKind,
-    S: ChildStorage,
-    LT: ChildList,
-    ChildPos<IC>: ChildOps<Q, PF, CK, S>,
-    T: ChildOpsList<Q, PF, LT>,
-{
-    type Head = ChildPos<IC>;
-    type Tail = T;
-    #[allow(private_interfaces)]
-    fn rekey_child(core: &mut Core<Q>, parent: &PF, child: u32, kind: usize) {
-        if <ChildPos<IC> as ChildOps<Q, PF, CK, S>>::KIND == kind {
-            <ChildPos<IC> as ChildOps<Q, PF, CK, S>>::rekey_under(core, parent, child);
-        } else {
-            T::rekey_child(core, parent, child, kind);
-        }
-    }
-}
-
-/// The child whose kind is at the position `IC` of the composition's
-/// kinds.
+/// The child whose kind is at composition position `IC`.
 pub struct ChildPos<IC>(PhantomData<fn() -> IC>);
+
 impl<Q, PF, CK, S, IC> ChildOps<Q, PF, CK, S> for ChildPos<IC>
 where
     Q: Composition,
@@ -169,7 +168,9 @@ where
 {
     type Fk = IxFk<Q, IC>;
     type Edit = ChildEditAt<Q, IC>;
-    const KIND: usize = IC::N;
+    fn kind() -> usize {
+        IC::number::<Q, crate::call::KindsOf<Q>>()
+    }
     fn fk(parent: &PF, key: S::Key) -> Self::Fk {
         S::child(parent, key)
     }
@@ -245,7 +246,9 @@ pub struct NoChildOps;
 impl<Q: Composition, PF> ChildOps<Q, PF, NoChild, NoChild> for NoChildOps {
     type Fk = !;
     type Edit = NoChildEdit<Q>;
-    const KIND: usize = usize::MAX;
+    fn kind() -> usize {
+        usize::MAX
+    }
     fn fk(_: &PF, key: !) -> ! {
         key
     }
@@ -272,16 +275,4 @@ impl<Q: Composition, PF> ChildOps<Q, PF, NoChild, NoChild> for NoChildOps {
 pub trait NthChildOps<Q: Composition, PF, L: ChildList, I> {
     /// They.
     type Out;
-}
-impl<Q: Composition, PF, L: ChildList, X: ChildOpsList<Q, PF, L>> NthChildOps<Q, PF, L, Here>
-    for X
-{
-    type Out = X::Head;
-}
-impl<Q: Composition, PF, L: ChildList, X: ChildOpsList<Q, PF, L>, I> NthChildOps<Q, PF, L, There<I>>
-    for X
-where
-    X::Tail: NthChildOps<Q, PF, L::Tail, I>,
-{
-    type Out = <X::Tail as NthChildOps<Q, PF, L::Tail, I>>::Out;
 }

@@ -15,25 +15,21 @@ use core::{
     task::{self, Poll},
 };
 
-use frunk_core::hlist::{HCons, HNil};
+use nitori_hetero::list::{FullList, List, List0, List1, List2, List3, List4, List5, List6, List7};
 
 use super::{
     Composition, ContextOf, PartsOf, PriorityOf, RootNode, RootOf,
     host::CallHost,
-    kinds::{FindKind, ListRest, PartsCalls, PartsComps, RequestLists},
+    kinds::{FindKind, ListRest, PartsCalls, PartsComps},
 };
 use crate::{
     component::{ArgsOf, EndCause},
-    driver::{ChildOpsList, Core, KindTable, ListsAt, TablesAt, TailLists, TailTables},
+    driver::{ChildOpsList, Core, KindTable},
     id::Numbered,
-    lend::{
-        PointCx, PointFk,
-        build::{NewPointCx, NewPointFk},
-        context::RequestList,
-        tree::{Ctx, InKid, IsSelf, Locate},
+    structure::{
+        KindFor, MoveError, NoChild, NodeIdent, NodeKind, RouteInfo,
+        route::{InKid, IsSelf, Locate},
     },
-    request::NodeRequest,
-    structure::{KindFor, MoveError, NoChild, NodeIdent, NodeKind, resolve_ident},
 };
 
 // ------------------------------------------------------------------ kinds
@@ -52,10 +48,10 @@ pub trait KindDesc<Q: Composition> {
     /// The parts' shares in a node of it.
     type Data;
     /// The kinds of its calls, in the order they start.
-    type Calls: ListRest;
+    type Calls: List + ListRest;
     /// Its components, each a [`Comp`](super::Comp), in the order of the
     /// parts.
-    type Comps: ListRest;
+    type Comps: List + ListRest;
     /// What a new node with the full key `fk` is built at.
     fn new_at(fk: &Self::Fk) -> Self::NewAt;
 }
@@ -93,23 +89,24 @@ where
 impl<Q: Composition, K, I> NewAt<Q, K> for InKid<I>
 where
     RootOf<Q>: Locate<K, InKid<I>>,
-    NewPointCx<RootOf<Q>, PartsOf<Q>, K, InKid<I>, ContextOf<Q>>: Ctx,
+    (RootOf<Q>, <RootOf<Q> as Locate<K, InKid<I>>>::Route): RouteInfo<List0>,
 {
-    type Out = NewPointFk<RootOf<Q>, PartsOf<Q>, K, InKid<I>, ContextOf<Q>>;
+    type Out = <(RootOf<Q>, <RootOf<Q> as Locate<K, InKid<I>>>::Route) as RouteInfo<List0>>::Key;
 }
 
 type FoundIl<Q, K> = <RootOf<Q> as FindKind<K>>::Il;
+type FoundRoute<Q, K> = (RootOf<Q>, <RootOf<Q> as Locate<K, FoundIl<Q, K>>>::Route);
 impl<Q: Composition, K> KindDesc<Q> for Desc<K>
 where
     K: KindFor<PartsOf<Q>> + Numbered,
     RootOf<Q>: FindKind<K> + Locate<K, FoundIl<Q, K>>,
-    PointCx<RootOf<Q>, PartsOf<Q>, K, FoundIl<Q, K>, ContextOf<Q>>: Ctx,
-    FoundIl<Q, K>: NewAtOf<Q, K, PointFk<RootOf<Q>, PartsOf<Q>, K, FoundIl<Q, K>, ContextOf<Q>>>,
+    FoundRoute<Q, K>: RouteInfo<List0>,
+    FoundIl<Q, K>: NewAtOf<Q, K, <FoundRoute<Q, K> as RouteInfo<List0>>::Key>,
     PartsOf<Q>: PartsCalls<K, PartsOf<Q>> + PartsComps<K, PartsOf<Q>>,
 {
     type Kind = K;
     type Il = FoundIl<Q, K>;
-    type Fk = PointFk<RootOf<Q>, PartsOf<Q>, K, FoundIl<Q, K>, ContextOf<Q>>;
+    type Fk = <FoundRoute<Q, K> as RouteInfo<List0>>::Key;
     type NewAt = <FoundIl<Q, K> as NewAt<Q, K>>::Out;
     type Data = <K as KindFor<PartsOf<Q>>>::Data;
     type Calls = <PartsOf<Q> as PartsCalls<K, PartsOf<Q>>>::Calls;
@@ -124,8 +121,8 @@ impl<Q: Composition> KindDesc<Q> for NoKind {
     type Fk = !;
     type NewAt = !;
     type Data = ();
-    type Calls = HNil;
-    type Comps = HNil;
+    type Calls = List0;
+    type Comps = List0;
     fn new_at(fk: &!) -> ! {
         match *fk {}
     }
@@ -140,25 +137,49 @@ pub(crate) type StartOf<Q, D> = <<D as KindDesc<Q>>::Kind as NodeKind>::Start;
 /// Why the kind `D` of the pack ends.
 pub(crate) type EndReasonOf<Q, D> = <<D as KindDesc<Q>>::Kind as NodeKind>::EndReason;
 
-/// A list of kinds of `Q`'s structure as head and tail (the empty list:
-/// [`NoKind`] and itself), with a request box for each.
-pub trait KindList<Q: Composition>: RequestLists<RootOf<Q>> {
-    /// The first kind.
+/// The canonical list of a composition's kinds.
+pub trait KindList<Q: Composition>: List {
+    /// The first kind, or the sentinel for an empty list.
     type Head: KindDesc<Q>;
-    /// The others.
+    /// The list without the first kind.
     type Tail: KindList<Q>;
+    /// The kinds after the first segment.
+    type SegmentTail: KindList<Q>;
+    /// Number of kinds in the first segment.
+    const WIDTH: usize;
 }
-impl<Q: Composition> KindList<Q> for HNil {
+
+impl<Q: Composition> KindList<Q> for List0 {
     type Head = NoKind;
-    type Tail = HNil;
+    type Tail = List0;
+    type SegmentTail = List0;
+    const WIDTH: usize = 0;
 }
-impl<Q: Composition, K: NodeKind + Numbered, T: KindList<Q>> KindList<Q> for HCons<K, T>
-where
-    Desc<K>: KindDesc<Q>,
-{
-    type Head = Desc<K>;
-    type Tail = T;
+
+macro_rules! kind_segment {
+    ($shape:ident, $short:ident, $width:literal; $first:ident $(, $kind:ident)*) => {
+        impl<Q: Composition, $first, $($kind,)* Rest: FullList + KindList<Q>> KindList<Q>
+            for $shape<$first, $($kind,)* Rest>
+        where
+            Desc<$first>: KindDesc<Q>,
+            kind_segment!(@tail $short [Rest] $($kind),*): KindList<Q>,
+        {
+            type Head = Desc<$first>;
+            type Tail = kind_segment!(@tail $short [Rest] $($kind),*);
+            type SegmentTail = Rest;
+            const WIDTH: usize = $width;
+        }
+    };
+    (@tail $short:ident [$tail:ty]) => { $tail };
+    (@tail $short:ident [$tail:ty] $($kind:ty),+) => { $short<$($kind,)+ $tail> };
 }
+kind_segment!(List1, List0, 1; A);
+kind_segment!(List2, List1, 2; A, B);
+kind_segment!(List3, List2, 3; A, B, C);
+kind_segment!(List4, List3, 4; A, B, C, D);
+kind_segment!(List5, List4, 5; A, B, C, D, E);
+kind_segment!(List6, List5, 6; A, B, C, D, E, F);
+kind_segment!(List7, List6, 7; A, B, C, D, E, F, G);
 
 // ------------------------------------------------------------------ the pack
 
@@ -178,126 +199,49 @@ pub trait KindVisit<Q: Composition> {
     fn visit<D: KindDesc<Q>, O: KindOps<Q, D>>(self, table: &mut TableOf<Q, D, O>) -> Self::Out;
 }
 
-/// The pack of the kinds `L` of `Q`: one item per kind.
+mod named_tables;
+mod rows;
+
+pub use named_tables::{EmptyTable, HandleRequests, handle_named_request};
+pub use rows::PackRows;
+
+/// The pack of the kinds `L` of `Q`.
 pub trait PackList<Q: Composition, L: KindList<Q>> {
-    /// What was proved of the first kind.
-    type Head: KindOps<Q, L::Head>;
-    /// The others.
-    type Tail: PackList<Q, L::Tail>;
-    /// What the driver keeps of the nodes of every kind from the first on.
+    /// The table rows, in kind order.
+    type Rows: PackRows<Q, L>;
+    /// The generated tables, one named field per kind.
     type Tables: 'static;
     /// Every table, empty.
     fn tables() -> Self::Tables;
     /// The first kind's table.
-    fn head_table(tables: &mut Self::Tables) -> &mut TableOf<Q, L::Head, Self::Head>;
-    /// The others' tables.
-    fn tail_tables(tables: &mut Self::Tables) -> &mut <Self::Tail as PackList<Q, L::Tail>>::Tables;
-    /// Run `v` on the kind `kind`, counted from the first; `None` when
-    /// there are fewer kinds.
+    fn head_table(
+        tables: &mut Self::Tables,
+    ) -> &mut TableOf<Q, L::Head, <Self::Rows as PackRows<Q, L>>::Head> {
+        let (refs, end) = Self::table_refs(tables);
+        Self::Rows::head_ref(refs, end)
+    }
+    /// Borrows each table.
+    fn table_refs(
+        tables: &mut Self::Tables,
+    ) -> (<Self::Rows as PackRows<Q, L>>::Refs<'_>, &mut EmptyTable<Q>);
+    /// Run `v` on the kind `kind`, counted from the first.
     fn visit<V: KindVisit<Q>>(tables: &mut Self::Tables, kind: usize, v: V) -> Option<V::Out>;
-    /// Take the first request queued in the box of the kind `kind`,
-    /// counted from the first, and hand it to that kind's handler when
-    /// its node is there; `A` reaches these tables among the driver's,
-    /// `LA` these boxes among the context's.
-    #[allow(private_interfaces)]
-    fn handle_first<
-        A: TablesAt<Q, Self::Tables>,
-        LA: ListsAt<Q, <L as RequestLists<RootOf<Q>>>::Lists>,
-    >(
-        core: &mut Core<Q>,
-        kind: usize,
-    );
 }
-impl<Q: Composition> PackList<Q, HNil> for HNil {
-    type Head = NoKindPos;
-    type Tail = HNil;
-    type Tables = TableOf<Q, NoKind, NoKindPos>;
-    fn tables() -> Self::Tables {
-        KindTable::default()
-    }
-    fn head_table(tables: &mut Self::Tables) -> &mut Self::Tables {
-        tables
-    }
-    fn tail_tables(tables: &mut Self::Tables) -> &mut Self::Tables {
-        tables
-    }
-    fn visit<V: KindVisit<Q>>(_: &mut Self::Tables, _: usize, _: V) -> Option<V::Out> {
-        None
-    }
-    #[allow(private_interfaces)]
-    fn handle_first<A: TablesAt<Q, Self::Tables>, LA: ListsAt<Q, HNil>>(_: &mut Core<Q>, _: usize) {
-    }
-}
-impl<Q: Composition, K: NodeKind + Numbered, T: KindList<Q>, P, PT> PackList<Q, HCons<K, T>>
-    for HCons<P, PT>
-where
-    Desc<K>: KindDesc<Q, Kind = K>,
-    P: KindOps<Q, Desc<K>>,
-    PT: PackList<Q, T>,
-{
-    type Head = P;
-    type Tail = PT;
-    type Tables = HCons<TableOf<Q, Desc<K>, P>, PT::Tables>;
-    fn tables() -> Self::Tables {
-        HCons {
-            head: KindTable::default(),
-            tail: PT::tables(),
-        }
-    }
-    fn head_table(tables: &mut Self::Tables) -> &mut TableOf<Q, Desc<K>, P> {
-        &mut tables.head
-    }
-    fn tail_tables(tables: &mut Self::Tables) -> &mut PT::Tables {
-        &mut tables.tail
-    }
-    fn visit<V: KindVisit<Q>>(tables: &mut Self::Tables, kind: usize, v: V) -> Option<V::Out> {
-        match kind.checked_sub(1) {
-            None => Some(v.visit::<Desc<K>, P>(&mut tables.head)),
-            Some(rest) => PT::visit(&mut tables.tail, rest, v),
-        }
-    }
-    #[allow(private_interfaces)]
-    fn handle_first<
-        A: TablesAt<Q, Self::Tables>,
-        LA: ListsAt<Q, <HCons<K, T> as RequestLists<RootOf<Q>>>::Lists>,
-    >(
-        core: &mut Core<Q>,
-        kind: usize,
-    ) {
-        if let Some(rest) = kind.checked_sub(1) {
-            PT::handle_first::<
-                TailTables<A, TableOf<Q, Desc<K>, P>>,
-                TailLists<LA, RequestList<NodeRequest<RootOf<Q>, K>>>,
-            >(core, rest);
-            return;
-        }
-        let Some((_, request)) = LA::get(&mut core.cx).head.pop() else {
-            return;
-        };
-        // A request for a node not there is dropped.
-        let Some(ident) = resolve_ident(&core.root, request.at.route()) else {
-            return;
-        };
-        if !core.nodes.has_ident(ident) {
-            return;
-        }
-        let Some(fk) = A::get(&mut core.tables).head.clone_key(ident.number) else {
-            return;
-        };
-        P::handle(core, ident.number, fk, request.request);
-    }
+
+pub(crate) mod kind_ops {
+    pub trait Sealed {}
 }
 
 /// What the composition proved of the kind `D` of `Q`: its calls, its
 /// components, its build and the reaction points the driver fires at it.
-pub trait KindOps<Q: Composition, D: KindDesc<Q>> {
+pub trait KindOps<Q: Composition, D: KindDesc<Q>>: kind_ops::Sealed {
     /// Its calls.
     type Calls: CallList<Q, D, D::Calls>;
     /// Its components.
     type Comps: CompList<Q, D, D::Comps>;
     /// The shares of a new node at `at`, every component built in the
     /// order of the parts from `start`, the arguments and its build needs;
-    /// `None` when its parent is not in the tree.
+    /// `None` only when its parent is missing. A plan must build under a live parent.
     fn build(
         root: &mut RootNode<Q>,
         at: &D::NewAt,
@@ -352,9 +296,10 @@ pub trait KindOps<Q: Composition, D: KindDesc<Q>> {
 }
 /// The filler's item of the pack.
 pub struct NoKindPos;
+impl kind_ops::Sealed for NoKindPos {}
 impl<Q: Composition> KindOps<Q, NoKind> for NoKindPos {
-    type Calls = HNil;
-    type Comps = HNil;
+    type Calls = DeclaredSlots;
+    type Comps = List0;
     fn build(
         _: &mut RootNode<Q>,
         at: &!,
@@ -388,7 +333,7 @@ impl<Q: Composition> KindOps<Q, NoKind> for NoKindPos {
     fn remove(_: &mut RootNode<Q>, at: &!) -> bool {
         match *at {}
     }
-    type Children = HNil;
+    type Children = List0;
     #[allow(private_interfaces)]
     fn handle(_: &mut Core<Q>, _: u32, fk: !, _: !) {
         fk
@@ -417,7 +362,7 @@ pub trait CallList<Q: Composition, D: KindDesc<Q>, Cs: ListRest> {
     const COUNT: u32;
     /// Lend the first call its needs at the node at `at`, with what the
     /// driver keeps of it, `host`, and poll it once with `wcx`: `Ready`
-    /// when it returned. `None` when the node is not in the tree.
+    /// when it returned. `None` only when the node is not in the tree.
     fn poll_head(
         root: &mut RootNode<Q>,
         at: &D::Fk,
@@ -455,10 +400,13 @@ pub enum SlotPoll {
     /// It waits.
     Pending,
 }
-impl<Q: Composition, D: KindDesc<Q>> CallList<Q, D, HNil> for HNil {
+/// Runs a kind's statically declared call programs.
+pub struct DeclaredSlots;
+
+impl<Q: Composition, D: KindDesc<Q>> CallList<Q, D, List0> for DeclaredSlots {
     type HeadRunning = ();
-    type Tail = HNil;
-    type Slots = ();
+    type Tail = Self;
+    type Slots = List0;
     const COUNT: u32 = 0;
     fn start_head(_: &mut StartOf<Q, D>) {}
     fn poll_head(
@@ -471,12 +419,14 @@ impl<Q: Composition, D: KindDesc<Q>> CallList<Q, D, HNil> for HNil {
     ) -> Option<Poll<()>> {
         Some(Poll::Ready(()))
     }
-    fn start_slots(_: &mut StartOf<Q, D>) {}
+    fn start_slots(_: &mut StartOf<Q, D>) -> List0 {
+        List0
+    }
     fn poll_slot(
         _: &mut RootNode<Q>,
         _: &D::Fk,
         _: &mut ContextOf<Q>,
-        _: &mut (),
+        _: &mut List0,
         _: u32,
         _: &mut CallHost<PriorityOf<Q>>,
         _: &mut task::Context<'_>,
@@ -487,14 +437,20 @@ impl<Q: Composition, D: KindDesc<Q>> CallList<Q, D, HNil> for HNil {
 
 /// What the composition proved of the components `Cs` of the kind `D`:
 /// the first one's, and the others'.
+#[diagnostic::on_unimplemented(
+    message = "the component plans do not match the components of `{D}`",
+    note = "list a declared plan for every component in construction order, with the matching owner and state types"
+)]
 pub trait CompList<Q: Composition, D: KindDesc<Q>, Cs: ListRest> {
-    /// The others.
+    /// The plans after the first one.
     type Tail: CompList<Q, D, Cs::Rest>;
-    /// Wake the first component at the node at `at`; `None` when it is
-    /// not in the tree.
+    /// The plans after the first segment.
+    type SegmentTail: CompList<Q, D, Cs::SegmentRest>;
+    /// Wake the first component at the node at `at`; `None` only when
+    /// the node is not in the tree.
     fn wake_head(root: &mut RootNode<Q>, at: &D::Fk, cx: &mut ContextOf<Q>) -> Option<()>;
     /// End the first component at the node at `at` for `cause`; `None`
-    /// when it is not in the tree.
+    /// only when the node is not in the tree.
     fn end_head(
         root: &mut RootNode<Q>,
         at: &D::Fk,
@@ -511,7 +467,7 @@ pub trait CompList<Q: Composition, D: KindDesc<Q>, Cs: ListRest> {
         number: u64,
     ) -> Option<Option<()>>;
     /// End every component from the first on, in order, at the node at
-    /// `at`, for `cause`.
+    /// `at`, for `cause`. A missing node has no components to end.
     fn end_all(
         root: &mut RootNode<Q>,
         at: &D::Fk,
@@ -519,8 +475,9 @@ pub trait CompList<Q: Composition, D: KindDesc<Q>, Cs: ListRest> {
         cause: EndCause<'_, EndReasonOf<Q, D>>,
     );
 }
-impl<Q: Composition, D: KindDesc<Q>> CompList<Q, D, HNil> for HNil {
-    type Tail = HNil;
+impl<Q: Composition, D: KindDesc<Q>> CompList<Q, D, List0> for List0 {
+    type Tail = List0;
+    type SegmentTail = List0;
     fn wake_number(
         _: &mut RootNode<Q>,
         _: &D::Fk,

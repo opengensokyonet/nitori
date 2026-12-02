@@ -4,22 +4,7 @@ use core::marker::PhantomData;
 use super::{MemberNeed, Need, Pos, Shape};
 use crate::structure::NodeIdent;
 
-/// The waker of the component `X`, without borrowing `X`: of the one node
-/// from the lend point up to the root that has it, or of each member
-/// inside an [`Under`](super::Under).
-///
-/// It takes nothing of the node's data, so it does not overlap any need,
-/// [`Mut`](super::Mut)`<X>` among them. A component's own waker is
-/// `WakerOf<` its own type `>`. No node on the way up having `X`, or more
-/// than one, does not compile.
-///
-/// ```
-/// # use nitori_driver::{__private::doc::*, frunk_core::HList, need::*};
-/// lends!(
-///     LinkPath,
-///     HList![Mut<Planner>, WakerOf<Planner>, WakerOf<ConnCore>, Under<ConnCore, WakerOf<LinkCore>>]
-/// );
-/// ```
+/// The waker of a component of type `X`, without borrowing that component.
 pub struct WakerOf<X>(PhantomData<fn() -> X>);
 impl<X: 'static> Need for WakerOf<X> {
     type View<'t, P: Pos> = ComponentWaker;

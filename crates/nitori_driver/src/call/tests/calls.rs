@@ -8,53 +8,73 @@ extern crate std;
 use alloc::format;
 use core::{cell::Cell, future::poll_fn, task::Poll};
 
-use frunk_core::{HList, hlist_pat};
 use nitori_call::{LentAccess, call};
+use nitori_hetero::list;
 
-use super::super::{CallFamily, CallKind, Composition, LoanNeeds, RootOf};
+use super::{
+    super::{CallFamily, CallKind, Composition, Declared, LoanNeeds},
+    link::{CloseLoan, LinkFields, LinkLoans, PlanBudget, PlanWait, SendLoan},
+};
 use crate::{
-    lend::tests::{
-        fixtures::{CloseConn, LinkCore, LinkId, Planner, SentRecords},
-        parts::{PacketsSent, SentBatch, log},
-    },
-    need::{At, Cap, Mut, OwnKey, Requests},
-    needs,
+    driver::ScopedNeed,
+    need::{EmptyPos, Optional, Pos},
+    react::Reaction,
     request::NodeRequest,
     structure::{KeyAddress, NodeKind},
+    test_fixtures::{
+        fixtures::{CloseConn, LinkPath},
+        parts::{PacketsSent, RA1, RA2, SentBatch, log},
+    },
 };
 
 /// A send: the next packet number, recorded in the sent records, then the
 /// reactions to it, the core's at the link and the loss part's at the
 /// connection.
-impl<Q: Composition, K: NodeKind> CallKind<Q, K> for Sending {
-    type Needs = needs![
-        Mut<Planner>,
-        (At<SentRecords, Mut<SentRecords>> + Cap<PacketsSent>)
-    ];
+impl<Q: LinkLoans> CallKind<Q, LinkPath> for Sending {
+    type Needs = ScopedNeed<Q, LinkPath, SendLoan>;
+    type Plan = Declared<SendLoan>;
     type Op = Self;
-    fn start(_: &mut K::Start) -> Self {
+    fn start(_: &mut u64) -> Self {
         Sending::new()
     }
 }
+
+struct OptionalRecovery;
+impl Pos for OptionalRecovery {
+    type Shape = Optional;
+}
+
 #[call]
-pub async fn sending<W: CallFamily<C = Sending>>(host: &mut impl LentAccess<Family = W>) {
+pub async fn sending<W: CallFamily<C = Sending, Q: LinkLoans, K = LinkPath>>(
+    host: &mut impl LentAccess<Family = W>,
+) {
     host.with(|mut view| {
-        let hlist_pat![planner, plus] = view.needs();
+        let LinkFields {
+            planner,
+            sent,
+            keys,
+            core,
+            congestion,
+            ..
+        } = view.needs();
         let pn = planner.next_pn;
         planner.next_pn += 1;
-        plus.take::<At<SentRecords, Mut<SentRecords>>, _>()
-            .sent
-            .push(pn);
-        plus.take::<Cap<PacketsSent>, _>()
-            .fire(&SentBatch { count: 3 });
+        sent.sent.push(pn);
+        let batch = SentBatch { count: 3 };
+        <RA1 as Reaction<PacketsSent>>::run::<nitori_hetero::List![EmptyPos, OptionalRecovery]>(
+            list![&mut **core, congestion.as_deref_mut()],
+            &batch,
+        );
+        <RA2 as Reaction<PacketsSent>>::run::<EmptyPos>(list![*keys, &**sent], &batch);
         log(format!("sent {pn}"));
     });
 }
 
 /// A call that keeps a budget: what is left of its link's start, after
 /// the components took theirs; it takes ten of it for the calls after it.
-impl<Q: Composition, K: NodeKind<Start = u64>> CallKind<Q, K> for BudgetA {
-    type Needs = HList![Mut<Planner>];
+impl<Q: LinkLoans> CallKind<Q, LinkPath> for BudgetA {
+    type Needs = ScopedNeed<Q, LinkPath, PlanBudget>;
+    type Plan = Declared<PlanBudget>;
     type Op = Self;
     fn start(start: &mut u64) -> Self {
         let budget = *start;
@@ -64,19 +84,20 @@ impl<Q: Composition, K: NodeKind<Start = u64>> CallKind<Q, K> for BudgetA {
     }
 }
 #[call]
-pub async fn budget_a<W: CallFamily<C = BudgetA, K: NodeKind<Start = u64>>>(
+pub async fn budget_a<W: CallFamily<C = BudgetA, Q: LinkLoans, K = LinkPath>>(
     host: &mut impl LentAccess<Family = W>,
     budget: u64,
 ) {
     host.with(|mut view| {
-        let hlist_pat![planner] = view.needs();
+        let planner = view.needs();
         planner.next_pn += budget;
     });
 }
 
 /// The loss part's call with a budget, after the core's.
 impl<Q: Composition, K: NodeKind<Start = u64>> CallKind<Q, K> for BudgetB {
-    type Needs = HList![];
+    type Needs = nitori_hetero::list::List0;
+    type Plan = Declared<crate::call::NoNeeds>;
     type Op = Self;
     fn start(start: &mut u64) -> Self {
         log(format!("start b {start}"));
@@ -102,8 +123,9 @@ pub fn set_gate(open: bool) {
 /// A call that waits for the gate, outside the tree, then counts a
 /// hundred in its link's core and returns. It starts after the core's
 /// budget, in the same part, and doubles what that left of the start.
-impl<Q: Composition, K: NodeKind<Start = u64>> CallKind<Q, K> for Waiting {
-    type Needs = HList![Mut<LinkCore>];
+impl<Q: LinkLoans> CallKind<Q, LinkPath> for Waiting {
+    type Needs = ScopedNeed<Q, LinkPath, PlanWait>;
+    type Plan = Declared<PlanWait>;
     type Op = Self;
     fn start(start: &mut u64) -> Self {
         log(format!("start waiting {start}"));
@@ -112,7 +134,7 @@ impl<Q: Composition, K: NodeKind<Start = u64>> CallKind<Q, K> for Waiting {
     }
 }
 #[call]
-pub async fn waiting<W: CallFamily<C = Waiting, K: NodeKind<Start = u64>>>(
+pub async fn waiting<W: CallFamily<C = Waiting, Q: LinkLoans, K = LinkPath>>(
     host: &mut impl LentAccess<Family = W>,
 ) {
     poll_fn(|_| {
@@ -124,7 +146,7 @@ pub async fn waiting<W: CallFamily<C = Waiting, K: NodeKind<Start = u64>>>(
     })
     .await;
     host.with(|mut view| {
-        let hlist_pat![core] = view.needs();
+        let core = view.needs();
         core.rx += 100;
     });
 }
@@ -136,19 +158,20 @@ impl<Q: Composition<Root: NodeKind<Request = CloseConn>>> ClosesConn for Q {}
 
 /// A call that asks the connection to close twice, for its link's id and
 /// for a hundred more.
-impl<Q: ClosesConn, K: NodeKind> CallKind<Q, K> for Closing {
-    type Needs = HList![OwnKey<LinkId>, Requests<NodeRequest<RootOf<Q>, RootOf<Q>>>];
+impl<Q: LinkLoans> CallKind<Q, LinkPath> for Closing {
+    type Needs = ScopedNeed<Q, LinkPath, CloseLoan>;
+    type Plan = Declared<CloseLoan>;
     type Op = Self;
-    fn start(_: &mut K::Start) -> Self {
+    fn start(_: &mut u64) -> Self {
         Closing::new()
     }
 }
 #[call]
-pub async fn closing<W: CallFamily<C = Closing, Q: ClosesConn>>(
+pub async fn closing<W: CallFamily<C = Closing, Q: LinkLoans, K = LinkPath>>(
     host: &mut impl LentAccess<Family = W>,
 ) {
     host.with(|mut view| {
-        let hlist_pat![own, closes] = view.needs();
+        let (own, closes) = view.needs();
         closes.push(NodeRequest::new(KeyAddress::here(), CloseConn(own.0)));
         closes.push(NodeRequest::new(KeyAddress::here(), CloseConn(own.0 + 100)));
     });

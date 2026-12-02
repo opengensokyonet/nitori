@@ -14,7 +14,7 @@
 //! node ([`Edit`]) and changes the node's own subtree with it.
 use core::fmt;
 
-use frunk_core::hlist::HNil;
+use nitori_hetero::list::List0;
 
 use crate::{
     driver::{Edit, HandlerFor},
@@ -61,89 +61,52 @@ impl<R: NodeKind, K: NodeKind<Request: fmt::Debug>> fmt::Debug for NodeRequest<R
 /// composition proves the needs at the kind's nodes, and that the
 /// handler's priority is the composition's.
 ///
-/// A root that is asked to end, for any composition at the priority
-/// `u8`:
+/// A handler can end the root when asked:
 ///
 /// ```
 /// #![feature(impl_trait_in_assoc_type)]
 /// use nitori_driver::{
-///     __private::calls::{StillClock, Total},
-///     component::Part,
+///     __private::calls::StillClock,
 ///     composition,
-///     driver::{Edit, HandlerFor},
-///     frunk_core::HList,
+///     driver::{Edit, Driver, HandlerFor, OperateError},
 ///     id::Numbered,
-///     request::HandleRequest,
-///     structure::{NodeKind, Share},
+///     nitori_hetero::list::List0,
+///     request::{HandleRequest, NodeRequest},
+///     structure::{KeyAddress, NodeKind},
 /// };
 /// #[derive(Numbered)]
 /// struct Top;
 /// impl NodeKind for Top {
-///     type Children = HList![];
+///     type Children = List0;
 ///     type Request = u8;
 ///     type Handler = Closing;
 /// }
 /// struct Closing;
 /// impl HandleRequest<Top, u8> for Closing {
-///     type Needs = HList![];
-///     fn handle<P: HandlerFor<Top, Self, u8>>(
-///         edit: Edit<'_, Top, P>,
-///         _: u8,
-///     ) {
+///     type Needs = List0;
+///     fn handle<P: HandlerFor<Top, Self, u8>>(edit: Edit<'_, Top, P>, _: u8) {
 ///         edit.end_self(());
 ///     }
 /// }
-/// #[derive(Numbered)]
-/// struct One;
-/// impl<L> Part<L> for One {
-///     type Args = ();
-///     type Shares = HList![Share<Top, HList![Total]>];
+///
+/// struct Q;
+/// composition! {
+///     impl for Q: Top, List0, StillClock, u8;
+///     root_view TopView, TopWakers {}
+///     operations Ops {}
+///     kind_tables Pack, Tables { top: Top [(), ()] }
 /// }
-/// struct Q;
-/// composition!(impl for Q: Top, HList![One], StillClock, u8);
+///
+/// let at = KeyAddress::here();
+/// let mut driver = Driver::<Q>::new(StillClock, (), List0, 0);
+/// assert_eq!(driver.operate(&at, |TopView { requests, .. }| {
+///     requests.push(NodeRequest::new(KeyAddress::here(), 1));
+/// }), Ok(Some(())));
+/// assert_eq!(driver.operate(&at, |_| ()), Err(OperateError::Ended));
 /// ```
 ///
-/// The same handler in a composition at another priority does not
-/// compile:
-///
-/// ```compile_fail,E0277
-/// # #![feature(impl_trait_in_assoc_type)]
-/// # use nitori_driver::{
-/// #     __private::calls::{StillClock, Total},
-/// #     component::Part,
-/// #     composition,
-/// #     driver::{Edit, HandlerFor},
-/// #     frunk_core::HList,
-/// #     id::Numbered,
-/// #     request::HandleRequest,
-/// #     structure::{NodeKind, Share},
-/// # };
-/// # #[derive(Numbered)]
-/// # struct Top;
-/// # impl NodeKind for Top {
-/// #     type Children = HList![];
-/// #     type Request = u8;
-/// #     type Handler = Closing;
-/// # }
-/// # struct Closing;
-/// # impl HandleRequest<Top, u8> for Closing {
-/// #     type Needs = HList![];
-/// #     fn handle<P: HandlerFor<Top, Self, u8>>(
-/// #         edit: Edit<'_, Top, P>,
-/// #         _: u8,
-/// #     ) {
-/// #         edit.end_self(());
-/// #     }
-/// # }
-/// # #[derive(Numbered)]
-/// # struct One;
-/// # impl<L> Part<L> for One {
-/// #     type Args = ();
-/// #     type Shares = HList![Share<Top, HList![Total]>];
-/// # }
-/// struct Q;
-/// composition!(impl for Q: Top, HList![One], StillClock, u16);
-/// ```
+/// The handler must implement `HandleRequest<Kind, Priority>` with the
+/// composition's priority type.
 ///
 /// A kind with requests and no handler does not compile either: its
 /// handler is [`NoRequests`].
@@ -163,7 +126,7 @@ pub trait HandleRequest<K: NodeKind, Pr>: 'static {
 /// is `!`.
 pub struct NoRequests;
 impl<K: NodeKind<Request: EmptyRequest>, Pr> HandleRequest<K, Pr> for NoRequests {
-    type Needs = HNil;
+    type Needs = List0;
     fn handle<P: HandlerFor<K, Self, Pr>>(_: Edit<'_, K, P>, request: K::Request) {
         request.never()
     }

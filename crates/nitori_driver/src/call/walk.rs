@@ -6,37 +6,19 @@ use core::{
     task::{self, Poll},
 };
 
-use frunk_core::{
-    hlist::{HCons, HNil, Selector},
-    indices::{Here, There},
+use nitori_hetero::{
+    list::{FullList, List, Lookup, for_list_shapes},
+    position::{In, Next},
 };
 
 use super::{
     Composition, ContextOf, KindsOf, PartsOf, PriorityOf, RootNode,
     host::CallHost,
+    index::{IxDesc, IxOps, PackIndex},
     kinds::ListRest,
-    pack::{CallList, CompList, EndReasonOf, KindDesc, KindList, KindOps, PackList, StartOf},
+    pack::{CallList, CompList, EndReasonOf, KindDesc, KindOps, StartOf},
 };
 use crate::component::{ArgsOf, EndCause};
-
-/// The item of the pack `Self` at the position `I` of the kinds `L`.
-pub(crate) trait PackNth<Q: Composition, L: KindList<Q>, I> {
-    /// The kinds from that position on.
-    type List: KindList<Q>;
-    /// The item.
-    type Out: KindOps<Q, <Self::List as KindList<Q>>::Head>;
-}
-impl<Q: Composition, L: KindList<Q>, P: PackList<Q, L>> PackNth<Q, L, Here> for P {
-    type List = L;
-    type Out = P::Head;
-}
-impl<Q: Composition, L: KindList<Q>, P: PackList<Q, L>, I> PackNth<Q, L, There<I>> for P
-where
-    P::Tail: PackNth<Q, L::Tail, I>,
-{
-    type List = <P::Tail as PackNth<Q, L::Tail, I>>::List;
-    type Out = <P::Tail as PackNth<Q, L::Tail, I>>::Out;
-}
 
 /// The calls `Self` from the position `J` of the calls `Cs` on.
 pub(crate) trait NthCall<Q: Composition, D: KindDesc<Q>, Cs: ListRest, J> {
@@ -45,19 +27,39 @@ pub(crate) trait NthCall<Q: Composition, D: KindDesc<Q>, Cs: ListRest, J> {
     /// What was proved of them.
     type Pos: CallList<Q, D, Self::Cs>;
 }
-impl<Q: Composition, D: KindDesc<Q>, Cs: ListRest, P: CallList<Q, D, Cs>> NthCall<Q, D, Cs, Here>
+impl<Q: Composition, D: KindDesc<Q>, Cs: ListRest, P: CallList<Q, D, Cs>> NthCall<Q, D, Cs, In<0>>
     for P
 {
     type Cs = Cs;
     type Pos = P;
 }
-impl<Q: Composition, D: KindDesc<Q>, Cs: ListRest, P: CallList<Q, D, Cs>, J>
-    NthCall<Q, D, Cs, There<J>> for P
+
+macro_rules! call_offset {
+    ($index:literal, $previous:literal) => {
+        impl<Q: Composition, D: KindDesc<Q>, Cs: ListRest, P: CallList<Q, D, Cs>>
+            NthCall<Q, D, Cs, In<$index>> for P
+        where
+            P::Tail: NthCall<Q, D, Cs::Rest, In<$previous>>,
+        {
+            type Cs = <P::Tail as NthCall<Q, D, Cs::Rest, In<$previous>>>::Cs;
+            type Pos = <P::Tail as NthCall<Q, D, Cs::Rest, In<$previous>>>::Pos;
+        }
+    };
+}
+call_offset!(1, 0);
+call_offset!(2, 1);
+call_offset!(3, 2);
+call_offset!(4, 3);
+call_offset!(5, 4);
+call_offset!(6, 5);
+
+impl<Q: Composition, D: KindDesc<Q>, Cs: ListRest, P: CallList<Q, D, Cs>, I>
+    NthCall<Q, D, Cs, Next<I>> for P
 where
-    P::Tail: NthCall<Q, D, Cs::Rest, J>,
+    P: NthCall<Q, D, Cs::SegmentRest, I>,
 {
-    type Cs = <P::Tail as NthCall<Q, D, Cs::Rest, J>>::Cs;
-    type Pos = <P::Tail as NthCall<Q, D, Cs::Rest, J>>::Pos;
+    type Cs = <P as NthCall<Q, D, Cs::SegmentRest, I>>::Cs;
+    type Pos = <P as NthCall<Q, D, Cs::SegmentRest, I>>::Pos;
 }
 
 /// The components `Self` from the position `J` of the components `Cs`
@@ -68,58 +70,91 @@ pub(crate) trait NthComp<Q: Composition, D: KindDesc<Q>, Cs: ListRest, J> {
     /// What was proved of them.
     type Pos: CompList<Q, D, Self::Cs>;
 }
-impl<Q: Composition, D: KindDesc<Q>, Cs: ListRest, P: CompList<Q, D, Cs>> NthComp<Q, D, Cs, Here>
+impl<Q: Composition, D: KindDesc<Q>, Cs: ListRest, P: CompList<Q, D, Cs>> NthComp<Q, D, Cs, In<0>>
     for P
 {
     type Cs = Cs;
     type Pos = P;
 }
-impl<Q: Composition, D: KindDesc<Q>, Cs: ListRest, P: CompList<Q, D, Cs>, J>
-    NthComp<Q, D, Cs, There<J>> for P
+
+macro_rules! component_offset {
+    ($index:literal, $previous:literal) => {
+        impl<Q: Composition, D: KindDesc<Q>, Cs: ListRest, P: CompList<Q, D, Cs>>
+            NthComp<Q, D, Cs, In<$index>> for P
+        where
+            P::Tail: NthComp<Q, D, Cs::Rest, In<$previous>>,
+        {
+            type Cs = <P::Tail as NthComp<Q, D, Cs::Rest, In<$previous>>>::Cs;
+            type Pos = <P::Tail as NthComp<Q, D, Cs::Rest, In<$previous>>>::Pos;
+        }
+    };
+}
+component_offset!(1, 0);
+component_offset!(2, 1);
+component_offset!(3, 2);
+component_offset!(4, 3);
+component_offset!(5, 4);
+component_offset!(6, 5);
+
+impl<Q: Composition, D: KindDesc<Q>, Cs: ListRest, P: CompList<Q, D, Cs>, I>
+    NthComp<Q, D, Cs, Next<I>> for P
 where
-    P::Tail: NthComp<Q, D, Cs::Rest, J>,
+    P::SegmentTail: NthComp<Q, D, Cs::SegmentRest, I>,
 {
-    type Cs = <P::Tail as NthComp<Q, D, Cs::Rest, J>>::Cs;
-    type Pos = <P::Tail as NthComp<Q, D, Cs::Rest, J>>::Pos;
+    type Cs = <P::SegmentTail as NthComp<Q, D, Cs::SegmentRest, I>>::Cs;
+    type Pos = <P::SegmentTail as NthComp<Q, D, Cs::SegmentRest, I>>::Pos;
 }
 
 /// Every call `Cs` of a new node of the kind `D` started, in order.
 pub(crate) trait StartCalls<Q: Composition, D: KindDesc<Q>, Cs: ListRest>:
     CallList<Q, D, Cs>
 {
-    /// The calls as they run, an `HList`.
-    type Running;
+    /// A list of the calls as they run.
+    type Running: List;
     /// Start them all from what is left of the start, in order.
     fn start_all(start: &mut StartOf<Q, D>) -> Self::Running;
 }
-impl<Q: Composition, D: KindDesc<Q>, P: CallList<Q, D, HNil>> StartCalls<Q, D, HNil> for P {
-    type Running = HNil;
-    fn start_all(_: &mut StartOf<Q, D>) -> HNil {
-        HNil
-    }
-}
-impl<Q: Composition, D: KindDesc<Q>, C, Ct: ListRest, P> StartCalls<Q, D, HCons<C, Ct>> for P
-where
-    P: CallList<Q, D, HCons<C, Ct>>,
-    P::Tail: StartCalls<Q, D, Ct>,
-{
-    type Running = HCons<P::HeadRunning, <P::Tail as StartCalls<Q, D, Ct>>::Running>;
-    fn start_all(start: &mut StartOf<Q, D>) -> Self::Running {
-        let head = P::start_head(start);
-        HCons {
-            head,
-            tail: <P::Tail as StartCalls<Q, D, Ct>>::start_all(start),
+
+macro_rules! start_calls_segment {
+    (empty $empty:path) => {
+        impl<Q: Composition, Descriptor: KindDesc<Q>, P: CallList<Q, Descriptor, $empty>>
+            StartCalls<Q, Descriptor, $empty> for P
+        {
+            type Running = $empty;
+            fn start_all(_: &mut StartOf<Q, Descriptor>) -> $empty {
+                $empty
+            }
         }
-    }
+    };
+    (segment $krate:ident::list::$shape:ident; $rest:ident $tail:ident;
+        $(($call:ident $field:ident))+
+    ) => {
+        impl<Q: Composition, Descriptor: KindDesc<Q>, P, $($call,)+ $rest: FullList>
+            StartCalls<Q, Descriptor, $krate::list::$shape<$($call,)+ $rest>> for P
+        where
+            $krate::list::$shape<$($call,)+ $rest>: ListRest,
+            P: CallList<Q, Descriptor, $krate::list::$shape<$($call,)+ $rest>>,
+            P::Tail: StartCalls<Q, Descriptor, <$krate::list::$shape<$($call,)+ $rest> as ListRest>::Rest>,
+        {
+            type Running = <<P::Tail as StartCalls<
+                Q, Descriptor, <$krate::list::$shape<$($call,)+ $rest> as ListRest>::Rest,
+            >>::Running as List>::Prepended<P::HeadRunning>;
+
+            fn start_all(start: &mut StartOf<Q, Descriptor>) -> Self::Running {
+                let head = P::start_head(start);
+                <P::Tail as StartCalls<Q, Descriptor, _>>::start_all(start).prepend(head)
+            }
+        }
+    };
 }
+for_list_shapes!(start_calls_segment);
 
 // ------------------------------------------------------------------ the entries
 
 /// What `Q` proved of the kind at the position `I` of its structure.
-pub(crate) type KindPosAt<Q, I> = <<Q as Composition>::Pack as PackNth<Q, KindsOf<Q>, I>>::Out;
+pub(crate) type KindPosAt<Q, I> = IxOps<Q, I>;
 /// The kind at the position `I` of `Q`'s structure.
-pub(crate) type DescAt<Q, I> =
-    <<<Q as Composition>::Pack as PackNth<Q, KindsOf<Q>, I>>::List as KindList<Q>>::Head;
+pub(crate) type DescAt<Q, I> = IxDesc<Q, I>;
 /// The full key of the nodes of the kind at `I`.
 pub(crate) type FkAt<Q, I> = <DescAt<Q, I> as KindDesc<Q>>::Fk;
 /// What the kind at `I` starts from.
@@ -132,7 +167,7 @@ pub(crate) type CompKindsAt<Q, I> = <DescAt<Q, I> as KindDesc<Q>>::Comps;
 pub(crate) type CallsAt<Q, I> = <KindPosAt<Q, I> as KindOps<Q, DescAt<Q, I>>>::Calls;
 /// What `Q` proved of the components of the kind at `I`.
 pub(crate) type CompsAt<Q, I> = <KindPosAt<Q, I> as KindOps<Q, DescAt<Q, I>>>::Comps;
-/// The calls of a new node of the kind at `I` as they run, an `HList`.
+/// The calls of a new node of the kind at `I` as they run, a canonical list.
 pub(crate) type RunningCalls<Q, I> =
     <CallsAt<Q, I> as StartCalls<Q, DescAt<Q, I>, CallKindsAt<Q, I>>>::Running;
 /// What `Q` proved of the calls of the kind at `I` from the position `J`
@@ -154,8 +189,8 @@ type CompKindsFrom<Q, I, J> = <CompsAt<Q, I> as NthComp<Q, DescAt<Q, I>, CompKin
 pub(crate) fn start_calls<Q, K, I>(start: &mut StartAt<Q, I>) -> RunningCalls<Q, I>
 where
     Q: Composition,
-    KindsOf<Q>: Selector<K, I>,
-    Q::Pack: PackNth<Q, KindsOf<Q>, I>,
+    KindsOf<Q>: Lookup<K, I>,
+    I: PackIndex,
     CallsAt<Q, I>: StartCalls<Q, DescAt<Q, I>, CallKindsAt<Q, I>>,
 {
     <CallsAt<Q, I> as StartCalls<Q, DescAt<Q, I>, CallKindsAt<Q, I>>>::start_all(start)
@@ -175,9 +210,9 @@ pub(crate) fn poll_call<Q, K, C, I, J>(
 ) -> Option<Poll<()>>
 where
     Q: Composition,
-    KindsOf<Q>: Selector<K, I>,
-    Q::Pack: PackNth<Q, KindsOf<Q>, I>,
-    CallKindsAt<Q, I>: Selector<C, J>,
+    KindsOf<Q>: Lookup<K, I>,
+    I: PackIndex,
+    CallKindsAt<Q, I>: Lookup<C, J>,
     CallsAt<Q, I>: NthCall<Q, DescAt<Q, I>, CallKindsAt<Q, I>, J>,
 {
     <CallPosAt<Q, I, J> as CallList<Q, DescAt<Q, I>, CallKindsFrom<Q, I, J>>>::poll_head(
@@ -195,9 +230,9 @@ pub(crate) fn wake<Q, K, O, C, I, J>(
 ) -> Option<()>
 where
     Q: Composition,
-    KindsOf<Q>: Selector<K, I>,
-    Q::Pack: PackNth<Q, KindsOf<Q>, I>,
-    CompKindsAt<Q, I>: Selector<super::Comp<O, C>, J>,
+    KindsOf<Q>: Lookup<K, I>,
+    I: PackIndex,
+    CompKindsAt<Q, I>: Lookup<super::Comp<O, C>, J>,
     CompsAt<Q, I>: NthComp<Q, DescAt<Q, I>, CompKindsAt<Q, I>, J>,
 {
     <CompPosAt<Q, I, J> as CompList<Q, DescAt<Q, I>, CompKindsFrom<Q, I, J>>>::wake_head(
@@ -216,9 +251,9 @@ pub(crate) fn end<Q, K, O, C, I, J>(
 ) -> Option<()>
 where
     Q: Composition,
-    KindsOf<Q>: Selector<K, I>,
-    Q::Pack: PackNth<Q, KindsOf<Q>, I>,
-    CompKindsAt<Q, I>: Selector<super::Comp<O, C>, J>,
+    KindsOf<Q>: Lookup<K, I>,
+    I: PackIndex,
+    CompKindsAt<Q, I>: Lookup<super::Comp<O, C>, J>,
     CompsAt<Q, I>: NthComp<Q, DescAt<Q, I>, CompKindsAt<Q, I>, J>,
 {
     <CompPosAt<Q, I, J> as CompList<Q, DescAt<Q, I>, CompKindsFrom<Q, I, J>>>::end_head(
@@ -238,8 +273,8 @@ pub(crate) fn build<Q, K, I>(
 ) -> Option<<DescAt<Q, I> as KindDesc<Q>>::Data>
 where
     Q: Composition,
-    KindsOf<Q>: Selector<K, I>,
-    Q::Pack: PackNth<Q, KindsOf<Q>, I>,
+    KindsOf<Q>: Lookup<K, I>,
+    I: PackIndex,
 {
     <KindPosAt<Q, I> as KindOps<Q, DescAt<Q, I>>>::build(root, at, start, args, cx)
 }
@@ -253,8 +288,8 @@ pub(crate) fn node_started<Q, K, I>(
 ) -> Option<()>
 where
     Q: Composition,
-    KindsOf<Q>: Selector<K, I>,
-    Q::Pack: PackNth<Q, KindsOf<Q>, I>,
+    KindsOf<Q>: Lookup<K, I>,
+    I: PackIndex,
 {
     <KindPosAt<Q, I> as KindOps<Q, DescAt<Q, I>>>::started(root, at, cx)
 }
@@ -268,8 +303,8 @@ pub(crate) fn node_ending<Q, K, I>(
 ) -> Option<()>
 where
     Q: Composition,
-    KindsOf<Q>: Selector<K, I>,
-    Q::Pack: PackNth<Q, KindsOf<Q>, I>,
+    KindsOf<Q>: Lookup<K, I>,
+    I: PackIndex,
 {
     <KindPosAt<Q, I> as KindOps<Q, DescAt<Q, I>>>::ending(root, at, cx)
 }

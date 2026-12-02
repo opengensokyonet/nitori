@@ -2,19 +2,18 @@
 //! that none is at two places, the calls and components of each kind, and
 //! a request box for each kind.
 use alloc::vec::Vec;
-use core::ops::Add;
 
-use frunk_core::hlist::{HCons, HList, HNil};
+use nitori_hetero::list::{FullList, List, List0, NonEmpty, for_list_shapes};
 
-pub use crate::lend::react::{AllKinds, KidKinds};
+pub use crate::react::selection::{AllKinds, KidKinds};
 use crate::{
+    driver::context::RequestList,
     id::{False, NumberEq, Numbered, True},
-    lend::{
-        context::{Pieces, RequestList},
-        tree::{InKid, IsSelf, KHead, KTail},
-    },
     request::NodeRequest,
-    structure::{Child, KeyRoute, NodeKind, ShareAt},
+    structure::{
+        KeyRoute, NodeKind,
+        route::{InKid, IsSelf},
+    },
 };
 
 // ------------------------------------------------------------------ where a kind is
@@ -52,24 +51,6 @@ pub trait FindInKids<K> {
     /// The way down, from the list's first position.
     type I;
 }
-impl<K, C: HasKind<K>, St, T> FindInKids<K> for HCons<Child<C, St>, T>
-where
-    C::Out: PickKid<C, T, K>,
-{
-    type I = <C::Out as PickKid<C, T, K>>::I;
-}
-/// Under the child `C` (`Self` is [`True`]) or under one of the
-/// children `T` after it.
-pub trait PickKid<C, T, K> {
-    /// The way down.
-    type I;
-}
-impl<C: FindKind<K>, T, K> PickKid<C, T, K> for True {
-    type I = KHead<C::Il>;
-}
-impl<C, T: FindInKids<K>, K> PickKid<C, T, K> for False {
-    type I = KTail<T::I>;
-}
 /// Whether the kind `K` is at or below the kind `Self`: [`True`] or
 /// [`False`].
 pub trait HasKind<K> {
@@ -87,16 +68,10 @@ pub trait AnyIs<K> {
     /// The answer.
     type Out;
 }
-impl<K> AnyIs<K> for HNil {
-    type Out = False;
+impl<K, Parts: AnyIs<K>, Layout> AnyIs<K> for crate::structure::PartsWithRows<Parts, Layout> {
+    type Out = Parts::Out;
 }
-impl<K: Numbered, H: Numbered, T: AnyIs<K>> AnyIs<K> for HCons<H, T>
-where
-    H::Number: NumberEq<K::Number>,
-    <H::Number as NumberEq<K::Number>>::Out: Or<T::Out>,
-{
-    type Out = <<H::Number as NumberEq<K::Number>>::Out as Or<T::Out>>::Out;
-}
+
 /// `Self` or `B`.
 pub trait Or<B> {
     /// The answer.
@@ -114,17 +89,24 @@ impl<B> Or<B> for False {
 /// Every kind of the list `Self` is in it once: the kinds of a structure
 /// are each at one place.
 pub trait KindsOnce {}
-impl KindsOnce for HNil {}
-impl<K: Numbered, T: KindsOnce + KindNotIn<K>> KindsOnce for HCons<K, T> {}
+macro_rules! kinds_once {
+    (empty $empty:path) => {
+        impl KindsOnce for $empty {}
+    };
+    (segment $krate:ident::list::$shape:ident; $tail:ident $value:ident;
+        ($first:ident $head:ident) $(($kind:ident $field:ident))*
+    ) => {
+        impl<$first: Numbered, $($kind,)* $tail: FullList> KindsOnce
+            for $krate::list::$shape<$first, $($kind,)* $tail>
+        where
+            <Self as NonEmpty>::Tail: KindsOnce + KindNotIn<$first>,
+        {}
+    };
+}
+for_list_shapes!(kinds_once);
 /// The kind `K` is none of the kinds `Self`.
 pub(crate) trait KindNotIn<K> {}
-impl<K> KindNotIn<K> for HNil {}
-impl<K: Numbered, H: Numbered, T: KindNotIn<K>> KindNotIn<K> for HCons<H, T>
-where
-    H::Number: NumberEq<K::Number>,
-    <H::Number as NumberEq<K::Number>>::Out: OtherKind<K>,
-{
-}
+impl<K, L: AnyIs<K, Out: OtherKind<K>>> KindNotIn<K> for L {}
 /// Another kind than `K`: [`False`] only.
 #[diagnostic::on_unimplemented(
     message = "the node kind `{K}` is at two places of the structure",
@@ -141,78 +123,127 @@ impl<K> OtherKind<K> for False {}
 pub trait ListRest {
     /// What follows the first item.
     type Rest: ListRest;
+    /// The list after this segment.
+    type SegmentRest: ListRest;
 }
-impl ListRest for HNil {
-    type Rest = HNil;
+impl ListRest for List0 {
+    type Rest = Self;
+    type SegmentRest = Self;
 }
-impl<H, T: ListRest> ListRest for HCons<H, T> {
-    type Rest = T;
+
+macro_rules! list_metadata {
+    (empty $empty:path) => {};
+    (segment $krate:ident::list::$shape:ident; $tail:ident $value:ident;
+        $(($kind:ident $field:ident))+
+    ) => {
+        impl<$($kind,)+ $tail: FullList + ListRest> ListRest for $krate::list::$shape<$($kind,)+ $tail>
+        where
+            <Self as NonEmpty>::Tail: ListRest,
+        {
+            type Rest = <Self as NonEmpty>::Tail;
+            type SegmentRest = $tail;
+        }
+    };
 }
+
+for_list_shapes!(list_metadata);
 
 /// The calls of a list of parts `Self` of the composition of the parts
 /// `L` at the kind `K`: every part's calls there, in the order of the
 /// parts.
 pub trait PartsCalls<K, L> {
     /// The kinds of calls.
-    type Calls: HList + ListRest;
+    type Calls: List + ListRest;
 }
-impl<K, L> PartsCalls<K, L> for HNil {
-    type Calls = HNil;
-}
-impl<K, L, O: ShareAt<K, L>, Os: PartsCalls<K, L>> PartsCalls<K, L> for HCons<O, Os>
-where
-    O::Calls: Add<Os::Calls, Output: HList + ListRest>,
+impl<K, L, Parts: PartsCalls<K, L>, Layout> PartsCalls<K, L>
+    for crate::structure::PartsWithRows<Parts, Layout>
 {
-    type Calls = <O::Calls as Add<Os::Calls>>::Output;
+    type Calls = Parts::Calls;
 }
 
 /// The component `C` in the share of the part `O`.
 pub struct Comp<O, C>(core::marker::PhantomData<fn() -> (O, C)>);
 /// The components `Self` of the part `O`, each as a [`Comp`].
-pub trait InPart<O> {
-    /// The list.
-    type Out: HList;
+pub trait InPart<O>: List {
+    /// The list of components, with their owners.
+    type Out: List + ListRest;
 }
-impl<O> InPart<O> for HNil {
-    type Out = HNil;
+
+#[doc(hidden)]
+pub trait FullInPart<O>: FullList + InPart<O, Out: FullList> {}
+
+macro_rules! components_with_owner {
+    (empty $empty:path) => {
+        impl<Owner> InPart<Owner> for $empty {
+            type Out = Self;
+        }
+        impl<Owner> FullInPart<Owner> for $empty {}
+    };
+    (segment $krate:ident::list::$shape:ident; $tail:ident $value:ident;
+        $(($item:ident $field:ident))+
+    ) => {
+        impl<Owner, $($item,)+ $tail: FullInPart<Owner>> InPart<Owner>
+            for $krate::list::$shape<$($item,)+ $tail>
+        where
+            $krate::list::$shape<$(Comp<Owner, $item>,)+ $tail::Out>: ListRest,
+        {
+            type Out = $krate::list::$shape<$(Comp<Owner, $item>,)+ $tail::Out>;
+        }
+        components_with_owner!(@full [$krate $shape] [$tail] [$($item),+]);
+    };
+    (@full [$krate:ident List7] [$tail:ident] [$($item:ident),+]) => {
+        impl<Owner, $($item,)+ $tail: FullInPart<Owner>> FullInPart<Owner>
+            for $krate::list::List7<$($item,)+ $tail>
+        where
+            Self: InPart<Owner, Out: FullList>,
+        {}
+    };
+    (@full [$krate:ident $shape:ident] [$tail:ident] [$($item:ident),+]) => {};
 }
-impl<O, C, T: InPart<O>> InPart<O> for HCons<C, T> {
-    type Out = HCons<Comp<O, C>, T::Out>;
-}
+for_list_shapes!(components_with_owner);
+
 /// The components of a list of parts `Self` of the composition of the
 /// parts `L` at the kind `K`, each as a [`Comp`], in the order of the
 /// parts.
 pub trait PartsComps<K, L> {
     /// The components.
-    type Comps: HList + ListRest;
+    type Comps: List + ListRest;
 }
-impl<K, L> PartsComps<K, L> for HNil {
-    type Comps = HNil;
-}
-impl<K, L, O: ShareAt<K, L, Data: InPart<O>>, Os: PartsComps<K, L>> PartsComps<K, L>
-    for HCons<O, Os>
-where
-    <O::Data as InPart<O>>::Out: Add<Os::Comps, Output: HList + ListRest>,
+impl<K, L, Parts: PartsComps<K, L>, Layout> PartsComps<K, L>
+    for crate::structure::PartsWithRows<Parts, Layout>
 {
-    type Comps = <<O::Data as InPart<O>>::Out as Add<Os::Comps>>::Output;
+    type Comps = Parts::Comps;
 }
 
 // ------------------------------------------------------------------ request boxes
 
-/// A box for the requests of every kind `Self` of the structure whose
-/// root is of the kind `R`, in the order of the kinds.
-pub trait RequestLists<R: NodeKind> {
-    /// The boxes.
-    type Lists: Pieces + RequestQueues<R>;
-    /// Every box, empty.
-    fn lists() -> Self::Lists;
+/// The request storage for a whole composition, including the root box.
+pub trait RootRequestStorage<R: NodeKind>: RequestStorage<R> {
+    /// The root's request box.
+    fn root_box(&mut self) -> &mut RequestList<NodeRequest<R, R>>;
 }
-impl<R: NodeKind> RequestLists<R> for HNil {
-    type Lists = HNil;
-    fn lists() -> HNil {
-        HNil
-    }
+
+/// The request storage selected by a composition.
+pub trait RequestStorage<R: NodeKind>: RequestQueues<R> + 'static {
+    /// The request boxes borrowed for one operation.
+    type Loans<'a>;
+
+    /// Each box starts empty.
+    fn empty() -> Self;
+
+    /// Borrows all boxes using the same queue order.
+    fn borrow_requests<'a>(&'a mut self, order: &'a core::cell::Cell<u64>) -> Self::Loans<'a>;
 }
+
+/// Selects a box from the request loans of a composition.
+pub trait RequestAt<'a, R: NodeKind, K: NodeKind, I> {
+    /// The request box for nodes of kind `K`.
+    fn request_at(&self) -> crate::need::RequestBox<'a, NodeRequest<R, K>>;
+}
+
+/// The queue order across all request boxes.
+pub type QueueOrder = Vec<(u64, usize)>;
+
 /// The request boxes `Self` of every kind of a structure whose root is
 /// of the kind `R`, as the driver handles them: by the number of the
 /// kind, counted from the first box.
@@ -225,40 +256,4 @@ pub trait RequestQueues<R: NodeKind> {
     fn first(&self, kind: usize) -> Option<(u64, &KeyRoute<R>)>;
     /// Drop every request in every box.
     fn clear_all(&mut self);
-}
-impl<R: NodeKind> RequestQueues<R> for HNil {
-    fn enqueue_all(&mut self, _: usize, _: &mut Vec<(u64, usize)>) {}
-    fn first(&self, _: usize) -> Option<(u64, &KeyRoute<R>)> {
-        None
-    }
-    fn clear_all(&mut self) {}
-}
-impl<R: NodeKind, K: NodeKind, T: RequestQueues<R>> RequestQueues<R>
-    for HCons<RequestList<NodeRequest<R, K>>, T>
-{
-    fn enqueue_all(&mut self, kind: usize, out: &mut Vec<(u64, usize)>) {
-        self.head.enqueue();
-        out.extend(self.head.queued().map(|order| (order, kind)));
-        self.tail.enqueue_all(kind + 1, out);
-    }
-    fn first(&self, kind: usize) -> Option<(u64, &KeyRoute<R>)> {
-        match kind.checked_sub(1) {
-            None => self.head.first().map(|(order, r)| (*order, r.at.route())),
-            Some(rest) => self.tail.first(rest),
-        }
-    }
-    fn clear_all(&mut self) {
-        self.head.clear();
-        self.tail.clear_all();
-    }
-}
-
-impl<R: NodeKind, K: NodeKind, T: RequestLists<R>> RequestLists<R> for HCons<K, T> {
-    type Lists = HCons<RequestList<NodeRequest<R, K>>, T::Lists>;
-    fn lists() -> Self::Lists {
-        HCons {
-            head: RequestList::new(),
-            tail: T::lists(),
-        }
-    }
 }

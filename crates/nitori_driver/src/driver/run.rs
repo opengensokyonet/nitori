@@ -9,14 +9,14 @@ use core::{
 use nitori_clock::MonotonicClock;
 
 use super::{
-    AllLists, AllTables, Core, ITEMS_PER_POLL,
+    Core, ITEMS_PER_POLL,
     nodes::NodeSlot,
     ready::{Item, Target},
     visit::{PollCall, WakeComponent},
     wake::{CallWaker, NOT_NOTIFIED},
 };
 use crate::call::{
-    __pack::{PackList, RequestQueues, SlotPoll},
+    __pack::{HandleRequests, PackList, RequestQueues, SlotPoll},
     Composition, KindsOf, request_lists, set_now, swap_wakes,
 };
 #[cfg(test)]
@@ -208,9 +208,9 @@ impl<Q: Composition> Core<Q> {
                         .is_some_and(|(_, route)| resolve_node(&self.root, route).is_some());
                     self.trace.push((_place, kind, there));
                 }
-                <Q::Pack as PackList<Q, KindsOf<Q>>>::handle_first::<AllTables, AllLists>(
-                    self, kind,
-                );
+                <Q::Pack as HandleRequests<Q, KindsOf<Q>>>::handle_first(self, kind, |tables| {
+                    tables
+                });
             }
             swap_wakes::<Q>(&mut self.cx, &mut wakes);
             any |= !wakes.is_empty();

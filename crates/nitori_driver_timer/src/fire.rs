@@ -9,13 +9,13 @@ use core::{
 use nitori_call::{LentAccess, call};
 use nitori_clock::MonotonicClock;
 use nitori_driver::{
-    call::{CallFamily, CallKind, Composition, LoanHost, LoanNeeds},
-    frunk_core::{HList, hlist_pat},
+    call::{CallFamily, CallKind, Composition, Declared, LoanHost, LoanNeeds},
     need::{Clock, Mut, Wakes},
+    nitori_hetero::{List, list_pat},
     structure::NodeKind,
 };
 
-use crate::TimerTable;
+use crate::{TimerPoll, TimerTable};
 
 /// The priority the timer call is woken at, given by the composition's
 /// priority type.
@@ -35,6 +35,10 @@ pub trait TimerCallPriority: Ord + Copy + 'static {
     const TIMER_CALL: Self;
 }
 
+/// The normalized list of timer fields lent by the named plan.
+#[doc(hidden)]
+pub type TimerNeeds<Ck, Pr> = List![Mut<TimerTable<Ck, Pr>>, Clock<Ck>, Wakes<Pr>];
+
 /// The timer call at the root, for the clock `Ck` and the priority `Pr`
 /// of the composition: it wakes what is due, and sleeps until the next
 /// instant, or until a `set` moves it earlier.
@@ -45,7 +49,8 @@ where
     Ck: MonotonicClock + 'static,
     Pr: TimerCallPriority,
 {
-    type Needs = HList![Mut<TimerTable<Ck, Pr>>, Clock<Ck>, Wakes<Pr>];
+    type Needs = TimerNeeds<Ck, Pr>;
+    type Plan = Declared<TimerPoll>;
     type Op = Self;
     fn start(_: &mut K::Start) -> Self {
         FireTimers::new()
@@ -80,7 +85,7 @@ where
     let mut ended = None;
     loop {
         let armed = host.with(|mut view| {
-            let hlist_pat![table, clock, wakes] = view.needs();
+            let list_pat![table, clock, wakes] = view.needs();
             let now = clock.now();
             let by = match ended {
                 Some(at) if at > now => at,
@@ -93,7 +98,7 @@ where
         let mut sleep = pin!(sleep);
         let woken = poll_fn(|cx| {
             let moved = host.with(|mut view| {
-                let hlist_pat![table, _, _] = view.needs();
+                let list_pat![table, _, _] = view.needs();
                 table.register(cx.waker())
             });
             if moved {

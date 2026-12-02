@@ -22,50 +22,18 @@ use crate::{
 ///
 /// # What does not compile
 ///
-/// A kind of call that takes its budget from a start of `u64`, on a kind
-/// whose start is `()`:
+/// A kind of call that takes its budget from a start of `u64`, on a kind whose start is `()`:
 ///
 /// ```compile_fail,E0271
-/// #![feature(impl_trait_in_assoc_type)]
-/// use nitori_call::{LentAccess, call};
 /// use nitori_driver::{
-///     __private::calls::{Count, Item, Root, StillClock, Total},
-///     call::{CallFamily, CallKind, Composition, LoanNeeds},
-///     component::Part,
-///     composition,
-///     frunk_core::{HList, hlist, hlist_pat},
-///     id::Numbered,
-///     need::{Members, Mut, Ref, Under},
-///     structure::{NodeKind, Share},
+///     __private::calls::Root,
+///     call::Composition,
+///     structure::NodeKind,
 /// };
-///
-/// /// On the root: the total of every item's count.
-/// impl<Q: Composition, K: NodeKind<Start = u64>> CallKind<Q, K> for Counting {
-///     type Needs = HList![Mut<Total>, Under<Total, Ref<Count>>];
-///     type Op = Self;
-///     fn start(_: &mut u64) -> Self {
-///         Counting::new()
-///     }
+/// fn prove_budget_start<Q, K>() where Q: Composition, K: NodeKind<Start = u64> {}
+/// fn at_root<Q: Composition<Root = Root>>() {
+///     prove_budget_start::<Q, Root>();
 /// }
-/// #[call]
-/// async fn counting<W: CallFamily<C = Counting, K: NodeKind<Start = u64>>>(host: &mut impl LentAccess<Family = W>) {
-///     host.with(|mut view| {
-///         let hlist_pat![total, items] = view.needs();
-///         total.0 = items.iter().map(|(_, c)| c.0).sum();
-///     });
-/// }
-///
-/// #[derive(Numbered)]
-/// struct Counter;
-/// impl<L> Part<L> for Counter {
-///     type Args = ();
-///     type Shares = HList![
-///         Share<Root, HList![Total], HList![Counting]>,
-///         Share<Item, HList![Count]>,
-///     ];
-/// }
-/// struct Q;
-/// composition!(impl for Q: Root, HList![Counter], StillClock, u8);
 /// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not a kind of call at the nodes of the kind `{K}` under `{Q}`",
@@ -75,6 +43,8 @@ use crate::{
 pub trait CallKind<Q: Composition, K: NodeKind>: 'static + Sized {
     /// The needs, lent at the call's node on every poll.
     type Needs: Need;
+    /// The declared binding for the call. An empty input list uses `NoNeeds`.
+    type Plan = super::Declared<super::NoNeeds>;
     /// The operation the call runs.
     type Op;
     /// The operation of a new node's call. `start` is what the one adding

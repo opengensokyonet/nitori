@@ -3,7 +3,7 @@
 //! dropped.
 use alloc::vec;
 
-use frunk_core::hlist;
+use nitori_hetero::list;
 
 use super::{
     core,
@@ -15,10 +15,10 @@ use crate::driver::Driver;
 #[test]
 fn in_the_order_put_in_across_the_kinds() {
     notes();
-    let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     core(&mut d)
         .add::<Leaf, _>(
-            hlist![1],
+            nitori_hetero::list![1],
             vec![Step::Ask(vec![
                 Ask::Leaf(1, 1),
                 Ask::Top(TopAsk::Note(2)),

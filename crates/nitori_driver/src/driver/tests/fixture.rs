@@ -1,25 +1,32 @@
 //! A small structure the driver's tests run: a top node and leaves by
 //! number, each leaf with a component that notes its wakes and its end,
 //! and a call that follows a script, one step per poll.
+#![allow(
+    dead_code,
+    reason = "the generated views expose fields outside the driver fixture's proofs"
+)]
+
 extern crate std;
 
 use alloc::{collections::VecDeque, format, string::String, vec::Vec};
 use core::{future::poll_fn, task::Poll};
 use std::{cell::RefCell, task::Waker};
 
-use frunk_core::{HList, hlist_pat};
 use nitori_call::{LentAccess, call};
+use nitori_hetero::{List, list, list_pat};
 
 use crate::{
-    call::{CallFamily, CallKind, Composition, LoanHost, LoanNeeds, RootOf},
+    call::{CallFamily, CallKind, Composition, Declared, LoanHost, LoanNeeds},
     component::{ArgsOf, Build, Component, ComponentView, EndCause, Part, PartList},
     composition,
-    driver::{Edit, HandlerFor},
+    driver::{Edit, HandlerFor, ScopedNeed, ScopedOperation},
     id::Numbered,
-    lend::tests::fixtures::TestClock,
-    need::{Members, Mut, OwnAddress, OwnKey, Pos, Ref, Requests, Under, View, WakerOf, Wakes},
+    need::{
+        ComponentWaker, Mut, OwnKey, Pos, Ref, RequestBox, Requests, View, WakeBox, WakerOf, Wakes,
+    },
     request::{HandleRequest, NodeRequest},
     structure::{Child, KeyAddress, NodeKind, Share, SlotVec},
+    test_fixtures::fixtures::TestClock,
 };
 
 std::thread_local! {
@@ -65,7 +72,7 @@ pub enum Level {
 #[derive(Numbered)]
 pub struct Top;
 impl NodeKind for Top {
-    type Children = HList![Child<Leaf, SlotVec<u32>>];
+    type Children = List![Child<Leaf, SlotVec<u32>>];
     type Request = TopAsk;
     type Handler = TopHandler;
 }
@@ -74,7 +81,7 @@ impl NodeKind for Top {
 #[derive(Numbered)]
 pub struct Leaf;
 impl NodeKind for Leaf {
-    type Children = HList![Child<Twig, SlotVec<u32>>];
+    type Children = List![Child<Twig, SlotVec<u32>>];
     type Start = Vec<Step>;
     type EndReason = u8;
     type Request = u8;
@@ -84,7 +91,7 @@ impl NodeKind for Leaf {
 #[derive(Numbered)]
 pub struct Twig;
 impl NodeKind for Twig {
-    type Children = HList![];
+    type Children = List![];
     type Start = bool;
     type Request = EndMe;
     type Handler = TwigHandler;
@@ -118,9 +125,9 @@ pub struct EndMe;
 /// The top's handler: it notes what it is asked and what came of it.
 pub struct TopHandler;
 impl HandleRequest<Top, Level> for TopHandler {
-    type Needs = HList![Ref<Hub>];
+    type Needs = List![Ref<Hub>];
     fn handle<P: HandlerFor<Top, Self, Level>>(mut edit: Edit<'_, Top, P>, request: TopAsk) {
-        edit.lend(|hlist_pat![_hub]| note(format!("top {request:?}")));
+        edit.lend(|list_pat![_hub]| note(format!("top {request:?}")));
         let out = match request {
             TopAsk::Note(_) => return,
             TopAsk::Add(k, script, p) => format!("{:?}", edit.add::<Leaf, _>(k, script, p)),
@@ -151,13 +158,13 @@ impl HandleRequest<Top, Level> for TopHandler {
 /// 100 for itself and the code for the top; from 200 it ends.
 pub struct LeafHandler;
 impl HandleRequest<Leaf, Level> for LeafHandler {
-    type Needs = HList![
+    type Needs = List![
         Mut<Ctl>,
         Requests<NodeRequest<Top, Leaf>>,
         Requests<NodeRequest<Top, Top>>,
     ];
     fn handle<P: HandlerFor<Leaf, Self, Level>>(mut edit: Edit<'_, Leaf, P>, code: u8) {
-        edit.lend(|hlist_pat![ctl, leaves, tops]| {
+        edit.lend(|list_pat![ctl, leaves, tops]| {
             note(format!("leaf {} asked {code}", ctl.key));
             if (100..200).contains(&code) {
                 leaves.push(NodeRequest::new(
@@ -175,7 +182,7 @@ impl HandleRequest<Leaf, Level> for LeafHandler {
 /// A twig's handler: it ends the twig.
 pub struct TwigHandler;
 impl<Pr> HandleRequest<Twig, Pr> for TwigHandler {
-    type Needs = HList![];
+    type Needs = List![];
     fn handle<P: HandlerFor<Twig, Self, Pr>>(edit: Edit<'_, Twig, P>, _: EndMe) {
         edit.end_self(());
     }
@@ -239,10 +246,10 @@ pub struct Hub;
 pub struct Run;
 impl<L> Part<L> for Run {
     type Args = ();
-    type Shares = HList![
-        Share<Top, HList![Hub]>,
-        Share<Leaf, HList![Ctl], HList![Script]>,
-        Share<Twig, HList![Tip], HList![Tidy]>,
+    type Shares = List![
+        Share<Top, List![Hub]>,
+        Share<Leaf, List![Ctl], List![Script]>,
+        Share<Twig, List![Tip], List![Tidy]>,
     ];
 }
 
@@ -253,54 +260,69 @@ pub struct Tip {
     pub tidy: bool,
 }
 impl<L: PartList<L>> Build<Run, L, Twig> for Tip {
-    type BuildNeeds = HList![OwnKey<u32>];
+    type BuildNeeds = List![OwnKey<u32>];
     fn build<P: Pos>(
         tidy: &mut bool,
         _: &(),
         _: &ArgsOf<L>,
         view: View<'_, Self::BuildNeeds, P>,
     ) -> Self {
-        let hlist_pat![key] = view;
+        let list_pat![key] = view;
         Tip { key, tidy: *tidy }
     }
 }
 
 impl<L: PartList<L>> Component<Run, L, Twig> for Tip {
-    type Needs = HList![Ref<Ctl>];
+    type Needs = List![Ref<Ctl>];
     fn wake<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>) {
-        let hlist_pat![me, leaf] = view;
+        let ComponentView {
+            state: me,
+            needs: list_pat![leaf],
+        } = view;
         note(format!("tip {} under {}", me.key, leaf.key));
     }
     fn end<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>, cause: EndCause<'_, ()>) {
-        let hlist_pat![me, _] = view;
+        let me = view.state;
         note(format!("end twig {} {cause:?}", me.key));
     }
 }
 
-/// The call of a twig, written for any structure and any kind that starts
-/// from whether it ends itself and is asked to end: when its component
-/// says so, it asks its own node to end, by its own address.
-impl<Q: Composition, K: NodeKind<Start = bool, Request = EndMe>> CallKind<Q, K> for Tidy {
-    type Needs = HList![
-        Ref<Tip>,
-        OwnAddress<KeyAddress<RootOf<Q>, K>>,
-        OwnKey<u32>,
-        Requests<NodeRequest<RootOf<Q>, K>>,
-    ];
+/// The named plans each fixture composition gives its two calls.
+pub trait FixturePlans: Composition<Root = Top, Priority = Level> {
+    type ScriptPlan: for<'a> ScopedOperation<Self, Leaf, View<'a> = ScriptLoan<'a>> + 'static;
+    type TidyPlan: for<'a> ScopedOperation<Self, Twig, View<'a> = TidyLoan<'a>> + 'static;
+}
+
+pub struct TidyLoan<'a> {
+    pub(super) tip: &'a Tip,
+    pub(super) address: KeyAddress<Top, Twig>,
+    pub(super) key: u32,
+    pub(super) requests: RequestBox<'a, NodeRequest<Top, Twig>>,
+}
+
+/// Ask the twig to end if its component requested it.
+impl<Q: FixturePlans> CallKind<Q, Twig> for Tidy {
+    type Needs = ScopedNeed<Q, Twig, Q::TidyPlan>;
+    type Plan = Declared<Q::TidyPlan>;
     type Op = Self;
     fn start(_: &mut bool) -> Self {
         Tidy::new()
     }
 }
 #[call]
-pub async fn tidy<W: CallFamily<C = Tidy, K: NodeKind<Start = bool, Request = EndMe>>>(
+pub async fn tidy<W: CallFamily<C = Tidy, K = Twig, Q: FixturePlans>>(
     host: &mut impl LentAccess<Family = W>,
 ) {
     host.with(|mut view| {
-        let hlist_pat![tip, own, key, requests] = view.needs();
+        let TidyLoan {
+            tip,
+            address,
+            key,
+            requests,
+        } = view.needs();
         if tip.tidy {
             note(format!("tidy {key}"));
-            requests.push(NodeRequest::new(own.clone(), EndMe));
+            requests.push(NodeRequest::new(address.clone(), EndMe));
         }
     });
 }
@@ -317,14 +339,14 @@ impl<L: PartList<L>> Component<Run, L, Top> for Hub {
     }
 }
 impl<L: PartList<L>> Build<Run, L, Leaf> for Ctl {
-    type BuildNeeds = HList![OwnKey<u32>];
+    type BuildNeeds = List![OwnKey<u32>];
     fn build<P: Pos>(
         start: &mut Vec<Step>,
         _: &(),
         _: &ArgsOf<L>,
         view: View<'_, Self::BuildNeeds, P>,
     ) -> Self {
-        let hlist_pat![key] = view;
+        let list_pat![key] = view;
         let again = start
             .iter()
             .filter(|s| **s == Step::WakeSelf)
@@ -343,9 +365,12 @@ impl<L: PartList<L>> Build<Run, L, Leaf> for Ctl {
 }
 
 impl<L: PartList<L>> Component<Run, L, Leaf> for Ctl {
-    type Needs = HList![WakerOf<Ctl>, Wakes<Level>];
+    type Needs = List![WakerOf<Ctl>, Wakes<Level>];
     fn wake<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>) {
-        let hlist_pat![me, own, wakes] = view;
+        let ComponentView {
+            state: me,
+            needs: list_pat![own, wakes],
+        } = view;
         note(format!("ctl {}", me.key));
         if me.boom {
             panic!("the component panics");
@@ -356,27 +381,29 @@ impl<L: PartList<L>> Component<Run, L, Leaf> for Ctl {
         }
     }
     fn end<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>, cause: EndCause<'_, u8>) {
-        let hlist_pat![me, _, _] = view;
+        let me = view.state;
         note(format!("end {} {cause:?}", me.key));
     }
 }
 
+pub struct ScriptLoan<'a> {
+    pub(super) ctl: &'a mut Ctl,
+    pub(super) own: ComponentWaker,
+    pub(super) wakes: WakeBox<'a, Level>,
+    pub(super) leaves: RequestBox<'a, NodeRequest<Top, Leaf>>,
+    pub(super) tops: RequestBox<'a, NodeRequest<Top, Top>>,
+    pub(super) twigs: Vec<&'a Tip>,
+}
+
 /// The call of a leaf: one step of its script per poll.
-impl<Q: Composition<Priority = Level>> CallKind<Q, Leaf> for Script {
-    type Needs = HList![
-        crate::need::Mut<Ctl>,
-        WakerOf<Ctl>,
-        Wakes<Level>,
-        Requests<NodeRequest<Top, Leaf>>,
-        Requests<NodeRequest<Top, Top>>,
-        Under<Ctl, Ref<Tip>>,
-    ];
+impl<Q: FixturePlans> CallKind<Q, Leaf> for Script {
+    type Needs = ScopedNeed<Q, Leaf, Q::ScriptPlan>;
+    type Plan = Declared<Q::ScriptPlan>;
     type Op = Self;
     fn start(_: &mut Vec<Step>) -> Self {
         Script::new()
     }
 }
-
 /// What a step leaves the call to do after the lending.
 enum Then {
     Wait,
@@ -397,8 +424,8 @@ impl Drop for Guard {
 }
 
 /// The keys of the twigs below the leaf, in the order the view holds them.
-fn twig_keys<'a, V: Members<&'a Tip>>(twigs: &V) -> Vec<u32> {
-    twigs.iter().map(|(_, t)| t.key).collect()
+fn twig_keys(twigs: &[&Tip]) -> Vec<u32> {
+    twigs.iter().map(|tip| tip.key).collect()
 }
 
 /// The address of what `ask` is for, and the request.
@@ -417,7 +444,7 @@ fn put(
 }
 
 #[call]
-pub async fn script<W: CallFamily<C = Script, K = Leaf, Q: Composition<Priority = Level>>>(
+pub async fn script<W: CallFamily<C = Script, K = Leaf, Q: FixturePlans>>(
     host: &mut impl LentAccess<Family = W>,
 ) {
     let mut spinning = false;
@@ -425,7 +452,7 @@ pub async fn script<W: CallFamily<C = Script, K = Leaf, Q: Composition<Priority 
     loop {
         let (then, key) = host.with(|mut view| {
             let (step, key) = {
-                let hlist_pat![ctl, _, _, _, _, _] = view.needs();
+                let ctl = &mut view.needs().ctl;
                 ctl.polls += 1;
                 note(format!("call {} #{}", ctl.key, ctl.polls));
                 let step = if spinning {
@@ -438,7 +465,7 @@ pub async fn script<W: CallFamily<C = Script, K = Leaf, Q: Composition<Priority 
             let then = match step {
                 Step::Pend => Then::Wait,
                 Step::Wake(levels) => {
-                    let hlist_pat![_, own, wakes, _, _, _] = view.needs();
+                    let ScriptLoan { own, wakes, .. } = view.needs();
                     for p in levels {
                         wakes.wake(own, p);
                     }
@@ -450,7 +477,7 @@ pub async fn script<W: CallFamily<C = Script, K = Leaf, Q: Composition<Priority 
                     Then::Hand
                 }
                 Step::Ask(asks) => {
-                    let hlist_pat![_, _, _, leaves, tops, _] = view.needs();
+                    let ScriptLoan { leaves, tops, .. } = view.needs();
                     for a in asks {
                         put(a, *leaves, *tops);
                     }
@@ -458,14 +485,19 @@ pub async fn script<W: CallFamily<C = Script, K = Leaf, Q: Composition<Priority 
                 }
                 Step::Settle(ask, p) => {
                     {
-                        let hlist_pat![_, _, _, leaves, tops, _] = view.needs();
+                        let ScriptLoan { leaves, tops, .. } = view.needs();
                         put(ask, *leaves, *tops);
                     }
                     Then::Settle(view.settle(p))
                 }
                 Step::SettleSee(ask, p) => {
-                    let hlist_pat![_, _, _, leaves, tops, twigs] = view.needs();
-                    note(format!("call {key} sees twigs {:?}", twig_keys(&*twigs)));
+                    let ScriptLoan {
+                        leaves,
+                        tops,
+                        twigs,
+                        ..
+                    } = view.needs();
+                    note(format!("call {key} sees twigs {:?}", twig_keys(twigs)));
                     put(ask, *leaves, *tops);
                     Then::SettleSee(view.settle(p))
                 }
@@ -484,8 +516,8 @@ pub async fn script<W: CallFamily<C = Script, K = Leaf, Q: Composition<Priority 
             Then::SettleSee(s) => {
                 s.await;
                 host.with(|mut view| {
-                    let hlist_pat![_, _, _, _, _, twigs] = view.needs();
-                    note(format!("call {key} sees twigs {:?}", twig_keys(&*twigs)));
+                    let twigs = &view.needs().twigs;
+                    note(format!("call {key} sees twigs {:?}", twig_keys(twigs)));
                 });
                 note(format!("call {key} settled"));
             }
@@ -528,9 +560,275 @@ async fn once_pending() {
     .await;
 }
 
+// The same part is composed on its own and beside two reaction-only parts.
+// The marker and row names come from the consuming composition.
+macro_rules! fixture_operations {
+    (operations [$($callback:tt)+] ($($state:tt)*) ($q:ty, $script:ident, $tidy:ident)) => {
+        $($callback)+! {
+            $($state)* => [
+                scoped [$script] [$crate::driver::tests::fixture::ScriptLoan<'a>]
+                    on [$crate::driver::tests::fixture::Leaf] {
+                    |root, at, cx| {
+                        use $crate::driver::tests::fixture::{Leaf, ScriptLoan, Top};
+                        use $crate::driver::{
+                            kind_operation_context, operation_context, operation_step, waker_source,
+                        };
+                        use $crate::structure::resolve_node;
+                        let at = resolve_node(&root, at.route())?;
+                        let leaf = operation_step::<Top, Leaf, _, _>(root.into_parts(), at, false)?.child;
+                        let waker = waker_source(&leaf);
+                        let list_pat![twigs] = leaf.children.into_read();
+                        let twigs = twigs.iter().map(|(_, twig)| &twig.data.tip).collect();
+                        let cx = operation_context::<$q>(cx);
+                        let local = kind_operation_context::<$q, Leaf, _>(&cx);
+                        let parent = kind_operation_context::<$q, Top, _>(&cx);
+                        Some(ScriptLoan {
+                            own: waker.component(&leaf.data.ctl),
+                            ctl: &mut leaf.data.ctl,
+                            wakes: local.wakes,
+                            leaves: local.requests,
+                            tops: parent.requests,
+                            twigs,
+                        })
+                    }
+                }
+                scoped [$tidy] [$crate::driver::tests::fixture::TidyLoan<'a>]
+                    on [$crate::driver::tests::fixture::Twig] {
+                    |root, at, cx| {
+                        use $crate::driver::tests::fixture::{Leaf, Top, TidyLoan, Twig};
+                        use $crate::driver::{kind_operation_context, operation_context, operation_step};
+                        use $crate::structure::resolve_node;
+                        let address = resolve_node(&root, at.route())?;
+                        let leaf = operation_step::<Top, Leaf, _, _>(root.into_parts(), address, false)?;
+                        let twig = operation_step::<Leaf, Twig, _, _>(leaf.child, leaf.below, true)?;
+                        let cx = operation_context::<$q>(cx);
+                        let local = kind_operation_context::<$q, Twig, _>(&cx);
+                        Some(TidyLoan {
+                            tip: &twig.child.data.tip,
+                            address: at.clone(),
+                            key: twig.key?,
+                            requests: local.requests,
+                        })
+                    }
+                }
+            ]
+        }
+    };
+}
+pub(super) use fixture_operations;
+
+macro_rules! fixture_fields {
+    ([$($callback:tt)+] ($($state:tt)*) ()) => {
+        $($callback)+! { $($state)* => [hub: $crate::driver::tests::fixture::Hub] }
+    };
+    ([$($callback:tt)+] ($($state:tt)*) (leaf)) => {
+        $($callback)+! { $($state)* => [ctl: $crate::driver::tests::fixture::Ctl] }
+    };
+    ([$($callback:tt)+] ($($state:tt)*) (twig)) => {
+        $($callback)+! { $($state)* => [tip: $crate::driver::tests::fixture::Tip] }
+    };
+}
+pub(super) use fixture_fields;
+
+macro_rules! fixture_components {
+    (operations [$($callback:tt)+] ($($state:tt)*) ($root:ident, $leaf:ident, $twig:ident)) => {
+        $($callback)+! {
+            $($state)* => [
+                component [FixtureHub] [HubOperation] owner [Run] state [Hub]
+                    on [Top] from [$root<'a>] {
+                        lend HubFields { mut hub: Hub }
+                    }
+                component [FixtureCtl] [CtlOperation] owner [Run] state [Ctl]
+                    on [Leaf] from [$leaf<'a>] {
+                        lend CtlFields {
+                            mut ctl: Ctl,
+                            copy wakers.ctl as own: ComponentWaker,
+                            copy wakes: WakeBox<'a, Level>,
+                        }
+                    }
+                component [FixtureTip] owner [Run] state [Tip] on [Twig] {
+                    |root, at, _context| {
+                        use $crate::{driver::operation_step, structure::resolve_node};
+                        let address = resolve_node(&root, at.route())?;
+                        let leaf = operation_step::<Top, Leaf, _, _>(root.into_parts(), address, false)?;
+                        let twig = operation_step::<Leaf, Twig, _, _>(leaf.child, leaf.below, false)?;
+                        Some($crate::component::ComponentView {
+                            state: &mut twig.child.data.tip,
+                            needs: list![&twig.data.ctl],
+                        })
+                    }
+                }
+            ]
+        }
+    };
+}
+
+pub(super) use fixture_components;
+
+macro_rules! fixture_handlers {
+    (operations [$($callback:tt)+] ($($state:tt)*) ($root:ident, $leaf:ident)) => {
+        $($callback)+! {
+            $($state)* => [
+                handler [FixtureTopRequest] [FixtureTopRequestLoan] needs [List![Ref<Hub>]]
+                    on [Top] from [$root<'a>] {
+                        lend TopRequestFields { ref hub: Hub }
+                    }
+                handler [FixtureLeafRequest] [FixtureLeafRequestLoan]
+                    needs [<LeafHandler as HandleRequest<Leaf, Level>>::Needs]
+                    on [Leaf] from [$leaf<'a>] {
+                        lend LeafRequestFields {
+                            mut ctl: Ctl,
+                            copy requests as leaves: RequestBox<'a, NodeRequest<Top, Leaf>>,
+                            copy parent.requests as tops: RequestBox<'a, NodeRequest<Top, Top>>,
+                        }
+                    }
+            ]
+        }
+    };
+}
+
+pub(super) use fixture_handlers;
+
+macro_rules! fixture_builders {
+    (operations [$($callback:tt)+] ($($state:tt)*) ($q:ty, $root:ident, $leaf:ident, $twig:ident)) => {
+        $($callback)+! {
+            $($state)* => [
+                build root [FixtureBuildRoot] on [Top] {
+                    |start, args| {
+                        let own = crate::component::part_args::<Run, crate::call::PartsOf<$q>>(args)
+                            .expect("the fixture composition declares Run");
+                        $root::from_fields(
+                            <Hub as Build<Run, crate::call::PartsOf<$q>, Top>>::build::<crate::need::EmptyPos>(
+                                start, own, args, nitori_hetero::list::List0,
+                            )
+                        )
+                    }
+                }
+                build child [FixtureBuildLeaf] on [Leaf] {
+                    |_root, at, start, args, _context| {
+                        let own = crate::component::part_args::<Run, crate::call::PartsOf<$q>>(args)
+                            .expect("the fixture composition declares Run");
+                        let leaf = crate::driver::child_key_step::<Top, Leaf, _>(at.route())?;
+                        Some($leaf::from_fields(
+                            <Ctl as Build<Run, crate::call::PartsOf<$q>, Leaf>>::build::<crate::need::EmptyPos>(
+                                start, own, args, list![*leaf.key],
+                            )
+                        ))
+                    }
+                }
+                build child [FixtureBuildTwig] on [Twig] {
+                    |_root, at, start, args, _context| {
+                        let own = crate::component::part_args::<Run, crate::call::PartsOf<$q>>(args)
+                            .expect("the fixture composition declares Run");
+                        let leaf = crate::driver::child_key_step::<Top, Leaf, _>(at.route())?;
+                        let twig = crate::driver::child_key_step::<Leaf, Twig, _>(leaf.below)?;
+                        Some($twig::from_fields(
+                            <Tip as Build<Run, crate::call::PartsOf<$q>, Twig>>::build::<crate::need::EmptyPos>(
+                                start, own, args, list![*twig.key],
+                            )
+                        ))
+                    }
+                }
+            ]
+        }
+    };
+}
+
+macro_rules! fixture_external {
+    (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
+        $($callback)+! { $($state)* => [
+                scoped leaf_requests [FixtureLeafRequests] [RequestBox<'a, NodeRequest<Top, Leaf>>]
+                    on [Top] {
+                        |_root, _at, context| {
+                            let all = crate::driver::operation_context::<QT>(context);
+                            Some(crate::driver::kind_operation_context::<QT, Leaf, _>(&all).requests)
+                        }
+                    }
+                scoped [FixtureLeafPresent] [bool] on [Top] {
+                    |root, _at, _context| {
+                        let leaves = $crate::driver::child_storage_ref::<Top, Leaf, _, _>(&root);
+                        Some(leaves.find(&2).is_some())
+                    }
+                }
+                scoped [FixtureTopRequests] [RequestBox<'a, NodeRequest<Top, Top>>] on [Top] {
+                    |_root, _at, context| { Some($crate::driver::root_context::<QT>(context).requests) }
+                }
+                scoped leaf_batch [FixtureLeafBatch] [FixtureLeafBatchLoan<'a>] on [Top] {
+                    phases {
+                        leaf_present => [FixtureLeafPresent],
+                        requests => [FixtureTopRequests],
+                        hub => [FixtureTopRequest] needs [List![Ref<Hub>]],
+                    }
+                }
+                scoped [FixtureBatchClock] [&'a crate::need::LentClock<TestClock>] on [Top] {
+                    |_root, _at, context| { Some(crate::driver::root_context::<QT>(context).clock) }
+                }
+                scoped [FixtureBatchBoxes] [(
+                    RequestBox<'a, NodeRequest<Top, Top>>,
+                    RequestBox<'a, NodeRequest<Top, Leaf>>,
+                )] on [Top] {
+                    |_root, _at, context| {
+                        let all = crate::driver::operation_context::<QT>(context);
+                        let top = crate::driver::kind_operation_context::<QT, Top, _>(&all);
+                        let leaf = crate::driver::kind_operation_context::<QT, Leaf, _>(&all);
+                        Some((top.requests, leaf.requests))
+                    }
+                }
+                scoped request_batch [FixtureRequestBatch] [FixtureRequestBatchLoan<'a>] on [Top] {
+                    phases {
+                        clock => [FixtureBatchClock],
+                        boxes => [FixtureBatchBoxes],
+                        leaf => [FixtureLeafRequests],
+                    }
+                }
+        ] }
+    };
+}
+pub(super) use fixture_builders;
+
+struct FixtureTopRequest;
+struct FixtureLeafRequest;
+
 /// The structure composed.
 pub struct QT;
-composition!(impl for QT: Top, HList![Run], TestClock, Level);
+
+composition! {
+    impl for QT: Top, List![Run], TestClock, Level;
+    pub root_view FixtureRootView, FixtureRootWakers from FixtureRootStorage {
+        [fixture_fields](),
+    }
+    pub operations FixtureOperations {
+        [fixture_operations](QT, FixtureScript, FixtureTidy),
+        [fixture_handlers](FixtureRootView, FixtureLeafView),
+        [fixture_components](FixtureRootView, FixtureLeafView, FixtureTwigView),
+        [fixture_builders](QT, FixtureRootStorage, FixtureLeafStorage, FixtureTwigStorage),
+        [fixture_external](),
+    }
+    node_views {
+        pub FixtureLeafView, FixtureLeafWakers for [Leaf] from FixtureLeafStorage
+        via [[Top => Leaf; FixtureRootView]] { [fixture_fields](leaf) }
+        pub FixtureTwigView, FixtureTwigWakers for [Twig] from FixtureTwigStorage
+        via [[Top => Leaf; FixtureRootView] [Leaf => Twig; FixtureLeafView]] {
+            [fixture_fields](twig)
+        }
+    }
+    component_rows pub FixtureRows {
+        pub FixtureRootStorage for [Top] { [fixture_fields]() }
+        pub FixtureLeafStorage for [Leaf] { [fixture_fields](leaf) }
+        pub FixtureTwigStorage for [Twig] { [fixture_fields](twig) }
+    }
+    kind_tables pub FixturePack, FixtureTables {
+        root: Top [(), ()] handler [FixtureTopRequest] components [FixtureHub],
+        leaf: Leaf [(), ()] handler [FixtureLeafRequest] components [FixtureCtl] build [FixtureBuildLeaf],
+        twig: Twig [(), ()] handler [crate::call::NoNeeds] components [FixtureTip] build [FixtureBuildTwig],
+    }
+    root_build [FixtureBuildRoot]
+}
+
+impl FixturePlans for QT {
+    type ScriptPlan = FixtureScript;
+    type TidyPlan = FixtureTidy;
+}
 
 /// A clock for the tests.
 pub fn clock() -> TestClock {

@@ -3,44 +3,39 @@
 //! not take the new outer waker's notification.
 use alloc::vec;
 
-use frunk_core::{HList, hlist, hlist_pat};
+use nitori_hetero::list;
 
 use super::{
     core,
-    fixture::{Ctl, Leaf, Level, QT, Step, Top, clock, notes, take_wakers},
+    fixture::{Leaf, Level, QT, Step, Top, clock, notes, take_wakers},
     outer, poll,
 };
 use crate::{
-    driver::Driver,
-    lend::tests::fixtures::{lend, lend_in},
-    need::{WakerOf, Wakes},
+    driver::{Driver, OperationView, root_context},
+    structure::KeyAddress,
 };
 
 #[test]
 fn an_old_component_waker_does_not_wake_a_new_node() {
     notes();
-    let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     let c = core(&mut d);
-    let n = c.add::<Leaf, _>(hlist![5], vec![], Level::Low).unwrap();
-    let old = lend!(
-        &mut c.root,
-        Leaf,
-        HList![WakerOf<Ctl>],
-        hlist![5u32],
-        |hlist_pat![w]| w
-    )
-    .expect("the leaf is there");
+    let n = c
+        .add::<Leaf, _>(nitori_hetero::list![5], vec![], Level::Low)
+        .unwrap();
+    let at = KeyAddress::<Top, Top>::child::<Leaf, _>(5);
+    let old = <QT as OperationView<Leaf>>::view(c.root.view_root_mut(), &at, &mut c.cx)
+        .expect("the leaf is there")
+        .wakers
+        .ctl;
     c.end_for::<Leaf, _>(n, &3);
     c.after_lend();
-    c.add::<Leaf, _>(hlist![5], vec![], Level::Low).unwrap();
-    let new = lend!(
-        &mut c.root,
-        Leaf,
-        HList![WakerOf<Ctl>],
-        hlist![5u32],
-        |hlist_pat![w]| w
-    )
-    .expect("the leaf is there");
+    c.add::<Leaf, _>(nitori_hetero::list![5], vec![], Level::Low)
+        .unwrap();
+    let new = <QT as OperationView<Leaf>>::view(c.root.view_root_mut(), &at, &mut c.cx)
+        .expect("the leaf is there")
+        .wakers
+        .ctl;
     assert_ne!(old, new);
     // the calls of both leaves ran their one step and wait
     let (_, w) = outer();
@@ -48,15 +43,9 @@ fn an_old_component_waker_does_not_wake_a_new_node() {
     notes();
     let c = core(&mut d);
     let wake = |c: &mut super::Core<QT>, waker| {
-        lend_in!(
-            &mut c.root,
-            Top,
-            HList![Wakes<Level>],
-            hlist![],
-            &mut c.cx,
-            |hlist_pat![wakes]| wakes.wake(&waker, Level::High)
-        )
-        .expect("the top is there");
+        root_context::<QT>(&mut c.cx)
+            .wakes
+            .wake(&waker, Level::High);
         c.after_lend();
     };
     wake(c, old);
@@ -70,10 +59,10 @@ fn an_old_component_waker_does_not_wake_a_new_node() {
 #[test]
 fn a_new_outer_waker_polls_every_call_again() {
     notes();
-    let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     core(&mut d)
         .add::<Leaf, _>(
-            hlist![1],
+            nitori_hetero::list![1],
             vec![Step::Hand(Level::Low), Step::Hand(Level::Low)],
             Level::Low,
         )
@@ -91,10 +80,10 @@ fn a_new_outer_waker_polls_every_call_again() {
 #[test]
 fn an_old_waker_woken_first_leaves_the_new_outer_waker_to_be_woken() {
     notes();
-    let mut d = Driver::<QT>::new(clock(), (), hlist![()], Level::Low);
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     core(&mut d)
         .add::<Leaf, _>(
-            hlist![1],
+            nitori_hetero::list![1],
             vec![Step::Hand(Level::Low), Step::Hand(Level::Low)],
             Level::Low,
         )

@@ -10,11 +10,10 @@ use core::{fmt, marker::PhantomData};
 use crate::{
     call::{
         __pack::{Desc, KindDesc, KindOps, PackIndex},
-        Composition, ContextOf, PartsOf, PriorityOf, RootOf,
+        Composition, Declared, LendCall, NoNeeds, PriorityOf,
         pack_at::{IxDesc, IxFk, IxOps},
     },
     component::EndCause,
-    lend::entry::Lends,
     need::{Need, Pos, View},
     request::HandleRequest,
     structure::{ChildOfKind, KeyAt, MoveError, NoChild, NodeKind, OccupiedError, StorageAt},
@@ -80,10 +79,12 @@ where
 }
 
 /// The position of the edit handle of a handler at a node of the kind
-/// `K` under `Q`, proved as `O`, its needs at `NP`.
+/// `K` under `Q`, proved as `O`, its needs lent by `Plan` at `NP`.
 #[allow(clippy::type_complexity)]
-pub struct HandlerAt<Q, K, O, NP>(PhantomData<fn() -> (Q, K, O, NP)>);
-impl<Q, K, O, NP> EditPos<K> for HandlerAt<Q, K, O, NP>
+pub struct HandlerAt<Q, K, O, NP, Plan = Declared<NoNeeds>>(
+    PhantomData<fn() -> (Q, K, O, NP, Plan)>,
+);
+impl<Q, K, O, NP, Plan> EditPos<K> for HandlerAt<Q, K, O, NP, Plan>
 where
     Q: Composition,
     K: NodeKind,
@@ -101,7 +102,7 @@ where
 /// The needs of the handler of `K` under `Q`.
 type HandlerNeeds<Q, K> = <<K as NodeKind>::Handler as HandleRequest<K, PriorityOf<Q>>>::Needs;
 #[allow(private_bounds)]
-impl<Q, K, O, NP> HandlerPos<K> for HandlerAt<Q, K, O, NP>
+impl<Q, K, O, NP, Plan> HandlerPos<K> for HandlerAt<Q, K, O, NP, Plan>
 where
     Q: Composition,
     K: NodeKind,
@@ -109,15 +110,7 @@ where
     O: KindOps<Q, Desc<K>>,
     NP: Pos,
     K::Handler: HandleRequest<K, PriorityOf<Q>>,
-    HandlerNeeds<Q, K>: Lends<
-            RootOf<Q>,
-            PartsOf<Q>,
-            K,
-            <Desc<K> as KindDesc<Q>>::Il,
-            ContextOf<Q>,
-            NP,
-            Fk = <Desc<K> as KindDesc<Q>>::Fk,
-        >,
+    Plan: LendCall<Q, K, HandlerNeeds<Q, K>, NP>,
 {
     type Needs = HandlerNeeds<Q, K>;
     type NeedsPos = NP;
@@ -127,7 +120,7 @@ where
         F: for<'v> FnOnce(View<'v, Self::Needs, NP>) -> Out,
     {
         let Core { root, cx, .. } = core;
-        <HandlerNeeds<Q, K> as Lends<_, _, K, _, _, NP>>::lend_to(root, fk, cx, f)
+        Plan::lend(root, fk, cx, f)
     }
 }
 
@@ -156,7 +149,7 @@ pub struct NoChildEdit<Q>(PhantomData<fn() -> Q>);
 impl<Q: Composition> EditPos<NoChild> for NoChildEdit<Q> {
     type Q = Q;
     type Fk = !;
-    type Children = frunk_core::hlist::HNil;
+    type Children = nitori_hetero::list::List0;
     #[allow(private_interfaces)]
     fn end_node(_: &mut Core<Q>, _: u32, fk: &!, _: &()) {
         match *fk {}

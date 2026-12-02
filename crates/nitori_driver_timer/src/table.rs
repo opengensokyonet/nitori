@@ -6,9 +6,9 @@ use core::task::Waker;
 use nitori_clock::MonotonicClock;
 use nitori_driver::{
     component::{ArgsOf, Build, Component, Part, PartList},
-    frunk_core::hlist::HNil,
     id::Numbered,
     need::{ComponentWaker, Pos, View, WakeBox},
+    nitori_hetero::list::List0,
     structure::NodeKind,
 };
 
@@ -16,9 +16,8 @@ use nitori_driver::{
 /// the priority to wake it at.
 ///
 /// `C` is the composition's clock and `P` its priority, and no others:
-/// [`Part`](crate::Part) keeps one table at the root, and a need with
-/// another clock or priority does not compile. Components take it as
-/// `Mut<TimerTable<C, P>>`, which reaches the root from any node.
+/// [`Part`](crate::Part) keeps one table at the root. A component loan
+/// can borrow that table through the root view.
 ///
 /// A component is woken when the clock's timer for its instant ends; a
 /// clock's timer may end before its reading gets there, so the instant
@@ -155,7 +154,9 @@ where
     C: MonotonicClock + 'static,
     P: Ord + Copy + 'static,
 {
-    fn build<Ps: Pos>(_: &mut K::Start, _: &(), _: &ArgsOf<L>, _: View<'_, HNil, Ps>) -> Self {
+    type BuildNeeds = List0;
+
+    fn build<Ps: Pos>(_: &mut K::Start, _: &(), _: &ArgsOf<L>, _: View<'_, List0, Ps>) -> Self {
         Self::new()
     }
 }
@@ -168,4 +169,5 @@ where
     C: MonotonicClock + 'static,
     P: Ord + Copy + 'static,
 {
+    type Needs = List0;
 }

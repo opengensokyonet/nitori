@@ -24,55 +24,94 @@
 //! driver's reaction points are proved once, where it is written, into
 //! the opaque [`Composition::Pack`], through which the driver lends them.
 //!
-//! A call on the root, written for any structure, that totals every
-//! item's count, and the composition it is in:
+//! A call whose plan borrows a single named component of the root:
 //!
 //! ```
 //! #![feature(impl_trait_in_assoc_type)]
+//! use core::{future::Future, pin::Pin, task::{Context, Waker}};
 //! use nitori_call::{LentAccess, call};
 //! use nitori_driver::{
-//!     __private::calls::{Count, Item, Root, StillClock, Total},
-//!     call::{CallFamily, CallKind, Composition, LoanNeeds},
-//!     component::Part,
+//!     __private::calls::StillClock,
+//!     call::{CallFamily, CallKind, Composition, Declared, LoanNeeds},
+//!     component::{Component, Part, PartList},
 //!     composition,
-//!     frunk_core::{HList, hlist, hlist_pat},
+//!     driver::Driver,
 //!     id::Numbered,
-//!     need::{Members, Mut, Ref, Under},
-//!     structure::{NodeKind, Share},
+//!     need::Mut,
+//!     nitori_hetero::{List, list, list::List0},
+//!     structure::{KeyAddress, NodeKind, Share},
 //! };
 //!
-//! /// On the root: the total of every item's count.
-//! impl<Q: Composition, K: NodeKind> CallKind<Q, K> for Counting {
-//!     type Needs = HList![Mut<Total>, Under<Total, Ref<Count>>];
+//! #[derive(Numbered)]
+//! struct Root;
+//! impl NodeKind for Root {
+//!     type Children = List0;
+//! }
+//! #[derive(Numbered)]
+//! struct Total(u32);
+//! impl<L: PartList<L>> Component<Counter, L, Root> for Total {
+//!     type Needs = List0;
+//! }
+//!
+//! struct CountPlan;
+//! impl<Q: Composition> CallKind<Q, Root> for Counting {
+//!     type Needs = Mut<Total>;
+//!     type Plan = Declared<CountPlan>;
 //!     type Op = Self;
-//!     fn start(_: &mut K::Start) -> Self {
+//!     fn start(_: &mut ()) -> Self {
 //!         Counting::new()
 //!     }
 //! }
+//!
 //! #[call]
-//! async fn counting<W: CallFamily<C = Counting>>(host: &mut impl LentAccess<Family = W>) {
-//!     host.with(|mut view| {
-//!         let hlist_pat![total, items] = view.needs();
-//!         total.0 = items.iter().map(|(_, c)| c.0).sum();
-//!     });
+//! async fn counting<W: CallFamily<C = Counting, K = Root>>(
+//!     host: &mut impl LentAccess<Family = W>,
+//! ) {
+//!     host.with(|mut loan| loan.needs().0 += 1);
 //! }
 //!
 //! #[derive(Numbered)]
 //! struct Counter;
 //! impl<L> Part<L> for Counter {
 //!     type Args = ();
-//!     type Shares = HList![
-//!         Share<Root, HList![Total], HList![Counting]>,
-//!         Share<Item, HList![Count]>,
-//!     ];
+//!     type Shares = List![Share<Root, List![Total], List![Counting]>];
 //! }
-//! struct Q;
-//! composition!(impl for Q: Root, HList![Counter], StillClock, u8);
 //!
-//! fn main() {
-//!     let root = Q::root(&mut (), &hlist![()]);
-//!     assert_eq!(root.data.head.head.0, 0);
+//! macro_rules! counter_share {
+//!     ([$($callback:tt)+] ($($state:tt)*) ()) => {
+//!         $($callback)+! { $($state)* => [total: Total] }
+//!     };
+//!     (operations [$($callback:tt)+] ($($state:tt)*) ()) => {
+//!         $($callback)+! { $($state)* => [
+//!             call [CountPlan] [CountLoan] needs [Mut<Total>] on [Root]
+//!                 from [RootView<'a>] output [scalar] {
+//!                     lend CountFields { mut total: Total }
+//!                 }
+//!             component [TotalState] [TotalLoan] owner [Counter] state [Total] on [Root]
+//!                 from [RootView<'a>] output [list] {
+//!                     lend TotalFields { mut total: Total }
+//!                 }
+//!             build root [BuildRoot] on [Root] {
+//!                 |_start, _args| { RootStorage::from_fields(Total(0)) }
+//!             }
+//!         ] }
+//!     };
 //! }
+//!
+//! struct Q;
+//! composition! {
+//!     impl for Q: Root, List![Counter], StillClock, u8;
+//!     root_view RootView, RootWakers from RootStorage { [counter_share]() }
+//!     operations Ops { [counter_share]() }
+//!     component_rows Rows { RootStorage for [Root] { [counter_share]() } }
+//!     kind_tables Pack, Tables { root: Root [(), ()] components [TotalState] }
+//!     root_build [BuildRoot]
+//! }
+//!
+//! let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+//! let _ = Pin::new(&mut driver).poll(&mut Context::from_waker(Waker::noop()));
+//! let total = driver.operate(&KeyAddress::here(), |RootView { total, .. }| total.0);
+//! assert_eq!(total, Ok(Some(1)));
 //! ```
 
 mod composition;
@@ -80,6 +119,7 @@ mod host;
 mod index;
 mod kind;
 mod kinds;
+mod lending;
 mod pack;
 mod prove;
 #[cfg(test)]
@@ -90,16 +130,20 @@ mod walk;
 #[cfg(test)]
 pub(crate) use composition::take_requests;
 pub use composition::{
-    ClockOf, Composition, ContextOf, KindsOf, PartsOf, PriorityOf, RootNode, RootOf,
+    ClockOf, Composition, ContextOf, KindsOf, PartsOf, PriorityOf, RootMut, RootNode, RootOf,
 };
-pub(crate) use composition::{
-    RequestListsOf, context, request_lists, set_now, swap_wakes, take_wakes,
-};
+pub(crate) use composition::{context, request_lists, set_now, swap_wakes, take_wakes};
 pub(crate) use host::CallHost;
 pub use host::Settle;
 pub use kind::{CallFamily, CallKind, CallView, Lent, Loan, LoanHost, LoanNeeds, RunsOn};
 pub use kinds::OtherKind;
-pub use prove::{BuildAt, ProveCall, ProveComponent, ProveHandler, ProveKind};
+pub use lending::Declared;
+pub(crate) use lending::LendCall;
+#[doc(hidden)]
+pub use lending::{BindLoan, NoNeeds};
+#[doc(hidden)]
+pub use prove::{BindComponent, ComponentProjection};
+pub use prove::{BuildAt, ProveHandler};
 #[cfg(test)]
 pub(crate) use walk::{build, end, node_ending, node_started, poll_call, start_calls, wake};
 // The submodules name one another's items through here.
@@ -107,7 +151,7 @@ use self::__pack::*;
 
 /// The items of the pack at a position of the structure, for the driver.
 pub(crate) mod pack_at {
-    pub(crate) use super::index::{IxDesc, IxEndReason, IxFk, IxOps, IxStart, ix_table};
+    pub(crate) use super::index::{IxDesc, IxEndReason, IxFk, IxOps, IxStart, RowsOf, ix_table};
 }
 
 /// What a composition proves and packs, kind by kind: the items its proof
@@ -115,20 +159,23 @@ pub(crate) mod pack_at {
 /// [`composition!`](crate::composition!) names. Not for use otherwise.
 #[doc(hidden)]
 pub mod __pack {
+    pub use super::pack::{EmptyTable, HandleRequests, handle_named_request};
     pub use super::{
-        composition::new_root,
+        composition::{new_root, new_root_data},
         index::PackIndex,
         kinds::{
             AllKinds, AnyIs, Comp, FindAt, FindInKids, FindKind, HasKind, InPart, KidKinds,
-            KindsOnce, ListRest, Or, PartsCalls, PartsComps, PickKid, RequestLists, RequestQueues,
+            KindsOnce, ListRest, Or, PartsCalls, PartsComps, QueueOrder, RequestAt, RequestQueues,
+            RequestStorage, RootRequestStorage,
         },
         pack::{
             CallList, CompList, Desc, KindDesc, KindList, KindOps, KindVisit, NewAt, NewAtOf,
-            NoKind, NoKindPos, PackList, SlotPoll, TableOf,
+            NoKind, NoKindPos, PackList, PackRows, SlotPoll, TableOf,
         },
         prove::{
-            FewCalls, Fits, KindPositions, Prove, ProveCalls, ProveChildren, ProveComps, RootBuild,
-            prove, with_tables,
+            FewCalls, Fits, KindPositions, ProveChildren, RootBuild, check_composition,
+            prove_declared_kind,
         },
     };
+    pub use crate::driver::{Core, context::RequestList};
 }
