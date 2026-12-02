@@ -7,8 +7,8 @@ use nitori_hetero::{
 };
 
 use super::{
-    Child, ChildAt, ChildIndex, ChildMut, ChildRef, ChildStorage, ChildStores, ChildViews, KindFor,
-    Node, NodeIdent, Store, StoreOf,
+    ChildAt, ChildEntry, ChildIndex, ChildMut, ChildRef, ChildStorage, ChildStores, ChildViews,
+    KindFor, Node, NodeIdent, Store, StoreOf,
     address::{ChildAddresses, resolve_ident, resolve_node},
     segmented::FullChildList,
 };
@@ -50,21 +50,21 @@ impl<P> ChildAddresses<P> for List0 {
 }
 
 macro_rules! store_segment {
-    ($list:ident, $sum:ident; $(($kind:ident $store:ident $row:ident $variant:ident)),+) => {
-        impl<P, $($kind: KindFor<P>, $store: ChildStorage,)+ R: FullChildStores<P>> ChildStores<P>
-            for $list<$(Child<$kind, $store>,)+ R>
+    ($list:ident, $sum:ident; $(($entry:ident $row:ident $variant:ident)),+) => {
+        impl<P, $($entry: ChildEntry<Kind: KindFor<P>>,)+ R: FullChildStores<P>> ChildStores<P>
+            for $list<$($entry,)+ R>
         {
-            type Stores = $list<$($store::Store<Node<$kind, P>>,)+ R::Stores>;
+            type Stores = $list<$(StoreOf<$entry::Storage, Node<$entry::Kind, P>>,)+ R::Stores>;
         }
 
-        impl<'a, P, $($kind: KindFor<P>, $store: ChildStorage,)+ R: FullChildViews<'a, P>>
-            ChildViews<'a, P> for $list<$(Child<$kind, $store>,)+ R>
+        impl<'a, P, $($entry: ChildEntry<Kind: KindFor<P>>,)+ R: FullChildViews<'a, P>>
+            ChildViews<'a, P> for $list<$($entry,)+ R>
         where
-            $($store::Store<Node<$kind, P>>: 'a,)+
+            $(StoreOf<$entry::Storage, Node<$entry::Kind, P>>: 'a,)+
             R::Stores: 'a,
         {
-            type Read = $list<$(ChildRef<'a, $store, $kind, P>,)+ R::Read>;
-            type Write = $list<$(ChildMut<'a, $store, $kind, P>,)+ R::Write>;
+            type Read = $list<$(ChildRef<'a, $entry::Storage, $entry::Kind, P>,)+ R::Read>;
+            type Write = $list<$(ChildMut<'a, $entry::Storage, $entry::Kind, P>,)+ R::Write>;
 
             fn read(stores: &'a Self::Stores) -> Self::Read {
                 let $list($($row,)+ tail) = stores;
@@ -77,9 +77,9 @@ macro_rules! store_segment {
             }
         }
 
-        impl<P, $($kind, $store,)+ R> ChildAddresses<P> for $list<$(Child<$kind, $store>,)+ R>
+        impl<P, $($entry,)+ R> ChildAddresses<P> for $list<$($entry,)+ R>
         where
-            $($kind: KindFor<P, Children: ChildAddresses<P>>, $store: ChildStorage,)+
+            $($entry: ChildEntry<Kind: KindFor<P, Children: ChildAddresses<P>>>,)+
             R: FullChildStores<P> + ChildAddresses<P>,
         {
             fn resolve(stores: &Self::Stores, key: &Self::KeyAddr) -> Option<Self::Addr> {
@@ -105,55 +105,28 @@ macro_rules! store_segment {
     };
 }
 
-store_segment!(List1, Sum1; (A Sa a V0));
-store_segment!(List2, Sum2; (A Sa a V0), (B Sb b V1));
-store_segment!(List3, Sum3; (A Sa a V0), (B Sb b V1), (C Sc c V2));
-store_segment!(List4, Sum4; (A Sa a V0), (B Sb b V1), (C Sc c V2), (D Sd d V3));
-store_segment!(List5, Sum5; (A Sa a V0), (B Sb b V1), (C Sc c V2), (D Sd d V3), (E Se e V4));
-store_segment!(List6, Sum6; (A Sa a V0), (B Sb b V1), (C Sc c V2), (D Sd d V3), (E Se e V4), (F Sf f V5));
-store_segment!(List7, Sum7; (A Sa a V0), (B Sb b V1), (C Sc c V2), (D Sd d V3), (E Se e V4), (F Sf f V5), (G Sg g V6));
+store_segment!(List1, Sum1; (A a V0));
+store_segment!(List2, Sum2; (A a V0), (B b V1));
+store_segment!(List3, Sum3; (A a V0), (B b V1), (C c V2));
+store_segment!(List4, Sum4; (A a V0), (B b V1), (C c V2), (D d V3));
+store_segment!(List5, Sum5; (A a V0), (B b V1), (C c V2), (D d V3), (E e V4));
+store_segment!(List6, Sum6; (A a V0), (B b V1), (C c V2), (D d V3), (E e V4), (F f V5));
+store_segment!(List7, Sum7; (A a V0), (B b V1), (C c V2), (D d V3), (E e V4), (F f V5), (G g V6));
 
-impl<P, A, B, C, D, E, F, G, Sa, Sb, Sc, Sd, Se, Sf, Sg, R> FullChildStores<P>
-    for List7<
-        Child<A, Sa>,
-        Child<B, Sb>,
-        Child<C, Sc>,
-        Child<D, Sd>,
-        Child<E, Se>,
-        Child<F, Sf>,
-        Child<G, Sg>,
-        R,
-    >
+impl<P, A, B, C, D, E, F, G, R> FullChildStores<P> for List7<A, B, C, D, E, F, G, R>
 where
-    A: KindFor<P>,
-    B: KindFor<P>,
-    C: KindFor<P>,
-    D: KindFor<P>,
-    E: KindFor<P>,
-    F: KindFor<P>,
-    G: KindFor<P>,
-    Sa: ChildStorage,
-    Sb: ChildStorage,
-    Sc: ChildStorage,
-    Sd: ChildStorage,
-    Se: ChildStorage,
-    Sf: ChildStorage,
-    Sg: ChildStorage,
+    A: ChildEntry<Kind: KindFor<P>>,
+    B: ChildEntry<Kind: KindFor<P>>,
+    C: ChildEntry<Kind: KindFor<P>>,
+    D: ChildEntry<Kind: KindFor<P>>,
+    E: ChildEntry<Kind: KindFor<P>>,
+    F: ChildEntry<Kind: KindFor<P>>,
+    G: ChildEntry<Kind: KindFor<P>>,
     R: FullChildStores<P>,
 {
 }
 
-impl<'a, P, A, B, C, D, E, F, G, Sa, Sb, Sc, Sd, Se, Sf, Sg, R> FullChildViews<'a, P>
-    for List7<
-        Child<A, Sa>,
-        Child<B, Sb>,
-        Child<C, Sc>,
-        Child<D, Sd>,
-        Child<E, Se>,
-        Child<F, Sf>,
-        Child<G, Sg>,
-        R,
-    >
+impl<'a, P, A, B, C, D, E, F, G, R> FullChildViews<'a, P> for List7<A, B, C, D, E, F, G, R>
 where
     Self: FullChildStores<P> + ChildViews<'a, P, Read: FullList, Write: FullList>,
     R: FullList,
@@ -204,14 +177,14 @@ mod tests {
     leaf!(First, B, C, D, E, F, G, Last);
 
     type Children = List![
-        Child<First, SlotVec<u32>>,
-        Child<B, AtMostOne>,
-        Child<C, AtMostOne>,
-        Child<D, AtMostOne>,
-        Child<E, AtMostOne>,
-        Child<F, AtMostOne>,
-        Child<G, AtMostOne>,
-        Child<Last, SlotVec<u32>>,
+        SlotVec<u32, First>,
+        AtMostOne<B>,
+        AtMostOne<C>,
+        AtMostOne<D>,
+        AtMostOne<E>,
+        AtMostOne<F>,
+        AtMostOne<G>,
+        SlotVec<u32, Last>,
     ];
 
     struct Root;

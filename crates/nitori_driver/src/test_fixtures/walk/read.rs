@@ -9,7 +9,7 @@ use super::{
 use crate::{
     call::{PartsOf, RootMut},
     driver::{child_key_step, child_storage, child_storage_ref},
-    structure::{ChildRef, KeyAddress, Node, SlotVec},
+    structure::{ChildEntry, ChildRef, KeyAddress, Node, SlotVec},
 };
 
 type PathNode = Node<LogicalPath, PartsOf<WalkComposition>>;
@@ -18,7 +18,12 @@ type NearLinks<'a, T> = Vec<(&'a LinkId, &'a T)>;
 type LinkMember<'a, T> = ((&'a PathKey, &'a LinkId), &'a T);
 pub(super) type AllLinks<'a, T> = Vec<LinkMember<'a, T>>;
 
-pub(super) type Paths<'a> = ChildRef<'a, SlotVec<PathKey>, LogicalPath, PartsOf<WalkComposition>>;
+pub(super) type Paths<'a> = ChildRef<
+    'a,
+    <SlotVec<PathKey, LogicalPath> as ChildEntry>::Storage,
+    LogicalPath,
+    PartsOf<WalkComposition>,
+>;
 
 pub(super) fn paths(root: RootMut<'_, WalkComposition>) -> Paths<'_> {
     child_storage::<Conn1, LogicalPath, _, _>(root.into_parts()).into_read()

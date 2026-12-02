@@ -21,7 +21,7 @@ use nitori_driver::{
     need::{ComponentWaker, EmptyPos, Mut, OwnKey, Pos, View, WakerOf},
     nitori_hetero::{List, list, list::List0, list_pat},
     request::{HandleRequest, NodeRequest},
-    structure::{Child, KeyAddress, NodeKind, Share, SlotVec},
+    structure::{KeyAddress, NodeKind, Share, SlotVec},
 };
 
 type Table = nitori_driver_timer::TimerTable<FakeClock, Level>;
@@ -147,7 +147,7 @@ impl nitori_clock::MonotonicClock for FakeClock {
 #[derive(Numbered)]
 pub struct Top;
 impl NodeKind for Top {
-    type Children = List![Child<Leaf, SlotVec<u32>>];
+    type Children = List![SlotVec<u32, Leaf>];
     type Request = u32;
     type Handler = Adding;
 }

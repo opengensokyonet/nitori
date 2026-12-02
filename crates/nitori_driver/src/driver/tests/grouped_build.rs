@@ -19,14 +19,14 @@ use crate::{
     id::Numbered,
     need::{EmptyPos, Mut, OwnKey, Pos, View},
     request::{HandleRequest, NodeRequest},
-    structure::{Child, KeyAddress, NodeKind, Share, SlotVec},
+    structure::{KeyAddress, NodeKind, Share, SlotVec},
     test_fixtures::fixtures::TestClock,
 };
 
 #[derive(Numbered)]
 struct Root;
 impl NodeKind for Root {
-    type Children = List![Child<Leaf, SlotVec<u32>>];
+    type Children = List![SlotVec<u32, Leaf>];
     type Request = Change;
     type Handler = Changing;
 }

@@ -13,13 +13,13 @@ use crate::{
     driver::{BuildChild, child_key_step, child_storage},
     id::Numbered,
     react::NodeStarted,
-    structure::{Child, KeyAddress, NodeKind, Share, SlotVec},
+    structure::{KeyAddress, NodeKind, Share, SlotVec},
 };
 
 #[derive(Numbered)]
 struct Root;
 impl NodeKind for Root {
-    type Children = List![Child<Source, SlotVec<u32>>, Child<Batch, SlotVec<u16>>];
+    type Children = List![SlotVec<u32, Source>, SlotVec<u16, Batch>];
 }
 
 #[derive(Numbered)]
@@ -32,7 +32,7 @@ impl NodeKind for Source {
 #[derive(Numbered)]
 struct Batch;
 impl NodeKind for Batch {
-    type Children = List![Child<Claim, SlotVec<u32>>];
+    type Children = List![SlotVec<u32, Claim>];
 }
 
 #[derive(Numbered)]

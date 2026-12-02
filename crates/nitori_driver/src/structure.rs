@@ -2,8 +2,8 @@
 //! nodes, typed paths and the driver's addresses.
 //!
 //! The code that uses the driver declares its structure. A node kind
-//! ([`NodeKind`]) lists its children, each a kind and a storage kind
-//! ([`Child`]). The kinds below a kind are declared the same way, so the
+//! ([`NodeKind`]) lists its children as [`SlotVec`] or [`AtMostOne`] entries.
+//! The kinds below a kind are declared the same way, so the
 //! structure is a tree of kinds with one root. A kind may not be its own
 //! child or descendant, and is at one place of the structure only.
 //!
@@ -39,7 +39,7 @@ pub use child_access::{ChildMut, ChildRef};
 pub(crate) use edit::insert;
 pub use edit::{MoveError, OccupiedError};
 pub use kind::{
-    Child, ChildIndex, ChildList, ChildOfKind, ChildrenOf, HandleAt, KeyAt, KindAt, NoChild,
+    ChildEntry, ChildIndex, ChildList, ChildOfKind, ChildrenOf, HandleAt, KeyAt, KindAt, NoChild,
     NoStore, NodeKind, StorageAt,
 };
 #[doc(hidden)]
@@ -55,4 +55,5 @@ pub use path::{
 pub(crate) use route_info::RouteInfo;
 pub use share::Share;
 pub(crate) use share::ShareAt;
-pub use storage::{AtMostOne, ChildStorage, Occupied, SlotVec, SlotVecStore, Store, StoreOf};
+pub use storage::{AtMostOne, ChildStorage, Occupied, SlotVec, Store, StoreOf};
+pub(crate) use storage::{OptionStorage, SlotStorage};

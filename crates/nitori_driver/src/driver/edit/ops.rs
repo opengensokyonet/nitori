@@ -15,7 +15,8 @@ use crate::{
     },
     driver::{AddRefused, Core},
     structure::{
-        AtMostOne, ChildList, ChildStorage, MoveError, NoChild, NodeKind, OccupiedError, SlotVec,
+        ChildList, ChildStorage, MoveError, NoChild, NodeKind, OccupiedError, OptionStorage,
+        SlotStorage,
     },
 };
 
@@ -30,14 +31,14 @@ pub trait FkStep<PF>: ChildStorage {
     /// The key a child with the full key `fk` is kept under.
     fn key(fk: &Self::Out) -> Self::Key;
 }
-impl<PF: Clone + 'static> FkStep<PF> for AtMostOne {
+impl<PF: Clone + 'static> FkStep<PF> for OptionStorage {
     type Out = PF;
     fn child(parent: &PF, _: ()) -> PF {
         parent.clone()
     }
     fn key(_: &PF) {}
 }
-impl<PF: FkAppend<K>, K: Clone + Eq + 'static> FkStep<PF> for SlotVec<K> {
+impl<PF: FkAppend<K>, K: Clone + Eq + 'static> FkStep<PF> for SlotStorage<K> {
     type Out = PF::Out;
     fn child(parent: &PF, key: K) -> PF::Out {
         parent.append(key)

@@ -13,8 +13,9 @@ This crate gives the mechanism without protocol meaning; the code that
 uses it declares its structure, its parts, their components and calls,
 and what each kind of node can be asked.
 
-- `structure`: node kinds declare their children (a kind and a storage
-  kind each), what a new node starts from, why it ends, and the request it
+- `structure`: node kinds declare their children with `SlotVec<Key, Kind>`
+  for keyed children and `AtMostOne<Kind>` for an optional child. Each kind
+  also declares what a new node starts from, why it ends, and the request it
   handles. A kind is at one place of the structure only. Each part lists
   a share (`Share`) for each kind of node it extends, in `Part::Shares`:
   components, the calls that run there, and its reactions; in the other

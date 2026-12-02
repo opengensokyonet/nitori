@@ -26,7 +26,7 @@ use crate::{
     id::Numbered,
     need::{EmptyPos, OwnKey, Pos, View},
     request::{HandleRequest, NodeRequest},
-    structure::{Child, KeyAddress, NodeKind, Share, SlotVec},
+    structure::{KeyAddress, NodeKind, Share, SlotVec},
     test_fixtures::fixtures::TestClock,
 };
 
@@ -39,15 +39,15 @@ pub struct Arm;
 #[derive(Numbered)]
 pub struct Bud;
 impl NodeKind for Root {
-    type Children = List![Child<Mid, SlotVec<u32>>];
+    type Children = List![SlotVec<u32, Mid>];
     type Request = Shift;
     type Handler = Shifter;
 }
 impl NodeKind for Mid {
-    type Children = List![Child<Arm, SlotVec<u32>>];
+    type Children = List![SlotVec<u32, Arm>];
 }
 impl NodeKind for Arm {
-    type Children = List![Child<Bud, SlotVec<u32>>];
+    type Children = List![SlotVec<u32, Bud>];
 }
 impl NodeKind for Bud {
     type Children = List0;

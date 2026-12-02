@@ -8,14 +8,14 @@ use crate::{
     id::Numbered,
     need::{Pos, View},
     nitori_hetero::List,
-    structure::{Child, NodeKind, SlotVec},
+    structure::{NodeKind, SlotVec},
 };
 
 /// The root.
 #[derive(Numbered)]
 pub struct Root;
 impl NodeKind for Root {
-    type Children = List![Child<Item, SlotVec<u32>>];
+    type Children = List![SlotVec<u32, Item>];
 }
 /// An item, kept by number.
 #[derive(Numbered)]

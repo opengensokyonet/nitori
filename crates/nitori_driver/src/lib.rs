@@ -1,5 +1,5 @@
 #![no_std]
-#![feature(associated_type_defaults)]
+#![feature(associated_type_defaults, type_alias_impl_trait)]
 #![cfg_attr(test, feature(impl_trait_in_assoc_type))]
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]

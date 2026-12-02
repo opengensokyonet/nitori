@@ -8,7 +8,7 @@ use nitori_hetero::{
 };
 
 use super::{
-    Child, ChildIndex,
+    ChildEntry, ChildIndex,
     route::{Locate, LocateIn},
     segmented::FullChildList,
 };
@@ -52,7 +52,7 @@ where
 
 macro_rules! descendant_slots {
     () => { () };
-    ($kind:ident $($rest:ident)*) => { ($kind, descendant_slots!($($rest)*)) };
+    ($entry:ident $($rest:ident)*) => { ($entry::Kind, descendant_slots!($($rest)*)) };
 }
 
 /// Searches the slots of one segment before continuing into its tail.
@@ -93,38 +93,38 @@ impl<K, Tail, C, I, Rest: FindSegmentKid<K, Tail>> PickSegmentKid<K, Tail, (C, I
 
 macro_rules! segment_slots {
     () => { () };
-    (($kind:ident $index:literal) $($rest:tt)*) => {
-        ($kind, In<$index>, segment_slots!($($rest)*))
+    (($entry:ident $index:literal) $($rest:tt)*) => {
+        ($entry::Kind, In<$index>, segment_slots!($($rest)*))
     };
 }
 
 macro_rules! segment_routes {
-    ($list:ident; $(($kind:ident $storage:ident $index:literal))+) => {
-        impl<$($kind, $storage,)+ R: FullChildList + KidKinds>
-            KidKinds for $list<$(Child<$kind, $storage>,)+ R>
+    ($list:ident; $(($entry:ident $index:literal))+) => {
+        impl<$($entry: ChildEntry,)+ R: FullChildList + KidKinds>
+            KidKinds for $list<$($entry,)+ R>
         where
-            descendant_slots!($($kind)+): AppendDescendants<R::Kinds>,
+            descendant_slots!($($entry)+): AppendDescendants<R::Kinds>,
         {
-            type Kinds = <descendant_slots!($($kind)+) as AppendDescendants<R::Kinds>>::Kinds;
+            type Kinds = <descendant_slots!($($entry)+) as AppendDescendants<R::Kinds>>::Kinds;
         }
 
-        impl<K, $($kind, $storage,)+ R: FullChildList>
-            FindInKids<K> for $list<$(Child<$kind, $storage>,)+ R>
+        impl<K, $($entry: ChildEntry,)+ R: FullChildList>
+            FindInKids<K> for $list<$($entry,)+ R>
         where
-            segment_slots!($(($kind $index))+): FindSegmentKid<K, R>,
+            segment_slots!($(($entry $index))+): FindSegmentKid<K, R>,
         {
-            type I = <segment_slots!($(($kind $index))+) as FindSegmentKid<K, R>>::I;
+            type I = <segment_slots!($(($entry $index))+) as FindSegmentKid<K, R>>::I;
         }
     };
 }
 
-segment_routes!(List1; (A SA 0));
-segment_routes!(List2; (A SA 0) (B SB 1));
-segment_routes!(List3; (A SA 0) (B SB 1) (C SC 2));
-segment_routes!(List4; (A SA 0) (B SB 1) (C SC 2) (D SD 3));
-segment_routes!(List5; (A SA 0) (B SB 1) (C SC 2) (D SD 3) (E SE 4));
-segment_routes!(List6; (A SA 0) (B SB 1) (C SC 2) (D SD 3) (E SE 4) (F SF 5));
-segment_routes!(List7; (A SA 0) (B SB 1) (C SC 2) (D SD 3) (E SE 4) (F SF 5) (G SG 6));
+segment_routes!(List1; (A 0));
+segment_routes!(List2; (A 0) (B 1));
+segment_routes!(List3; (A 0) (B 1) (C 2));
+segment_routes!(List4; (A 0) (B 1) (C 2) (D 3));
+segment_routes!(List5; (A 0) (B 1) (C 2) (D 3) (E 4));
+segment_routes!(List6; (A 0) (B 1) (C 2) (D 3) (E 4) (F 5));
+segment_routes!(List7; (A 0) (B 1) (C 2) (D 3) (E 4) (F 5) (G 6));
 
 #[cfg(test)]
 mod tests {
@@ -155,22 +155,22 @@ mod tests {
     #[derive(Numbered)]
     struct Branch;
     impl NodeKind for Branch {
-        type Children = List![Child<Early, AtMostOne>, Child<Late, SlotVec<u16>>];
+        type Children = List![AtMostOne<Early>, SlotVec<u16, Late>];
     }
 
     #[derive(Numbered)]
     struct Root;
     impl NodeKind for Root {
         type Children = List![
-            Child<A, AtMostOne>,
-            Child<B, AtMostOne>,
-            Child<C, AtMostOne>,
-            Child<D, AtMostOne>,
-            Child<E, AtMostOne>,
-            Child<F, AtMostOne>,
-            Child<Branch, SlotVec<u32>>,
-            Child<G, AtMostOne>,
-            Child<H, AtMostOne>,
+            AtMostOne<A>,
+            AtMostOne<B>,
+            AtMostOne<C>,
+            AtMostOne<D>,
+            AtMostOne<E>,
+            AtMostOne<F>,
+            SlotVec<u32, Branch>,
+            AtMostOne<G>,
+            AtMostOne<H>,
         ];
     }
 

@@ -9,13 +9,13 @@ use crate::{
     driver::{child_key_step, child_storage_ref},
     id::Numbered,
     structure::{
-        Child, End, KeyAddress, Node, NodeKind, Share, SlotVec, SlotVecStore, Store, insert,
+        ChildEntry, End, KeyAddress, Node, NodeKind, Share, SlotVec, Store, StoreOf, insert,
         resolve_node,
     },
 };
 
-type Entries = SlotVecStore<LinkId, Node<Entry, Parts>>;
-type Links = SlotVecStore<LinkId, Node<LinkPath, Parts>>;
+type Entries = StoreOf<<SlotVec<LinkId, Entry> as ChildEntry>::Storage, Node<Entry, Parts>>;
+type Links = StoreOf<<SlotVec<LinkId, LinkPath> as ChildEntry>::Storage, Node<LinkPath, Parts>>;
 
 struct Selection<'a> {
     keys: &'a Keys,
@@ -122,7 +122,7 @@ fn stored_entry_keys_are_local_to_each_path() {
 #[derive(Numbered)]
 struct Conn3;
 impl NodeKind for Conn3 {
-    type Children = List![Child<Entry, SlotVec<LinkId>>, Child<LinkPath, SlotVec<PathKey>>];
+    type Children = List![SlotVec<LinkId, Entry>, SlotVec<PathKey, LinkPath>];
 }
 
 #[derive(Numbered)]

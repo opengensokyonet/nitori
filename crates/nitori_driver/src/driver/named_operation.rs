@@ -304,7 +304,7 @@ macro_rules! __compose_operations {
         /// The members borrowed one at a time by this declared operation.
         $vis struct $scope<'a> {
             children: $crate::structure::ChildMut<
-                'a, $crate::structure::SlotVec<$key>,
+                'a, <$crate::structure::SlotVec<$key, $member> as $crate::structure::ChildEntry>::Storage,
                 $member, $crate::call::PartsOf<$q>,
             >,
         }

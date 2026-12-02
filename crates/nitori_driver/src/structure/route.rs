@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 use nitori_hetero::list::{Append, FullList, List, List0, NonEmpty, ToRef, for_list_shapes};
 
 use super::{
-    AtMostOne, ChildIndex, ChildStorage, KeyAddress, KindAt, NodeKind, SlotVec, StorageAt,
+    ChildIndex, ChildStorage, KeyAddress, KindAt, NodeKind, OptionStorage, SlotStorage, StorageAt,
 };
 
 /// A full key with the key `k` of one more level.
@@ -48,13 +48,13 @@ pub trait FkStep<F>: ChildStorage {
     /// The child's full key from its parent's and its own key.
     fn push(parent: &F, key: &Self::Key) -> Self::Out;
 }
-impl<F: Clone + PartialEq + 'static> FkStep<F> for AtMostOne {
+impl<F: Clone + PartialEq + 'static> FkStep<F> for OptionStorage {
     type Out = F;
     fn push(parent: &F, _: &()) -> F {
         parent.clone()
     }
 }
-impl<F, K> FkStep<F> for SlotVec<K>
+impl<F, K> FkStep<F> for SlotStorage<K>
 where
     F: PushKey<K>,
     F::Out: Clone + PartialEq + 'static,
@@ -74,14 +74,14 @@ pub trait SplitKeyRefs<F>: ChildStorage {
     fn split_key_refs(full: F) -> (Self::Key, Self::Rest);
 }
 
-impl<F> SplitKeyRefs<F> for AtMostOne {
+impl<F> SplitKeyRefs<F> for OptionStorage {
     type Rest = F;
     fn split_key_refs(full: F) -> ((), F) {
         ((), full)
     }
 }
 
-impl<'a, K: Clone + Eq + 'static, F: NonEmpty<Head = &'a K>> SplitKeyRefs<F> for SlotVec<K> {
+impl<'a, K: Clone + Eq + 'static, F: NonEmpty<Head = &'a K>> SplitKeyRefs<F> for SlotStorage<K> {
     type Rest = F::Tail;
     fn split_key_refs(full: F) -> (K, Self::Rest) {
         let step = full.pop_head();

@@ -1,6 +1,4 @@
 //! Node kinds and their children.
-use core::marker::PhantomData;
-
 use nitori_hetero::list::List0;
 
 use super::{Address, ChildStorage, KeyRoute};
@@ -10,7 +8,7 @@ use super::{Address, ChildStorage, KeyRoute};
 /// A kind names the same children wherever it is used; two structures
 /// that need different children use different kinds.
 pub trait NodeKind: 'static + Sized {
-    /// The children, a canonical list of [`Child`]`<kind, storage kind>`.
+    /// The children, a canonical list of [`ChildEntry`] types.
     type Children: ChildList;
     /// Why a node of this kind is asked to end, when the one ending it
     /// gives a reason; `()` by default.
@@ -32,9 +30,7 @@ pub trait NodeKind: 'static + Sized {
 }
 
 /// The kind and the storage kind of the first child of an empty list of
-/// children: there is none, and neither has a value. Only a placeholder
-/// for the empty list: a `Child<NoChild, NoChild>` written into a
-/// structure can never be added, since its key and start have no value.
+/// children: there is none, and neither has a value.
 pub enum NoChild {}
 impl NodeKind for NoChild {
     type Children = List0;
@@ -79,9 +75,19 @@ impl<N> super::Store<N, !, !> for NoStore {
     }
 }
 
-/// A child in a [`NodeKind::Children`] list: the kind `K`, kept by the
-/// storage kind `S`.
-pub struct Child<K, S>(PhantomData<fn() -> (K, S)>);
+/// An entry in a [`NodeKind::Children`] list: the child's kind and how its
+/// parent keeps it. Implemented by [`SlotVec`](super::SlotVec) and
+/// [`AtMostOne`](super::AtMostOne).
+pub trait ChildEntry: sealed::Sealed + 'static {
+    /// The child's kind.
+    type Kind: NodeKind;
+    /// How the parent keeps children of this kind.
+    type Storage: ChildStorage;
+}
+
+pub(crate) mod sealed {
+    pub trait Sealed {}
+}
 
 /// A list of children; the addresses below a node follow from it alone.
 pub trait ChildList: 'static {

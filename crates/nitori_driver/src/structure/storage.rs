@@ -2,6 +2,8 @@
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
+use super::{ChildEntry, NodeKind, kind};
+
 /// The place a node was to go in is taken; the node comes back.
 #[derive(Debug)]
 pub struct Occupied<N>(pub N);
@@ -47,9 +49,8 @@ pub trait Store<N, K, H>: Default {
 /// the segment of the address each adds, the handle the driver keeps, and
 /// the store.
 ///
-/// The structure chooses it for each child; the host does not replace it.
-/// The storage kinds are this crate's ([`AtMostOne`], [`SlotVec`]): the
-/// driver knows how to lend each, so the trait is sealed.
+/// A [`ChildEntry`] chooses the storage for its kind. The trait is sealed
+/// so the driver can lend each kind of store.
 pub trait ChildStorage: sealed::Sealed + 'static {
     /// The key of a child under its parent.
     type Key: Clone + Eq + 'static;
@@ -72,9 +73,17 @@ pub type StoreOf<S, N> = <S as ChildStorage>::Store<N>;
 ///
 /// For what appears and goes away over time under a node, such as a layer
 /// that exists only in some phases.
-pub struct AtMostOne;
-impl sealed::Sealed for AtMostOne {}
-impl ChildStorage for AtMostOne {
+pub struct AtMostOne<N>(PhantomData<fn() -> N>);
+impl<N> kind::sealed::Sealed for AtMostOne<N> {}
+impl<N: NodeKind> ChildEntry for AtMostOne<N> {
+    type Kind = N;
+    type Storage = OptionStorage;
+}
+
+/// Stores at most one child.
+pub struct OptionStorage;
+impl sealed::Sealed for OptionStorage {}
+impl ChildStorage for OptionStorage {
     type Key = ();
     type Handle = ();
     type Store<N> = Option<N>;
@@ -115,17 +124,41 @@ impl<N> Store<N, (), ()> for Option<N> {
 
 /// Any number of children told apart by a key `K`: the handle is the index
 /// of a slot, freed slots are reused, finding a key is linear.
-pub struct SlotVec<K>(PhantomData<fn() -> K>);
-impl<K> sealed::Sealed for SlotVec<K> {}
-impl<K: Clone + Eq + 'static> ChildStorage for SlotVec<K> {
-    type Key = K;
-    type Handle = usize;
-    type Store<N> = SlotVecStore<K, N>;
+pub struct SlotVec<K, N>(PhantomData<fn() -> (K, N)>);
+impl<K, N> kind::sealed::Sealed for SlotVec<K, N> {}
+impl<K: Clone + Eq + 'static, N: NodeKind> ChildEntry for SlotVec<K, N> {
+    type Kind = N;
+    type Storage = SlotStorage<K>;
 }
 
-/// The store of [`SlotVec`]: slots holding a key and a node, or empty.
-pub struct SlotVecStore<K, N> {
-    pub(crate) slots: Vec<Option<(K, N)>>,
+/// Stores keyed children in reusable slots.
+pub struct SlotStorage<K>(PhantomData<fn() -> K>);
+impl<K> sealed::Sealed for SlotStorage<K> {}
+impl<K: Clone + Eq + 'static> ChildStorage for SlotStorage<K> {
+    type Key = K;
+    type Handle = usize;
+    type Store<N> = projected::SlotVecStore<K, N>;
+}
+
+mod projected {
+    use super::Store;
+
+    // Keep the concrete store private while exposing its Store interface.
+    pub type SlotVecStore<K: Clone + Eq, N> = impl Store<N, K, usize>;
+
+    #[expect(
+        dead_code,
+        reason = "defines the type of the public storage projection"
+    )]
+    #[define_opaque(SlotVecStore)]
+    fn store<K: Clone + Eq, N>() -> SlotVecStore<K, N> {
+        super::SlotVecStore::<K, N>::default()
+    }
+}
+
+/// The store of [`SlotVec`], with an empty slot for each removed child.
+pub(crate) struct SlotVecStore<K, N> {
+    slots: Vec<Option<(K, N)>>,
 }
 impl<K, N> Default for SlotVecStore<K, N> {
     fn default() -> Self {

@@ -7,7 +7,7 @@ use nitori_hetero::{
 };
 
 use super::{
-    Address, Child, ChildIndex, ChildList, ChildOfKind, ChildStorage, KeyRoute, NoChild, NodeKind,
+    Address, ChildEntry, ChildIndex, ChildList, ChildOfKind, ChildStorage, KeyRoute, NoChild,
 };
 
 /// A child list segment that can be the tail of another segment.
@@ -31,25 +31,28 @@ impl ChildList for List0 {
 
 impl FullChildList for List0 {}
 
+type EntryHandle<E> = <<E as ChildEntry>::Storage as ChildStorage>::Handle;
+type EntryKey<E> = <<E as ChildEntry>::Storage as ChildStorage>::Key;
+
 macro_rules! child_segment {
     ($list:ident, $sum:ident;
-        ($head:ident $head_store:ident $first:ident $zero:literal) $($slot:tt)*
+        ($head:ident $first:ident $zero:literal) $($slot:tt)*
     ) => {
-        child_segment!(@list $list, $sum [$head $head_store];
-            ($head $head_store $first $zero) $($slot)*);
-        child_segment!(@indices $list, $sum [($head $head_store $first $zero) $($slot)*];
-            ($head $head_store $first $zero) $($slot)*);
+        child_segment!(@list $list, $sum [$head];
+            ($head $first $zero) $($slot)*);
+        child_segment!(@indices $list, $sum [($head $first $zero) $($slot)*];
+            ($head $first $zero) $($slot)*);
     };
-    (@list $list:ident, $sum:ident [$head:ident $head_store:ident];
-        $(($kind:ident $storage:ident $variant:ident $index:literal))+
+    (@list $list:ident, $sum:ident [$head:ident];
+        $(($entry:ident $variant:ident $index:literal))+
     ) => {
-        impl<$($kind: NodeKind, $storage: ChildStorage,)+ R: FullChildList>
-            ChildList for $list<$(Child<$kind, $storage>,)+ R>
+        impl<$($entry: ChildEntry,)+ R: FullChildList>
+            ChildList for $list<$($entry,)+ R>
         {
-            type Addr = $sum<$(($storage::Handle, Address<$kind>),)+ R::Addr>;
-            type KeyAddr = $sum<$(($storage::Key, KeyRoute<$kind>),)+ R::KeyAddr>;
-            type HeadKind = $head;
-            type HeadStorage = $head_store;
+            type Addr = $sum<$((EntryHandle<$entry>, Address<$entry::Kind>),)+ R::Addr>;
+            type KeyAddr = $sum<$((EntryKey<$entry>, KeyRoute<$entry::Kind>),)+ R::KeyAddr>;
+            type HeadKind = $head::Kind;
+            type HeadStorage = $head::Storage;
             type Tail = <Self as NonEmpty>::Tail;
             type SegmentTail = R;
 
@@ -72,8 +75,8 @@ macro_rules! child_segment {
             }
         }
 
-        impl<I, $($kind: NodeKind, $storage: ChildStorage,)+ R: FullChildList + ChildIndex<I>>
-            ChildIndex<Next<I>> for $list<$(Child<$kind, $storage>,)+ R>
+        impl<I, $($entry: ChildEntry,)+ R: FullChildList + ChildIndex<I>>
+            ChildIndex<Next<I>> for $list<$($entry,)+ R>
         {
             type Kind = R::Kind;
             type Storage = R::Storage;
@@ -101,45 +104,45 @@ macro_rules! child_segment {
             }
         }
 
-        impl<CK, I, $($kind: NodeKind, $storage: ChildStorage,)+ R: FullChildList + ChildOfKind<CK, I>>
-            ChildOfKind<CK, Next<I>> for $list<$(Child<$kind, $storage>,)+ R> {}
+        impl<CK, I, $($entry: ChildEntry,)+ R: FullChildList + ChildOfKind<CK, I>>
+            ChildOfKind<CK, Next<I>> for $list<$($entry,)+ R> {}
 
-        child_segment!(@full $list; $(($kind $storage))+);
+        child_segment!(@full $list; $(($entry))+);
     };
-    (@full List7; $(($kind:ident $storage:ident))+) => {
-        impl<$($kind: NodeKind, $storage: ChildStorage,)+ R: FullChildList> FullChildList
-            for List7<$(Child<$kind, $storage>,)+ R> {}
+    (@full List7; $(($entry:ident))+) => {
+        impl<$($entry: ChildEntry,)+ R: FullChildList> FullChildList
+            for List7<$($entry,)+ R> {}
     };
     (@full $list:ident; $($slot:tt)+) => {};
     (@indices $list:ident, $sum:ident $all:tt; $($slot:tt)+) => {
         $(child_segment!(@index $list, $sum $all; $slot);)+
     };
     (@index $list:ident, $sum:ident
-        [$(($kind:ident $storage:ident $variant:ident $index:literal))+];
-        ($target:ident $target_store:ident $selected:ident $position:literal)
+        [$(($entry:ident $variant:ident $index:literal))+];
+        ($target:ident $selected:ident $position:literal)
     ) => {
-        impl<$($kind: NodeKind, $storage: ChildStorage,)+ R: FullChildList>
-            ChildIndex<In<$position>> for $list<$(Child<$kind, $storage>,)+ R>
+        impl<$($entry: ChildEntry,)+ R: FullChildList>
+            ChildIndex<In<$position>> for $list<$($entry,)+ R>
         {
-            type Kind = $target;
-            type Storage = $target_store;
+            type Kind = $target::Kind;
+            type Storage = $target::Storage;
 
-            fn inject(handle: $target_store::Handle, below: Address<$target>) -> Self::Addr {
+            fn inject(handle: EntryHandle<$target>, below: Address<$target::Kind>) -> Self::Addr {
                 $sum::$selected((handle, below))
             }
 
-            fn project(addr: &Self::Addr) -> Option<($target_store::Handle, Address<$target>)> {
+            fn project(addr: &Self::Addr) -> Option<(EntryHandle<$target>, Address<$target::Kind>)> {
                 match addr {
                     $sum::$selected(entry) => Some(*entry),
                     _ => None,
                 }
             }
 
-            fn inject_key(key: $target_store::Key, below: KeyRoute<$target>) -> Self::KeyAddr {
+            fn inject_key(key: EntryKey<$target>, below: KeyRoute<$target::Kind>) -> Self::KeyAddr {
                 $sum::$selected((key, below))
             }
 
-            fn project_key(addr: &Self::KeyAddr) -> Option<(&$target_store::Key, &KeyRoute<$target>)> {
+            fn project_key(addr: &Self::KeyAddr) -> Option<(&EntryKey<$target>, &KeyRoute<$target::Kind>)> {
                 match addr {
                     $sum::$selected((key, below)) => Some((key, below)),
                     _ => None,
@@ -147,18 +150,18 @@ macro_rules! child_segment {
             }
         }
 
-        impl<$($kind: NodeKind, $storage: ChildStorage,)+ R: FullChildList>
-            ChildOfKind<$target, In<$position>> for $list<$(Child<$kind, $storage>,)+ R> {}
+        impl<$($entry: ChildEntry,)+ R: FullChildList>
+            ChildOfKind<$target::Kind, In<$position>> for $list<$($entry,)+ R> {}
     };
 }
 
-child_segment!(List1, Sum1; (A SA V0 0));
-child_segment!(List2, Sum2; (A SA V0 0) (B SB V1 1));
-child_segment!(List3, Sum3; (A SA V0 0) (B SB V1 1) (C SC V2 2));
-child_segment!(List4, Sum4; (A SA V0 0) (B SB V1 1) (C SC V2 2) (D SD V3 3));
-child_segment!(List5, Sum5; (A SA V0 0) (B SB V1 1) (C SC V2 2) (D SD V3 3) (E SE V4 4));
-child_segment!(List6, Sum6; (A SA V0 0) (B SB V1 1) (C SC V2 2) (D SD V3 3) (E SE V4 4) (F SF V5 5));
-child_segment!(List7, Sum7; (A SA V0 0) (B SB V1 1) (C SC V2 2) (D SD V3 3) (E SE V4 4) (F SF V5 5) (G SG V6 6));
+child_segment!(List1, Sum1; (A V0 0));
+child_segment!(List2, Sum2; (A V0 0) (B V1 1));
+child_segment!(List3, Sum3; (A V0 0) (B V1 1) (C V2 2));
+child_segment!(List4, Sum4; (A V0 0) (B V1 1) (C V2 2) (D V3 3));
+child_segment!(List5, Sum5; (A V0 0) (B V1 1) (C V2 2) (D V3 3) (E V4 4));
+child_segment!(List6, Sum6; (A V0 0) (B V1 1) (C V2 2) (D V3 3) (E V4 4) (F V5 5));
+child_segment!(List7, Sum7; (A V0 0) (B V1 1) (C V2 2) (D V3 3) (E V4 4) (F V5 5) (G V6 6));
 
 #[cfg(test)]
 mod tests {
@@ -166,7 +169,7 @@ mod tests {
     use nitori_hetero::list::List;
 
     use super::*;
-    use crate::structure::{AtMostOne, End, KeyAddress, PathFrom, SlotVec, Step};
+    use crate::structure::{AtMostOne, End, KeyAddress, NodeKind, PathFrom, SlotVec, Step};
 
     struct Leaf<const N: usize>;
     impl<const N: usize> NodeKind for Leaf<N> {
@@ -175,21 +178,21 @@ mod tests {
 
     struct Branch;
     impl NodeKind for Branch {
-        type Children = List![Child<Leaf<8>, SlotVec<u16>>, Child<Leaf<9>, SlotVec<u16>>];
+        type Children = List![SlotVec<u16, Leaf<8>>, SlotVec<u16, Leaf<9>>];
     }
 
     struct Root;
     impl NodeKind for Root {
         type Children = List![
-            Child<Leaf<0>, AtMostOne>,
-            Child<Leaf<1>, AtMostOne>,
-            Child<Leaf<2>, AtMostOne>,
-            Child<Leaf<3>, AtMostOne>,
-            Child<Leaf<4>, AtMostOne>,
-            Child<Leaf<5>, AtMostOne>,
-            Child<Leaf<6>, AtMostOne>,
-            Child<Leaf<7>, AtMostOne>,
-            Child<Branch, SlotVec<String>>,
+            AtMostOne<Leaf<0>>,
+            AtMostOne<Leaf<1>>,
+            AtMostOne<Leaf<2>>,
+            AtMostOne<Leaf<3>>,
+            AtMostOne<Leaf<4>>,
+            AtMostOne<Leaf<5>>,
+            AtMostOne<Leaf<6>>,
+            AtMostOne<Leaf<7>>,
+            SlotVec<String, Branch>,
         ];
     }
 

@@ -5,7 +5,7 @@ use nitori_hetero::{
     position::{In, Next},
 };
 
-use super::{Child, ChildList, ChildStorage, NodeKind, segmented::FullChildList};
+use super::{ChildEntry, ChildList, segmented::FullChildList};
 use crate::{
     call::{__pack::ProveChildren, Composition, KindsOf},
     driver::{ChildOps, ChildOpsList, ChildPos, Core, NoChildOps, NthChildOps},
@@ -24,34 +24,34 @@ impl<Q: Composition, PF> ChildOpsList<Q, PF, List0> for List0 {
 }
 
 macro_rules! child_edits {
-    ($list:ident; $(($kind:ident $storage:ident $index:ident $plan:ident)),+) => {
-        impl<Q, $($kind, $storage, $index,)+ R, RI> ProveChildren<Q, $list<$($index,)+ RI>>
-            for $list<$(Child<$kind, $storage>,)+ R>
+    ($list:ident; $(($entry:ident $index:ident $plan:ident)),+) => {
+        impl<Q, $($entry, $index,)+ R, RI> ProveChildren<Q, $list<$($index,)+ RI>>
+            for $list<$($entry,)+ R>
         where
             Q: Composition,
-            $($kind: NodeKind, $storage: ChildStorage,)+
-            KindsOf<Q>: $(Lookup<$kind, $index> +)+ Sized,
+            $($entry: ChildEntry,)+
+            KindsOf<Q>: $(Lookup<$entry::Kind, $index> +)+ Sized,
             R: FullChildList + ProveChildren<Q, RI, Out: FullList>,
             RI: FullList,
         {
             type Out = $list<$(ChildPos<$index>,)+ R::Out>;
         }
 
-        impl<Q, PF, $($kind, $storage, $plan,)+ Rest, R>
-            ChildOpsList<Q, PF, $list<$(Child<$kind, $storage>,)+ R>>
+        impl<Q, PF, $($entry, $plan,)+ Rest, R>
+            ChildOpsList<Q, PF, $list<$($entry,)+ R>>
             for $list<$($plan,)+ Rest>
         where
             Q: Composition,
-            $($kind: NodeKind, $storage: ChildStorage, $plan: ChildOps<Q, PF, $kind, $storage>,)+
+            $($entry: ChildEntry, $plan: ChildOps<Q, PF, $entry::Kind, $entry::Storage>,)+
             R: FullChildList,
             Rest: FullList + ChildOpsList<Q, PF, R>,
             <Self as NonEmpty>::Head: ChildOps<
                 Q, PF,
-                <$list<$(Child<$kind, $storage>,)+ R> as ChildList>::HeadKind,
-                <$list<$(Child<$kind, $storage>,)+ R> as ChildList>::HeadStorage,
+                <$list<$($entry,)+ R> as ChildList>::HeadKind,
+                <$list<$($entry,)+ R> as ChildList>::HeadStorage,
             >,
             <Self as NonEmpty>::Tail: ChildOpsList<
-                Q, PF, <$list<$(Child<$kind, $storage>,)+ R> as ChildList>::Tail,
+                Q, PF, <$list<$($entry,)+ R> as ChildList>::Tail,
             >,
         {
             type Head = <Self as NonEmpty>::Head;
@@ -60,8 +60,8 @@ macro_rules! child_edits {
 
             fn rekey_child(core: &mut Core<Q>, parent: &PF, child: u32, kind: usize) {
                 $(
-                    if <$plan as ChildOps<Q, PF, $kind, $storage>>::kind() == kind {
-                        <$plan as ChildOps<Q, PF, $kind, $storage>>::rekey_under(core, parent, child);
+                    if <$plan as ChildOps<Q, PF, $entry::Kind, $entry::Storage>>::kind() == kind {
+                        <$plan as ChildOps<Q, PF, $entry::Kind, $entry::Storage>>::rekey_under(core, parent, child);
                         return;
                     }
                 )+
@@ -71,13 +71,13 @@ macro_rules! child_edits {
     };
 }
 
-child_edits!(List1; (A Sa Ia Pa));
-child_edits!(List2; (A Sa Ia Pa), (B Sb Ib Pb));
-child_edits!(List3; (A Sa Ia Pa), (B Sb Ib Pb), (C Sc Ic Pc));
-child_edits!(List4; (A Sa Ia Pa), (B Sb Ib Pb), (C Sc Ic Pc), (D Sd Id Pd));
-child_edits!(List5; (A Sa Ia Pa), (B Sb Ib Pb), (C Sc Ic Pc), (D Sd Id Pd), (E Se Ie Pe));
-child_edits!(List6; (A Sa Ia Pa), (B Sb Ib Pb), (C Sc Ic Pc), (D Sd Id Pd), (E Se Ie Pe), (F Sf If Pf));
-child_edits!(List7; (A Sa Ia Pa), (B Sb Ib Pb), (C Sc Ic Pc), (D Sd Id Pd), (E Se Ie Pe), (F Sf If Pf), (G Sg Ig Pg));
+child_edits!(List1; (A Ia Pa));
+child_edits!(List2; (A Ia Pa), (B Ib Pb));
+child_edits!(List3; (A Ia Pa), (B Ib Pb), (C Ic Pc));
+child_edits!(List4; (A Ia Pa), (B Ib Pb), (C Ic Pc), (D Id Pd));
+child_edits!(List5; (A Ia Pa), (B Ib Pb), (C Ic Pc), (D Id Pd), (E Ie Pe));
+child_edits!(List6; (A Ia Pa), (B Ib Pb), (C Ic Pc), (D Id Pd), (E Ie Pe), (F If Pf));
+child_edits!(List7; (A Ia Pa), (B Ib Pb), (C Ic Pc), (D Id Pd), (E Ie Pe), (F If Pf), (G Ig Pg));
 
 impl<Q: Composition, PF, L: ChildList, X: ChildOpsList<Q, PF, L>> NthChildOps<Q, PF, L, In<0>>
     for X
@@ -123,19 +123,17 @@ mod tests {
         driver::{BuildChild, Driver, Edit, HandlerFor},
         id::Numbered,
         request::{HandleRequest, NodeRequest},
-        structure::{AtMostOne, KeyAddress, SlotVec},
+        structure::{AtMostOne, KeyAddress, NodeKind, SlotVec},
         test_fixtures::fixtures::TestClock,
     };
-
-    use super::*;
 
     #[derive(Numbered)]
     struct Root;
     impl NodeKind for Root {
         type Children = List![
-            Child<A, AtMostOne>, Child<B, AtMostOne>, Child<C, AtMostOne>,
-            Child<D, AtMostOne>, Child<E, AtMostOne>, Child<F, AtMostOne>,
-            Child<G, AtMostOne>, Child<Last, SlotVec<u32>>,
+            AtMostOne<A>, AtMostOne<B>, AtMostOne<C>,
+            AtMostOne<D>, AtMostOne<E>, AtMostOne<F>,
+            AtMostOne<G>, SlotVec<u32, Last>,
         ];
         type Request = u32;
         type Handler = AddLast;

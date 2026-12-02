@@ -14,7 +14,7 @@ use crate::{
     component::Held,
     id::Numbered,
     react::{NodeEnding, NodeStarted, ReactsTo},
-    structure::{AtMostOne, Child, End, Node, NodeKind, Share, SlotVec, insert},
+    structure::{AtMostOne, End, Node, NodeKind, Share, SlotVec, insert},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,27 +75,27 @@ impl NodeKind for Recovery {
 #[derive(Numbered)]
 pub struct LinkPath;
 impl NodeKind for LinkPath {
-    type Children = List![Child<Recovery, AtMostOne>];
+    type Children = List![AtMostOne<Recovery>];
     type Start = u64;
     type EndReason = u8;
 }
 #[derive(Numbered)]
 pub struct LogicalPath;
 impl NodeKind for LogicalPath {
-    type Children = List![Child<Entry, SlotVec<LinkId>>, Child<LinkPath, SlotVec<LinkId>>];
+    type Children = List![SlotVec<LinkId, Entry>, SlotVec<LinkId, LinkPath>];
 }
 /// A connection can be asked to close, for a code.
 #[derive(Numbered)]
 pub struct Conn1;
 impl NodeKind for Conn1 {
-    type Children = List![Child<LogicalPath, SlotVec<PathKey>>];
+    type Children = List![SlotVec<PathKey, LogicalPath>];
     type Request = CloseConn;
     type Handler = Closing;
 }
 #[derive(Numbered)]
 pub struct Conn2;
 impl NodeKind for Conn2 {
-    type Children = List![Child<Entry, SlotVec<LinkId>>, Child<LinkPath, SlotVec<LinkId>>];
+    type Children = List![SlotVec<LinkId, Entry>, SlotVec<LinkId, LinkPath>];
     type Request = CloseConn;
     type Handler = Closing;
 }

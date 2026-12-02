@@ -25,7 +25,7 @@ use crate::{
         ComponentWaker, Mut, OwnKey, Pos, Ref, RequestBox, Requests, View, WakeBox, WakerOf, Wakes,
     },
     request::{HandleRequest, NodeRequest},
-    structure::{Child, KeyAddress, NodeKind, Share, SlotVec},
+    structure::{KeyAddress, NodeKind, Share, SlotVec},
     test_fixtures::fixtures::TestClock,
 };
 
@@ -72,7 +72,7 @@ pub enum Level {
 #[derive(Numbered)]
 pub struct Top;
 impl NodeKind for Top {
-    type Children = List![Child<Leaf, SlotVec<u32>>];
+    type Children = List![SlotVec<u32, Leaf>];
     type Request = TopAsk;
     type Handler = TopHandler;
 }
@@ -81,7 +81,7 @@ impl NodeKind for Top {
 #[derive(Numbered)]
 pub struct Leaf;
 impl NodeKind for Leaf {
-    type Children = List![Child<Twig, SlotVec<u32>>];
+    type Children = List![SlotVec<u32, Twig>];
     type Start = Vec<Step>;
     type EndReason = u8;
     type Request = u8;

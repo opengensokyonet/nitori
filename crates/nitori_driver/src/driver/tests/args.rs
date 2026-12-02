@@ -14,7 +14,7 @@ use crate::{
     id::Numbered,
     need::{EmptyPos, Pos, View},
     request::{HandleRequest, NodeRequest},
-    structure::{Child, KeyAddress, NodeKind, Share, SlotVec},
+    structure::{KeyAddress, NodeKind, Share, SlotVec},
     test_fixtures::fixtures::TestClock,
 };
 
@@ -22,7 +22,7 @@ use crate::{
 #[derive(Numbered)]
 struct Top;
 impl NodeKind for Top {
-    type Children = List![Child<Leaf, SlotVec<u32>>];
+    type Children = List![SlotVec<u32, Leaf>];
     type Request = u32;
     type Handler = Adding;
 }

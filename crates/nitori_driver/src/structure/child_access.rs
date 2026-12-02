@@ -1,6 +1,6 @@
 //! Element access to a live node's child store.
 
-use super::{AtMostOne, ChildStorage, ChildStores, KindFor, Node, NodeMut, Store, StoreOf};
+use super::{ChildStorage, ChildStores, KindFor, Node, NodeMut, OptionStorage, Store, StoreOf};
 
 /// Shared access to one kind of child under a node.
 pub struct ChildRef<'a, S: ChildStorage, K: KindFor<P>, P> {
@@ -48,7 +48,7 @@ impl<'a, S: ChildStorage, K: KindFor<P>, P> ChildRef<'a, S, K, P> {
     }
 }
 
-impl<'a, K: KindFor<P>, P> ChildRef<'a, AtMostOne, K, P> {
+impl<'a, K: KindFor<P>, P> ChildRef<'a, OptionStorage, K, P> {
     /// The only child, when present.
     pub fn as_ref(self) -> Option<&'a Node<K, P>> {
         self.get(())
@@ -63,9 +63,9 @@ impl<'a, K: KindFor<P>, P> ChildRef<'a, AtMostOne, K, P> {
 /// An exclusive view of a single child cannot take the node out of its slot.
 ///
 /// ```compile_fail,E0599
-/// use nitori_driver::structure::{AtMostOne, ChildMut, KindFor};
+/// use nitori_driver::structure::{AtMostOne, ChildEntry, ChildMut, KindFor};
 ///
-/// fn remove<K: KindFor<P>, P>(mut child: ChildMut<'_, AtMostOne, K, P>) {
+/// fn remove<K: KindFor<P>, P>(mut child: ChildMut<'_, <AtMostOne<K> as ChildEntry>::Storage, K, P>) {
 ///     child.take();
 /// }
 /// ```
@@ -136,7 +136,7 @@ impl<'a, S: ChildStorage, K: KindFor<P>, P: 'a> ChildMut<'a, S, K, P> {
     }
 }
 
-impl<'a, K: KindFor<P>, P: 'a> ChildMut<'a, AtMostOne, K, P> {
+impl<'a, K: KindFor<P>, P: 'a> ChildMut<'a, OptionStorage, K, P> {
     /// The only child, when present.
     pub fn as_ref(&self) -> Option<&Node<K, P>> {
         self.get(())
