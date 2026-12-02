@@ -223,7 +223,7 @@ pub(crate) fn set_now<Q: Composition>(
 #[macro_export]
 macro_rules! __migration_composition {
     ($($body:tt)*) => {
-       $crate::__compose_registered! { component_visibility [pub fields numbered]; $($body)* }
+       $crate::__compose_registered! { operation_mode migration; component_visibility [pub fields numbered]; $($body)* }
     };
 }
 
@@ -232,6 +232,7 @@ macro_rules! __migration_composition {
 #[macro_export]
 macro_rules! __compose_registered {
     (
+        operation_mode $operation_mode:ident;
         component_visibility [$field_vis:vis fields $waker_mode:ident];
         impl for $q:ty: $root:ty, $parts:ty, $clock:ty, $priority:ty $(, $contributions:ty)?;
         $vis:vis root_view $view:ident, $wakers:ident $(from $root_storage:ident)? {
@@ -259,7 +260,7 @@ macro_rules! __compose_registered {
             $([$($share)::+]($($args)*)),*
         );
         $crate::__collect_operations!(
-            @collect [$q; $ops_vis $ops] [];
+            @collect [$q; $ops_vis $ops; $operation_mode] [];
             $([$($ops_share)::+]($($ops_args)*)),*
         );
         $( $crate::__compose_registered!(@node_views [$q; $field_vis fields $waker_mode] $($views)*);)?
@@ -297,7 +298,7 @@ macro_rules! __compose_registered {
             $([$($share)::+]($($args)*)),*
         );
     )*};
-    (component_visibility [$field_vis:vis fields $waker_mode:ident]; impl for $($declaration:tt)*) => {
+    (operation_mode $operation_mode:ident; component_visibility [$field_vis:vis fields $waker_mode:ident]; impl for $($declaration:tt)*) => {
         ::core::compile_error!("declare root_view, operations and kind_tables for this composition");
     };
     (@make_pack $q:ty; [$pack:ident]) => {

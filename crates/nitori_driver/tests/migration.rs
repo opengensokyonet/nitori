@@ -315,6 +315,13 @@ mod tree {
                     on [Path] from [PathView<'a>] {
                         lend PathFields { mut path_mark: PathMark }
                     }
+                children paths [PathsPlan] [Paths] on [Conn] via []
+                    children [Path, u32] [PathsLoan] {}
+                children edit_links [EditLinksPlan] [Links] on [Path] via [[Conn => Path]]
+                    children [Link, u32] [LinksLoan] {
+                        read ReadLink { ref link_value: LinkValue }
+                        update UpdateLink { mut link_value: LinkValue }
+                    }
                 component [LinkPlan] [LinkLoan] owner [OldPart] state [LinkValue]
                     on [Link] from [LinkView<'a>] {
                         lend LinkFields { mut link_value: LinkValue }
@@ -367,8 +374,7 @@ mod tree {
         }
     }
 
-    #[test]
-    fn a_migrated_call_borrows_and_fires_on_an_old_named_tree() {
+    fn tree_with_links() -> (Driver<Q>, KeyAddress<Conn, Path>) {
         let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
         let root = KeyAddress::here();
         let path = KeyAddress::<Conn, Conn>::child::<Path, _>(1);
@@ -385,6 +391,12 @@ mod tree {
             }),
             Ok(Some(()))
         );
+        (driver, path)
+    }
+
+    #[test]
+    fn a_migrated_call_borrows_and_fires_on_an_old_named_tree() {
+        let (mut driver, path) = tree_with_links();
         assert_eq!(driver.operate(&path, |view| view.path_mark.0), Ok(Some(0)));
         assert!(
             Pin::new(&mut driver)
@@ -405,5 +417,37 @@ mod tree {
                 Ok(Some(expected))
             );
         }
+    }
+
+    #[test]
+    fn old_children_lists_and_borrows_members_in_storage_order() {
+        let (mut driver, path) = tree_with_links();
+        assert_eq!(
+            driver.operate_named().paths(&KeyAddress::here(), |paths| {
+                paths.keys().copied().collect::<Vec<_>>()
+            }),
+            Ok(Some(vec![1])),
+        );
+        assert_eq!(
+            driver.operate_named().edit_links(&path, |mut links| {
+                let keys = links.keys().copied().collect::<Vec<_>>();
+                let mut values = Vec::new();
+                links.for_each_mut(|&key, mut loan| {
+                    let before = loan.read().link_value.0;
+                    loan.update().link_value.0 += key;
+                    values.push((key, before, loan.read().link_value.0));
+                });
+                (keys, values)
+            }),
+            Ok(Some((vec![7, 8], vec![(7, 2, 9), (8, 4, 12)]))),
+        );
+        let updated = KeyAddress::<Conn, Conn>::below::<Path, _, Link>(
+            1,
+            KeyAddress::<Path, Path>::child::<Link, _>(7),
+        );
+        assert_eq!(
+            driver.operate(&updated, |view| view.link_value.0),
+            Ok(Some(9))
+        );
     }
 }

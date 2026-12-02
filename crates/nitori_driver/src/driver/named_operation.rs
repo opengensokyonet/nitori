@@ -1,5 +1,7 @@
 //! Composition-specific external operations declared by the parts.
 
+mod migration_children;
+
 use core::marker::PhantomData;
 
 use super::{
@@ -155,7 +157,7 @@ impl<Q: Composition> Driver<Q> {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __compose_operations {
-    ([$q:ty; $vis:vis $ops:ident] [$([$($declarations:tt)*])*]) => {
+    ([$q:ty; $vis:vis $ops:ident; $operation_mode:ident] [$([$($declarations:tt)*])*]) => {
         /// The operations declared by the parts of this composition.
         $vis struct $ops<'d> {
             driver: &'d mut $crate::driver::Driver<$q>,
@@ -169,11 +171,11 @@ macro_rules! __compose_operations {
             }
         }
 
-        $($crate::__compose_operations!(@register [$q; $vis $ops] $($declarations)*);)*
+        $($crate::__compose_operations!(@register [$q; $vis $ops; $operation_mode] $($declarations)*);)*
     };
     (@register $target:tt) => {};
     (
-        @register [$q:ty; $vis:vis $ops:ident]
+        @register [$q:ty; $vis:vis $ops:ident; $operation_mode:ident]
         reaction [$runner:ident] [$loan:ident] point [$point:ty] on [$kind:ty]
         from [$source:ty] migration_reaction [$reaction:ty] {
             |$view:ident, $payload:ident| $body:block
@@ -207,11 +209,11 @@ macro_rules! __compose_operations {
             }
         }
 
-        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+        $crate::__compose_operations!(@register [$q; $vis $ops; $operation_mode] $($tail)*);
     };
 
     (
-        @register [$q:ty; $vis:vis $ops:ident]
+        @register [$q:ty; $vis:vis $ops:ident; $operation_mode:ident]
         call [$marker:ty] needs [$base:ty] on [$kind:ty] {
             |$root:ident, $at:ident, $context:ident, $f:ident| $body:block
         }
@@ -222,29 +224,29 @@ macro_rules! __compose_operations {
             { |$root, $at, $context, $f| $body }
         }
 
-        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+        $crate::__compose_operations!(@register [$q; $vis $ops; $operation_mode] $($tail)*);
     };
 
     (
-        @register [$q:ty; $vis:vis $ops:ident]
+        @register [$q:ty; $vis:vis $ops:ident; $operation_mode:ident]
         build $mode:ident [$plan:ident] on [$kind:ty] $body:tt
         $($tail:tt)*
     ) => {
         $crate::__compose_construction_plan!([$q; $vis] $mode [$plan] on [$kind] $body);
-        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+        $crate::__compose_operations!(@register [$q; $vis $ops; $operation_mode] $($tail)*);
     };
     (
-        @register [$q:ty; $vis:vis $ops:ident]
+        @register [$q:ty; $vis:vis $ops:ident; $operation_mode:ident]
         component [$plan:ident] owner [$owner:ty] state [$component:ty]
         on [$kind:ty] $body:tt
         $($tail:tt)*
     ) => {
         $crate::__compose_component_plan!([$q; $vis] [$plan] owner [$owner] state [$component]
             on [$kind] $body);
-        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+        $crate::__compose_operations!(@register [$q; $vis $ops; $operation_mode] $($tail)*);
     };
     (
-        @register [$q:ty; $vis:vis $ops:ident]
+        @register [$q:ty; $vis:vis $ops:ident; $operation_mode:ident]
         component [$plan:ident] [$union:ident] owner [$owner:ty] state [$component:ty]
         on [$kind:ty] from [$source:ty] $(output [$output:ident])? { $($branch:tt)* }
         $($tail:tt)*
@@ -253,19 +255,19 @@ macro_rules! __compose_operations {
             [$q; $vis] [$plan] [$union] owner [$owner] state [$component]
             on [$kind] from [$source] $(output [$output])? { $($branch)* }
         );
-        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+        $crate::__compose_operations!(@register [$q; $vis $ops; $operation_mode] $($tail)*);
     };
     (@register $target:tt handler $($declaration:tt)+) => {
         $crate::__compose_operations!(@register $target call $($declaration)+);
     };
     (
-        @register [$q:ty; $vis:vis $ops:ident]
+        @register [$q:ty; $vis:vis $ops:ident; $operation_mode:ident]
         scoped $($name:ident)? [$plan:ident] $loan:tt on [$kind:ty] $projection:tt
         $($tail:tt)*
     ) => {
         $crate::__compose_scoped_plan!([$q; $vis] [$plan] $loan on [$kind] $projection);
         $crate::__compose_operations!(@scoped_method [$q; $ops] [$($name)?] [$kind; $plan]);
-        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+        $crate::__compose_operations!(@register [$q; $vis $ops; $operation_mode] $($tail)*);
     };
     (@scoped_method [$q:ty; $ops:ident] [] [$kind:ty; $plan:ty]) => {};
     (@scoped_method [$q:ty; $ops:ident] [$name:ident] [$kind:ty; $plan:ty]) => {
@@ -283,7 +285,7 @@ macro_rules! __compose_operations {
         }
     };
     (
-        @register [$q:ty; $vis:vis $ops:ident]
+        @register [$q:ty; $vis:vis $ops:ident; $operation_mode:ident]
         peers [$plan:ident] on [$kind:ty] root [$root:ty]
             stores [$($stores:tt)*]
             local [$local_store:ident; $local:ident: $local_ty:ty]
@@ -332,13 +334,19 @@ macro_rules! __compose_operations {
             }
         }
 
-        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+        $crate::__compose_operations!(@register [$q; $vis $ops; $operation_mode] $($tail)*);
     };
     (@stores [$($stores:tt)*]) => {
         $crate::nitori_hetero::list_pat![$($stores)*]
     };
     (
-        @register [$q:ty; $vis:vis $ops:ident]
+        @register [$q:ty; $vis:vis $ops:ident; migration]
+        children $($declarations:tt)*
+    ) => {
+        $crate::__migration_children_operation! { [$q; $vis $ops] $($declarations)* }
+    };
+    (
+        @register [$q:ty; $vis:vis $ops:ident; $operation_mode:ident]
         call [$marker:ty] [$union:ident] needs [$base:ty] on [$kind:ty] from_root $(output [$output:ident])? {
             $method:ident $branch:ident { $($mode:ident $field:ident : $ty:ty),* $(,)? }
         }
@@ -368,7 +376,7 @@ macro_rules! __compose_operations {
             }
         }
 
-        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+        $crate::__compose_operations!(@register [$q; $vis $ops; $operation_mode] $($tail)*);
     };
     (@root_arg [$data:ident $context:ident] ref clock) => { $context.clock };
     (@root_arg [$data:ident $context:ident] copy wakes) => { $context.wakes };
@@ -391,7 +399,7 @@ macro_rules! __compose_operations {
         );
     };
     (
-        @register [$q:ty; $vis:vis $ops:ident]
+        @register [$q:ty; $vis:vis $ops:ident; $operation_mode:ident]
         lifecycle $when:ident [$runner:ident] [$loan:ident] on [$kind:ty] from_scoped $branches:tt
         $($tail:tt)*
     ) => {
@@ -418,7 +426,7 @@ macro_rules! __compose_operations {
             }
         }
 
-        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+        $crate::__compose_operations!(@register [$q; $vis $ops; $operation_mode] $($tail)*);
     };
     (
         @register $target:tt
@@ -433,7 +441,7 @@ macro_rules! __compose_operations {
         );
     };
     (
-        @register [$q:ty; $vis:vis $ops:ident]
+        @register [$q:ty; $vis:vis $ops:ident; $operation_mode:ident]
         reaction [$runner:ident] [$loan:ident] point [$point:ty] on [$kind:ty] from_scoped $branches:tt
         $($tail:tt)*
     ) => {
@@ -442,7 +450,7 @@ macro_rules! __compose_operations {
             point [$point] scope [$crate::react::WithLendPoint] $branches
         );
 
-        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+        $crate::__compose_operations!(@register [$q; $vis $ops; $operation_mode] $($tail)*);
     };
     (
         @register $target:tt
@@ -457,7 +465,7 @@ macro_rules! __compose_operations {
         );
     };
     (
-        @register [$q:ty; $vis:vis $ops:ident]
+        @register [$q:ty; $vis:vis $ops:ident; $operation_mode:ident]
         lifecycle $when:ident [$runner:ident] [$union:ident] on [$kind:ty] from [$source:ty] {
             $(
                 [$reaction:ty] $method:ident $branch:ident $(output [$branch_output:ident])? {
@@ -501,7 +509,7 @@ macro_rules! __compose_operations {
             }
         }
 
-        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+        $crate::__compose_operations!(@register [$q; $vis $ops; $operation_mode] $($tail)*);
     };
     (@lifecycle_point started [$kind:ty]) => { $crate::react::NodeStarted<$kind> };
     (@lifecycle_point ending [$kind:ty]) => { $crate::react::NodeEnding<$kind> };
@@ -521,7 +529,7 @@ macro_rules! __compose_operations {
         );
     };
     (
-        @register [$q:ty; $vis:vis $ops:ident]
+        @register [$q:ty; $vis:vis $ops:ident; $operation_mode:ident]
         reaction [$runner:ident] [$union:ident] point [$point:ty] on [$kind:ty] from [$source:ty] {
             $(
                 [$reaction:ty] $method:ident $branch:ident $(output [$branch_output:ident])? {
@@ -556,7 +564,7 @@ macro_rules! __compose_operations {
             }
         }
 
-        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+        $crate::__compose_operations!(@register [$q; $vis $ops; $operation_mode] $($tail)*);
     };
     (
         @collect_reactions $target:tt $plan:tt $tail:tt $branches:tt;
@@ -583,7 +591,7 @@ macro_rules! __compose_operations {
         $crate::__compose_operations!(@register $target $($plan)* { $($branches)* } $($tail)*);
     };
     (
-        @register [$q:ty; $vis:vis $ops:ident]
+        @register [$q:ty; $vis:vis $ops:ident; $operation_mode:ident]
         call [$marker:ty] [$union:ident] needs [$base:ty] on [$kind:ty] from [$source:ty] $(output [$output:ident])? {
             $method:ident $branch:ident { $($mode:ident $($field:ident).+ $(as $binding:ident)? : $ty:ty),* $(,)? }
         }
@@ -614,7 +622,7 @@ macro_rules! __compose_operations {
             }
         }
 
-        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+        $crate::__compose_operations!(@register [$q; $vis $ops; $operation_mode] $($tail)*);
     };
     (@loan_kind [$($callback:tt)+] $body:tt;) => { $($callback)+! { @project $body } };
     (@loan_kind [$($callback:tt)+] $body:tt; clone $($tail:ident)*) => {
@@ -649,7 +657,7 @@ macro_rules! __compose_operations {
     };
     (@argument [$branch:ident] [$field:ident] []) => { $branch.$field };
     (
-        @register [$q:ty; $vis:vis $ops:ident]
+        @register [$q:ty; $vis:vis $ops:ident; $operation_mode:ident]
         direct $name:ident [$union:ident] on [$kind:ty] from [$source:ty] {
             $($branches:tt)*
         }
@@ -668,7 +676,7 @@ macro_rules! __compose_operations {
             }
         }
 
-        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+        $crate::__compose_operations!(@register [$q; $vis $ops; $operation_mode] $($tail)*);
     };
 
 }

@@ -184,6 +184,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
     Ok(quote! {
         #(#callbacks)*
         ::nitori_driver::__compose_registered! {
+            operation_mode generated;
             component_visibility [fields slots];
             impl for #q: #root, ::nitori_driver::nitori_hetero::List![#(#parts),*], #clock, #priority #contributions;
             #root_view
