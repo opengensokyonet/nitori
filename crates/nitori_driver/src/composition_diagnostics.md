@@ -1,4 +1,57 @@
 
+## View order
+
+Place each child's whole subtree before the next child in
+`NodeKind::Children`. Here the expected order is
+`Root`, `Established`, `Path`, `Link`.
+
+```compile_fail
+#![feature(impl_trait_in_assoc_type)]
+use nitori_driver::{
+    composition,
+    id::Numbered,
+    nitori_hetero::List,
+    structure::{AtMostOne, NodeKind},
+};
+
+#[derive(Numbered)]
+struct Root;
+type RootChildren = List![AtMostOne<Established>, AtMostOne<Path>];
+impl NodeKind for Root {
+    type Children = RootChildren;
+}
+
+#[derive(Numbered)]
+struct Established;
+impl NodeKind for Established {
+    type Children = List![];
+}
+
+#[derive(Numbered)]
+struct Path;
+impl NodeKind for Path {
+    type Children = List![AtMostOne<Link>];
+}
+
+#[derive(Numbered)]
+struct Link;
+impl NodeKind for Link {
+    type Children = List![];
+}
+
+struct Layout;
+composition! {
+    impl for Layout: Root, nitori_driver::__private::calls::StillClock, ();
+    parts [];
+    views {
+        RootView for Root;
+        PathView for Path under Root;
+        LinkView for Link under Path;
+        EstablishedView for Established under Root;
+    }
+}
+```
+
 ## Automatic lending diagnostics
 
 A reaction that needs `Ref<Meter>` cannot be composed when neither its node

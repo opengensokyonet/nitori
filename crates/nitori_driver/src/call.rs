@@ -152,7 +152,7 @@ pub mod __pack {
         kinds::{
             AllKinds, AnyIs, Comp, FindAt, FindInKids, FindKind, HasKind, InPart, KidKinds,
             KindsOnce, ListRest, Or, PartsCalls, PartsComps, QueueOrder, RequestAt, RequestQueues,
-            RequestStorage, RootRequestStorage,
+            RequestStorage, RootRequestStorage, ViewsInPreorder,
         },
         pack::{
             CallList, CompList, Desc, KindDesc, KindList, KindOps, KindVisit, NewAt, NewAtOf,

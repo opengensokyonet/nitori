@@ -16,6 +16,18 @@ use crate::{
     },
 };
 
+/// The declared view kinds, in the same order as the tree's kinds.
+#[diagnostic::on_unimplemented(
+    message = "`views` must list the node kinds in tree preorder",
+    note = "expected kind order: `{Expected}`",
+    note = "list the root first, then each child's whole subtree in `NodeKind::Children` order"
+)]
+pub trait ViewsInPreorder<Expected> {
+    /// Checks the order when the composition is compiled.
+    const CHECK: () = ();
+}
+impl<Kinds> ViewsInPreorder<Kinds> for Kinds {}
+
 // ------------------------------------------------------------------ where a kind is
 
 /// Where the kind `K` is at or below the kind `Self`, found by the kinds'

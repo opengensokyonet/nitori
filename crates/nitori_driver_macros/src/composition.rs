@@ -15,7 +15,7 @@ use std::{
 };
 
 use declarations::{Constructor, ReactsTo, Shares, at, bracket_list, callback_path, kw, spelling};
-use proc_macro2::TokenStream;
+use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
 use syn::{
     Error, GenericParam, Ident, Path, Result, Token, Type, Visibility, braced, bracketed,
@@ -33,6 +33,7 @@ struct Composition {
     priority: Type,
     contributions: Option<Type>,
     parts: Vec<Type>,
+    views_span: Span,
     views: Vec<View>,
     handlers: Vec<Handler>,
     scoped: Vec<scoped::Plan>,
@@ -60,7 +61,7 @@ impl Parse for Composition {
         input.parse::<kw::parts>()?;
         let parts = bracket_list(input)?;
         input.parse::<Token![;]>()?;
-        input.parse::<kw::views>()?;
+        let views_span = input.parse::<kw::views>()?.span;
         let views;
         braced!(views in input);
         let mut parsed = Vec::new();
@@ -115,6 +116,7 @@ impl Parse for Composition {
             priority,
             contributions,
             parts,
+            views_span,
             views: parsed,
             handlers,
             scoped,

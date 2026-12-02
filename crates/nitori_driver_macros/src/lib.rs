@@ -76,9 +76,11 @@ pub fn part(input: TokenStream) -> TokenStream {
 
 /// Declares a composition and generates its views and loan plans.
 ///
-/// List the concrete parts and the view of each node kind. Declare the root
-/// first, then each child after its parent. A `handlers` row names the
-/// request handlers to bind. For a typed scoped loan, write
+/// List the concrete parts and the view of each node kind. In `views`, use
+/// tree preorder: list the root first, then each child's entire subtree in
+/// `NodeKind::Children` order, applying the same rule at every node.
+/// A `handlers` row names the request handlers to bind. For a typed scoped loan,
+/// write
 /// `scoped { read [Read] on [Kind] needs [List![Ref<A>, Mut<B>]]; }`
 /// after the view and handler declarations. The loan uses the same view
 /// shape as a call. A declaration without a method name supplies a plan

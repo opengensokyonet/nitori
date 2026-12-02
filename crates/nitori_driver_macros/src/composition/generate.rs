@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use proc_macro2::TokenStream;
-use quote::{format_ident, quote};
+use quote::{format_ident, quote, quote_spanned};
 use syn::{Ident, Result, Type};
 
 use super::{
@@ -181,7 +181,18 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
     }
     // Model::new ensures the first view exists and is the root.
     let root_view = child_views.remove(0);
+    let kinds = model.nodes.iter().map(|node| &node.view.kind);
+    let views_span = model.composition.views_span;
+    let check_view_order = quote_spanned! { views_span =>
+        const _: () = <
+            ::nitori_driver::nitori_hetero::List![#(#kinds),*]
+            as ::nitori_driver::call::__pack::ViewsInPreorder<
+                <#root as ::nitori_driver::call::__pack::AllKinds>::Kinds
+            >
+        >::CHECK;
+    };
     Ok(quote! {
+        #check_view_order
         #(#callbacks)*
         ::nitori_driver::__compose_registered! {
             operation_mode generated;
