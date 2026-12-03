@@ -40,10 +40,6 @@ pub trait BindLoan<Q: Composition, K: NodeKind, N: Need> {
 #[doc(hidden)]
 pub struct NoNeeds;
 
-impl<Q: Composition, K: NodeKind> crate::driver::PlanDepth<Q, K> for NoNeeds {
-    const DEPTH: usize = 0;
-}
-
 impl<Q: Composition, K: NodeKind> BindLoan<Q, K, List0> for NoNeeds {
     fn bind<R>(
         _: RootMut<'_, Q>,

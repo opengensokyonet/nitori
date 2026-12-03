@@ -194,19 +194,6 @@ impl<'a> Plan<'a> {
                 self.checks
                     .extend(matched.check(&expected.arg(need, 0, 1), component_type));
                 if word == "WakerOf" {
-                    if model.legacy
-                        && model.nodes[kind]
-                            .components
-                            .iter()
-                            .filter(|component| spelling(component.ty) == spelling(field.ty))
-                            .nth(1)
-                            .is_some()
-                    {
-                        return Err(Error::new_spanned(
-                            ty,
-                            "a legacy view cannot wake one of several components of this type on the same node",
-                        ));
-                    }
                     self.wakers.insert(column);
                     return Ok(Selection::Waker(column));
                 }

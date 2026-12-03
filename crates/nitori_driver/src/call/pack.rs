@@ -502,15 +502,6 @@ pub trait CompList<Q: Composition, D: KindDesc<Q>, Cs: ListRest> {
         }
     }
 
-    /// Wake the component numbered `number`, from the first on, at the
-    /// node at `at`; `None` when none has that number, `Some(None)` when
-    /// the node is not in the tree.
-    fn wake_number(
-        root: &mut RootNode<Q>,
-        at: &D::Fk,
-        cx: &mut ContextOf<Q>,
-        number: u64,
-    ) -> Option<Option<()>>;
     /// End every component from the first on, in order, at the node at
     /// `at`, for `cause`. A missing node has no components to end.
     fn end_all(
@@ -524,14 +515,6 @@ impl<Q: Composition, D: KindDesc<Q>> CompList<Q, D, List0> for List0 {
     type Tail = List0;
     type SegmentTail = List0;
     fn wake_slot(_: &mut RootNode<Q>, _: &D::Fk, _: &mut ContextOf<Q>, _: usize) -> Option<()> {
-        None
-    }
-    fn wake_number(
-        _: &mut RootNode<Q>,
-        _: &D::Fk,
-        _: &mut ContextOf<Q>,
-        _: u64,
-    ) -> Option<Option<()>> {
         None
     }
     fn end_all(

@@ -62,59 +62,6 @@ pub trait PlanDepth<Q: Composition, K: NodeKind> {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __compose_scoped_plan {
-    (
-        [$composition:ty; $visibility:vis $operation_mode:ident]
-        [$plan:ident] [$loan:ident<$lifetime:lifetime>] on [$kind:ty] {
-            phases { $($name:ident => [$phase:ty] $(needs [$needs:ty])?),+ $(,)? }
-        }
-    ) => {
-        /// Runs the short loans declared for this operation.
-        $visibility struct $plan;
-
-        $crate::__compose_scoped_plan!(@depth [$composition, $kind, $plan] [$($phase),+]);
-
-        /// Borrows the selected node for a sequence of declared loans.
-        $visibility struct $loan<$lifetime> {
-            root: $crate::call::RootMut<$lifetime, $composition>,
-            at: $crate::structure::KeyAddress<$crate::call::RootOf<$composition>, $kind>,
-            context: &$lifetime mut $crate::call::ContextOf<$composition>,
-        }
-
-        impl $loan<'_> {
-            $(
-                #[doc = concat!("Runs the `", stringify!($name), "` phase with a short loan.")]
-                ///
-                /// The enclosing loan selected a live node, so the phase always
-                /// lends; a plan that cannot is a declaration error and panics.
-                pub fn $name<R>(
-                    &mut self,
-                    f: impl for<'phase> FnOnce(
-                        $crate::__compose_scoped_plan!(
-                            @view [$composition, $kind, $phase, 'phase] $([$needs])?
-                        ),
-                    ) -> R,
-                ) -> R {
-                    $crate::__compose_scoped_plan!(
-                        @lend [$composition, $kind, $phase] [self, f] $([$needs])?
-                    )
-                }
-            )+
-        }
-
-        impl $crate::driver::GeneratedProjection for $plan {}
-
-        impl $crate::driver::ScopedProjection<$kind, $plan> for $composition {
-            type PlanOrigin = $crate::driver::BridgePlan;
-            type Loan<'a> = $loan<'a>;
-
-            fn project<'a>(
-                $crate::driver::Projection { root, at, context }: $crate::driver::Projection<'a, '_, $composition, $kind>,
-            ) -> ::core::option::Option<Self::Loan<'a>> {
-                $crate::structure::resolve_node(&root, at.route())?;
-                Some($loan { root, at: at.clone(), context })
-            }
-        }
-    };
     (@leaf [$q:ty, $kind:ty, $plan:ty]) => {
         impl $crate::driver::PlanDepth<$q, $kind> for $plan {
             const DEPTH: usize = 0;
@@ -134,28 +81,8 @@ macro_rules! __compose_scoped_plan {
 
         const _: usize = <$plan as $crate::driver::PlanDepth<$q, $kind>>::DEPTH;
     };
-    (@view [$q:ty, $kind:ty, $phase:ty, $lifetime:lifetime]) => {
-        <$phase as $crate::driver::ScopedOperation<$q, $kind>>::View<$lifetime>
-    };
-    (@view [$q:ty, $kind:ty, $phase:ty, $lifetime:lifetime] [$needs:ty]) => {
-        $crate::need::View<$lifetime, $needs, <$phase as $crate::call::BindLoan<$q, $kind, $needs>>::Position>
-    };
-    (@lend [$q:ty, $kind:ty, $phase:ty] [$this:ident, $f:ident]) => {{
-        let result = <$phase as $crate::driver::ScopedOperation<$q, $kind>>::lend(
-            $this.root.reborrow(), &$this.at, $this.context, $f,
-        );
-        // The enclosing loan selected this node before it lent any phase.
-        $crate::driver::expect_live_plan::<$kind, $phase, _>(result, "scoped phase")
-    }};
-    (@lend [$q:ty, $kind:ty, $phase:ty] [$this:ident, $f:ident] [$needs:ty]) => {{
-        let result = <$phase as $crate::call::BindLoan<$q, $kind, $needs>>::bind(
-            $this.root.reborrow(), &$this.at, $this.context, $f,
-        );
-        // The enclosing loan selected this node before it lent any phase.
-        $crate::driver::expect_live_plan::<$kind, $phase, _>(result, "scoped phase")
-    }};
     (
-        [$composition:ty; $visibility:vis $operation_mode:ident]
+        [$composition:ty; $visibility:vis]
         [$plan:ident] [$loan:ty] on [$kind:ty] {
             |$root:ident, $at:ident, $context:ident| $projection:block
         }
@@ -176,7 +103,6 @@ macro_rules! __compose_scoped_plan {
         }
 
         impl $crate::driver::ScopedProjection<$kind, $plan> for $composition {
-            type PlanOrigin = $crate::__compose_scoped_plan!(@origin $operation_mode);
             type Loan<'a> = $loan;
 
             fn project<'a>(
@@ -186,8 +112,6 @@ macro_rules! __compose_scoped_plan {
             }
         }
     };
-    (@origin generated) => { $crate::driver::FormalPlan };
-    (@origin migration) => { $crate::driver::BridgePlan };
 }
 
 // A scoped firing holds the operation, then borrows each reaction's inputs
@@ -197,17 +121,13 @@ macro_rules! __compose_scoped_plan {
 #[macro_export]
 macro_rules! __compose_scoped_reactions {
     (
-        [$q:ty; $vis:vis $operation_mode:ident] [$runner:ident] [$loan:ident] on [$kind:ty]
+        [$q:ty; $vis:vis] [$runner:ident] [$loan:ident] on [$kind:ty]
         point [$point:ty] scope [$scope:ty] {
             $([$reaction:ty] with [$binding:ty])*
         }
     ) => {
         /// Runs reactions whose loans are bound separately.
         $vis struct $runner;
-
-        impl $crate::driver::FiresReaction for $runner {
-            type Point = $point;
-        }
 
         $crate::__compose_scoped_plan!(@depth [$q, $kind, $runner] [$($binding),*]);
 
@@ -253,7 +173,6 @@ macro_rules! __compose_scoped_reactions {
         impl $crate::driver::GeneratedProjection for $runner {}
 
         impl $crate::driver::ScopedProjection<$kind, $runner> for $q {
-            type PlanOrigin = $crate::__compose_scoped_plan!(@origin $operation_mode);
             type Loan<'a> = $loan<'a>;
 
             fn project<'a>(

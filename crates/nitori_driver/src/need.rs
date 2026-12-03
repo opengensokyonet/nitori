@@ -35,18 +35,28 @@
 //!
 //! ```compile_fail,E0499
 //! use nitori_driver::driver::compile_loans;
-//! struct Row { own: u8 }
+//! struct RootView<'a> { own: &'a mut u8 }
 //! compile_loans! {
-//!     Loan [storage Row] {
+//!     Loan [RootView<'a>] {
 //!         first First { mut own: u8 }
 //!         second Second { mut own: u8 }
 //!     }
 //! }
-//! let mut row = Row { own: 0 };
-//! let mut loan = Loan::from_storage(&mut row);
+//! let mut own = 0;
+//! let mut loan = Loan::from_view(RootView { own: &mut own });
 //! let first = loan.first();
 //! let second = loan.second();
 //! *first.own += *second.own;
+//! ```
+//!
+//! A key needs to implement `Copy` for a branch to receive it with `copy`.
+//!
+//! ```compile_fail,E0507
+//! use nitori_driver::driver::compile_loans;
+//! struct LinkView { key: String }
+//! compile_loans! {
+//!     LinkLoan [LinkView] { read KeyFields { copy key: String } }
+//! }
 //! ```
 use core::marker::PhantomData;
 

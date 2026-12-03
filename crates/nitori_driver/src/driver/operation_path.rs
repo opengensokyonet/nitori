@@ -181,16 +181,14 @@ macro_rules! __compose_child_view {
     (
         @bind [
             $q:ty; $vis:vis $view:ident, $wakers:ident; $kind:ty; $storage:tt; [$($key:ty)?];
-            [$([$anchor:ty => $child_kind:ty; $ancestor:ident])+]; $field_vis:vis fields $waker_mode:ident
+            [$([$anchor:ty => $child_kind:ty; $ancestor:ident])+]
         ]
-        [$([[$($name:ident: $ty:ty),*] [$($handle:ident: $handle_ty:ty = $value:expr),*]])*]
+        [$([$($name:ident: $ty:ty),*])*]
     ) => {
         /// An external operation's view of this node and its ancestors.
         $vis struct $view<'a> {
             $($(#[doc = concat!("Borrows the `", stringify!($name), "` component.")]
-                $field_vis $name: &'a mut $ty,)*)*
-            $($(#[doc = concat!("Provides the declared `", stringify!($handle), "` handle.")]
-                pub $handle: $handle_ty,)*)*
+                $name: &'a mut $ty,)*)*
             $(/// This node's own key.
             pub key: $key,)?
             /// The view of this node's parent.
@@ -210,7 +208,7 @@ macro_rules! __compose_child_view {
         /// Wakers for this node's components.
         $vis struct $wakers {
             $($(#[doc = concat!("The waker for `", stringify!($name), "`.")]
-                $field_vis $name: $crate::need::ComponentWaker,)*)*
+                $name: $crate::need::ComponentWaker,)*)*
         }
 
         impl $crate::driver::OperationView<$kind> for $q {
@@ -270,13 +268,12 @@ macro_rules! __compose_child_view {
                 let mut slots = 0..;
                 let _ = &mut slots;
                 let wakers = $wakers {
-                    $($($name: $crate::__compose_root_view!(@waker $waker_mode source slots $name),)*)*
+                    $($($name: $crate::__compose_root_view!(@waker slots source slots),)*)*
                 };
                 let $crate::driver::RootContext { clock, wakes, requests } = context;
                 $crate::__compose_child_view!(@consume_key key [$($key)?]);
                 Self {
                     $($($name,)*)*
-                    $($($handle: $value,)*)*
                     $(key: $crate::__compose_child_view!(@key_value key [$key]),)?
                     parent, clock, wakes, requests, wakers,
                 }

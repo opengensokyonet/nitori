@@ -596,20 +596,3 @@ fn a_named_operation_lends_empty_needs_at_a_live_node() {
         Ok(None)
     );
 }
-
-struct ParametricPlan;
-
-nitori_driver::__migration_bind_loan! {
-    impl<Q: nitori_driver::call::Composition, K: nitori_driver::structure::NodeKind>
-        for Q where K: 'static;
-    [K] [ParametricPlan] [nitori_driver::nitori_hetero::list::List0]
-    { |_root, _at, _context, f| { Some(f(nitori_driver::nitori_hetero::list::List0)) } }
-}
-
-#[test]
-fn binding_propagates_the_generic_head() {
-    use nitori_driver::driver::PlanDepth;
-
-    require_empty_binding::<Walk, Conn, ParametricPlan>();
-    assert_eq!(<ParametricPlan as PlanDepth<Walk, Conn>>::DEPTH, 0);
-}

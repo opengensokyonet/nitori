@@ -1,5 +1,0 @@
-error: a legacy view cannot wake one of several components of this type on the same node
-  --> tests/ui/legacy_same_name_waker.rs:92:13
-   |
-92 |             FromPart<Left, WakerOf<Meter<Alias>>>
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

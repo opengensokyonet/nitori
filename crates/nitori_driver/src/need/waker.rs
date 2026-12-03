@@ -28,8 +28,6 @@ pub struct ComponentWaker {
 }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub(crate) enum ComponentTarget {
-    // Explicit legacy views identify components by their type number.
-    Number(u64),
     // A generated view follows the part/constructor order of the node.
     Slot(usize),
 }

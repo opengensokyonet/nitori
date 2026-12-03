@@ -80,11 +80,9 @@ pub use edit::{
     ChildEditAt, ChildOps, ChildOpsList, ChildPos, FkAppend, FkStep, HandlerAt, NoChildEdit,
     NoChildOps, NthChildOps,
 };
-pub use named_operation::ScopedNeed;
 #[doc(hidden)]
 pub use named_operation::{
-    BridgePlan, FormalPlan, GeneratedProjection, MatchedPeers, OperationSet, Projection,
-    ScopedOperation, ScopedProjection, peer_fields,
+    GeneratedProjection, OperationSet, Projection, ScopedOperation, ScopedProjection,
 };
 #[doc(hidden)]
 pub use nitori_driver_macros::compile_loans;
@@ -94,11 +92,8 @@ pub(crate) use operate::missing_live_plan;
 pub use operate::{OperationView, checked_plan_result, expect_live_plan};
 #[doc(hidden)]
 pub use operation_capability::{
-    FiresReaction, LifecyclePoint, ReactionPlan, RunLifecycle, check_lifecycle,
-    check_reaction_order, check_reaction_point, check_reactions,
+    LifecyclePoint, RunLifecycle, check_lifecycle, check_reaction_order, check_reactions,
 };
-#[doc(hidden)]
-pub use operation_capability::{PreparedReaction, ReactionLoan, ShortReaction};
 pub use operation_capability::{ShortCapability, ShortContribution};
 #[doc(hidden)]
 pub use operation_path::{

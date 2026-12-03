@@ -3,8 +3,6 @@
 mod advanced;
 mod declarations;
 mod generate;
-pub(crate) mod migration;
-pub(crate) mod migration_binding;
 mod needs;
 mod scoped;
 mod substitution;
@@ -376,7 +374,6 @@ struct Node<'a> {
 }
 
 struct Model<'a> {
-    legacy: bool,
     parts: &'a [Shares],
     composition: &'a Composition,
     nodes: Vec<Node<'a>>,
@@ -519,7 +516,6 @@ impl<'a> Model<'a> {
             }
         }
         let model = Self {
-            legacy: false,
             composition,
             nodes,
             parts,
@@ -679,7 +675,7 @@ fn answer(
     let path = callback_path(ty, role)?;
     let key = path_spelling(&path);
     let export = answers.declarations.get(&key).ok_or_else(|| {
-        if model.legacy || matches!(binding, NeedsFor::Capability | NeedsFor::Contribute { .. }) {
+        if matches!(binding, NeedsFor::Capability | NeedsFor::Contribute { .. }) {
             *answers.requested.borrow_mut() = Some(path);
         }
         Error::new_spanned(ty, "missing needs callback response")

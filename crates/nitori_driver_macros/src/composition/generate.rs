@@ -235,8 +235,6 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
         #check_view_order
         #(#callbacks)*
         ::nitori_driver::__compose_registered! {
-            operation_mode generated;
-            component_visibility [fields slots];
             impl for #q: #root, ::nitori_driver::nitori_hetero::List![#(#parts),*], #clock, #priority #contributions;
             #root_view
             #visibility operations #operation_set { #(#operation_refs,)* }

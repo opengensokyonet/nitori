@@ -170,38 +170,6 @@ pub fn __composition_finish(input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// Migration compatibility. Remove at the end of phase 3.
-#[doc(hidden)]
-#[proc_macro_attribute]
-pub fn __migration_export_shares(_attr: TokenStream, item: TokenStream) -> TokenStream {
-    composition::migration::export_shares(parse_macro_input!(item as syn::ItemImpl))
-        .unwrap_or_else(syn::Error::into_compile_error)
-        .into()
-}
-
-/// Migration compatibility. Remove at the end of phase 3.
-#[doc(hidden)]
-#[proc_macro]
-pub fn __migration_bind_loan(input: TokenStream) -> TokenStream {
-    composition::migration_binding::generate(input.into())
-        .unwrap_or_else(syn::Error::into_compile_error)
-        .into()
-}
-
-/// Migration compatibility. Remove at the end of phase 3.
-///
-/// The `tree { ... }` form supplies the concrete old topology and named
-/// storage fields, plus either inline needs or a call's exported needs.
-/// Declare it in the module that owns the old named storage. It generates a
-/// binding without replacing the composition or the other legacy bindings.
-#[doc(hidden)]
-#[proc_macro]
-pub fn __migration_lend(input: TokenStream) -> TokenStream {
-    composition::migration::lend(input.into())
-        .unwrap_or_else(syn::Error::into_compile_error)
-        .into()
-}
-
 #[doc(hidden)]
 #[proc_macro]
 pub fn compile_loans(input: TokenStream) -> TokenStream {

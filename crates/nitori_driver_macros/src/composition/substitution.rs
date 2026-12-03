@@ -28,10 +28,6 @@ impl<'a> Substitution<'a> {
         substitute
     }
 
-    pub fn set_type(&mut self, parameter: Ident, ty: &'a Type) {
-        self.types.insert(parameter, ty);
-    }
-
     pub fn bind_arguments(
         &mut self,
         parameters: &Punctuated<GenericParam, Token![,]>,

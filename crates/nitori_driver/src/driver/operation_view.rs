@@ -1,4 +1,4 @@
-//! The root's independently borrowed components and operation handles.
+//! The root's independently borrowed components and wakers.
 
 use nitori_clock::MonotonicClock;
 use nitori_hetero::list::{FullList, List, List0, NonEmpty, for_list_shapes};
@@ -8,7 +8,7 @@ use crate::{
         __pack::{AnyIs, RootRequestStorage},
         ClockOf, Composition, ContextOf, PriorityOf, RootOf,
     },
-    id::{False, NumberValue, Numbered, number_of},
+    id::{False, Numbered},
     need::{ComponentWaker, LentClock, RequestBox, WakeBox},
     request::NodeRequest,
     structure::{KindFor, NodeIdent, NodeRead},
@@ -42,14 +42,6 @@ pub fn root_context<Q: Composition>(context: &mut ContextOf<Q>) -> RootContextOf
 pub struct WakerSource(NodeIdent);
 
 impl WakerSource {
-    /// Creates the waker for one component of this node.
-    pub fn component<X: Numbered<Number: NumberValue>>(self, _: &X) -> ComponentWaker {
-        ComponentWaker::new(
-            self.0,
-            crate::need::ComponentTarget::Number(number_of::<X>()),
-        )
-    }
-
     /// Creates the waker for a generated row's component slot.
     #[doc(hidden)]
     pub fn component_at(self, slot: usize) -> ComponentWaker {
@@ -64,10 +56,7 @@ pub fn waker_source<K: KindFor<P>, P>(node: &impl NodeRead<K, P>) -> WakerSource
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __compose_root_view {
-    (@waker numbered $source:ident $slots:ident $name:ident) => {
-        $source.component($name)
-    };
-    (@waker slots $source:ident $slots:ident $name:ident) => {
+    (@waker slots $source:ident $slots:ident) => {
         $source.component_at($slots.next().expect("component slots fit in usize"))
     };
     (
@@ -83,15 +72,14 @@ macro_rules! __compose_root_view {
     (
         @accept $definition:tt [$($rows:tt)*] [$($remaining:tt)*]
         => [$($name:ident: $ty:ty),* $(,)?]
-        $(handles [$($handle:ident: $handle_ty:ty = $value:expr),* $(,)?])?
     ) => {
         $crate::__compose_root_view!(
-            @collect $definition [$($rows)* [[$($name: $ty),*] [$($($handle: $handle_ty = $value),*)?]]];
+            @collect $definition [$($rows)* [$($name: $ty),*]];
             $($remaining)*
         );
     };
     (@collect [stored [$parts:ty; $layout:ident; $vis:vis $storage:ident; $kind:ty]]
-        [$([[$($name:ident: $ty:ty),*] [$($handle:ident: $handle_ty:ty = $value:expr),*]])*];
+        [$([$($name:ident: $ty:ty),*])*];
     ) => {
         $crate::__compose_component_row!(
             $parts; $layout; $vis $storage; $kind;
@@ -102,15 +90,13 @@ macro_rules! __compose_root_view {
         $crate::__compose_child_view!(@bind $definition $rows);
     };
     (
-        @collect [$q:ty; $root:ty; $vis:vis $view:ident; $wakers:ident; $storage:tt; $field_vis:vis fields $waker_mode:ident]
-        [$([[$($name:ident: $ty:ty),*] [$($handle:ident: $handle_ty:ty = $value:expr),*]])*];
+        @collect [$q:ty; $root:ty; $vis:vis $view:ident; $wakers:ident; $storage:tt]
+        [$([$($name:ident: $ty:ty),*])*];
     ) => {
         /// An external operation's view of the root.
         $vis struct $view<'a> {
             $($(#[doc = concat!("Borrows the `", stringify!($name), "` component.")]
-                $field_vis $name: &'a mut $ty,)*)*
-            $($(#[doc = concat!("Provides the declared `", stringify!($handle), "` handle.")]
-                pub $handle: $handle_ty,)*)*
+                $name: &'a mut $ty,)*)*
             /// The time read for this operation.
             pub clock: &'a $crate::need::LentClock<$crate::call::ClockOf<$q>>,
             /// Wakes to deliver after this operation.
@@ -124,7 +110,7 @@ macro_rules! __compose_root_view {
         /// Wakers for components of the root.
         $vis struct $wakers {
             $($(#[doc = concat!("The waker for `", stringify!($name), "`.")]
-                $field_vis $name: $crate::need::ComponentWaker,)*)*
+                $name: $crate::need::ComponentWaker,)*)*
         }
 
         impl $crate::driver::OperationView<$root> for $q {
@@ -161,12 +147,11 @@ macro_rules! __compose_root_view {
                 let mut slots = 0..;
                 let _ = &mut slots;
                 let wakers = $wakers {
-                    $($($name: $crate::__compose_root_view!(@waker $waker_mode source slots $name),)*)*
+                    $($($name: $crate::__compose_root_view!(@waker slots source slots),)*)*
                 };
                 let $crate::driver::RootContext { clock, wakes, requests } = context;
                 Self {
                     $($($name,)*)*
-                    $($($handle: $value,)*)*
                     clock, wakes, requests, wakers,
                 }
             }
@@ -179,11 +164,6 @@ macro_rules! __compose_root_view {
 macro_rules! __bind_operation_fields {
     ($data:ident, [$storage:ident]; $([$($name:ident),*]),*) => {
         let $storage { $($($name,)*)* .. } = $data;
-    };
-    ($data:ident, []; $([$($name:ident),*]),*) => {
-        let $crate::nitori_hetero::list_pat![
-            $($crate::nitori_hetero::list_pat![$($name),*]),*
-        ] = $data;
     };
 }
 

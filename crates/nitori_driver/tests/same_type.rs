@@ -48,6 +48,10 @@ part! {
 #[derive(Numbered)]
 struct Meter(u32);
 
+mod alias {
+    pub(super) type Meter = super::Meter;
+}
+
 #[export_needs]
 impl<O: Part<L, Args = u32>, L: PartList<L>> Build<O, L, Root> for Meter {
     fn build<P: Pos>(
@@ -78,7 +82,7 @@ composition! {
             List![FromPart<Left, Ref<Meter>>, FromPart<Right, Mut<Meter>>]
         ];
         wake_right [WakeRight] on [Root] needs [
-            List![FromPart<Left, WakerOf<Meter>>, FromPart<Right, WakerOf<Meter>>, Wakes<()>]
+            List![FromPart<Left, WakerOf<Meter>>, FromPart<Right, WakerOf<alias::Meter>>, Wakes<()>]
         ];
     }
 }

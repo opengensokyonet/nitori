@@ -8,7 +8,7 @@ use crate::{
     __private::calls::StillClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
-    driver::{MatchedPeers, OperateError, ViewField, check_reactions},
+    driver::{OperateError, ViewField, check_reactions},
     export_needs,
     id::Numbered,
     need::{KeyedView, Members, Mut, OwnKey, Pos, Ref, Under, View},
@@ -166,12 +166,11 @@ fn segmented_peer_plan_borrows_only_claims_with_the_local_key() {
             let peers = batches
                 .iter_mut()
                 .filter_map(|(_, claims)| matched_claim(claims, key))
-                .collect();
-            let loan = MatchedPeers { local, peers };
-            assert_eq!(loan.local.0, 16);
-            assert_eq!(loan.peers.len(), 2);
-            for claim in loan.peers {
-                claim.0 += loan.local.0;
+                .collect::<alloc::vec::Vec<_>>();
+            assert_eq!(local.0, 16);
+            assert_eq!(peers.len(), 2);
+            for claim in peers {
+                claim.0 += local.0;
             }
         });
     assert_eq!(out, Ok(Some(())));

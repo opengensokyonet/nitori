@@ -32,7 +32,7 @@ use crate::{
         BuildChild, BuildRoot, ChildOpsList, Core, Edit, FkPlace, HandlerAt, LifecyclePoint,
         RunLifecycle, checked_plan_result, missing_live_plan,
     },
-    id::{NumberValue, Numbered, number_of},
+    id::{NumberValue, Numbered},
     need::Pos,
     react::{NodeEnding, NodeStarted},
     request::{HandleRequest, NodeRequest, UndeliveredReason},
@@ -655,23 +655,6 @@ macro_rules! component_segment {
                 cause: EndCause<'_, K::EndReason>,
             ) -> Option<()> {
                 $first_plan::end(root, at, cx, cause)
-            }
-
-            fn wake_number(
-                root: &mut RootNode<Q>,
-                at: &FkOf<Q, K>,
-                cx: &mut ContextOf<Q>,
-                number: u64,
-            ) -> Option<Option<()>> {
-                if number_of::<$first_comp>() == number {
-                    return Some($first_plan::wake(root, at, cx));
-                }
-                $(
-                    if number_of::<$component>() == number {
-                        return Some($plan::wake(root, at, cx));
-                    }
-                )*
-                Plans::wake_number(root, at, cx, number)
             }
 
             fn end_all(

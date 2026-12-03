@@ -180,69 +180,20 @@ pub(crate) fn set_now<Q: Composition>(
     cx.clock.set_now(now);
 }
 
-/// Declares a composition's parts, clock, priority, views, operations
-/// and kind tables. Each share callback supplies the names and types
-/// used in the layout. The row, view and borrowing programs are
-/// generated together at the composition.
-///
-/// A `root_view` block reads the component fields from share macros.
-/// With `node_views`, each `via` step names the parent kind, child kind
-/// and parent's view. A view `from` generated component storage
-/// borrows those fields directly. Each `kind_tables` entry chooses the
-/// constructors, reactions and other operations for its kind.
-/// Use `budget [Type]` after the tables and optional root build to set
-/// the poll budget.
-///
-/// See the [call example](crate::call) for a complete composition.
-///
-/// A branch cannot borrow the same field exclusively and shared:
-///
-/// ```compile_fail
-/// use nitori_driver::driver::compile_loans;
-/// struct RootView<'a> { total: &'a mut u32 }
-/// compile_loans! {
-///     TotalLoan [RootView<'a>] {
-///         update Update { mut total: u32, ref total as old: u32 }
-///     }
-/// }
-/// ```
-///
-/// A key that only implements `Clone` cannot be borrowed by value with `copy`:
-///
-/// ```compile_fail,E0507
-/// use nitori_driver::driver::compile_loans;
-/// struct LinkView { key: String }
-/// compile_loans! {
-///     EndLinkLoan [ancestors LinkView] {
-///         release ReleaseLinkFields { copy key: String }
-///     }
-/// }
-/// ```
-/// Migration compatibility. Remove at the end of phase 3.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __migration_composition {
-    ($($body:tt)*) => {
-       $crate::__compose_registered! { operation_mode migration; component_visibility [pub fields numbered]; $($body)* }
-    };
-}
-
 /// Expands the registered rows and plans of a composition.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __compose_registered {
     (
-        operation_mode $operation_mode:ident;
-        component_visibility [$field_vis:vis fields $waker_mode:ident];
         impl for $q:ty: $root:ty, $parts:ty, $clock:ty, $priority:ty $(, $contributions:ty)?;
-        $vis:vis root_view $view:ident, $wakers:ident $(from $root_storage:ident)? {
+        $vis:vis root_view $view:ident, $wakers:ident from $root_storage:ident {
             $([$($share:ident)::+]($($args:tt)*)),* $(,)?
         }
         $ops_vis:vis operations $ops:ident {
             $([$($ops_share:ident)::+]($($ops_args:tt)*)),* $(,)?
         }
         $(node_views { $($views:tt)* })?
-        $(component_rows $layout_vis:vis $row_layout:ident { $($storages:tt)* })?
+        component_rows $layout_vis:vis $row_layout:ident { $($storages:tt)* }
         kind_tables $table_vis:vis $named_pack:ident, $named_tables:ident { $($table_fields:tt)* }
         $(root_build [$root_plan:ty])?
         $(budget [$budget:ty])?
@@ -251,30 +202,26 @@ macro_rules! __compose_registered {
             [$q; root [$($root_plan)?]] [$table_vis $named_pack, $named_tables { $($table_fields)* }]
         );
         $crate::__compose_registered!(@base
-            [$q; $root; $crate::__compose_registered!(@parts [$parts] [$($row_layout)?]);
+            [$q; $root; $crate::structure::PartsWithRows<$parts, $row_layout>;
              $clock; $priority; $crate::__compose_registered!(@contributions [$($contributions)?])]
             [$named_pack] [$($root_plan)?] [$($budget)?]
         );
         $crate::__compose_root_view!(
-            @collect [$q; $root; $vis $view; $wakers; [$($root_storage)?]; $field_vis fields $waker_mode] [];
+            @collect [$q; $root; $vis $view; $wakers; [$root_storage]] [];
             $([$($share)::+]($($args)*)),*
         );
         $crate::__collect_operations!(
-            @collect [$q; $ops_vis $ops; $operation_mode] [];
+            @collect [$q; $ops_vis $ops] [];
             $([$($ops_share)::+]($($ops_args)*)),*
         );
-        $( $crate::__compose_registered!(@node_views [$q; $field_vis fields $waker_mode] $($views)*);)?
-        $(
-            /// Layout of this composition's component rows.
-            $layout_vis struct $row_layout;
-            $crate::__compose_registered!(@component_rows [$parts; $row_layout] $($storages)*);
-        )?
+        $( $crate::__compose_registered!(@node_views [$q] $($views)*);)?
+        /// Layout of this composition's component rows.
+        $layout_vis struct $row_layout;
+        $crate::__compose_registered!(@component_rows [$parts; $row_layout] $($storages)*);
     };
     (@named_tables [$q:ty; root [$($root_plan:ty)?]] [$($tables:tt)+]) => {
         $crate::__compose_kind_tables!($q; root [$($root_plan)?]; $($tables)+);
     };
-    (@parts [$parts:ty] []) => { $parts };
-    (@parts [$parts:ty] [$layout:ident]) => { $crate::structure::PartsWithRows<$parts, $layout> };
     (@contributions []) => { $crate::nitori_hetero::list::List0 };
     (@contributions [$contributions:ty]) => { $contributions };
     (@component_rows [$parts:ty; $layout:ident] $(
@@ -287,18 +234,18 @@ macro_rules! __compose_registered {
             $([$($share)::+]($($args)*)),*
         );
     )*};
-    (@node_views [$q:ty; $field_vis:vis fields $waker_mode:ident] $(
-        $vis:vis $view:ident, $wakers:ident for [$kind:ty] $(from $storage:ident)? $(key [$key:ty])?
+    (@node_views [$q:ty] $(
+        $vis:vis $view:ident, $wakers:ident for [$kind:ty] from $storage:ident $(key [$key:ty])?
         via [$([$anchor:ty => $child_kind:ty; $ancestor:ident])+] {
             $([$($share:ident)::+]($($args:tt)*)),* $(,)?
         }
     )*) => {$(
         $crate::__compose_root_view!(
-            @collect [child [$q; $vis $view, $wakers; $kind; [$($storage)?]; [$($key)?]; [$([$anchor => $child_kind; $ancestor])+]; $field_vis fields $waker_mode]] [];
+            @collect [child [$q; $vis $view, $wakers; $kind; [$storage]; [$($key)?]; [$([$anchor => $child_kind; $ancestor])+]]] [];
             $([$($share)::+]($($args)*)),*
         );
     )*};
-    (operation_mode $operation_mode:ident; component_visibility [$field_vis:vis fields $waker_mode:ident]; impl for $($declaration:tt)*) => {
+    (impl for $($declaration:tt)*) => {
         ::core::compile_error!("declare root_view, operations and kind_tables for this composition");
     };
     (@make_pack $q:ty; [$pack:ident]) => {

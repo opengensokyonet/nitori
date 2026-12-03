@@ -240,7 +240,7 @@ fn rows(
             let name = column_name(column, "waker");
             bindings.push(quote!(#name));
             values.push((quote!(Some(#name)), quote!(None)));
-            let value = waker(model, column, &format_ident!("_row"));
+            let value = waker(column.slot, &format_ident!("_row"));
             quote!(let #name = #value;)
         })
         .collect::<Vec<_>>();

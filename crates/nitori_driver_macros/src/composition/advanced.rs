@@ -248,7 +248,7 @@ fn project_needs(
         return Ok(projected);
     }
     let resolved = resolve::Plan::new(model, answers, origin, needs)?;
-    if !model.legacy && !uses_tree(model, origin, needs) {
+    if !uses_tree(model, origin, needs) {
         return flat_projection(model, origin, needs);
     }
     let position = emit::top_position(model, &resolved.needs, needs.list);
@@ -295,11 +295,6 @@ pub(super) fn binding(
     marker: &TokenStream,
 ) -> Result<TokenStream> {
     let Projection { position, body } = project(model, answers, origin, needs, marker)?;
-    let local_locators = if model.legacy {
-        locator_helpers(model)
-    } else {
-        Vec::new()
-    };
     let q = &model.composition.name;
     let kind = &model.nodes[origin].view.kind;
     Ok(quote! {
@@ -314,7 +309,6 @@ pub(super) fn binding(
                 context: &mut ::nitori_driver::call::ContextOf<#q>,
                 f: impl for<'a> FnOnce(::nitori_driver::need::View<'a, #base, Self::Position>) -> R,
             ) -> Option<R> {
-                #(#local_locators)*
                 let projected = { #body }?;
                 Some(f(projected))
             }

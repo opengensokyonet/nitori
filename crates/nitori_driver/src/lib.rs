@@ -33,10 +33,7 @@ pub use nitori_driver_macros::composition;
 pub use nitori_driver_macros::{export_needs, part};
 
 #[doc(hidden)]
-pub use nitori_driver_macros::{
-    __composition_finish, __composition_parts, __migration_bind_loan, __migration_export_shares,
-    __migration_lend,
-};
+pub use nitori_driver_macros::{__composition_finish, __composition_parts};
 
 #[doc(hidden)]
 #[macro_export]

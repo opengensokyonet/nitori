@@ -110,9 +110,6 @@ mod fire;
 mod part;
 mod table;
 
-#[doc(hidden)]
-pub use nitori_driver as __driver;
-
 pub use fire::{FireTimers, TimerCallPriority};
 pub use part::Part;
 

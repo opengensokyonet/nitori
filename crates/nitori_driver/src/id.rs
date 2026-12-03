@@ -80,11 +80,6 @@ impl<T: NumberValue> NumberValue for BCons<B1, T> {
     const LEN: u32 = T::LEN + 1;
     const VALUE: u64 = (1 << T::LEN) | T::VALUE;
 }
-/// The number of `X` as a value.
-pub(crate) const fn number_of<X: Numbered<Number: NumberValue>>() -> u64 {
-    <X::Number as NumberValue>::VALUE
-}
-
 /// The bit 0.
 pub struct B0;
 /// The bit 1.

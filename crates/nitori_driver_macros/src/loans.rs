@@ -21,8 +21,6 @@ struct Input {
 enum Source {
     View(Type),
     Project(Type),
-    Ancestors(Type),
-    Storage(Type),
 }
 
 struct Branch {
@@ -48,8 +46,6 @@ impl Mode {
 mod kw {
     syn::custom_keyword!(copy);
     syn::custom_keyword!(clone);
-    syn::custom_keyword!(storage);
-    syn::custom_keyword!(ancestors);
     syn::custom_keyword!(project);
 }
 
@@ -68,12 +64,6 @@ impl Parse for Input {
         bracketed!(source in input);
         let ty = if source.is_empty() {
             None
-        } else if source.peek(kw::storage) {
-            source.parse::<kw::storage>()?;
-            Some(Source::Storage(source.parse()?))
-        } else if source.peek(kw::ancestors) {
-            source.parse::<kw::ancestors>()?;
-            Some(Source::Ancestors(source.parse()?))
         } else if source.peek(Token![@]) {
             source.parse::<Token![@]>()?;
             source.parse::<kw::project>()?;
@@ -296,27 +286,14 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
         source: source_ty,
         branches,
     } = syn::parse2(input)?;
-    if matches!(source_ty, Some(Source::Ancestors(_))) {
-        for field in branches.iter().flat_map(|branch| &branch.fields) {
-            let name = field.path[0].unraw().to_string();
-            let context = matches!(name.as_str(), "clock" | "wakes" | "requests");
-            let own_key = name == "key" && field.path.len() == 1 && field.mode.is_value();
-            if name != "parent" && !context && !own_key {
-                return Err(Error::new(
-                    field.path[0].span(),
-                    "a node-ending reaction can borrow only ancestor components",
-                ));
-            }
-        }
-    }
     let (columns, positions) = columns_of(&branches)?;
     let compatibility_type = matches!(source_ty, Some(Source::Project(_))).then(
         || quote!(#[allow(dead_code, reason = "the direct projection can bypass this loan type")]),
     );
 
-    // Views already own their value fields. Rows and callers using
+    // Views already own their value fields. With no source view, callers of
     // `from_fields` can lend a shared reference until the branch clones it.
-    let borrow_clone_source = matches!(source_ty, None | Some(Source::Storage(_)));
+    let borrow_clone_source = source_ty.is_none();
     let names: Vec<_> = columns.iter().map(|column| &column.name).collect();
     let types: Vec<_> = columns
         .iter()
@@ -340,30 +317,17 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
         };
         let initializers = columns.iter().map(|column| {
             let path = &column.field.path;
-            match (kind, column.field.mode) {
-                (
-                    Source::View(_) | Source::Project(_) | Source::Ancestors(_),
-                    Mode::Mut | Mode::Copy | Mode::Clone,
-                )
-                | (Source::Storage(_), Mode::Copy) => {
-                    quote!(source.#(#path).*)
-                }
-                (Source::View(_) | Source::Project(_) | Source::Ancestors(_), Mode::Ref) => {
-                    quote!(&*source.#(#path).*)
-                }
-                (Source::Storage(_), Mode::Mut) => quote!(&mut source.#(#path).*),
-                (Source::Storage(_), Mode::Ref | Mode::Clone) => quote!(&source.#(#path).*),
+            match column.field.mode {
+                Mode::Mut | Mode::Copy | Mode::Clone => quote!(source.#(#path).*),
+                Mode::Ref => quote!(&*source.#(#path).*),
             }
         });
-        let (constructor, source_type) = match kind {
-            Source::View(ty) | Source::Project(ty) | Source::Ancestors(ty) => {
-                (quote!(from_view), quote!(#ty))
-            }
-            Source::Storage(ty) => (quote!(from_storage), quote!(&'a mut #ty)),
+        let source_type = match kind {
+            Source::View(ty) | Source::Project(ty) => ty,
         };
         quote! {
             #[doc(hidden)]
-            pub fn #constructor(#source: #source_type) -> Self {
+            pub fn from_view(#source: #source_type) -> Self {
                 Self::from_fields(#(#initializers),*)
             }
         }
@@ -509,10 +473,6 @@ mod tests {
 
     #[test]
     fn rejects_other_invalid_loan_declarations() {
-        rejected(
-            quote!(Loan [ancestors View] { run Fields { ref local: u32 } }),
-            "a node-ending reaction can borrow only ancestor components",
-        );
         rejected(
             quote!(Loan [] { run Fields { ref a as same: u32, ref b as same: u32 } }),
             "duplicate branch binding",

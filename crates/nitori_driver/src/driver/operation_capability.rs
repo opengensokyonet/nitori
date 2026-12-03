@@ -10,7 +10,7 @@ use crate::{
         Composition, ContextOf, PartsOf, RootMut, RootOf,
     },
     capability::{Capability, Contribute, DispatchRun, EachRun},
-    need::{EmptyPos, Need, Pos, View},
+    need::{EmptyPos, View},
     react::{
         NodeEnding, NodeStarted, Point, WithLendPoint,
         selection::{Filter, ReactionDeclarations},
@@ -150,72 +150,10 @@ where
     }
 }
 
-/// The reaction point selected by a scoped runner.
-#[doc(hidden)]
-pub trait FiresReaction {
-    /// The point this runner fires.
-    type Point: Point;
-}
-
-/// Checks the point of a runner supplied at a composition.
-#[doc(hidden)]
-pub const fn check_reaction_point<P: Point, R: FiresReaction<Point = P>>() {}
-
-/// The reactions selected by the composition for one firing point.
-#[doc(hidden)]
-pub trait ReactionPlan {
-    /// The point fired by these reactions.
-    type Point: Point;
-    /// The union of the reactions' short loans.
-    type Loan<'a>;
-    /// Runs the reactions in declaration order.
-    fn run(loan: &mut Self::Loan<'_>, payload: <Self::Point as Point>::Payload<'_>);
-}
-
-/// Fires the reactions using only the inputs required by their plan.
-#[doc(hidden)]
-pub struct ShortReaction<R>(PhantomData<fn() -> R>);
-
-impl<R: ReactionPlan> ShortReaction<R> {
-    /// The handle, with no pre-borrowed inputs.
-    pub const HANDLE: Self = Self(PhantomData);
-
-    /// Runs each reaction with a short borrow of the supplied fields.
-    pub fn fire(&self, mut loan: R::Loan<'_>, payload: <R::Point as Point>::Payload<'_>) {
-        R::run(&mut loan, payload);
-    }
-}
-
-/// A prepared reaction used by the migration bridge.
-#[doc(hidden)]
-pub struct PreparedReaction<R>(PhantomData<fn() -> R>);
-
-impl<R: ReactionPlan + 'static> Need for PreparedReaction<R> {
-    type View<'a, P: Pos> = ReactionLoan<'a, R>;
-}
-
-/// The declared fields held across one or more firings of a reaction point.
-#[doc(hidden)]
-pub struct ReactionLoan<'a, R: ReactionPlan> {
-    loan: R::Loan<'a>,
-}
-
-impl<'a, R: ReactionPlan> ReactionLoan<'a, R> {
-    /// Holds the named fields until the operation completes.
-    pub fn from_fields(loan: R::Loan<'a>) -> Self {
-        Self { loan }
-    }
-
-    /// Runs the reactions in order, reborrowing each one's fields.
-    pub fn fire(&mut self, payload: <R::Point as Point>::Payload<'_>) {
-        R::run(&mut self.loan, payload);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::need::{Mut, Ref};
+    use crate::need::{Mut, Pos, Ref};
 
     struct Bump;
     impl Capability for Bump {
