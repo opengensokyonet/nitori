@@ -33,6 +33,13 @@ use syn::{DeriveInput, GenericParam, parse_macro_input, parse_quote};
 mod composition;
 mod loans;
 
+#[cfg(test)]
+#[path = "../../nitori_hetero/src/list/macros.rs"]
+mod hetero_list_macros;
+#[cfg(test)]
+#[path = "composition/list_value_tests.rs"]
+mod list;
+
 /// Exports the declared needs of a call, component, reaction, handler,
 /// constructor, capability or contribution.
 /// This preserves the impl and exposes its `Needs` or `BuildNeeds` to a
@@ -42,6 +49,9 @@ mod loans;
 /// including when several impls would specialize the same generic type.
 /// Other impls for that receiver and role can share the export when their
 /// needs are the same as the instantiated export's needs.
+/// When an impl parameter occurs more than once in the export's head, every
+/// occurrence must bind to the same type, even if the registered impl's needs
+/// would otherwise match.
 /// The macro checks that equality when it can bind the impl's parameters
 /// from its receiver and trait arguments. Rust infers parameters constrained
 /// solely by the impl's bounds. If aliases in the registration hide a head

@@ -1,0 +1,24 @@
+error: expected square brackets
+  --> tests/ui/deferred_callback_error_order.rs:60:38
+   |
+58 | / macro_rules! __nitori_Capability_BadFormat {
+59 | |     ([$($callback:tt)+] [$($input:tt)*]) => {
+60 | |         $($callback)+! { $($input)* [not_an_export] }
+   | |                                      ^^^^^^^^^^^^^
+61 | |     };
+62 | | }
+   | |_- this error originates in the macro `__nitori_Capability_BadFormat` which comes from the expansion of the macro `::nitori_driver::__composition_finish`
+...
+76 | / composition! {
+77 | |     impl for MalformedCallback: Root, StillClock, ();
+78 | |     parts [];
+79 | |     views { SecondView for Root; }
+...  |
+84 | | }
+   | |_- in this macro invocation
+
+error[E0433]: cannot find `__nitori_Capability_NoExport` in `later`
+  --> tests/ui/deferred_callback_error_order.rs:71:46
+   |
+71 |         [Second] on [Root] needs [Cap<later::NoExport>];
+   |                                              ^^^^^^^^ could not find `__nitori_Capability_NoExport` in `later`

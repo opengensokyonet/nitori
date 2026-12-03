@@ -91,6 +91,11 @@ impl Reaction<NodeEnding<Root>> for Notify {
 
 ## Automatic lending diagnostics
 
+The composition collects needs declarations in batches, so when several
+errors are present, it can report them in a different order than it would
+with individual callbacks. After you fix a reported error, recompiling still
+reports the remaining errors.
+
 A reaction that needs `Ref<Meter>` cannot be composed when neither its node
 nor an ancestor provides a `Meter`.
 

@@ -13,7 +13,7 @@ use super::{
     scoped,
 };
 
-/// Emit the value layout of `nitori_hetero::list!` directly.
+/// Emit the value layout defined by `nitori_hetero::__list_layout!`.
 pub(super) fn list_value(values: impl IntoIterator<Item = TokenStream>) -> TokenStream {
     let values: Vec<_> = values.into_iter().collect();
     // The leading segment holds the remainder; every following segment holds seven.
@@ -24,6 +24,28 @@ pub(super) fn list_value(values: impl IntoIterator<Item = TokenStream>) -> Token
             quote!(::nitori_driver::nitori_hetero::list::#shape(#(#items,)* #tail))
         },
     )
+}
+
+#[cfg(test)]
+#[test]
+fn generated_list_values_match_list_macro_for_zero_through_sixteen_items() {
+    macro_rules! check_prefixes {
+        ([$($value:literal),*]; $($next:literal),*) => {
+            let values = [$(quote!($value)),*];
+            let len = values.len();
+            assert_eq!(
+                list_value(values).to_string(),
+                crate::list![$(quote!($value)),*].tokens().to_string(),
+                "list with {len} elements",
+            );
+            check_prefixes!(@extend [$($value),*]; $($next),*);
+        };
+        (@extend [$($value:literal),*]; $next:literal $(, $more:literal)*) => {
+            check_prefixes!([$($value,)* $next]; $($more),*);
+        };
+        (@extend [$($value:literal),*];) => {};
+    }
+    check_prefixes!([]; 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
 }
 
 pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenStream> {

@@ -1,0 +1,18 @@
+error[E0277]: the exported impl's parameter `T` has conflicting types in this registration
+  --> tests/ui/exported_needs_conflicting_bindings.rs:57:43
+   |
+57 |         reactions [Root: [Point<Right> => Notify<Left>]];
+   |                                           ^^^^^^^^^^^^ this registration binds the same parameter to different types
+   |
+help: the trait `SameBinding<Left>` is not implemented for `Right`
+  --> tests/ui/exported_needs_conflicting_bindings.rs:25:1
+   |
+25 | struct Right;
+   | ^^^^^^^^^^^^
+   = note: the two types are `Right` and `Left`
+   = note: use the same type for each occurrence of the parameter, or export an impl with distinct parameters
+note: required by a bound in `_::{closure#0}::check`
+  --> tests/ui/exported_needs_conflicting_bindings.rs:57:43
+   |
+57 |         reactions [Root: [Point<Right> => Notify<Left>]];
+   |                                           ^^^^^^^^^^^^ required by this bound in `check`

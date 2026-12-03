@@ -190,16 +190,34 @@ impl<'a> Substitution<'a> {
 
     pub fn check_type_bindings(&self, registration: &Type) -> TokenStream {
         let span = super::needs::diagnostic_span(registration);
-        let checks = self.alternate_types.values().flat_map(|types| {
+        let checks = self.alternate_types.iter().flat_map(|(parameter, types)| {
+            let message = format!("the exported impl's parameter `{parameter}` has conflicting types in this registration");
             let mut types = types.values();
             let chosen = types
                 .next()
                 .expect("each group contains both candidate types");
             types.map(move |other| {
-                // Mutable pointers are invariant in their pointee types.
                 quote_spanned! {span=>
-                    let _: ::core::marker::PhantomData<*mut #chosen> =
-                        ::core::marker::PhantomData::<*mut #other>;
+                    {
+                        #[diagnostic::on_unimplemented(
+                            message = #message,
+                            label = "this registration binds the same parameter to different types",
+                            note = "the two types are `{Self}` and `{Other}`",
+                            note = "use the same type for each occurrence of the parameter, or export an impl with distinct parameters"
+                        )]
+                        trait SameBinding<Other: ?Sized> {}
+                        #[diagnostic::do_not_recommend]
+                        impl<T: ?Sized> SameBinding<T> for T {}
+                        // Keep the types invariant while inferring the arguments.
+                        const fn check<A: ?Sized, B: ?Sized + SameBinding<A>>(
+                            _: ::core::marker::PhantomData<*mut A>,
+                            _: ::core::marker::PhantomData<*mut B>,
+                        ) {}
+                        check(
+                            ::core::marker::PhantomData::<*mut #chosen>,
+                            ::core::marker::PhantomData::<*mut #other>,
+                        );
+                    }
                 }
             })
         });
@@ -214,8 +232,7 @@ impl<'a> Substitution<'a> {
         receiver_head: bool,
     ) -> Result<()> {
         let declared = peel_type(declared);
-        let actual = peel_type(actual);
-        match (declared, actual) {
+        match (declared, peel_type(actual)) {
             (Type::Tuple(declared), Type::Tuple(actual))
                 if declared.elems.len() == actual.elems.len() =>
             {
@@ -244,10 +261,12 @@ impl<'a> Substitution<'a> {
             (Type::Ptr(declared), Type::Ptr(actual)) => {
                 self.bind(parameters, &declared.elem, &actual.elem, false)?;
             }
-            (Type::Path(declared), _) if declared.qself.is_none() => {
+            (Type::Path(declared), actual_head) if declared.qself.is_none() => {
                 if let Some(name) = declared.path.get_ident()
                     && let Some(parameter) = parameters.type_or_const(name)
                 {
+                    // Grouping is transparent for matching, but substituting the
+                    // type inside a reference or pointer needs the original grouping.
                     return self.record(parameter, Binding::Type(actual));
                 }
                 let Some(segment) = declared.path.segments.last() else {
@@ -256,7 +275,7 @@ impl<'a> Substitution<'a> {
                 let PathArguments::AngleBracketed(declared) = &segment.arguments else {
                     return Ok(());
                 };
-                let actual_segment = match actual {
+                let actual_segment = match actual_head {
                     Type::Path(path) if path.qself.is_none() => path.path.segments.last(),
                     _ => None,
                 };
@@ -468,7 +487,28 @@ pub(super) fn parameters(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proc_macro2::{Delimiter, Group};
     use syn::{Generics, parse_quote};
+
+    #[test]
+    fn binding_preserves_grouping_when_substituted_into_references_and_pointers() {
+        let generics: Generics = parse_quote!(<T>);
+        let receiver: Type = parse_quote!(Wrapper<T>);
+        let group = Group::new(Delimiter::None, quote!(dyn Service + Send));
+        for pointee in [quote!((dyn Service + Send)), quote!(#group)] {
+            let actual: Type = parse_quote!(Wrapper<#pointee>);
+            let mut substitution =
+                Substitution::for_receiver(&generics.params, &receiver, &actual).unwrap();
+            for (need, expected) in [
+                (parse_quote!(&T), parse_quote!(&#pointee)),
+                (parse_quote!(*const T), parse_quote!(*const #pointee)),
+            ] {
+                let resolved = substitution.resolve(&need);
+                let reparsed = syn::parse2::<Type>(resolved.into_token_stream()).unwrap();
+                assert_eq!(reparsed, expected);
+            }
+        }
+    }
 
     #[test]
     fn a_renamed_head_does_not_bind_equally_many_arguments_by_position() {
