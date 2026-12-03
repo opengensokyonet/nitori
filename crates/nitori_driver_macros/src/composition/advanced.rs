@@ -20,7 +20,7 @@ use syn::{
 use super::{
     Answers, Model, NeedsFor,
     declarations::{kw, spelling},
-    group,
+    group, list_value,
     needs::{Fields, Needs, diagnostic, type_word},
 };
 
@@ -270,6 +270,7 @@ fn flat_projection(model: &Model<'_>, origin: usize, needs: &Needs) -> Result<Pr
     let kind = &model.nodes[origin].view.kind;
     let Fields { fields, checks } = needs.fields(model, origin)?;
     let bindings = (0..fields.len()).map(|index| format_ident!("need_{index}"));
+    let values = list_value(bindings.map(|binding| quote!(_fields.#binding)));
     Ok(Projection {
         position: quote!(::nitori_driver::need::EmptyPos),
         body: quote! {
@@ -279,9 +280,7 @@ fn flat_projection(model: &Model<'_>, origin: usize, needs: &Needs) -> Result<Pr
             );
             let view = <#q as ::nitori_driver::driver::OperationView<#kind>>::view(root, at, context)?;
             let _fields = NeedsFields::__project_view(view);
-            Some(::nitori_driver::need::LoanValues::into_view(
-                ::nitori_driver::nitori_hetero::list![#(_fields.#bindings),*]
-            ))
+            Some(::nitori_driver::need::LoanValues::into_view(#values))
         },
     })
 }

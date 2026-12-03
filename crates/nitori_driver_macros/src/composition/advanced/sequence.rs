@@ -7,6 +7,7 @@ use syn::{Error, Result, Type};
 use super::{Answers, ExpansionKey, Model, Projection, require_sole_branch};
 use crate::composition::{
     declarations::spelling,
+    list_value,
     needs::{Needs, component, diagnostic, type_word},
 };
 
@@ -114,6 +115,7 @@ fn build(
     let child_address = address(model, child, &keys);
     let origin_kind = &model.nodes[origin].view.kind;
     let (declarations, child_needs) = inputs.ty().project();
+    let values = list_value([quote!(scope)]);
     let body = quote! {
         let _: &::nitori_driver::structure::KeyAddress<_, #origin_kind> = at;
         ::nitori_driver::structure::resolve_node(&root, at.route())?;
@@ -149,9 +151,7 @@ fn build(
                 )
             },
         );
-        Some(::nitori_driver::need::LoanValues::into_view(
-            ::nitori_driver::nitori_hetero::list![scope]
-        ))
+        Some(::nitori_driver::need::LoanValues::into_view(#values))
     };
     Ok(Projection { position, body })
 }

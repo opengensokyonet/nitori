@@ -9,6 +9,7 @@ use super::{
     resolve::{Borrow, Column, Plan, Selection, within},
     selector_name,
 };
+use crate::composition::list_value;
 
 pub(super) fn top_position(
     model: &Model<'_>,
@@ -130,9 +131,8 @@ pub(super) fn projection(model: &Model<'_>, origin: usize, plan: &Plan<'_>) -> T
             Selection::Requests(_) | Selection::Clock(_) | Selection::Wakes(_)
         )
     });
-    let values = quote!(::nitori_driver::need::LoanValues::into_view(
-        ::nitori_driver::nitori_hetero::list![#(#values),*]
-    ));
+    let values = list_value(values);
+    let values = quote!(::nitori_driver::need::LoanValues::into_view(#values));
     if context_only {
         return quote! {
             ::nitori_driver::structure::resolve_node(&root, at.route())?;
@@ -423,9 +423,10 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>, index: &Ident) -> TokenS
                 .iter()
                 .zip(&fields)
                 .map(|(item, field)| materialize(model, item, field));
+            let values = list_value(values);
             quote!({
                 let (#(#fields,)*) = #index;
-                ::nitori_driver::nitori_hetero::list![#(#values),*]
+                #values
             })
         }
         Selection::At { need, .. } => materialize(model, need, index),

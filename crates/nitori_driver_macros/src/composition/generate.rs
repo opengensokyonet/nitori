@@ -13,7 +13,32 @@ use super::{
     scoped,
 };
 
+/// Emit the value layout of `nitori_hetero::list!` directly.
+pub(super) fn list_value(values: impl IntoIterator<Item = TokenStream>) -> TokenStream {
+    let values: Vec<_> = values.into_iter().collect();
+    // The leading segment holds the remainder; every following segment holds seven.
+    values.rchunks(7).fold(
+        quote!(::nitori_driver::nitori_hetero::list::List0),
+        |tail, items| {
+            let shape = format_ident!("List{}", items.len());
+            quote!(::nitori_driver::nitori_hetero::list::#shape(#(#items,)* #tail))
+        },
+    )
+}
+
 pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenStream> {
+    let mut batch = answers.batch();
+    let mut node_operations = Vec::new();
+    for index in 0..model.nodes.len() {
+        node_operations.extend(batch.expand(|| operations(model, answers, index))?);
+    }
+    let scoped_operations = if model.composition.scoped.is_empty() {
+        None
+    } else {
+        batch.expand(|| scoped::generate(model, answers))?
+    };
+    batch.complete()?;
+
     let q = &model.composition.name;
     let root = &model.composition.root;
     let clock = &model.composition.clock;
@@ -54,7 +79,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
     let mut operation_refs = Vec::new();
     let mut kind_tables = Vec::new();
     let root_build = format_ident!("{q}Build0");
-    for (index, node) in model.nodes.iter().enumerate() {
+    for (index, (node, ops)) in model.nodes.iter().zip(node_operations).enumerate() {
         let view = &node.view.name;
         let view_visibility = &node.view.visibility;
         let kind = &node.view.kind;
@@ -110,7 +135,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
             helpers,
             started,
             ending,
-        } = operations(model, answers, index)?;
+        } = ops;
         callbacks.extend(helpers);
         let operation_callback = format_ident!("__nitori_{q}_{index}_operations");
         callbacks.push(quote! {
@@ -209,11 +234,12 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
                 }
             });
         }
+        let slot_values = list_value(slot_values);
         view_fields.push(quote! {
             impl<'a> ::nitori_driver::driver::ViewFieldSlots for #view<'a> {
                 type Slots = ::nitori_driver::nitori_hetero::List![#(#slot_types),*];
                 fn into_field_slots(self) -> Self::Slots {
-                    ::nitori_driver::nitori_hetero::list![#(#slot_values),*]
+                    #slot_values
                 }
             }
             impl<'a> #view<'a> {
@@ -231,11 +257,11 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
             }
         });
     }
-    if !model.composition.scoped.is_empty() {
-        let scoped::Plans {
-            helpers,
-            declarations,
-        } = scoped::generate(model, answers)?;
+    if let Some(scoped::Plans {
+        helpers,
+        declarations,
+    }) = scoped_operations
+    {
         let operations = format_ident!("__nitori_{q}_scoped_operations");
         callbacks.push(quote! {
             #(#helpers)*
@@ -291,6 +317,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
     let q = &model.composition.name;
     let mut declarations = Vec::new();
     let mut helpers = Vec::new();
+    let mut batch = answers.batch();
 
     for component in &node.components {
         let ty = component.ty;
@@ -307,14 +334,9 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
             #vis struct #plan;
         });
         if advanced::uses_tree(model, index, &needs) {
-            helpers.push(advanced::binding(
-                model,
-                answers,
-                index,
-                &needs,
-                &base,
-                &quote!(#marker),
-            )?);
+            helpers.extend(batch.expand(|| {
+                advanced::binding(model, answers, index, &needs, &base, &quote!(#marker))
+            })?);
         } else {
             declarations.push(binding(
                 model,
@@ -332,14 +354,9 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
         let needs = answer(model, answers, call, NeedsFor::Call(kind))?;
         let base = quote!(<#call as ::nitori_driver::call::CallKind<#q, #kind>>::Needs);
         if advanced::uses_tree(model, index, &needs) {
-            helpers.push(advanced::binding(
-                model,
-                answers,
-                index,
-                &needs,
-                &base,
-                &quote!(#call),
-            )?);
+            helpers.extend(batch.expand(|| {
+                advanced::binding(model, answers, index, &needs, &base, &quote!(#call))
+            })?);
         } else {
             declarations.push(binding(
                 model,
@@ -359,14 +376,9 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
         let base =
             quote!(<#handler as ::nitori_driver::request::HandleRequest<#kind, #priority>>::Needs);
         if advanced::uses_tree(model, index, &needs) {
-            helpers.push(advanced::binding(
-                model,
-                answers,
-                index,
-                &needs,
-                &base,
-                &quote!(#handler),
-            )?);
+            helpers.extend(batch.expand(|| {
+                advanced::binding(model, answers, index, &needs, &base, &quote!(#handler))
+            })?);
         } else {
             declarations.push(binding(
                 model,
@@ -409,9 +421,11 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
                 let base = quote!(<#reaction as ::nitori_driver::react::Reaction<
                     ::nitori_driver::react::#point<#kind>
                 >>::Needs);
-                let binding =
-                    advanced::binding(model, answers, index, &needs, &base, &quote!(#marker))?;
-                helpers.push(quote! { struct #marker; #binding });
+                if let Some(binding) = batch.expand(|| {
+                    advanced::binding(model, answers, index, &needs, &base, &quote!(#marker))
+                })? {
+                    helpers.push(quote! { struct #marker; #binding });
+                }
                 branches.push(quote!([#reaction] with [#marker]));
             }
             declarations.push(quote! {
@@ -436,6 +450,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
         });
         runners.push(quote!(#runner));
     }
+    batch.complete()?;
     declarations.push(build(model, answers, index)?);
     let ending = runners.remove(1);
     let started = runners.remove(0);
@@ -501,12 +516,13 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
         } = answer(model, answers, ty, NeedsFor::Build { owner, kind })?.build(model, index)?;
         uses_key |= key;
         borrows_parent |= parent;
+        let values = list_value(values);
         let constructor = quote! {
             <#ty as ::nitori_driver::component::Build<
                 #owner, ::nitori_driver::call::PartsOf<#q>, #kind
             >>::build::<::nitori_driver::need::EmptyPos>(
                 _start, #own, args,
-                ::nitori_driver::need::LoanValues::into_view(::nitori_driver::nitori_hetero::list![#(#values),*]),
+                ::nitori_driver::need::LoanValues::into_view(#values),
             )
         };
         let construction = match &step.fields {

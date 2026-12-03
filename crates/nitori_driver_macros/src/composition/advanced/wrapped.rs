@@ -8,7 +8,7 @@ use super::{
     project_needs, require_sole_branch, selector_name,
 };
 use crate::composition::{
-    NeedsFor, answer,
+    NeedsFor, answer, list_value,
     needs::{NeedType, Needs, diagnostic, type_word},
 };
 
@@ -165,11 +165,12 @@ fn wrap_list(Projection { position, body }: Projection, list: bool) -> Projectio
     if !list {
         return Projection { position, body };
     }
+    let values = list_value([quote!(view)]);
     Projection {
         position: quote!(::nitori_driver::nitori_hetero::List![#position]),
         body: quote! {
             let view = { #body }?;
-            Some(::nitori_driver::nitori_hetero::list![view])
+            Some(#values)
         },
     }
 }

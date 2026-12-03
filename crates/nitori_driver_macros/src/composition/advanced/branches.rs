@@ -8,6 +8,7 @@ use super::{Answers, ExpansionKey, Model, Projection, project_needs, require_sol
 use crate::composition::{
     answer,
     declarations::spelling,
+    list_value,
     needs::{NeedType, Needs, items, type_word},
 };
 
@@ -53,14 +54,14 @@ fn wrap(Projection { position, body }: Projection, list: bool) -> Projection {
     } else {
         position
     };
+    let values = list_value([quote!(loan)]);
     Projection {
         position,
         body: quote! {
             ::nitori_driver::structure::resolve_node(&root, at.route())?;
             let state = ::nitori_driver::need::ScopeState { root, context, anchor: at.clone() };
-            Some(::nitori_driver::need::LoanValues::into_view(
-                ::nitori_driver::nitori_hetero::list![#body]
-            ))
+            let loan = #body;
+            Some(::nitori_driver::need::LoanValues::into_view(#values))
         },
     }
 }
@@ -95,10 +96,17 @@ fn branches(
     let mut table = quote!(());
     let reborrow = reborrow();
     let inputs = items(list)?;
+    let mut batch = answers.batch();
+    let mut projections = Vec::new();
     for (index, branch) in inputs.iter().enumerate().rev() {
-        let needs = Needs::parse(branch, Type::clone)?.with_type(expected.list(index));
-        let Projection { position, body } =
-            project_needs(model, answers, origin, &needs, firing, expanding)?;
+        projections.extend(batch.expand(|| {
+            let needs = Needs::parse(branch, Type::clone)?.with_type(expected.list(index));
+            let projected = project_needs(model, answers, origin, &needs, firing, expanding)?;
+            Ok((index, projected))
+        })?);
+    }
+    batch.complete()?;
+    for (index, Projection { position, body }) in projections {
         positions.push(position);
         table = quote!((
             |state| {
@@ -150,17 +158,22 @@ fn fire(
         let context = &mut *_state.context;
     };
     let mut run = Vec::new();
+    let mut batch = answers.batch();
     for reaction in &reactions {
-        let needs = answer(
-            model,
-            answers,
-            reaction,
-            super::super::NeedsFor::Reaction(point),
-        )?;
-        // A reaction starts its own need expansion. The firing path detects
-        // cycles that pass through a reaction.
-        let Projection { position, body } =
-            project_needs(model, answers, origin, &needs, &firing, &[])?;
+        let Some(Projection { position, body }) = batch.expand(|| {
+            let needs = answer(
+                model,
+                answers,
+                reaction,
+                super::super::NeedsFor::Reaction(point),
+            )?;
+            // A reaction starts its own need expansion. The firing path detects
+            // cycles that pass through a reaction.
+            project_needs(model, answers, origin, &needs, &firing, &[])
+        })?
+        else {
+            continue;
+        };
         run.push(quote! {{
             type __NitoriPlan = #reaction;
             #reborrow
@@ -171,6 +184,7 @@ fn fire(
             <#reaction as ::nitori_driver::react::Reaction<#point>>::run::<#position>(view, _payload);
         }});
     }
+    batch.complete()?;
     let body = quote! {
         ::nitori_driver::need::Firing::<#point, #position>::new(state, |_state, _payload| {
             ::nitori_driver::driver::check_reactions::<

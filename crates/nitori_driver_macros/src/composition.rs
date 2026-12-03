@@ -1,6 +1,7 @@
 //! Collect part shares and match needs before emitting the static loan plans.
 
 mod advanced;
+mod callback_batch;
 mod declarations;
 mod generate;
 mod needs;
@@ -12,10 +13,12 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
 };
 
+use callback_batch::CallbackBatch;
 use declarations::{
     Constructor, ReactsTo, Shares, at, bracket_list, callback_path, display_spelling, kw,
     registration_spelling, spelling,
 };
+use generate::list_value;
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
 use syn::{
@@ -235,11 +238,15 @@ pub(crate) fn finish(input: TokenStream) -> Result<TokenStream> {
         }
         let answers = Answers::from_declarations(&paths, answers);
         let generated = generate::composition(&model, &answers);
-        if let Some(next) = answers.requested.into_inner() {
+        let mut requested = answers.requested.into_inner();
+        if !requested.is_empty() {
+            let mut seen = HashSet::new();
+            requested.retain(|path| seen.insert(path_spelling(path)));
             return Ok(quote! {
                 ::nitori_driver::__collect_declarations! {
-                    [::nitori_driver::__composition_finish] [[#header] [#part_tokens] [#(#paths,)* #next]] [#tokens];
-                    [#next]
+                    [::nitori_driver::__composition_finish]
+                    [[#header] [#part_tokens] [#(#paths,)* #(#requested),*]] [#tokens];
+                    #([#requested])*
                 }
             });
         }
@@ -691,7 +698,7 @@ struct Answers {
     declarations: HashMap<String, Exported<NeedDeclaration>>,
     needs_checks: RefCell<BTreeMap<(String, String), TokenStream>>,
     // Capabilities and contributions are discovered in the instantiated needs.
-    requested: RefCell<Option<Path>>,
+    requested: RefCell<Vec<Path>>,
 }
 
 impl Answers {
@@ -700,6 +707,10 @@ impl Answers {
             declarations: paths.iter().map(path_spelling).zip(declarations).collect(),
             ..Self::default()
         }
+    }
+
+    fn batch(&self) -> CallbackBatch<'_> {
+        CallbackBatch::new(&self.requested)
     }
 }
 fn answer(
@@ -744,7 +755,7 @@ fn answer(
     let key = path_spelling(&path);
     let export = answers.declarations.get(&key).ok_or_else(|| {
         if matches!(binding, NeedsFor::Capability | NeedsFor::Contribute { .. }) {
-            *answers.requested.borrow_mut() = Some(path.clone());
+            answers.requested.borrow_mut().push(path.clone());
         }
         Error::new_spanned(ty, "missing needs callback response")
     })?;

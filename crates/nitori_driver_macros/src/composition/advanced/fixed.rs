@@ -14,6 +14,7 @@ use super::{
     resolve::{Borrow, Plan, Selection},
     selector_name, sequence,
 };
+use crate::composition::list_value;
 
 pub(super) fn projection(
     model: &Model<'_>,
@@ -119,9 +120,8 @@ pub(super) fn projection(
         quote!(let #var = ::nitori_driver::driver::kind_operation_context::<#q, #kind, _>(&_contexts);)
     });
     let values = plan.needs.iter().map(|need| materialize(model, need));
-    let values = quote!(::nitori_driver::need::LoanValues::into_view(
-        ::nitori_driver::nitori_hetero::list![#(#values),*]
-    ));
+    let values = list_value(values);
+    let values = quote!(::nitori_driver::need::LoanValues::into_view(#values));
     let body = quote! {
         #locate
         #read_route
@@ -353,7 +353,7 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>) -> TokenStream {
         Selection::EmptyContribution(value) => value.clone(),
         Selection::List(items) => {
             let values = items.iter().map(|item| materialize(model, item));
-            quote!(::nitori_driver::nitori_hetero::list![#(#values),*])
+            list_value(values)
         }
         Selection::Under {
             anchor,

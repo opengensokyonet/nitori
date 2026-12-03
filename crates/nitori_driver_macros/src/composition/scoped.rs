@@ -48,6 +48,7 @@ pub(super) fn generate(model: &Model<'_>, answers: &Answers) -> Result<Plans> {
     let composition = &model.composition.name;
     let mut helpers = Vec::new();
     let mut declarations = Vec::new();
+    let mut batch = answers.batch();
     for Plan {
         method,
         name,
@@ -63,8 +64,11 @@ pub(super) fn generate(model: &Model<'_>, answers: &Answers) -> Result<Plans> {
                 Error::new_spanned(kind, "the scoped plan needs a declared node view")
             })?;
         let inputs = Needs::parse(needs, Type::clone)?;
-        let advanced::Projection { position, body } =
-            advanced::project(model, answers, node, &inputs, &quote!(#name))?;
+        let Some(advanced::Projection { position, body }) =
+            batch.expand(|| advanced::project(model, answers, node, &inputs, &quote!(#name)))?
+        else {
+            continue;
+        };
         let view = quote!(::nitori_driver::need::View<'a, #needs, #position>);
         helpers.push(quote! {
             impl ::nitori_driver::call::BindLoan<#composition, #kind, #needs> for #name {
@@ -85,6 +89,7 @@ pub(super) fn generate(model: &Model<'_>, answers: &Answers) -> Result<Plans> {
             }
         });
     }
+    batch.complete()?;
     Ok(Plans {
         helpers,
         declarations,
