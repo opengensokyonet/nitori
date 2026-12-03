@@ -605,13 +605,22 @@ impl Parse for NeedDeclaration {
 }
 
 enum NeedsFor<'a> {
-    Build { owner: &'a Type, kind: &'a Type },
-    Component { owner: &'a Type, kind: &'a Type },
+    Build {
+        owner: &'a Type,
+        kind: &'a Type,
+    },
+    Component {
+        owner: &'a Type,
+        kind: &'a Type,
+    },
     Call(&'a Type),
     Handler(&'a Type),
     Reaction(&'a Type),
     Capability,
-    Contribute(&'a Type),
+    Contribute {
+        family: &'a Type,
+        declared: Option<&'a needs::NeedType>,
+    },
 }
 
 #[derive(Default)]
@@ -665,12 +674,12 @@ fn answer(
         ),
         NeedsFor::Reaction(point) => ("Reaction", "react", vec![point.clone()]),
         NeedsFor::Capability => ("Capability", "capability", Vec::new()),
-        NeedsFor::Contribute(family) => ("Contribute", "capability", vec![family.clone()]),
+        NeedsFor::Contribute { family, .. } => ("Contribute", "capability", vec![family.clone()]),
     };
     let path = callback_path(ty, role)?;
     let key = path_spelling(&path);
     let export = answers.declarations.get(&key).ok_or_else(|| {
-        if model.legacy || matches!(binding, NeedsFor::Capability | NeedsFor::Contribute(_)) {
+        if model.legacy || matches!(binding, NeedsFor::Capability | NeedsFor::Contribute { .. }) {
             *answers.requested.borrow_mut() = Some(path);
         }
         Error::new_spanned(ty, "missing needs callback response")
@@ -681,6 +690,16 @@ fn answer(
         &export.declaration.trait_arguments,
         &arguments,
     );
+    let needs = needs::Needs::parse(&export.declaration.needs, |need| substitute.resolve(need))?;
+    if let NeedsFor::Contribute { declared, .. } = binding {
+        // PartNeeds is already the contribution's Needs. The family's
+        // spelling is used for matching in the macro, not for Rust lookup
+        // in the composition's module.
+        return Ok(match declared {
+            Some(declared) => needs.with_type(declared.clone()),
+            None => needs,
+        });
+    }
     let name = format_ident!("{role}");
     let module = format_ident!("{module}");
     let member = format_ident!(
@@ -693,8 +712,5 @@ fn answer(
     );
     let generics = (!arguments.is_empty()).then(|| quote!(<#(#arguments),*>));
     let base = quote!(<#ty as ::nitori_driver::#module::#name #generics>::#member);
-    Ok(
-        needs::Needs::parse(&export.declaration.needs, |need| substitute.resolve(need))?
-            .with_type(needs::NeedType::root(base)),
-    )
+    Ok(needs.with_type(needs::NeedType::root(base)))
 }

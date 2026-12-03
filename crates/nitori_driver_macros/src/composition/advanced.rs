@@ -217,7 +217,7 @@ fn check_expansion(
     let key = ExpansionKey {
         source: spelling(source),
         family: match binding {
-            NeedsFor::Contribute(family) => Some(spelling(family)),
+            NeedsFor::Contribute { family, .. } => Some(spelling(family)),
             _ => None,
         },
     };

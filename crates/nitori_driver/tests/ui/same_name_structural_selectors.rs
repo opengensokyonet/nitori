@@ -42,15 +42,15 @@ impl NodeKind for Leaf {
 }
 
 #[derive(Numbered)]
-struct LeafField;
+struct LeafField<T>(PhantomData<T>);
 #[export_needs]
-impl<L: PartList<L>> Build<Fields, L, Leaf> for LeafField {
+impl<L: PartList<L>, T: Numbered + 'static> Build<Fields, L, Leaf> for LeafField<T> {
     fn build<P: Pos>(_: &mut (), _: &(), _: &ArgsOf<L>, _: View<'_, Self::BuildNeeds, P>) -> Self {
-        Self
+        Self(PhantomData)
     }
 }
 #[export_needs]
-impl<L: PartList<L>> Component<Fields, L, Leaf> for LeafField {}
+impl<L: PartList<L>, T: Numbered + 'static> Component<Fields, L, Leaf> for LeafField<T> {}
 
 type Alias = First;
 
@@ -59,7 +59,7 @@ struct Fields;
 part! {
     impl<L> Part<L> for Fields {
         type Args = ();
-        components [Root: [Meter<First>], Leaf: [LeafField]];
+        components [Root: [Meter<First>], Leaf: [LeafField<First>]];
     }
 }
 
@@ -82,8 +82,6 @@ mod under {
 mod each_child {
     use super::*;
 
-    type LeafAlias = LeafField;
-
     struct Q;
     composition! {
         impl for Q: Root, StillClock, ();
@@ -93,7 +91,7 @@ mod each_child {
             LeafView for Leaf under Root;
         }
         scoped {
-            [Child] on [Root] needs [EachChild<Meter<First>, LeafAlias, Ref<LeafField>>];
+            [Child] on [Root] needs [EachChild<Meter<First>, LeafField<Alias>, Ref<LeafField<First>>>];
         }
     }
 }

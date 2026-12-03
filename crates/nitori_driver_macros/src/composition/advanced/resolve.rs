@@ -349,7 +349,16 @@ impl<'a> Plan<'a> {
                             ));
                         }
                         self.has_contribution = true;
-                        self.expand(model, at, &source, NeedsFor::Contribute(family), members)
+                        self.expand(
+                            model,
+                            at,
+                            &source,
+                            NeedsFor::Contribute {
+                                family,
+                                declared: Some(expected),
+                            },
+                            members,
+                        )
                     }
                     None => Ok(Selection::List(Vec::new())),
                 }

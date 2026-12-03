@@ -394,8 +394,9 @@ pub trait Component<O: Part<L>, L: PartList<L>, K: NodeKind>: Sized + 'static {
     fn wake<P: Pos>(_view: View<'_, Self::Needs, P>) {}
     /// The node ends for `cause`, after every descendant has ended.
     /// Its [`NodeEnding`](crate::react::NodeEnding) reactions have run and
-    /// its calls have been dropped. After all its components have ended,
-    /// the driver removes the node, dropping its components.
+    /// its calls have been dropped. The driver ends the node's components
+    /// in the composition's part order. Once they have all ended, it removes
+    /// the node, dropping its components.
     fn end<P: Pos>(_view: View<'_, Self::Needs, P>, _cause: EndCause<'_, K::EndReason>) {}
 }
 

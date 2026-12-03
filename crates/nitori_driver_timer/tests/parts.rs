@@ -36,7 +36,7 @@ pub struct Base;
 part! {
     impl<L> Part<L> for Base {
         type Args = u64;
-        components [Leaf: [Reads]];
+        components [Leaf: [Reads, FlatReads]];
     }
 }
 /// The part whose arguments are read.
@@ -152,6 +152,60 @@ impl<L: PartList<L> + FindArgs<Other, L> + DriverComposition> Component<Base, L,
     }
 }
 
+#[derive(Numbered)]
+pub struct FlatReads {
+    built_timer_waker: ComponentWaker,
+    lent_timer_waker: Option<ComponentWaker>,
+}
+
+#[export_needs]
+impl<L: PartList<L> + DriverComposition> Build<Base, L, Leaf> for FlatReads {
+    type BuildNeeds = WakerOf<
+        nitori_driver_timer::TimerTable<
+            nitori_driver::call::ClockOf<L::Composition>,
+            nitori_driver::call::PriorityOf<L::Composition>,
+        >,
+    >;
+
+    fn build<P: Pos>(
+        _: &mut (),
+        _: &u64,
+        _: &ArgsOf<L>,
+        timer_waker: View<'_, Self::BuildNeeds, P>,
+    ) -> Self {
+        Self {
+            built_timer_waker: timer_waker,
+            lent_timer_waker: None,
+        }
+    }
+}
+
+#[export_needs]
+impl<L: PartList<L> + DriverComposition> Component<Base, L, Leaf> for FlatReads {
+    type Needs = List![
+        Mut<Self>,
+        Mut<
+            nitori_driver_timer::TimerTable<
+                nitori_driver::call::ClockOf<L::Composition>,
+                nitori_driver::call::PriorityOf<L::Composition>,
+            >,
+        >,
+        WakerOf<Self>,
+        WakerOf<
+            nitori_driver_timer::TimerTable<
+                nitori_driver::call::ClockOf<L::Composition>,
+                nitori_driver::call::PriorityOf<L::Composition>,
+            >,
+        >,
+    ];
+
+    fn wake<P: Pos>(list_pat![reads, table, waker, timer_waker]: View<'_, Self::Needs, P>) {
+        let deadline = table.get(&waker).unwrap();
+        table.set(deadline + Duration::from_secs(1), &waker, Level::Low);
+        reads.lent_timer_waker = Some(timer_waker);
+    }
+}
+
 /// A family, and what the composition's list gives for `Other`.
 #[derive(Numbered)]
 pub struct Tally;
@@ -252,6 +306,50 @@ fn component_borrows_timer_table_through_its_parts_composition() {
             assert_eq!(projected.under, expected);
             assert_eq!(projected.each_child, expected);
             ViewField::<Table>::field(&view).get(&ViewField::<Reads>::waker(&view))
+        })
+        .unwrap();
+    assert_eq!(at, Some(Some(Duration::from_secs(6))));
+}
+
+#[test]
+fn flat_component_and_constructor_borrow_the_projected_timer_table() {
+    let mut driver = Driver::<Q>::new(FakeClock::default(), (), list![7, 9, ()], Level::Low);
+    driver
+        .operate(&KeyAddress::here(), |view| {
+            view.requests.push(NodeRequest::new(KeyAddress::here(), 1));
+        })
+        .unwrap()
+        .unwrap();
+    let address = leaf(1);
+    driver
+        .operate(&address, |mut view| {
+            let timer_waker = ViewField::<Table>::waker(&view);
+            let reads = ViewField::<FlatReads>::field(&view);
+            assert_eq!(reads.built_timer_waker, timer_waker);
+            assert_eq!(reads.lent_timer_waker, None);
+
+            let waker = ViewField::<FlatReads>::waker(&view);
+            ViewField::<Table>::field_mut(&mut view).set(
+                Duration::from_secs(5),
+                &waker,
+                Level::Low,
+            );
+            view.wakes.wake(&waker, Level::Low);
+        })
+        .unwrap()
+        .unwrap();
+
+    let (_, waker) = outer();
+    let _ = Pin::new(&mut driver).poll(&mut Context::from_waker(&waker));
+
+    let at = driver
+        .operate(&address, |view| {
+            let reads = ViewField::<FlatReads>::field(&view);
+            assert_eq!(
+                reads.lent_timer_waker,
+                Some(ViewField::<Table>::waker(&view))
+            );
+            ViewField::<Table>::field(&view).get(&ViewField::<FlatReads>::waker(&view))
         })
         .unwrap();
     assert_eq!(at, Some(Some(Duration::from_secs(6))));

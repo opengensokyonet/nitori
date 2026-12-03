@@ -9,7 +9,7 @@ use super::{
 };
 use crate::composition::{
     NeedsFor, answer,
-    needs::{Needs, diagnostic, type_word},
+    needs::{NeedType, Needs, diagnostic, type_word},
 };
 
 pub(super) fn project(
@@ -55,8 +55,10 @@ pub(super) fn project(
                 relocate(model, answers, target, &inputs, firing, expanding).map_err(at_need)?
             }
             ("Cap" | "PartNeeds", _) => {
+                let expected = needs.item_type(index);
                 let Some((inputs, expanding)) =
-                    declared_inputs(model, answers, &word, &args, expanding).map_err(at_need)?
+                    declared_inputs(model, answers, &word, &args, expanding, Some(&expected))
+                        .map_err(at_need)?
                 else {
                     continue;
                 };
@@ -122,7 +124,7 @@ fn holds_tree(
         }
         ("Cap" | "PartNeeds", _) => {
             let Some((inputs, expanding)) =
-                declared_inputs(model, answers, &word, &args, expanding)?
+                declared_inputs(model, answers, &word, &args, expanding, None)?
             else {
                 return Ok(false);
             };
@@ -138,6 +140,7 @@ fn declared_inputs(
     word: &str,
     args: &[&Type],
     expanding: &[ExpansionKey],
+    declared: Option<&NeedType>,
 ) -> Result<Option<(Needs, Vec<ExpansionKey>)>> {
     let contribution;
     let (source, binding) = match (word, args) {
@@ -147,7 +150,7 @@ fn declared_inputs(
             let Some(source) = &contribution else {
                 return Ok(None);
             };
-            (source, NeedsFor::Contribute(family))
+            (source, NeedsFor::Contribute { family, declared })
         }
         _ => return Ok(None),
     };

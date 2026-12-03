@@ -505,7 +505,7 @@ fn check_field_overlap(
     {
         return Err(diagnostic(
             need,
-            format!("overlapping borrow of `{path}`; {note}"),
+            format!("overlapping borrow of `{}`; {note}", field.ty),
         ));
     }
     prior.exclusive |= next.exclusive;
