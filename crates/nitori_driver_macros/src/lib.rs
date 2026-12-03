@@ -98,7 +98,8 @@ pub fn part(input: TokenStream) -> TokenStream {
 /// A tree loan can use `Under<A, T>` to borrow the members below the unique
 /// ancestor (or the current node) carrying `A`. The kind carrying all of the
 /// member needs must be unique. The path's storage determines whether the
-/// loan is single, optional or keyed.
+/// loan is single, optional or keyed. Keyed loans collect member views
+/// into heap storage on each loan.
 ///
 /// Use `EachChild<A, B, T>` as the input of a plan that lends each direct
 /// child of the anchor `A` in turn. The child kind is selected by the component

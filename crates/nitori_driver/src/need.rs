@@ -112,6 +112,9 @@ impl<X: 'static> Need for Ref<X> {
 /// [`Option`], or a [`KeyedView`]. Each result supports [`Members`].
 /// An exclusive member need stays within that member's subtree.
 ///
+/// A keyed loan collects member keys and views into heap storage on each
+/// loan. [`KeyedView::split_own`] can allocate again for the two groups.
+///
 /// A single loan can have only one keyed `Under` per member kind, even
 /// when different anchors reach that kind. To take several components at
 /// each member, put their needs in one `Under<A, List![...]>`.
