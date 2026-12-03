@@ -43,7 +43,7 @@ pub fn handle_named_request<Q, D, O>(
         } else {
             UndeliveredReason::NoNode
         };
-        O::undelivered(request.request, reason);
+        O::undelivered(request, reason);
         return;
     };
     // The node is live and every live node has an entry in its kind table.

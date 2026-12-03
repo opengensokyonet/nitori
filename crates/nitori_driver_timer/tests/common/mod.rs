@@ -170,7 +170,11 @@ impl HandleRequest<Top, Level> for Adding {
         }
     }
 
-    fn undelivered(_: u32, _: nitori_driver::request::UndeliveredReason) {}
+    fn undelivered<R: NodeKind>(
+        _: NodeRequest<R, Top>,
+        _: nitori_driver::request::UndeliveredReason,
+    ) {
+    }
 }
 
 /// A leaf's alarm: it notes its wakes.

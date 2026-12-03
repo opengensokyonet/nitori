@@ -41,7 +41,7 @@ impl HandleRequest<Top, u8> for Adding {
         let _ = edit.add::<Leaf, _>(key, ());
     }
 
-    fn undelivered(_: u32, _: crate::request::UndeliveredReason) {}
+    fn undelivered<R: NodeKind>(_: NodeRequest<R, Top>, _: crate::request::UndeliveredReason) {}
 }
 
 /// A component that keeps what it was handed as `own`, for every kind.

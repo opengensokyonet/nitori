@@ -150,7 +150,8 @@ mod tests {
             assert!(edit.add::<Last, _>(key, ()).is_ok());
         }
 
-        fn undelivered(_: u32, _: crate::request::UndeliveredReason) {}
+        fn undelivered<R: NodeKind>(_: NodeRequest<R, Root>, _: crate::request::UndeliveredReason) {
+        }
     }
 
     #[derive(Numbered)]
@@ -170,7 +171,8 @@ mod tests {
             edit.lend(|List0| assert_eq!(value, 5));
         }
 
-        fn undelivered(_: u32, _: crate::request::UndeliveredReason) {}
+        fn undelivered<R: NodeKind>(_: NodeRequest<R, Last>, _: crate::request::UndeliveredReason) {
+        }
     }
 
     macro_rules! leaf {

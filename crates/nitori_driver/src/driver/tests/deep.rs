@@ -70,7 +70,7 @@ impl<Pr> HandleRequest<Root, Pr> for Shifter {
         note(format!("move: {out:?}"));
     }
 
-    fn undelivered(_: Shift, _: crate::request::UndeliveredReason) {}
+    fn undelivered<R: NodeKind>(_: NodeRequest<R, Root>, _: crate::request::UndeliveredReason) {}
 }
 
 /// A bud's component: its key.

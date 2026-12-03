@@ -45,7 +45,7 @@ impl HandleRequest<Root, u8> for AddLeaf {
         edit.add::<Leaf, _>(add.key, add.value).unwrap();
     }
 
-    fn undelivered(_: Add, _: UndeliveredReason) {}
+    fn undelivered<R: NodeKind>(_: NodeRequest<R, Root>, _: UndeliveredReason) {}
 }
 
 #[derive(Numbered)]

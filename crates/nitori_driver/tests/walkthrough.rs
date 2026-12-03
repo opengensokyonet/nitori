@@ -283,7 +283,10 @@ impl HandleRequest<Conn, Level> for ConnHandler {
         }
     }
 
-    fn undelivered(request: ConnAsk, reason: UndeliveredReason) {
+    fn undelivered<R: NodeKind>(
+        NodeRequest { request, .. }: NodeRequest<R, Conn>,
+        reason: UndeliveredReason,
+    ) {
         note(format!("undelivered {request:?}: {reason:?}"));
     }
 }

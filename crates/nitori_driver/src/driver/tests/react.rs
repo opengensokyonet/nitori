@@ -583,7 +583,7 @@ fn an_ending_loan_gives_each_reaction_an_owned_clone_of_the_key() {
             editor.add::<Link, _>(key, ()).unwrap();
         }
 
-        fn undelivered(_: LinkId, _: UndeliveredReason) {}
+        fn undelivered<R: NodeKind>(_: NodeRequest<R, Parent>, _: UndeliveredReason) {}
     }
 
     #[derive(Numbered)]

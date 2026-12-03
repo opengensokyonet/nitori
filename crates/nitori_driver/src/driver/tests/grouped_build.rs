@@ -59,7 +59,7 @@ impl HandleRequest<Root, u8> for Changing {
         }
     }
 
-    fn undelivered(_: Change, _: crate::request::UndeliveredReason) {}
+    fn undelivered<R: NodeKind>(_: NodeRequest<R, Root>, _: crate::request::UndeliveredReason) {}
 }
 
 // The two tokens can only leave Start by value.

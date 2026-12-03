@@ -100,7 +100,7 @@ impl<R: NodeKind, K: NodeKind<Request: fmt::Debug>> fmt::Debug for NodeRequest<R
 ///         edit.end_self(());
 ///     }
 ///
-///     fn undelivered(_request: u8, _reason: UndeliveredReason) {}
+///     fn undelivered<R: NodeKind>(_request: NodeRequest<R, Top>, _reason: UndeliveredReason) {}
 /// }
 ///
 /// struct Q;
@@ -134,8 +134,10 @@ pub trait HandleRequest<K: NodeKind, Pr>: 'static {
     type Needs: Need;
     /// Handle `request`, for the node `edit` is at.
     fn handle<P: HandlerFor<K, Self, Pr>>(edit: Edit<'_, K, P>, request: K::Request);
-    /// Receive a request whose address has no live node when dispatched.
-    fn undelivered(request: K::Request, reason: UndeliveredReason);
+    /// Receive the original request when no live node is at its address
+    /// when dispatched. The address is the target's key path from the
+    /// root of the composition that received the request.
+    fn undelivered<R: NodeKind>(request: NodeRequest<R, K>, reason: UndeliveredReason);
 }
 
 /// The handler of a kind that cannot be asked anything: its `Request`
@@ -147,8 +149,8 @@ impl<K: NodeKind<Request: EmptyRequest>, Pr> HandleRequest<K, Pr> for NoRequests
         request.never()
     }
 
-    fn undelivered(request: K::Request, _: UndeliveredReason) {
-        request.never()
+    fn undelivered<R: NodeKind>(request: NodeRequest<R, K>, _: UndeliveredReason) {
+        request.request.never()
     }
 }
 /// The request type `Self` has no value: a kind with it is asked

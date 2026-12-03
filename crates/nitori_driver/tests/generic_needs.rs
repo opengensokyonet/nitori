@@ -65,7 +65,7 @@ impl<Pr: From<u8> + 'static> HandleRequest<Root, Pr> for HandleRoot {
         }
     }
 
-    fn undelivered(_: Request, _: UndeliveredReason) {}
+    fn undelivered<R: NodeKind>(_: NodeRequest<R, Root>, _: UndeliveredReason) {}
 }
 
 #[derive(Numbered)]

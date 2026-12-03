@@ -168,7 +168,10 @@ impl HandleRequest<Top, Level> for TopHandler {
         note(format!("top: {out}"));
     }
 
-    fn undelivered(request: TopAsk, reason: crate::request::UndeliveredReason) {
+    fn undelivered<R: NodeKind>(
+        NodeRequest { request, .. }: NodeRequest<R, Top>,
+        reason: crate::request::UndeliveredReason,
+    ) {
         note(format!("top request {request:?} undelivered: {reason:?}"));
     }
 }
@@ -198,7 +201,10 @@ impl HandleRequest<Leaf, Level> for LeafHandler {
         }
     }
 
-    fn undelivered(request: u8, reason: crate::request::UndeliveredReason) {
+    fn undelivered<R: NodeKind>(
+        NodeRequest { request, .. }: NodeRequest<R, Leaf>,
+        reason: crate::request::UndeliveredReason,
+    ) {
         note(format!("leaf request {request} undelivered: {reason:?}"));
     }
 }
@@ -211,7 +217,7 @@ impl<Pr> HandleRequest<Twig, Pr> for TwigHandler {
         edit.end_self(());
     }
 
-    fn undelivered(_: EndMe, _: crate::request::UndeliveredReason) {}
+    fn undelivered<R: NodeKind>(_: NodeRequest<R, Twig>, _: crate::request::UndeliveredReason) {}
 }
 
 /// A request for a node, as a step puts it in.

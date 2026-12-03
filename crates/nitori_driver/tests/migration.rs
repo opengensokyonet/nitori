@@ -156,7 +156,7 @@ mod tree {
             edit.add::<Path, _>(key, ()).unwrap();
         }
 
-        fn undelivered(_: u32, _: UndeliveredReason) {}
+        fn undelivered<R: NodeKind>(_: NodeRequest<R, Conn>, _: UndeliveredReason) {}
     }
 
     struct AddLink;
@@ -170,7 +170,7 @@ mod tree {
             edit.add::<Link, _>(key, value).unwrap();
         }
 
-        fn undelivered(_: (u32, u32), _: UndeliveredReason) {}
+        fn undelivered<R: NodeKind>(_: NodeRequest<R, Path>, _: UndeliveredReason) {}
     }
 
     // The old request handlers still have explicit flat bindings.

@@ -229,15 +229,15 @@ pub trait PackList<Q: Composition, L: KindList<Q>> {
 }
 
 pub(crate) mod kind_ops {
-    use super::{Composition, KindDesc, NodeKind, RootNode, RootOf};
+    use super::{Composition, KindDesc, RootNode, RootOf};
     use crate::{
-        request::UndeliveredReason,
+        request::{NodeRequest, UndeliveredReason},
         structure::{KeyRoute, NodeIdent},
     };
 
     pub(crate) trait Sealed<Q: Composition, D: KindDesc<Q>> {
         fn key_route(at: &D::Fk) -> KeyRoute<RootOf<Q>>;
-        fn undelivered(request: <D::Kind as NodeKind>::Request, reason: UndeliveredReason);
+        fn undelivered(request: NodeRequest<RootOf<Q>, D::Kind>, reason: UndeliveredReason);
         fn insert_reserved(
             root: &mut RootNode<Q>,
             at: &D::Fk,
@@ -317,8 +317,11 @@ impl<Q: Composition> kind_ops::Sealed<Q, NoKind> for NoKindPos {
         match *at {}
     }
 
-    fn undelivered(request: !, _: crate::request::UndeliveredReason) {
-        request
+    fn undelivered(
+        request: crate::request::NodeRequest<RootOf<Q>, NoChild>,
+        _: crate::request::UndeliveredReason,
+    ) {
+        request.request
     }
 
     fn insert_reserved(_: &mut RootNode<Q>, at: &!, _: (), _: NodeIdent) -> Result<NodeIdent, ()> {

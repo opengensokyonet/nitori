@@ -35,7 +35,7 @@ use crate::{
     id::{NumberValue, Numbered, number_of},
     need::{EmptyPos, Need, Pos},
     react::{NodeEnding, NodeStarted},
-    request::{HandleRequest, UndeliveredReason},
+    request::{HandleRequest, NodeRequest, UndeliveredReason},
     structure::{
         ChildrenOf, KeyAddress, KindFor, MoveError, Node, NodeIdent, NodeKind, OccupiedError,
         RouteInfo,
@@ -105,7 +105,7 @@ where
         <(RootOf<Q>, RouteOf<Q, K>) as AddressOf<_>>::address(at).into_route()
     }
 
-    fn undelivered(request: K::Request, reason: UndeliveredReason) {
+    fn undelivered(request: NodeRequest<RootOf<Q>, K>, reason: UndeliveredReason) {
         <K::Handler as HandleRequest<K, PriorityOf<Q>>>::undelivered(request, reason);
     }
 
