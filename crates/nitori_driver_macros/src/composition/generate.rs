@@ -1,6 +1,6 @@
 //! Emit the current named-plan DSL, with field names assigned by the composition.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
@@ -8,7 +8,7 @@ use syn::{Ident, Result, Type};
 
 use super::{
     Answers, BuiltFields, Model, NeedsFor, advanced, answer,
-    declarations::spelling,
+    declarations::{spelling, type_path},
     needs::{BuildNeeds, Fields, Needs, prefix},
     scoped,
 };
@@ -140,6 +140,8 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
         let mut seen = HashSet::new();
         let mut slot_types = Vec::new();
         let mut slot_values = Vec::new();
+        let mut slot_components = Vec::new();
+        let mut head_counts = HashMap::new();
         let max_slots: usize = model
             .chain(index)
             .map(|node| model.nodes[node].components.len())
@@ -155,10 +157,17 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
                     continue;
                 }
                 let field = &component.field;
-                let slot_number = crate::bits_with_width(slot_types.len() as u64, slot_width);
                 let slot_type = quote!(::core::option::Option<&'a mut #ty>);
-                slot_types.push(slot_type.clone());
+                slot_types.push(slot_type);
                 slot_values.push(quote!(::core::option::Option::Some(self.#path #field)));
+                let head = type_path(ty)
+                    .ok()
+                    .and_then(|path| path.segments.last())
+                    .map(|segment| &segment.ident);
+                if let Some(head) = head {
+                    *head_counts.entry(head).or_insert(0) += 1;
+                }
+                slot_components.push((ty, head));
                 view_fields.push(quote! {
                     impl<'a> ::nitori_driver::driver::ViewField<#ty> for #view<'a> {
                         type Field = &'a mut #ty;
@@ -169,16 +178,36 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
                             self.#path wakers.#field
                         }
                     }
-                    impl<'a> ::nitori_driver::driver::ViewFieldSlot<#ty> for #view<'a> {
-                        type Index = ::nitori_driver::driver::ViewFieldIndex<#slot_number>;
-                        fn take_field(slots: &mut Self::Slots) -> Self::Field {
-                            let slot: &mut #slot_type =
-                                ::nitori_driver::nitori_hetero::list::Lookup::get_mut(slots);
-                            slot.take().expect("the requested view field occurs once in the selection")
-                        }
-                    }
                 });
             }
+        }
+        for (index, (ty, head)) in slot_components.into_iter().enumerate() {
+            let slot_number = crate::bits_with_width(index as u64, slot_width);
+            let slot_type = &slot_types[index];
+            let select = if head.is_some_and(|head| head_counts[head] > 1) {
+                // Different spellings may resolve to the same type. Select
+                // by position so the coherence error needs no Lookup error.
+                let patterns = (0..slot_types.len()).map(|slot| {
+                    if slot == index {
+                        quote!(slot)
+                    } else {
+                        quote!(_)
+                    }
+                });
+                quote!(let ::nitori_driver::nitori_hetero::list_pat![#(#patterns),*] = slots;)
+            } else {
+                quote!(let slot: &mut #slot_type =
+                    ::nitori_driver::nitori_hetero::list::Lookup::get_mut(slots);)
+            };
+            view_fields.push(quote! {
+                impl<'a> ::nitori_driver::driver::ViewFieldSlot<#ty> for #view<'a> {
+                    type Index = ::nitori_driver::driver::ViewFieldIndex<#slot_number>;
+                    fn take_field(slots: &mut Self::Slots) -> Self::Field {
+                        #select
+                        slot.take().expect("the requested view field occurs once in the selection")
+                    }
+                }
+            });
         }
         view_fields.push(quote! {
             impl<'a> ::nitori_driver::driver::ViewFieldSlots for #view<'a> {

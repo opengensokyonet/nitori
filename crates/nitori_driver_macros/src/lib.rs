@@ -43,9 +43,15 @@ mod loans;
 /// Other impls for that receiver and role can share the export when their
 /// needs are the same as the instantiated export's needs.
 /// The macro checks that equality when it can bind the impl's parameters
-/// from its receiver and trait arguments. If alias spellings in the receiver
-/// or trait arguments hide parameters, or parameters occur only in bounds,
-/// it uses the declaration without that check.
+/// from its receiver and trait arguments. Rust infers parameters constrained
+/// solely by the impl's bounds. If aliases in the registration hide a head
+/// parameter, the macro uses the declaration without the equality check.
+/// Unbound lifetimes are inferred in the check. Write the receiver's generic
+/// arguments explicitly, even if they have defaults. Type or const parameters
+/// that cannot be matched structurally are rejected. This includes parameters
+/// available only inside a function pointer, trait object, associated type
+/// projection, or const expression. Repeat each explicit lifetime or const
+/// argument with the same spelling.
 /// Use the receiver's definition path or its original name in its module
 /// or a scope that imports the module's contents. Renamed imports are unsupported.
 #[proc_macro_attribute]
@@ -78,6 +84,8 @@ pub fn export_needs(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// type head can hide that relationship from the macro and lead to
 /// conflicting generated `ViewField` implementations or incorrect
 /// matching of needs to registrations.
+/// Use consistent spellings for registrations involving opaque types, since
+/// checking different spellings generates trait implementations for them.
 ///
 /// Use `pub impl` to make the declaration callback in the part's module
 /// accessible to downstream crates. Refer to the part by its definition

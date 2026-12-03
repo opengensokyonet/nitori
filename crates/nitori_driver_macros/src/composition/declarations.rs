@@ -10,7 +10,7 @@ use syn::{
     visit_mut::VisitMut,
 };
 
-use super::substitution::{Substitution, parameters_outside_head};
+use super::substitution::{Substitution, head_parameters};
 
 pub(super) mod kw {
     syn::custom_keyword!(components);
@@ -198,7 +198,8 @@ pub(crate) fn export_needs(attr: TokenStream, item: ItemImpl) -> Result<TokenStr
             .collect::<Vec<_>>(),
         _ => Vec::new(),
     };
-    let declaration = quote!([#params] [#receiver] [#(#trait_arguments),*] #needs);
+    let head = head_parameters(params, receiver, &trait_arguments).collect::<Vec<_>>();
+    let declaration = quote!([#(#head),*] [#receiver] [#(#trait_arguments),*] #needs);
     let callback = callback_path(&item.self_ty, &role.to_string())?;
     let name = &callback
         .segments
@@ -216,27 +217,52 @@ pub(crate) fn export_needs(attr: TokenStream, item: ItemImpl) -> Result<TokenStr
     let mut implemented = implemented.clone();
     substitution.visit_generics_mut(&mut generics);
     substitution.visit_path_mut(&mut implemented);
-    let (generics, arguments, bounds) = generics.split_for_impl();
+    let (all_generics, _, bounds) = generics.split_for_impl();
     let mut needs_type = quote!(<#receiver as #implemented>::#assoc);
     let mut projection = TokenStream::new();
-    if parameters_outside_head(params, receiver, &trait_arguments)
-        .any(|parameter| !matches!(parameter, GenericParam::Lifetime(_)))
-    {
-        // An impl parameter can be determined by an associated-type bound
-        // alone. Carry it through a trait so Rust accepts the alias's parameter.
+    let alias_generics = if head.len() < params.len() {
+        // The original bounds determine parameters that occur only in the
+        // where clause. The caller only supplies the parameters in the head.
         let helper = format_ident!("{name}_Projection");
+        let exposed = Generics {
+            params: head
+                .iter()
+                .map(|parameter| -> GenericParam {
+                    match *parameter {
+                        GenericParam::Type(parameter) => {
+                            let name = &parameter.ident;
+                            syn::parse_quote!(#name: ?Sized)
+                        }
+                        GenericParam::Lifetime(parameter) => {
+                            let lifetime = &parameter.lifetime;
+                            syn::parse_quote!(#lifetime)
+                        }
+                        GenericParam::Const(parameter) => {
+                            let name = &parameter.ident;
+                            let ty = &parameter.ty;
+                            syn::parse_quote!(const #name: #ty)
+                        }
+                    }
+                })
+                .collect(),
+            ..Generics::default()
+        };
+        let (head_generics, head_arguments, _) = exposed.split_for_impl();
         projection = quote! {
             #[doc(hidden)]
             #[allow(non_camel_case_types)]
-            #visibility trait #helper #generics #bounds {
+            #visibility trait #helper #head_generics {
                 type Needs;
             }
-            impl #generics #helper #arguments for () #bounds {
+            impl #all_generics #helper #head_arguments for () #bounds {
                 type Needs = #needs_type;
             }
         };
-        needs_type = quote!(<() as #helper #arguments>::Needs);
-    }
+        needs_type = quote!(<() as #helper #head_arguments>::Needs);
+        quote!(#head_generics)
+    } else {
+        quote!(#all_generics #bounds)
+    };
     let callback = self::callback(name, export, declaration);
     // A re-export of this name carries the type alias and the callback in
     // separate namespaces. Only the crate-root macro needs a unique suffix.
@@ -245,7 +271,7 @@ pub(crate) fn export_needs(attr: TokenStream, item: ItemImpl) -> Result<TokenStr
         #projection
         #[doc(hidden)]
         #[allow(non_camel_case_types, type_alias_bounds, dead_code)]
-        #visibility type #name #generics #bounds = #needs_type;
+        #visibility type #name #alias_generics = #needs_type;
         #callback
     })
 }

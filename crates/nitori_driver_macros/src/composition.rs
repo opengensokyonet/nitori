@@ -25,7 +25,7 @@ use syn::{
 };
 
 pub(crate) use declarations::{export_needs, part};
-use substitution::{Substitution, parameter_name, parameters, parameters_outside_head};
+use substitution::{Substitution, parameters};
 
 struct Composition {
     name: Ident,
@@ -207,7 +207,7 @@ pub(crate) fn collect_needs(input: TokenStream) -> Result<TokenStream> {
         let header = group(input)?;
         let part_tokens = group(input)?;
         let composition = syn::parse2(header.clone())?;
-        let parts = parts(&composition, part_tokens.clone())?;
+        let (parts, _) = parts(&composition, part_tokens.clone())?;
         let model = Model::new(&composition, &parts)?;
         let paths = model.callbacks()?;
         Ok(quote! {
@@ -227,7 +227,7 @@ pub(crate) fn finish(input: TokenStream) -> Result<TokenStream> {
         let paths: Vec<Path> = bracket_list(input)?;
         let tokens = group(input)?;
         let composition: Composition = syn::parse2(header.clone())?;
-        let parts = parts(&composition, part_tokens.clone())?;
+        let (parts, part_checks) = parts(&composition, part_tokens.clone())?;
         let model = Model::new(&composition, &parts)?;
         let answers = parse_answers::<Exported<NeedDeclaration>>(tokens.clone())?;
         if paths.len() != answers.len() {
@@ -246,7 +246,7 @@ pub(crate) fn finish(input: TokenStream) -> Result<TokenStream> {
         let generated = generated?;
         let checks = answers.needs_checks.into_inner().into_values();
         let registrations = model.check_registration_types();
-        Ok(quote! { #registrations #(#checks)* #generated })
+        Ok(quote! { #part_checks #registrations #(#checks)* #generated })
     }
     parse.parse2(input)
 }
@@ -278,7 +278,7 @@ impl<T: Parse> Parse for Exported<T> {
     }
 }
 
-fn parts(composition: &Composition, tokens: TokenStream) -> Result<Vec<Shares>> {
+fn parts(composition: &Composition, tokens: TokenStream) -> Result<(Vec<Shares>, TokenStream)> {
     let declarations = parse_answers::<Exported<Shares>>(tokens)?;
     if declarations.len() != composition.parts.len() {
         return Err(Error::new_spanned(
@@ -286,12 +286,17 @@ fn parts(composition: &Composition, tokens: TokenStream) -> Result<Vec<Shares>> 
             "part callback count does not match the parts list",
         ));
     }
-    Ok(declarations
+    let mut checks = TokenStream::new();
+    let parts = declarations
         .into_iter()
         .zip(&composition.parts)
         .map(|(exported, actual)| {
             let mut substitute =
-                Substitution::for_receiver(&exported.parameters, &exported.receiver, actual);
+                Substitution::for_receiver(&exported.parameters, &exported.receiver, actual)?;
+            let bindings = substitute.check_type_bindings(actual);
+            if !bindings.is_empty() {
+                checks.extend(quote! { const _: () = { #bindings }; });
+            }
             let mut shares = exported.declaration;
             shares.contributions = shares
                 .contributions
@@ -324,9 +329,10 @@ fn parts(composition: &Composition, tokens: TokenStream) -> Result<Vec<Shares>> 
                     reaction.reaction = substitute.resolve(&reaction.reaction);
                 }
             }
-            shares
+            Ok(shares)
         })
-        .collect())
+        .collect::<Result<_>>()?;
+    Ok((parts, checks))
 }
 
 impl Composition {
@@ -753,32 +759,33 @@ fn answer(
             ),
         ));
     }
-    let mut substitute = Substitution::for_receiver(&export.parameters, &export.receiver, ty);
-    substitute.bind_arguments(&export.parameters, declared_args, &arguments);
+    let mut substitute = Substitution::for_receiver(&export.parameters, &export.receiver, ty)
+        .map_err(|error| needs::diagnostic(ty, error))?;
+    substitute
+        .bind_arguments(&export.parameters, declared_args, &arguments)
+        .map_err(|error| needs::diagnostic(ty, error))?;
     let instantiated = export
         .parameters
         .iter()
         .map(|parameter| substitute.argument(parameter))
         .collect::<Option<Vec<_>>>();
-    if instantiated.is_none() {
-        let outside_head: HashSet<_> =
-            parameters_outside_head(&export.parameters, &export.receiver, declared_args)
-                .map(parameter_name)
-                .collect();
-        if let Some(missing) = export.parameters.iter().find(|parameter| {
-            !outside_head.contains(parameter_name(parameter))
-                && !substitute.can_be_concealed(parameter)
-                && substitute.argument(parameter).is_none()
-        }) {
-            let missing = parameter_name(missing);
-            return Err(needs::diagnostic(
-                ty,
-                format!(
-                    "cannot check the `{role}` needs export for `{}`: cannot bind impl parameter `{missing}`; expose it as a generic argument that the registration names directly",
-                    display_spelling(&spelling(ty)),
-                ),
-            ));
-        }
+    if instantiated.is_none()
+        && let Some(missing) = export.parameters.iter().find(|parameter| {
+            !substitute.can_be_concealed(parameter) && substitute.argument(parameter).is_none()
+        })
+    {
+        let missing = match missing {
+            GenericParam::Lifetime(parameter) => parameter.lifetime.to_string(),
+            GenericParam::Type(parameter) => parameter.ident.to_string(),
+            GenericParam::Const(parameter) => parameter.ident.to_string(),
+        };
+        return Err(needs::diagnostic(
+            ty,
+            format!(
+                "cannot check the `{role}` needs export for `{}`: cannot bind impl parameter `{missing}`; expose it as a generic argument that the registration names directly",
+                display_spelling(&spelling(ty)),
+            ),
+        ));
     }
     let needs = needs::Needs::parse(&export.declaration.needs, |need| substitute.resolve(need))?;
 
@@ -803,45 +810,52 @@ fn answer(
         let args = (!arguments.is_empty()).then(|| quote!(<#(#arguments),*>));
         needs::NeedType::root(quote!(<#ty as ::nitori_driver::#module::#name #args>::#member))
     };
-    if let Some(instantiated) = instantiated {
+    let binding_checks = substitute.check_type_bindings(ty);
+    if instantiated.is_some() || !binding_checks.is_empty() {
         let (declarations, base) = ty_base.project();
         answers
-        .needs_checks
-        .borrow_mut()
-        .entry((key, base.to_string() + &declarations.to_string()))
-        .or_insert_with(|| {
-            let span = needs::diagnostic_span(ty);
-            let alias_args = (!instantiated.is_empty()).then(|| quote!(<#(#instantiated),*>));
-            let receiver = display_spelling(&spelling(ty))
-                .replace('{', "{{")
-                .replace('}', "}}");
-            let message = format!(
-                "the needs export for `{receiver}` differs from the needs of this `{role}` registration"
-            );
-                // Compare expression types so the proofs do not introduce
-                // new type items that can require revealing opaque types.
-            quote_spanned! {span=>
-                const _: fn() = || {
-                    #declarations
-                    #[diagnostic::on_unimplemented(
-                        message = #message,
-                        label = "this registration's needs differ from the export",
-                        note = "exported needs: `{Exported}`; registered needs: `{Self}`",
-                        note = "give these impls the same needs or use distinct receiver types"
-                    )]
-                    trait MatchingNeeds<Exported> {}
-                    #[diagnostic::do_not_recommend]
-                    impl<N> MatchingNeeds<N> for N {}
-                    fn check<E, R: MatchingNeeds<E>>(
-                        _: ::core::marker::PhantomData<E>,
-                        _: ::core::marker::PhantomData<R>,
-                    ) {}
-                    let exported = ::core::marker::PhantomData::<#path #alias_args>;
-                    let registered = ::core::marker::PhantomData::<#base>;
-                    check(exported, registered);
-                };
-            }
-        });
+            .needs_checks
+            .borrow_mut()
+            .entry((key, base.to_string() + &declarations.to_string()))
+            .or_insert_with(|| {
+                let span = needs::diagnostic_span(ty);
+                let check_needs = instantiated.map(|instantiated| {
+                    let alias_args = (!instantiated.is_empty()).then(|| quote!(<#(#instantiated),*>));
+                    let receiver = display_spelling(&spelling(ty))
+                        .replace('{', "{{")
+                        .replace('}', "}}");
+                    let message = format!(
+                        "the needs export for `{receiver}` differs from the needs of this `{role}` registration"
+                    );
+                    // Compare expression types so the proofs do not introduce
+                    // new type items that can require revealing opaque types.
+                    quote_spanned! {span=>
+                        #declarations
+                        #[diagnostic::on_unimplemented(
+                            message = #message,
+                            label = "this registration's needs differ from the export",
+                            note = "exported needs: `{Exported}`; registered needs: `{Self}`",
+                            note = "give these impls the same needs or use distinct receiver types"
+                        )]
+                        trait MatchingNeeds<Exported> {}
+                        #[diagnostic::do_not_recommend]
+                        impl<N> MatchingNeeds<N> for N {}
+                        fn check<E, R: MatchingNeeds<E>>(
+                            _: ::core::marker::PhantomData<E>,
+                            _: ::core::marker::PhantomData<R>,
+                        ) {}
+                        let exported = ::core::marker::PhantomData::<#path #alias_args>;
+                        let registered = ::core::marker::PhantomData::<#base>;
+                        check(exported, registered);
+                    }
+                });
+                quote_spanned! {span=>
+                    const _: fn() = || {
+                        #binding_checks
+                        #check_needs
+                    };
+                }
+            });
     }
     Ok(needs.with_type(ty_base))
 }

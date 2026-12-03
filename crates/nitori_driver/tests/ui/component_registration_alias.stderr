@@ -36,20 +36,3 @@ error[E0119]: conflicting implementations of trait `ViewFieldSlot<Meter<Byte>>` 
    |   conflicting implementation for `RootView<'_>`
    |
    = note: this error originates in the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0283]: type annotations needed
-  --> tests/ui/component_registration_alias.rs:55:1
-   |
-55 | / composition! {
-56 | |     impl for Q: Root, StillClock, ();
-57 | |     parts [Left, Right];
-58 | |     views { RootView for Root; }
-59 | | }
-   | |_^ cannot infer type
-   |
-   = note: multiple `impl`s satisfying `List2<Option<&'a mut Meter<Byte>>, Option<&'a mut Meter<Byte>>>: Lookup<Option<&'a mut Meter<Byte>>, _>` found in the `nitori_hetero` crate:
-           - impl<A, B, R> Lookup<A, In<0>> for List2<A, B, R>
-             where R: FullList;
-           - impl<A, B, R> Lookup<B, In<1>> for List2<A, B, R>
-             where R: FullList;
-   = note: this error originates in the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)

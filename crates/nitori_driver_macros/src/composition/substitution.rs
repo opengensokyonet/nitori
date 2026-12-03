@@ -1,21 +1,81 @@
 //! Instantiate the type parameters visible in an exported declaration.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, hash_map::Entry};
 
 use proc_macro2::{TokenStream, TokenTree};
-use quote::{ToTokens, quote};
+use quote::{ToTokens, quote, quote_spanned};
 use syn::{
-    Expr, GenericArgument, GenericParam, Ident, PathArguments, Result, Token, Type,
-    parse_quote_spanned,
+    Error, Expr, GenericArgument, GenericParam, Ident, Lifetime, PathArguments, Result, Token,
+    Type, parse_quote_spanned,
     punctuated::Punctuated,
     spanned::Spanned,
     visit_mut::{self, VisitMut},
 };
 
+#[derive(Clone, Copy, PartialEq)]
+enum Binding<'a> {
+    Type(&'a Type),
+    Const(&'a Expr),
+    Lifetime(&'a Lifetime),
+}
+
+impl ToTokens for Binding<'_> {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        match self {
+            Self::Type(ty) => ty.to_tokens(tokens),
+            Self::Const(value) => value.to_tokens(tokens),
+            Self::Lifetime(lifetime) => lifetime.to_tokens(tokens),
+        }
+    }
+}
+
+#[derive(Clone, Hash, PartialEq, Eq)]
+enum ParameterName {
+    TypeOrConst(Ident),
+    Lifetime(Ident),
+}
+
+impl ParameterName {
+    fn of(parameter: &GenericParam) -> Self {
+        let name = parameter_name(parameter).clone();
+        match parameter {
+            GenericParam::Lifetime(_) => Self::Lifetime(name),
+            GenericParam::Type(_) | GenericParam::Const(_) => Self::TypeOrConst(name),
+        }
+    }
+}
+
+struct Parameters<'p> {
+    names: HashMap<ParameterName, &'p GenericParam>,
+}
+
+impl<'p> Parameters<'p> {
+    fn new(parameters: &'p Punctuated<GenericParam, Token![,]>) -> Self {
+        Self {
+            names: parameters
+                .iter()
+                .map(|p| (ParameterName::of(p), p))
+                .collect(),
+        }
+    }
+
+    fn type_or_const(&self, name: &Ident) -> Option<&'p GenericParam> {
+        self.names
+            .get(&ParameterName::TypeOrConst(name.clone()))
+            .copied()
+    }
+
+    fn lifetime(&self, name: &Ident) -> Option<&'p GenericParam> {
+        self.names
+            .get(&ParameterName::Lifetime(name.clone()))
+            .copied()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Substitution<'a> {
-    types: HashMap<Ident, &'a Type>,
-    values: HashMap<Ident, GenericArgument>,
+    bindings: HashMap<ParameterName, Binding<'a>>,
+    alternate_types: BTreeMap<String, BTreeMap<String, &'a Type>>,
     concealed: HashSet<Ident>,
 }
 
@@ -24,10 +84,10 @@ impl<'a> Substitution<'a> {
         parameters: &Punctuated<GenericParam, Token![,]>,
         declared: &Type,
         actual: &'a Type,
-    ) -> Self {
+    ) -> Result<Self> {
         let mut substitute = Self::with_self(actual);
-        substitute.bind(&Self::parameter_names(parameters), declared, actual, true);
-        substitute
+        substitute.bind(&Parameters::new(parameters), declared, actual, true)?;
+        Ok(substitute)
     }
 
     pub fn bind_arguments(
@@ -35,36 +95,41 @@ impl<'a> Substitution<'a> {
         parameters: &Punctuated<GenericParam, Token![,]>,
         declared: &[Type],
         actual: &'a [Type],
-    ) {
-        let parameters = Self::parameter_names(parameters);
+    ) -> Result<()> {
+        let parameters = Parameters::new(parameters);
         for (declared, actual) in declared.iter().zip(actual) {
-            self.bind(&parameters, declared, actual, false);
+            self.bind(&parameters, declared, actual, false)?;
         }
-    }
-
-    fn parameter_names(parameters: &Punctuated<GenericParam, Token![,]>) -> HashSet<&Ident> {
-        parameters.iter().map(parameter_name).collect()
+        Ok(())
     }
 
     pub fn with_self(receiver: &'a Type) -> Self {
         Self {
-            types: HashMap::from([(Ident::new("Self", receiver.span()), receiver)]),
+            bindings: HashMap::from([(
+                ParameterName::TypeOrConst(Ident::new("Self", receiver.span())),
+                Binding::Type(receiver),
+            )]),
             ..Self::default()
         }
     }
 
     pub fn argument(&self, parameter: &GenericParam) -> Option<GenericArgument> {
-        let name = parameter_name(parameter);
-        match parameter {
-            GenericParam::Type(_) => self
-                .types
-                .get(name)
-                .map(|ty| GenericArgument::Type((*ty).clone())),
-            GenericParam::Lifetime(_) => self.values.get(name).cloned(),
-            GenericParam::Const(_) => self.values.get(name).cloned().or_else(|| {
-                let value = self.types.get(name)?;
+        let bound = self.bindings.get(&ParameterName::of(parameter));
+        match (parameter, bound) {
+            (GenericParam::Type(_), Some(Binding::Type(ty))) => {
+                Some(GenericArgument::Type((*ty).clone()))
+            }
+            (GenericParam::Const(_), Some(Binding::Const(value))) => {
+                Some(GenericArgument::Const((*value).clone()))
+            }
+            (GenericParam::Const(_), Some(Binding::Type(value))) => {
                 Some(syn::parse_quote!({ #value }))
-            }),
+            }
+            (GenericParam::Lifetime(_), Some(Binding::Lifetime(lifetime))) => {
+                Some(GenericArgument::Lifetime((*lifetime).clone()))
+            }
+            (GenericParam::Lifetime(_), None) => Some(syn::parse_quote!('_)),
+            _ => None,
         }
     }
 
@@ -72,89 +137,198 @@ impl<'a> Substitution<'a> {
         self.concealed.contains(parameter_name(parameter))
     }
 
+    fn record(&mut self, parameter: &GenericParam, binding: Binding<'a>) -> Result<()> {
+        match self.bindings.entry(ParameterName::of(parameter)) {
+            Entry::Vacant(entry) => {
+                entry.insert(binding);
+            }
+            Entry::Occupied(mut entry) if *entry.get() != binding => {
+                let first = entry.get().to_token_stream().to_string();
+                let second = binding.to_token_stream().to_string();
+                if first == second {
+                    return Ok(());
+                }
+                if let (
+                    GenericParam::Type(parameter),
+                    Binding::Type(previous),
+                    Binding::Type(current),
+                ) = (parameter, *entry.get(), binding)
+                {
+                    // Choose a consistent spelling for substitution. Rust
+                    // checks all distinct candidates before accepting the plan.
+                    if second < first {
+                        *entry.get_mut() = binding;
+                    }
+                    let types = self
+                        .alternate_types
+                        .entry(parameter.ident.to_string())
+                        .or_default();
+                    types.insert(first, previous);
+                    types.insert(second, current);
+                } else {
+                    let mut candidates = [first, second];
+                    candidates.sort_unstable();
+                    let [first, second] = candidates;
+                    let first = super::declarations::display_spelling(&first);
+                    let second = super::declarations::display_spelling(&second);
+                    let name = match parameter {
+                        GenericParam::Lifetime(parameter) => parameter.lifetime.to_string(),
+                        _ => parameter_name(parameter).to_string(),
+                    };
+                    return Err(Error::new_spanned(
+                        binding,
+                        format!(
+                            "conflicting bindings for impl parameter `{name}`: `{first}` and `{second}`"
+                        ),
+                    ));
+                }
+            }
+            Entry::Occupied(_) => {}
+        }
+        Ok(())
+    }
+
+    pub fn check_type_bindings(&self, registration: &Type) -> TokenStream {
+        let span = super::needs::diagnostic_span(registration);
+        let checks = self.alternate_types.values().flat_map(|types| {
+            let mut types = types.values();
+            let chosen = types
+                .next()
+                .expect("each group contains both candidate types");
+            types.map(move |other| {
+                // Mutable pointers are invariant in their pointee types.
+                quote_spanned! {span=>
+                    let _: ::core::marker::PhantomData<*mut #chosen> =
+                        ::core::marker::PhantomData::<*mut #other>;
+                }
+            })
+        });
+        quote!(#(#checks)*)
+    }
+
     fn bind(
         &mut self,
-        parameters: &HashSet<&Ident>,
+        parameters: &Parameters<'_>,
         declared: &Type,
         actual: &'a Type,
         receiver_head: bool,
-    ) {
-        if let (Type::Tuple(declared), Type::Tuple(actual)) = (declared, actual) {
-            if declared.elems.len() == actual.elems.len() {
+    ) -> Result<()> {
+        let declared = peel_type(declared);
+        let actual = peel_type(actual);
+        match (declared, actual) {
+            (Type::Tuple(declared), Type::Tuple(actual))
+                if declared.elems.len() == actual.elems.len() =>
+            {
                 for (declared, actual) in declared.elems.iter().zip(&actual.elems) {
-                    self.bind(parameters, declared, actual, false);
+                    self.bind(parameters, declared, actual, false)?;
                 }
             }
-            return;
+            (Type::Reference(declared), Type::Reference(actual)) => {
+                if let (Some(declared), Some(actual)) = (&declared.lifetime, &actual.lifetime) {
+                    self.bind_lifetime(parameters, declared, actual)?;
+                }
+                self.bind(parameters, &declared.elem, &actual.elem, false)?;
+            }
+            (Type::Array(declared), Type::Array(actual)) => {
+                self.bind(parameters, &declared.elem, &actual.elem, false)?;
+                if let Expr::Path(path) = &declared.len
+                    && let Some(name) = path.path.get_ident()
+                    && let Some(parameter @ GenericParam::Const(_)) = parameters.type_or_const(name)
+                {
+                    self.record(parameter, Binding::Const(&actual.len))?;
+                }
+            }
+            (Type::Slice(declared), Type::Slice(actual)) => {
+                self.bind(parameters, &declared.elem, &actual.elem, false)?;
+            }
+            (Type::Ptr(declared), Type::Ptr(actual)) => {
+                self.bind(parameters, &declared.elem, &actual.elem, false)?;
+            }
+            (Type::Path(declared), _) if declared.qself.is_none() => {
+                if let Some(name) = declared.path.get_ident()
+                    && let Some(parameter) = parameters.type_or_const(name)
+                {
+                    return self.record(parameter, Binding::Type(actual));
+                }
+                let Some(segment) = declared.path.segments.last() else {
+                    return Ok(());
+                };
+                let PathArguments::AngleBracketed(declared) = &segment.arguments else {
+                    return Ok(());
+                };
+                let actual_segment = match actual {
+                    Type::Path(path) if path.qself.is_none() => path.path.segments.last(),
+                    _ => None,
+                };
+                let Some(actual_segment) =
+                    actual_segment.filter(|actual| actual.ident == segment.ident)
+                else {
+                    collect_names(declared.args.to_token_stream(), &mut self.concealed);
+                    return Ok(());
+                };
+                let actual = match &actual_segment.arguments {
+                    PathArguments::AngleBracketed(arguments) => Some(&arguments.args),
+                    _ => None,
+                };
+                if !receiver_head {
+                    // A spelling such as a node alias can hide this path's arguments.
+                    let supplied = actual.map_or(0, Punctuated::len);
+                    for argument in declared.args.iter().skip(supplied) {
+                        collect_names(argument.to_token_stream(), &mut self.concealed);
+                    }
+                }
+                for (declared, actual) in declared.args.iter().zip(actual.into_iter().flatten()) {
+                    self.bind_argument(parameters, declared, actual)?;
+                }
+            }
+            _ => {}
         }
-        let Type::Path(declared) = declared else {
-            return;
-        };
-        if declared.qself.is_some() {
-            return;
+        Ok(())
+    }
+
+    fn bind_argument(
+        &mut self,
+        parameters: &Parameters<'_>,
+        declared: &GenericArgument,
+        actual: &'a GenericArgument,
+    ) -> Result<()> {
+        match (declared, actual) {
+            (GenericArgument::Type(declared), GenericArgument::Type(actual)) => {
+                self.bind(parameters, declared, actual, false)
+            }
+            (GenericArgument::Type(Type::Path(path)), GenericArgument::Const(value))
+                if let Some(name) = path.path.get_ident()
+                    && let Some(parameter @ GenericParam::Const(_)) =
+                        parameters.type_or_const(name) =>
+            {
+                self.record(parameter, Binding::Const(value))
+            }
+            (GenericArgument::Const(Expr::Path(path)), GenericArgument::Const(value))
+                if let Some(name) = path.path.get_ident()
+                    && let Some(parameter @ GenericParam::Const(_)) =
+                        parameters.type_or_const(name) =>
+            {
+                self.record(parameter, Binding::Const(value))
+            }
+            (GenericArgument::Lifetime(declared), GenericArgument::Lifetime(actual)) => {
+                self.bind_lifetime(parameters, declared, actual)
+            }
+            _ => Ok(()),
         }
-        if let Some(name) = declared.path.get_ident()
-            && parameters.contains(name)
+    }
+
+    fn bind_lifetime(
+        &mut self,
+        parameters: &Parameters<'_>,
+        declared: &Lifetime,
+        actual: &'a Lifetime,
+    ) -> Result<()> {
+        if actual.ident != "_"
+            && let Some(parameter) = parameters.lifetime(&declared.ident)
         {
-            self.types.insert(name.clone(), actual);
-            return;
+            self.record(parameter, Binding::Lifetime(actual))?;
         }
-        let Some(segment) = declared.path.segments.last() else {
-            return;
-        };
-        let PathArguments::AngleBracketed(declared_args) = &segment.arguments else {
-            return;
-        };
-        let actual_segment = match actual {
-            Type::Path(path) if path.qself.is_none() => path.path.segments.last(),
-            _ => None,
-        };
-        let same_head = actual_segment.is_some_and(|actual| actual.ident == segment.ident);
-        let actual_args = actual_segment
-            .and_then(|actual| match &actual.arguments {
-                PathArguments::AngleBracketed(arguments) => Some(&arguments.args),
-                _ => None,
-            })
-            .into_iter()
-            .flatten();
-        if !receiver_head || !same_head {
-            // A type alias can supply arguments absent from the registration
-            // tokens. The receiver's own omitted arguments require an explicit
-            // spelling when it has the same head as the export.
-            for argument in declared_args.args.iter().skip(actual_args.clone().count()) {
-                collect_names(argument.to_token_stream(), &mut self.concealed);
-            }
-        }
-        for (declared, actual) in declared_args.args.iter().zip(actual_args) {
-            match (declared, actual) {
-                (GenericArgument::Type(declared), GenericArgument::Type(actual)) => {
-                    self.bind(parameters, declared, actual, false);
-                }
-                (GenericArgument::Type(Type::Path(path)), GenericArgument::Const(value))
-                    if let Some(name) = path.path.get_ident()
-                        && parameters.contains(name) =>
-                {
-                    self.values
-                        .insert(name.clone(), GenericArgument::Const(value.clone()));
-                }
-                (GenericArgument::Const(Expr::Path(path)), GenericArgument::Const(value))
-                    if let Some(name) = path.path.get_ident()
-                        && parameters.contains(name) =>
-                {
-                    self.values
-                        .insert(name.clone(), GenericArgument::Const(value.clone()));
-                }
-                (GenericArgument::Lifetime(declared), GenericArgument::Lifetime(actual))
-                    if parameters.contains(&declared.ident) =>
-                {
-                    self.values.insert(
-                        declared.ident.clone(),
-                        GenericArgument::Lifetime(actual.clone()),
-                    );
-                }
-                _ => {}
-            }
-        }
+        Ok(())
     }
 
     pub fn resolve(&mut self, ty: &Type) -> Type {
@@ -164,19 +338,33 @@ impl<'a> Substitution<'a> {
     }
 }
 
+fn peel_type(mut ty: &Type) -> &Type {
+    loop {
+        ty = match ty {
+            Type::Group(group) => &group.elem,
+            Type::Paren(paren) => &paren.elem,
+            _ => return ty,
+        };
+    }
+}
+
 impl VisitMut for Substitution<'_> {
     fn visit_lifetime_mut(&mut self, lifetime: &mut syn::Lifetime) {
-        if let Some(GenericArgument::Lifetime(replacement)) = self.values.get(&lifetime.ident) {
-            *lifetime = replacement.clone();
+        if let Some(Binding::Lifetime(replacement)) = self
+            .bindings
+            .get(&ParameterName::Lifetime(lifetime.ident.clone()))
+        {
+            *lifetime = (*replacement).clone();
         }
     }
 
     fn visit_expr_mut(&mut self, expr: &mut Expr) {
         if let Expr::Path(path) = expr
             && let Some(name) = path.path.get_ident()
-            && let Some(GenericArgument::Const(replacement)) = self.values.get(name)
+            && let Some(Binding::Const(replacement)) =
+                self.bindings.get(&ParameterName::TypeOrConst(name.clone()))
         {
-            *expr = replacement.clone();
+            *expr = (*replacement).clone();
         } else {
             visit_mut::visit_expr_mut(self, expr);
         }
@@ -185,9 +373,10 @@ impl VisitMut for Substitution<'_> {
     fn visit_generic_argument_mut(&mut self, argument: &mut GenericArgument) {
         if let GenericArgument::Type(Type::Path(path)) = argument
             && let Some(name) = path.path.get_ident()
-            && let Some(replacement @ GenericArgument::Const(_)) = self.values.get(name)
+            && let Some(Binding::Const(replacement)) =
+                self.bindings.get(&ParameterName::TypeOrConst(name.clone()))
         {
-            *argument = replacement.clone();
+            *argument = GenericArgument::Const((*replacement).clone());
         } else {
             visit_mut::visit_generic_argument_mut(self, argument);
         }
@@ -218,7 +407,9 @@ impl VisitMut for Substitution<'_> {
             && path.path.leading_colon.is_none()
             && let Some(first) = path.path.segments.first()
             && first.arguments.is_empty()
-            && let Some(&replacement) = self.types.get(&first.ident)
+            && let Some(&Binding::Type(replacement)) = self
+                .bindings
+                .get(&ParameterName::TypeOrConst(first.ident.clone()))
         {
             if path.path.segments.len() == 1 {
                 *ty = replacement.clone();
@@ -251,7 +442,7 @@ fn collect_names(tokens: TokenStream, names: &mut HashSet<Ident>) {
     }
 }
 
-pub(super) fn parameters_outside_head<'a>(
+pub(super) fn head_parameters<'a>(
     parameters: &'a Punctuated<GenericParam, Token![,]>,
     receiver: &Type,
     trait_arguments: &[Type],
@@ -263,7 +454,7 @@ pub(super) fn parameters_outside_head<'a>(
     }
     parameters
         .iter()
-        .filter(move |parameter| !names.contains(parameter_name(parameter)))
+        .filter(move |parameter| names.contains(parameter_name(parameter)))
 }
 
 pub(super) fn parameters(
@@ -272,4 +463,87 @@ pub(super) fn parameters(
     let contents;
     syn::bracketed!(contents in input);
     Punctuated::parse_terminated(&contents)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use syn::{Generics, parse_quote};
+
+    #[test]
+    fn a_renamed_head_does_not_bind_equally_many_arguments_by_position() {
+        let generics: Generics = parse_quote!(<T, Peer, Intent>);
+        let receiver: Type = parse_quote!(DriverStreamSet<StreamsOf<T>, Peer, Intent>);
+        let registered: Type = parse_quote!(DriverStreamSetOf<Choices, Protocol, Extra>);
+        let mut substitution =
+            Substitution::for_receiver(&generics.params, &receiver, &registered).unwrap();
+        let declared_kind = [parse_quote!(Established<T>)];
+        let actual_kind = [parse_quote!(Established<Choices>)];
+        substitution
+            .bind_arguments(&generics.params, &declared_kind, &actual_kind)
+            .unwrap();
+
+        let mut parameters = generics.params.iter();
+        let choices: GenericArgument = parse_quote!(Choices);
+        assert_eq!(
+            substitution.argument(parameters.next().unwrap()),
+            Some(choices)
+        );
+        for hidden in parameters {
+            assert!(substitution.argument(hidden).is_none());
+            assert!(substitution.can_be_concealed(hidden));
+        }
+    }
+
+    #[test]
+    fn repeated_type_spellings_are_independent_of_binding_order() {
+        let generics: Generics = parse_quote!(<T>);
+        let receiver: Type = parse_quote!(Notify<T>);
+        let declared_args = [parse_quote!(T)];
+        let actual_spellings: [Type; 2] = [parse_quote!(Ready), parse_quote!(events::Ready)];
+
+        let inspect = |index: usize| {
+            let spelling = &actual_spellings[index];
+            let actual_receiver: Type = parse_quote!(Notify<#spelling>);
+            let other = [actual_spellings[1 - index].clone()];
+            let mut substitution =
+                Substitution::for_receiver(&generics.params, &receiver, &actual_receiver).unwrap();
+            substitution
+                .bind_arguments(&generics.params, &declared_args, &other)
+                .unwrap();
+            (
+                substitution.argument(generics.params.first().unwrap()),
+                substitution.alternate_types["T"]
+                    .keys()
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let first = inspect(0);
+        assert_eq!(first, inspect(1));
+        assert_eq!(first.1.len(), 2);
+    }
+
+    #[test]
+    fn an_elided_lifetime_can_be_inferred_and_conflicts_keep_its_apostrophe() {
+        let generics: Generics = parse_quote!(<'a>);
+        let declared: Type = parse_quote!(Point<'a>);
+        let elided: Type = parse_quote!(Point<'_>);
+        let inferred: GenericArgument = parse_quote!('_);
+        let mut substitution =
+            Substitution::for_receiver(&generics.params, &declared, &elided).unwrap();
+        assert_eq!(
+            substitution.argument(generics.params.first().unwrap()),
+            Some(inferred)
+        );
+        let declared = [parse_quote!(&'a Meter), parse_quote!(&'a Meter)];
+        let actual = [parse_quote!(&'first Meter), parse_quote!(&'second Meter)];
+        let error = substitution
+            .bind_arguments(&generics.params, &declared, &actual)
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "conflicting bindings for impl parameter `'a`: `'first` and `'second`"
+        );
+    }
 }
