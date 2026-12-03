@@ -160,39 +160,11 @@
 //! }
 //! ```
 //!
-//! A component's operation borrows its state exclusively. A plan that
-//! also borrows the same field as an input fails to compile.
-//!
-//! ```compile_fail
-//! # use nitori_driver::driver::compile_loans;
-//! struct LinkView<'a> { core: &'a mut u32 }
-//! compile_loans! {
-//!     LinkLoan [LinkView<'a>] {
-//!         wake LinkWake { mut core: u32, ref core as input: u32 }
-//!     }
-//! }
-//! ```
-//!
-//! A plan can borrow the state and independent inputs together.
-//!
-//! ```
-//! # use nitori_driver::driver::compile_loans;
-//! struct LinkView<'a> {
-//!     core: &'a mut u32,
-//!     planner: &'a u32,
-//!     connection: &'a u32,
-//! }
-//! compile_loans! {
-//!     LinkLoan [LinkView<'a>] {
-//!         wake LinkWake { mut core: u32, ref planner: u32, ref connection: u32 }
-//!     }
-//! }
-//! let mut core = 0;
-//! let mut loan = LinkLoan::from_view(LinkView { core: &mut core, planner: &2, connection: &3 });
-//! let wake = loan.wake();
-//! *wake.core = *wake.planner + *wake.connection;
-//! assert_eq!(core, 5);
-//! ```
+//! A component declares its state and other inputs together in
+//! [`Component::Needs`]. Use [`Mut<Self>`](crate::need::Mut) to change its
+//! state and [`Ref<Self>`](crate::need::Ref) to read it. Use
+//! [`SequentialNeeds`](crate::need::SequentialNeeds) to take overlapping
+//! loans in successive steps.
 use core::marker::PhantomData;
 
 use nitori_hetero::list::{List, List0};
@@ -338,6 +310,11 @@ impl<R> Copy for EndCause<'_, R> {}
 /// changing state, put [`Fire`](crate::need::Fire) in a later branch of
 /// [`SequentialNeeds`](crate::need::SequentialNeeds), passing the result
 /// from the first branch as a local value.
+///
+/// If one part registers the same component type on a node and on an
+/// ancestor, `Mut<Self>`, `Ref<Self>`, and `WakerOf<Self>` are ambiguous
+/// at the child. Both registrations match the same `FromPart` qualifier.
+/// Use distinct component types for the two nodes to borrow either one.
 ///
 /// Destructure the view according to the declared need:
 ///

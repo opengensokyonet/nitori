@@ -3,11 +3,14 @@
 use proc_macro2::TokenStream;
 use quote::{ToTokens, format_ident, quote};
 use syn::{
-    Error, GenericArgument, Generics, Ident, ImplItem, ImplItemType, ItemImpl, Path, PathArguments,
-    Result, Token, Type, braced, bracketed,
+    Error, GenericArgument, GenericParam, Generics, Ident, ImplItem, ImplItemType, ItemImpl, Path,
+    PathArguments, Result, Token, Type, braced, bracketed,
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
+    visit_mut::VisitMut,
 };
+
+use super::substitution::{Substitution, parameters_outside_head};
 
 pub(super) mod kw {
     syn::custom_keyword!(components);
@@ -38,6 +41,43 @@ pub(super) fn bracket_list<T: Parse>(input: ParseStream<'_>) -> Result<Vec<T>> {
 
 pub(super) fn spelling(ty: &Type) -> String {
     ty.to_token_stream().to_string()
+}
+
+pub(super) fn display_spelling(spelling: &str) -> String {
+    spelling
+        .replace(" ::", "::")
+        .replace(":: ", "::")
+        .replace(" <", "<")
+        .replace("< ", "<")
+        .replace(" >", ">")
+        .replace(" ,", ",")
+}
+
+/// Normalize punctuation that cannot change which Rust type a registration names.
+pub(super) fn registration_spelling(ty: &Type) -> String {
+    use syn::visit_mut::{self, VisitMut};
+
+    struct Normalize;
+    impl VisitMut for Normalize {
+        fn visit_type_mut(&mut self, ty: &mut Type) {
+            visit_mut::visit_type_mut(self, ty);
+            if let Type::Paren(paren) = ty {
+                *ty = (*paren.elem).clone();
+            }
+        }
+
+        fn visit_angle_bracketed_generic_arguments_mut(
+            &mut self,
+            arguments: &mut syn::AngleBracketedGenericArguments,
+        ) {
+            visit_mut::visit_angle_bracketed_generic_arguments_mut(self, arguments);
+            arguments.args.pop_punct();
+        }
+    }
+
+    let mut ty = ty.clone();
+    Normalize.visit_type_mut(&mut ty);
+    spelling(&ty)
 }
 
 pub(super) fn type_path(ty: &Type) -> Result<&Path> {
@@ -152,7 +192,7 @@ pub(crate) fn export_needs(attr: TokenStream, item: ItemImpl) -> Result<TokenStr
             .args
             .iter()
             .filter_map(|arg| match arg {
-                GenericArgument::Type(ty) => Some(ty),
+                GenericArgument::Type(ty) => Some(ty.clone()),
                 _ => None,
             })
             .collect::<Vec<_>>(),
@@ -165,8 +205,49 @@ pub(crate) fn export_needs(attr: TokenStream, item: ItemImpl) -> Result<TokenStr
         .last()
         .expect("callback_path supplies a name")
         .ident;
+    let visibility = if export {
+        quote!(pub)
+    } else {
+        quote!(pub(crate))
+    };
+    let assoc = format_ident!("{assoc}");
+    let mut substitution = Substitution::with_self(receiver);
+    let mut generics = item.generics.clone();
+    let mut implemented = implemented.clone();
+    substitution.visit_generics_mut(&mut generics);
+    substitution.visit_path_mut(&mut implemented);
+    let (generics, arguments, bounds) = generics.split_for_impl();
+    let mut needs_type = quote!(<#receiver as #implemented>::#assoc);
+    let mut projection = TokenStream::new();
+    if parameters_outside_head(params, receiver, &trait_arguments)
+        .any(|parameter| !matches!(parameter, GenericParam::Lifetime(_)))
+    {
+        // An impl parameter can be determined by an associated-type bound
+        // alone. Carry it through a trait so Rust accepts the alias's parameter.
+        let helper = format_ident!("{name}_Projection");
+        projection = quote! {
+            #[doc(hidden)]
+            #[allow(non_camel_case_types)]
+            #visibility trait #helper #generics #bounds {
+                type Needs;
+            }
+            impl #generics #helper #arguments for () #bounds {
+                type Needs = #needs_type;
+            }
+        };
+        needs_type = quote!(<() as #helper #arguments>::Needs);
+    }
     let callback = self::callback(name, export, declaration);
-    Ok(quote!(#item #callback))
+    // A re-export of this name carries the type alias and the callback in
+    // separate namespaces. Only the crate-root macro needs a unique suffix.
+    Ok(quote! {
+        #item
+        #projection
+        #[doc(hidden)]
+        #[allow(non_camel_case_types, type_alias_bounds, dead_code)]
+        #visibility type #name #generics #bounds = #needs_type;
+        #callback
+    })
 }
 
 pub(super) struct KindItems<T> {

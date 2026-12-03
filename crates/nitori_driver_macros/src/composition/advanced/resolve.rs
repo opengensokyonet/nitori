@@ -13,7 +13,9 @@ use super::{
 use crate::composition::{
     Component, NeedsFor, answer,
     declarations::spelling,
-    needs::{NeedType, Needs, component, diagnostic, items, part_spelling, type_word},
+    needs::{
+        NeedType, Needs, check_from_part, component, diagnostic, items, part_spelling, type_word,
+    },
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -36,6 +38,7 @@ pub(super) enum Selection<'a> {
     Requests(usize),
     Clock(TokenStream),
     Wakes(TokenStream),
+    EmptyContribution(TokenStream),
     List(Vec<Selection<'a>>),
     Capability {
         ty: TokenStream,
@@ -171,6 +174,7 @@ impl<'a> Plan<'a> {
         let (word, args) = type_word(ty)?;
         match (word.as_str(), args.as_slice()) {
             ("FromPart", [owner, inner]) => {
+                check_from_part(inner)?;
                 part_spelling(model, owner)?;
                 self.resolve(
                     model,
@@ -327,8 +331,9 @@ impl<'a> Plan<'a> {
                 })
             }
             ("PartNeeds", [family, composition, part]) => {
-                match contribution::find(model, family, composition, part)? {
-                    Some(source) => {
+                let declared = contribution::find(model, family, composition, part)?;
+                match declared.registered {
+                    Some(registered) => {
                         if self.has_contribution {
                             return Err(Error::new_spanned(
                                 ty,
@@ -339,7 +344,7 @@ impl<'a> Plan<'a> {
                         self.expand(
                             model,
                             at,
-                            &source,
+                            &registered,
                             NeedsFor::Contribute {
                                 family,
                                 declared: Some(expected),
@@ -347,7 +352,12 @@ impl<'a> Plan<'a> {
                             members,
                         )
                     }
-                    None => Ok(Selection::List(Vec::new())),
+                    None => Ok(Selection::EmptyContribution(expected.empty_contribution(
+                        ty,
+                        family,
+                        part,
+                        &declared.families,
+                    ))),
                 }
             }
             ("EachChild" | "SequentialNeeds" | "Fire", _) => Err(Error::new_spanned(
@@ -452,6 +462,7 @@ fn subjects(
             nested.push((spelling(component), owner.map(spelling)));
         }
         ("FromPart", [owner, inner]) => {
+            check_from_part(inner)?;
             part_spelling(model, owner)?;
             subjects(model, inner, Some(owner), direct, nested)?;
         }

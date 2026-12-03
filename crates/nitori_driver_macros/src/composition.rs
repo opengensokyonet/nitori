@@ -9,12 +9,15 @@ mod substitution;
 
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
 };
 
-use declarations::{Constructor, ReactsTo, Shares, at, bracket_list, callback_path, kw, spelling};
+use declarations::{
+    Constructor, ReactsTo, Shares, at, bracket_list, callback_path, display_spelling, kw,
+    registration_spelling, spelling,
+};
 use proc_macro2::{Span, TokenStream};
-use quote::{format_ident, quote};
+use quote::{format_ident, quote, quote_spanned};
 use syn::{
     Error, GenericParam, Ident, Path, Result, Token, Type, Visibility, braced, bracketed,
     parse::{Parse, ParseStream, Parser},
@@ -22,7 +25,7 @@ use syn::{
 };
 
 pub(crate) use declarations::{export_needs, part};
-use substitution::{Substitution, parameters};
+use substitution::{Substitution, parameter_name, parameters, parameters_outside_head};
 
 struct Composition {
     name: Ident,
@@ -240,7 +243,10 @@ pub(crate) fn finish(input: TokenStream) -> Result<TokenStream> {
                 }
             });
         }
-        generated
+        let generated = generated?;
+        let checks = answers.needs_checks.into_inner().into_values();
+        let registrations = model.check_registration_types();
+        Ok(quote! { #registrations #(#checks)* #generated })
     }
     parse.parse2(input)
 }
@@ -424,9 +430,30 @@ impl<'a> Model<'a> {
             let mut calls = Vec::new();
             let mut builders = Vec::new();
             let mut used = HashMap::new();
+            let mut registrations = HashMap::<String, (&Type, String)>::new();
             for (owner, shares) in parts.iter().enumerate() {
                 let mut register = |components: &mut Vec<Component<'a>>, ty: &'a Type| {
-                    if let Some(previous) = used.insert((owner, spelling(ty)), ty) {
+                    let spelling = spelling(ty);
+                    let (previous, registered) = registrations
+                        .entry(registration_spelling(ty))
+                        .or_insert_with(|| (ty, spelling.clone()));
+                    if *registered != spelling {
+                        let kind = display_spelling(&kind);
+                        let first = display_spelling(registered);
+                        let second = display_spelling(&spelling);
+                        let mut error = needs::diagnostic(
+                            ty,
+                            format!(
+                                "the same component type is registered on `{kind}` as `{first}` and `{second}`; use one spelling for both registrations"
+                            ),
+                        );
+                        error.combine(needs::diagnostic(
+                            previous,
+                            "first spelling of this component type",
+                        ));
+                        return Err(error);
+                    }
+                    if let Some(previous) = used.insert((owner, spelling), ty) {
                         let mut error = Error::new_spanned(
                             ty,
                             "this part declares the component type twice on the same node kind",
@@ -522,6 +549,40 @@ impl<'a> Model<'a> {
         };
         advanced::validate_locators(&model)?;
         Ok(model)
+    }
+
+    fn check_registration_types(&self) -> TokenStream {
+        let groups = self.nodes.iter().flat_map(|node| {
+            let mut by_head = BTreeMap::<_, Vec<_>>::new();
+            let mut spellings = HashSet::new();
+            for component in &node.components {
+                let Ok(path) = declarations::type_path(component.ty) else {
+                    continue;
+                };
+                let Some(head) = path.segments.last() else {
+                    continue;
+                };
+                if spellings.insert(spelling(component.ty)) {
+                    by_head.entry(&head.ident).or_default().push(component.ty);
+                }
+            }
+            by_head
+                .into_values()
+                .filter(|spellings| spellings.len() > 1)
+        });
+        let checks = groups.map(|spellings| {
+            let impls = spellings.into_iter().map(|component| {
+                let span = needs::diagnostic_span(component);
+                quote_spanned!(span=> impl ComponentRegistrationsMustUseTheSameSpelling for #component {})
+            });
+            quote! {
+                const _: () = {
+                    trait ComponentRegistrationsMustUseTheSameSpelling {}
+                    #(#impls)*
+                };
+            }
+        });
+        quote!(#(#checks)*)
     }
 
     fn chain_from(nodes: &[Node<'a>], index: usize) -> impl DoubleEndedIterator<Item = usize> {
@@ -622,6 +683,7 @@ enum NeedsFor<'a> {
 #[derive(Default)]
 struct Answers {
     declarations: HashMap<String, Exported<NeedDeclaration>>,
+    needs_checks: RefCell<BTreeMap<(String, String), TokenStream>>,
     // Capabilities and contributions are discovered in the instantiated needs.
     requested: RefCell<Option<Path>>,
 }
@@ -630,7 +692,7 @@ impl Answers {
     fn from_declarations(paths: &[Path], declarations: Vec<Exported<NeedDeclaration>>) -> Self {
         Self {
             declarations: paths.iter().map(path_spelling).zip(declarations).collect(),
-            requested: RefCell::new(None),
+            ..Self::default()
         }
     }
 }
@@ -676,26 +738,50 @@ fn answer(
     let key = path_spelling(&path);
     let export = answers.declarations.get(&key).ok_or_else(|| {
         if matches!(binding, NeedsFor::Capability | NeedsFor::Contribute { .. }) {
-            *answers.requested.borrow_mut() = Some(path);
+            *answers.requested.borrow_mut() = Some(path.clone());
         }
         Error::new_spanned(ty, "missing needs callback response")
     })?;
-    let mut substitute = Substitution::for_receiver(&export.parameters, &export.receiver, ty);
-    substitute.bind_arguments(
-        &export.parameters,
-        &export.declaration.trait_arguments,
-        &arguments,
-    );
-    let needs = needs::Needs::parse(&export.declaration.needs, |need| substitute.resolve(need))?;
-    if let NeedsFor::Contribute { declared, .. } = binding {
-        // PartNeeds is already the contribution's Needs. The family's
-        // spelling is used for matching in the macro, not for Rust lookup
-        // in the composition's module.
-        return Ok(match declared {
-            Some(declared) => needs.with_type(declared.clone()),
-            None => needs,
-        });
+    let declared_args = &export.declaration.trait_arguments;
+    if declared_args.len() != arguments.len() {
+        return Err(needs::diagnostic(
+            ty,
+            format!(
+                "the `{role}` needs export declares {} type arguments, but this registration requires {}",
+                declared_args.len(),
+                arguments.len()
+            ),
+        ));
     }
+    let mut substitute = Substitution::for_receiver(&export.parameters, &export.receiver, ty);
+    substitute.bind_arguments(&export.parameters, declared_args, &arguments);
+    let instantiated = export
+        .parameters
+        .iter()
+        .map(|parameter| substitute.argument(parameter))
+        .collect::<Option<Vec<_>>>();
+    if instantiated.is_none() {
+        let outside_head: HashSet<_> =
+            parameters_outside_head(&export.parameters, &export.receiver, declared_args)
+                .map(parameter_name)
+                .collect();
+        if let Some(missing) = export.parameters.iter().find(|parameter| {
+            !outside_head.contains(parameter_name(parameter))
+                && !substitute.can_be_concealed(parameter)
+                && substitute.argument(parameter).is_none()
+        }) {
+            let missing = parameter_name(missing);
+            return Err(needs::diagnostic(
+                ty,
+                format!(
+                    "cannot check the `{role}` needs export for `{}`: cannot bind impl parameter `{missing}`; expose it as a generic argument that the registration names directly",
+                    display_spelling(&spelling(ty)),
+                ),
+            ));
+        }
+    }
+    let needs = needs::Needs::parse(&export.declaration.needs, |need| substitute.resolve(need))?;
+
     let name = format_ident!("{role}");
     let module = format_ident!("{module}");
     let member = format_ident!(
@@ -706,7 +792,56 @@ fn answer(
             "Needs"
         }
     );
-    let generics = (!arguments.is_empty()).then(|| quote!(<#(#arguments),*>));
-    let base = quote!(<#ty as ::nitori_driver::#module::#name #generics>::#member);
-    Ok(needs.with_type(needs::NeedType::root(base)))
+    let ty_base = if let NeedsFor::Contribute { declared, .. } = binding {
+        // The registered PartNeeds already resolves the receiver and family in
+        // their declaration scopes. Traversal probes do not emit a type check.
+        let Some(declared) = declared else {
+            return Ok(needs);
+        };
+        declared.clone()
+    } else {
+        let args = (!arguments.is_empty()).then(|| quote!(<#(#arguments),*>));
+        needs::NeedType::root(quote!(<#ty as ::nitori_driver::#module::#name #args>::#member))
+    };
+    if let Some(instantiated) = instantiated {
+        let (declarations, base) = ty_base.project();
+        answers
+        .needs_checks
+        .borrow_mut()
+        .entry((key, base.to_string() + &declarations.to_string()))
+        .or_insert_with(|| {
+            let span = needs::diagnostic_span(ty);
+            let alias_args = (!instantiated.is_empty()).then(|| quote!(<#(#instantiated),*>));
+            let receiver = display_spelling(&spelling(ty))
+                .replace('{', "{{")
+                .replace('}', "}}");
+            let message = format!(
+                "the needs export for `{receiver}` differs from the needs of this `{role}` registration"
+            );
+                // Compare expression types so the proofs do not introduce
+                // new type items that can require revealing opaque types.
+            quote_spanned! {span=>
+                const _: fn() = || {
+                    #declarations
+                    #[diagnostic::on_unimplemented(
+                        message = #message,
+                        label = "this registration's needs differ from the export",
+                        note = "exported needs: `{Exported}`; registered needs: `{Self}`",
+                        note = "give these impls the same needs or use distinct receiver types"
+                    )]
+                    trait MatchingNeeds<Exported> {}
+                    #[diagnostic::do_not_recommend]
+                    impl<N> MatchingNeeds<N> for N {}
+                    fn check<E, R: MatchingNeeds<E>>(
+                        _: ::core::marker::PhantomData<E>,
+                        _: ::core::marker::PhantomData<R>,
+                    ) {}
+                    let exported = ::core::marker::PhantomData::<#path #alias_args>;
+                    let registered = ::core::marker::PhantomData::<#base>;
+                    check(exported, registered);
+                };
+            }
+        });
+    }
+    Ok(needs.with_type(ty_base))
 }

@@ -1,15 +1,11 @@
-error[E0252]: the name `__nitori_Reaction_Notify` is defined multiple times
+error[E0428]: the name `__nitori_Reaction_Notify` is defined multiple times
   --> tests/ui/duplicate_exported_reaction.rs:24:1
    |
 18 | #[export_needs]
-   | --------------- previous import of the macro `__nitori_Reaction_Notify` here
+   | --------------- previous definition of the type `__nitori_Reaction_Notify` here
 ...
 24 | #[export_needs]
-   | ^^^^^^^^^^^^^^^ `__nitori_Reaction_Notify` reimported here
+   | ^^^^^^^^^^^^^^^ `__nitori_Reaction_Notify` redefined here
    |
-   = note: `__nitori_Reaction_Notify` must be defined only once in the macro namespace of this module
+   = note: `__nitori_Reaction_Notify` must be defined only once in the type namespace of this module
    = note: this error originates in the attribute macro `export_needs` (in Nightly builds, run with -Z macro-backtrace for more info)
-help: you can use `as` to change the binding name of the import
-   |
-24 | #[export_needs] as other___nitori_Reaction_Notify
-   |                 +++++++++++++++++++++++++++++++++

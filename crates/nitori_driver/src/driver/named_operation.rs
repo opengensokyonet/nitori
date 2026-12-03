@@ -31,6 +31,9 @@ pub struct Projection<'a, 'route, Q: Composition, K: NodeKind> {
 }
 
 /// Marks a projection declared by the composition macro.
+///
+/// Limiting the blanket implementation to generated projections lets the
+/// driver's failure-path test supply a plan that returns `None` at a live node.
 #[doc(hidden)]
 pub trait GeneratedProjection {}
 
@@ -60,8 +63,6 @@ pub trait ScopedOperation<Q: Composition, K: NodeKind> {
     ) -> Option<R>;
 }
 
-// Index by the composition and require a generated marker so a hand-written
-// binding can implement ScopedOperation directly, including for generic Q.
 impl<Q, K, P> ScopedOperation<Q, K> for P
 where
     Q: ScopedProjection<K, P>,
@@ -256,8 +257,6 @@ macro_rules! __compose_operations {
         $crate::driver::compile_loans!(
             $union [@project $source] { $method $branch { $($mode $($field).+ $(as $binding)? : $ty),* } }
         );
-
-        $crate::__compose_scoped_plan!(@leaf [$q, $kind, $marker]);
 
         impl $crate::call::BindLoan<$q, $kind, $base> for $marker {
             fn bind<R>(

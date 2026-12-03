@@ -1,0 +1,5 @@
+error: cannot check the `Component` needs export for `Meter`: cannot bind impl parameter `T`; expose it as a generic argument that the registration names directly
+  --> tests/ui/exported_needs_unbound_parameter.rs:38:28
+   |
+38 |         components [Root: [Meter]];
+   |                            ^^^^^

@@ -28,6 +28,7 @@ pub(super) fn top_position(
 fn position(model: &Model<'_>, selection: &Selection<'_>) -> TokenStream {
     match selection {
         Selection::List(items) => top_position(model, items, true),
+        Selection::EmptyContribution(_) => top_position(model, &[], true),
         Selection::Under {
             anchor,
             member,
@@ -293,7 +294,10 @@ fn select(
             quote!(#current[#index].1[#kind])
         }
         Selection::Key(..) | Selection::Address(_) => quote!(#index),
-        Selection::Requests(_) | Selection::Clock(_) | Selection::Wakes(_) => quote!(()),
+        Selection::Requests(_)
+        | Selection::Clock(_)
+        | Selection::Wakes(_)
+        | Selection::EmptyContribution(_) => quote!(()),
         Selection::List(items) => {
             let values = items
                 .iter()
@@ -410,6 +414,7 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>, index: &Ident) -> TokenS
         }
         Selection::Clock(clock) => lent_clock(clock),
         Selection::Wakes(priority) => wake_box(priority),
+        Selection::EmptyContribution(value) => value.clone(),
         Selection::List(items) => {
             let fields = (0..items.len())
                 .map(|i| format_ident!("_field_{i}"))

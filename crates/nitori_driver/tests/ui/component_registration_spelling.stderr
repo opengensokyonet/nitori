@@ -1,0 +1,11 @@
+error: the same component type is registered on `Root` as `Meter<u8>` and `Meter<u8,>`; use one spelling for both registrations
+  --> tests/ui/component_registration_spelling.rs:32:28
+   |
+32 |         components [Root: [Meter<u8,>]];
+   |                            ^^^^^^^^^^
+
+error: first spelling of this component type
+  --> tests/ui/component_registration_spelling.rs:26:28
+   |
+26 |         components [Root: [Meter<u8>]];
+   |                            ^^^^^^^^^

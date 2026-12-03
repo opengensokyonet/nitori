@@ -298,9 +298,6 @@ pub(super) fn binding(
     let q = &model.composition.name;
     let kind = &model.nodes[origin].view.kind;
     Ok(quote! {
-        impl ::nitori_driver::driver::PlanDepth<#q, #kind> for #marker {
-            const DEPTH: usize = 0;
-        }
         impl ::nitori_driver::call::BindLoan<#q, #kind, #base> for #marker {
             type Position = #position;
             fn bind<R>(

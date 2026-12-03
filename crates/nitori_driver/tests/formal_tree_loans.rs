@@ -10,10 +10,10 @@ use core::{
 use nitori_call::{LentAccess, call};
 use nitori_driver::{
     __private::calls::StillClock,
-    call::{CallFamily, CallKind, Composition, ContextOf, Declared, LoanNeeds, RootMut},
+    call::{CallFamily, CallKind, Composition, Declared, LoanNeeds},
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
-    driver::{Driver, Edit, HandlerFor, OperationView, ScopedOperation, ViewField},
+    driver::{Driver, Edit, HandlerFor, ViewField},
     export_needs,
     id::Numbered,
     need::{At, EachChild, Fire, Members, Mut, OwnKey, Pos, Ref, SequentialNeeds, Under, View},
@@ -237,31 +237,6 @@ fn startup_reaction_borrows_the_generated_component_row() {
             &view
         )
         .0),
-        Ok(Some(10))
-    );
-}
-
-struct ReadRootMark;
-
-impl ScopedOperation<Q, Conn> for ReadRootMark {
-    type View<'a> = &'a RootMark;
-
-    fn lend<R>(
-        root: RootMut<'_, Q>,
-        at: &KeyAddress<Conn, Conn>,
-        context: &mut ContextOf<Q>,
-        f: impl for<'a> FnOnce(Self::View<'a>) -> R,
-    ) -> Option<R> {
-        let view = <Q as OperationView<Conn>>::view(root, at, context)?;
-        Some(f(ViewField::<RootMark>::field(&view)))
-    }
-}
-
-#[test]
-fn a_handwritten_scoped_operation_can_read_the_generated_view() {
-    let mut driver = new_driver();
-    assert_eq!(
-        driver.run_scoped::<Conn, ReadRootMark, _>(&KeyAddress::here(), |mark| mark.0),
         Ok(Some(10))
     );
 }

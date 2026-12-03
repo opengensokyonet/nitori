@@ -84,6 +84,89 @@ pub use edit::{
 pub use named_operation::{
     GeneratedProjection, OperationSet, Projection, ScopedOperation, ScopedProjection,
 };
+/// Compiles the branch views used by generated borrowing plans.
+///
+/// A branch cannot borrow the same field mutably and shared at once.
+///
+/// ```compile_fail
+/// # use nitori_driver::driver::compile_loans;
+/// struct LinkView<'a> { core: &'a mut u32 }
+/// compile_loans! {
+///     LinkLoan [LinkView<'a>] {
+///         wake LinkWake { mut core: u32, ref core as input: u32 }
+///     }
+/// }
+/// ```
+///
+/// A branch can borrow distinct fields together.
+///
+/// ```
+/// # use nitori_driver::driver::compile_loans;
+/// struct LinkView<'a> {
+///     core: &'a mut u32,
+///     planner: &'a u32,
+///     connection: &'a u32,
+/// }
+/// compile_loans! {
+///     LinkLoan [LinkView<'a>] {
+///         wake LinkWake { mut core: u32, ref planner: u32, ref connection: u32 }
+///     }
+/// }
+/// let mut core = 0;
+/// let mut loan = LinkLoan::from_view(LinkView { core: &mut core, planner: &2, connection: &3 });
+/// let wake = loan.wake();
+/// *wake.core = *wake.planner + *wake.connection;
+/// assert_eq!(core, 5);
+/// ```
+///
+/// A local loan can name only fields supplied by its view.
+///
+/// ```compile_fail,E0609
+/// use nitori_driver::driver::compile_loans;
+/// struct RootView<'a> { own: &'a mut u8 }
+/// compile_loans! {
+///     Loan [RootView<'a>] { read Fields { ref child: u8 } }
+/// }
+/// ```
+///
+/// A declared field's type is checked against the structure's field type.
+///
+/// ```compile_fail,E0308
+/// use nitori_driver::driver::compile_loans;
+/// struct RootView<'a> { own: &'a mut u8 }
+/// compile_loans! {
+///     Loan [RootView<'a>] { read Fields { ref own: u16 } }
+/// }
+/// ```
+///
+/// A loan's branches reborrow in sequence. A branch must be released
+/// before the same field can be lent to a second branch.
+///
+/// ```compile_fail,E0499
+/// use nitori_driver::driver::compile_loans;
+/// struct RootView<'a> { own: &'a mut u8 }
+/// compile_loans! {
+///     Loan [RootView<'a>] {
+///         first First { mut own: u8 }
+///         second Second { mut own: u8 }
+///     }
+/// }
+/// let mut own = 0;
+/// let mut loan = Loan::from_view(RootView { own: &mut own });
+/// let first = loan.first();
+/// let second = loan.second();
+/// *first.own += *second.own;
+/// ```
+///
+/// A key needs to implement `Copy` for a branch to receive it with `copy`.
+///
+/// ```compile_fail,E0507
+/// use nitori_driver::driver::compile_loans;
+/// struct LinkView { key: String }
+/// compile_loans! {
+///     LinkLoan [LinkView] { read KeyFields { copy key: String } }
+/// }
+/// ```
 #[doc(hidden)]
 pub use nitori_driver_macros::compile_loans;
 pub use operate::OperateError;
@@ -108,8 +191,6 @@ pub use operation_view::{
 };
 #[doc(hidden)]
 pub use place::FkPlace;
-#[doc(hidden)]
-pub use scoped_plan::PlanDepth;
 #[doc(hidden)]
 pub use table::{KindEntry, KindTable};
 pub(crate) use wake::NodeHead;

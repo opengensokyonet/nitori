@@ -40,6 +40,12 @@ mod loans;
 /// Pass `export` to make that callback accessible to downstream crates.
 /// A module can only declare one callback per trait and receiver type name,
 /// including when several impls would specialize the same generic type.
+/// Other impls for that receiver and role can share the export when their
+/// needs are the same as the instantiated export's needs.
+/// The macro checks that equality when it can bind the impl's parameters
+/// from its receiver and trait arguments. If alias spellings in the receiver
+/// or trait arguments hide parameters, or parameters occur only in bounds,
+/// it uses the declaration without that check.
 /// Use the receiver's definition path or its original name in its module
 /// or a scope that imports the module's contents. Renamed imports are unsupported.
 #[proc_macro_attribute]
@@ -66,6 +72,12 @@ pub fn export_needs(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// construction order. The output list gives the spellings to match and
 /// must agree with the builder's `Build::Output`. Export the builder's
 /// needs with `#[export_needs]` just as for a single component.
+/// Use the same spelling when multiple parts register the same component
+/// type on one node kind. For different spellings of the same type head,
+/// Rust checks whether the registrations name the same type. Renaming a
+/// type head can hide that relationship from the macro and lead to
+/// conflicting generated `ViewField` implementations or incorrect
+/// matching of needs to registrations.
 ///
 /// Use `pub impl` to make the declaration callback in the part's module
 /// accessible to downstream crates. Refer to the part by its definition

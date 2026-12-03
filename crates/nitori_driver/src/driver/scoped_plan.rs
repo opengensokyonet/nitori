@@ -50,37 +50,9 @@
 //! }
 //! ```
 
-use crate::{call::Composition, structure::NodeKind};
-
-/// The depth of a plan's declared dependencies at this composition and kind.
-#[doc(hidden)]
-pub trait PlanDepth<Q: Composition, K: NodeKind> {
-    /// Zero for a leaf, otherwise one more than its deepest dependency.
-    const DEPTH: usize;
-}
-
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __compose_scoped_plan {
-    (@leaf [$q:ty, $kind:ty, $plan:ty]) => {
-        impl $crate::driver::PlanDepth<$q, $kind> for $plan {
-            const DEPTH: usize = 0;
-        }
-    };
-    (@depth [$q:ty, $kind:ty, $plan:ty] [$($child:ty),*]) => {
-        impl $crate::driver::PlanDepth<$q, $kind> for $plan {
-            const DEPTH: usize = {
-                let deepest = 0;
-                $(
-                    let depth = <$child as $crate::driver::PlanDepth<$q, $kind>>::DEPTH;
-                    let deepest = if depth > deepest { depth } else { deepest };
-                )*
-                deepest + 1
-            };
-        }
-
-        const _: usize = <$plan as $crate::driver::PlanDepth<$q, $kind>>::DEPTH;
-    };
     (
         [$composition:ty; $visibility:vis]
         [$plan:ident] [$loan:ty] on [$kind:ty] {
@@ -89,8 +61,6 @@ macro_rules! __compose_scoped_plan {
     ) => {
         /// Borrows the fields selected by the declared tree projection.
         $visibility struct $plan;
-
-        $crate::__compose_scoped_plan!(@leaf [$composition, $kind, $plan]);
 
         impl $crate::driver::GeneratedProjection for $plan {}
 
@@ -128,8 +98,6 @@ macro_rules! __compose_scoped_reactions {
     ) => {
         /// Runs reactions whose loans are bound separately.
         $vis struct $runner;
-
-        $crate::__compose_scoped_plan!(@depth [$q, $kind, $runner] [$($binding),*]);
 
         /// A firing at the selected node during one driver operation.
         $vis struct $loan<'a> {

@@ -4,16 +4,22 @@ use syn::{Error, Result, Type};
 
 use super::{Model, resolve::list_type};
 use crate::composition::{
-    declarations::spelling,
+    declarations::{display_spelling, spelling},
     needs::{items, part_spelling, type_word},
 };
+
+#[derive(Default)]
+pub(super) struct Match {
+    pub registered: Option<Type>,
+    pub families: Vec<String>,
+}
 
 pub(super) fn find(
     model: &Model<'_>,
     family: &Type,
     composition: &Type,
     part: &Type,
-) -> Result<Option<Type>> {
+) -> Result<Match> {
     if model.composition.name != spelling(composition) {
         return Err(Error::new_spanned(
             composition,
@@ -28,25 +34,20 @@ pub(super) fn find(
         .position(|ty| spelling(ty) == part_name)
         .expect("a registered part has a shares entry");
     let family = spelling(family);
-    let mut found = None;
-    for (declarations, in_part) in [
-        (&model.parts[owner].contributions, true),
-        (&model.composition.contributions, false),
-    ] {
-        if let Some(declarations) = declarations {
-            visit(declarations, in_part, &part_name, &family, &mut found)?;
-        }
+    let mut found = Match::default();
+    if let Some(declarations) = &model.parts[owner].contributions {
+        visit(declarations, true, &part_name, &family, &mut found)?;
     }
-    Ok(found.filter(|ty| !matches!(ty, Type::Tuple(tuple) if tuple.elems.is_empty())))
+    if let Some(declarations) = &model.composition.contributions {
+        visit(declarations, false, &part_name, &family, &mut found)?;
+    }
+    found.registered = found
+        .registered
+        .filter(|registered| !matches!(registered, Type::Tuple(tuple) if tuple.elems.is_empty()));
+    Ok(found)
 }
 
-fn visit(
-    ty: &Type,
-    in_part: bool,
-    part: &str,
-    family: &str,
-    found: &mut Option<Type>,
-) -> Result<()> {
+fn visit(ty: &Type, in_part: bool, part: &str, family: &str, found: &mut Match) -> Result<()> {
     if list_type(ty) {
         for item in items(ty)? {
             visit(&item, in_part, part, family, found)?;
@@ -70,14 +71,16 @@ fn visit(
             ));
         }
     };
-    if spelling(candidate) == family {
-        if found.is_some() {
+    let candidate = spelling(candidate);
+    if candidate == family {
+        if found.registered.is_some() {
             return Err(Error::new_spanned(
                 ty,
                 format!("more than one contribution for part `{part}` and family `{family}`"),
             ));
         }
-        *found = Some((*source).clone());
+        found.registered = Some((*source).clone());
     }
+    found.families.push(display_spelling(&candidate));
     Ok(())
 }

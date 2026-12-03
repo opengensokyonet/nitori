@@ -1,0 +1,14 @@
+error[E0277]: the needs export for `Meter` differs from the needs of this `Component` registration
+  --> tests/ui/exported_component_wrong_part.rs:52:28
+   |
+52 |         components [Root: [Meter]];
+   |                            ^^^^^ this registration's needs differ from the export
+   |
+   = help: the trait `_::{closure#0}::MatchingNeeds<FromPart<Left, Mut<Meter>>>` is not implemented for `FromPart<Right, Mut<Meter>>`
+   = note: exported needs: `FromPart<Left, Mut<Meter>>`; registered needs: `FromPart<Right, Mut<Meter>>`
+   = note: give these impls the same needs or use distinct receiver types
+note: required by a bound in `_::{closure#0}::check`
+  --> tests/ui/exported_component_wrong_part.rs:52:28
+   |
+52 |         components [Root: [Meter]];
+   |                            ^^^^^ required by this bound in `check`

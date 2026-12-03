@@ -1,0 +1,41 @@
+error: FromPart qualifies one component need; put it directly on each Mut, Ref, or WakerOf
+   --> tests/ui/from_part_non_component.rs:147:22
+    |
+147 |         type Needs = FromPart<FlatOwner, Clock<StillClock>>;
+    |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: FromPart qualifies one component need; put it directly on each Mut, Ref, or WakerOf
+   --> tests/ui/from_part_non_component.rs:128:43
+    |
+128 |             [BadMembers] on [Root] needs [Under<Anchor, FromPart<UnderOwner, List![Mut<Anchor>]>>];
+    |                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: FromPart qualifies one component need; put it directly on each Mut, Ref, or WakerOf
+  --> tests/ui/from_part_non_component.rs:83:34
+   |
+83 |         [BadAt] on [Root] needs [FromPart<Owner, At<Select, Mut<Meter>>>];
+   |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: FromPart qualifies one component need; put it directly on each Mut, Ref, or WakerOf
+  --> tests/ui/from_part_non_component.rs:73:35
+   |
+73 |         [BadCap] on [Root] needs [FromPart<Owner, Cap<Capability>>];
+   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: FromPart qualifies one component need; put it directly on each Mut, Ref, or WakerOf
+  --> tests/ui/from_part_non_component.rs:63:39
+   |
+63 |         [BadMembers] on [Root] needs [FromPart<Owner, Under<Meter, Mut<Meter>>>];
+   |                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: FromPart qualifies one component need; put it directly on each Mut, Ref, or WakerOf
+  --> tests/ui/from_part_non_component.rs:53:36
+   |
+53 |         [BadList] on [Root] needs [FromPart<Owner, List![Mut<Meter>]>];
+   |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: FromPart qualifies one component need; put it directly on each Mut, Ref, or WakerOf
+  --> tests/ui/from_part_non_component.rs:43:50
+   |
+43 |         [Bad] on [Root] needs [List![OwnAddress, FromPart<Owner, FromPart<Owner, Mut<Meter>>>]];
+   |                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

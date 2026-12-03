@@ -11,7 +11,7 @@ use syn::{
 
 use super::{
     Component, Model,
-    declarations::{spelling, type_path},
+    declarations::{display_spelling, spelling, type_path},
 };
 
 /// The type of the whole need as seen by Rust, and the path to one of its inputs.
@@ -92,6 +92,54 @@ impl NeedType {
                 let _: ::core::marker::PhantomData<fn(#expected) -> #expected> =
                     ::core::marker::PhantomData::<fn(#registered) -> #registered>;
             };
+        }
+    }
+
+    pub fn empty_contribution(
+        &self,
+        need: &Type,
+        family: &Type,
+        part: &Type,
+        families: &[String],
+    ) -> TokenStream {
+        let (declarations, expected) = self.project();
+        let message = format!(
+            "no contribution of part `{}` to family `{}` matched by spelling, but this PartNeeds has nonempty inputs",
+            display_spelling(&spelling(part)),
+            display_spelling(&spelling(family)),
+        )
+        .replace('{', "{{")
+        .replace('}', "}}");
+        let note = if families.is_empty() {
+            "use the same part and family spelling as in the registered contribution".to_owned()
+        } else {
+            format!(
+                "declared families: `{}`; use the declaration's family spelling in PartNeeds",
+                families.join("`, `"),
+            )
+        }
+        .replace('{', "{{")
+        .replace('}', "}}");
+        let span = diagnostic_span(need);
+        quote_spanned! {span=>
+            {
+                #declarations
+                #[diagnostic::on_unimplemented(
+                    message = #message,
+                    label = "this family spelling did not select the registered contribution",
+                    note = #note
+                )]
+                trait EmptyContributionNeeds {
+                    type Value;
+                    fn empty() -> Self::Value;
+                }
+                #[diagnostic::do_not_recommend]
+                impl EmptyContributionNeeds for ::nitori_driver::nitori_hetero::list::List0 {
+                    type Value = Self;
+                    fn empty() -> Self { Self }
+                }
+                <#expected as EmptyContributionNeeds>::empty()
+            }
         }
     }
 }
@@ -294,6 +342,19 @@ pub(super) fn type_word(ty: &Type) -> Result<(String, Vec<&Type>)> {
         PathArguments::Parenthesized(_) => return Err(explicit()),
     };
     Ok((last.ident.to_string(), args))
+}
+
+pub(super) fn check_from_part(inner: &Type) -> Result<()> {
+    if type_word(inner).is_ok_and(|(word, args)| {
+        matches!(word.as_str(), "Mut" | "Ref" | "WakerOf") && args.len() == 1
+    }) {
+        Ok(())
+    } else {
+        Err(Error::new_spanned(
+            inner,
+            "FromPart qualifies one component need; put it directly on each Mut, Ref, or WakerOf",
+        ))
+    }
 }
 
 pub(super) fn lifecycle_point(point: &Type) -> Result<Option<(usize, String)>> {
@@ -528,6 +589,7 @@ fn field(
     let mut borrow = None;
     let (mode, path, ty) = match (word.as_str(), args.as_slice()) {
         ("FromPart", [part, inner]) if owner.is_none() => {
+            check_from_part(inner)?;
             return field(
                 model,
                 start,

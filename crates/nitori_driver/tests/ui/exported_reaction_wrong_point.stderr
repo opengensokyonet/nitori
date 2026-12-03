@@ -1,0 +1,14 @@
+error[E0277]: the needs export for `Notify` differs from the needs of this `Reaction` registration
+  --> tests/ui/exported_reaction_wrong_point.rs:64:55
+   |
+64 |         reactions [Root: [Started => Notify, Ended => Notify]];
+   |                                                       ^^^^^^ this registration's needs differ from the export
+   |
+   = help: the trait `_::{closure#0}::MatchingNeeds<FromPart<Left, Mut<Meter>>>` is not implemented for `FromPart<Right, Mut<Meter>>`
+   = note: exported needs: `FromPart<Left, Mut<Meter>>`; registered needs: `FromPart<Right, Mut<Meter>>`
+   = note: give these impls the same needs or use distinct receiver types
+note: required by a bound in `_::{closure#0}::check`
+  --> tests/ui/exported_reaction_wrong_point.rs:64:55
+   |
+64 |         reactions [Root: [Started => Notify, Ended => Notify]];
+   |                                                       ^^^^^^ required by this bound in `check`

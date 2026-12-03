@@ -146,11 +146,11 @@ fn declared_inputs(
     let (source, binding) = match (word, args) {
         ("Cap", [capability]) => (*capability, NeedsFor::Capability),
         ("PartNeeds", [family, composition, part]) => {
-            contribution = contribution::find(model, family, composition, part)?;
-            let Some(source) = &contribution else {
+            contribution = contribution::find(model, family, composition, part)?.registered;
+            let Some(registered) = &contribution else {
                 return Ok(None);
             };
-            (source, NeedsFor::Contribute { family, declared })
+            (registered, NeedsFor::Contribute { family, declared })
         }
         _ => return Ok(None),
     };

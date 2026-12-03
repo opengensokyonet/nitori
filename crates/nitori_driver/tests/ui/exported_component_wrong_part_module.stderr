@@ -1,0 +1,14 @@
+error[E0277]: the needs export for `left::Meter` differs from the needs of this `Component` registration
+  --> tests/ui/exported_component_wrong_part_module.rs:74:32
+   |
+74 |             components [Root: [left::Meter]];
+   |                                ^^^^^^^^^^^ this registration's needs differ from the export
+   |
+   = help: the trait `_::{closure#0}::MatchingNeeds<nitori_driver::need::FromPart<left::Owner, nitori_driver::need::Mut<Meter>>>` is not implemented for `nitori_driver::need::FromPart<right::Owner, nitori_driver::need::Mut<Meter>>`
+   = note: exported needs: `nitori_driver::need::FromPart<left::Owner, nitori_driver::need::Mut<Meter>>`; registered needs: `nitori_driver::need::FromPart<right::Owner, nitori_driver::need::Mut<Meter>>`
+   = note: give these impls the same needs or use distinct receiver types
+note: required by a bound in `_::{closure#0}::check`
+  --> tests/ui/exported_component_wrong_part_module.rs:74:32
+   |
+74 |             components [Root: [left::Meter]];
+   |                                ^^^^^^^^^^^ required by this bound in `check`

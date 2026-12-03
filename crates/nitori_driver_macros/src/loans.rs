@@ -14,7 +14,7 @@ use syn::{
 struct Input {
     visibility: Visibility,
     union: Ident,
-    source: Option<Source>,
+    source: Source,
     branches: Vec<Branch>,
 }
 
@@ -62,14 +62,12 @@ impl Parse for Input {
         let union = input.parse()?;
         let source;
         bracketed!(source in input);
-        let ty = if source.is_empty() {
-            None
-        } else if source.peek(Token![@]) {
+        let ty = if source.peek(Token![@]) {
             source.parse::<Token![@]>()?;
             source.parse::<kw::project>()?;
-            Some(Source::Project(source.parse()?))
+            Source::Project(source.parse()?)
         } else {
-            Some(Source::View(source.parse()?))
+            Source::View(source.parse()?)
         };
         let branches;
         braced!(branches in input);
@@ -287,29 +285,18 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
         branches,
     } = syn::parse2(input)?;
     let (columns, positions) = columns_of(&branches)?;
-    let compatibility_type = matches!(source_ty, Some(Source::Project(_))).then(
+    let compatibility_type = matches!(source_ty, Source::Project(_)).then(
         || quote!(#[allow(dead_code, reason = "the direct projection can bypass this loan type")]),
     );
 
-    // Views already own their value fields. With no source view, callers of
-    // `from_fields` can lend a shared reference until the branch clones it.
-    let borrow_clone_source = source_ty.is_none();
     let names: Vec<_> = columns.iter().map(|column| &column.name).collect();
     let types: Vec<_> = columns
         .iter()
-        .map(|column| {
-            let field = &column.field;
-            if borrow_clone_source && field.mode == Mode::Clone {
-                let ty = &field.ty;
-                quote!(&'a #ty)
-            } else {
-                field_type(field, &quote!('a))
-            }
-        })
+        .map(|column| field_type(&column.field, &quote!('a)))
         .collect();
     let union_lifetime = lifetime_field(names.iter().copied());
     let empty = columns.is_empty();
-    let from_source = source_ty.as_ref().map(|kind| {
+    let from_source = {
         let source = if empty {
             quote!(_source)
         } else {
@@ -322,7 +309,7 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
                 Mode::Ref => quote!(&*source.#(#path).*),
             }
         });
-        let source_type = match kind {
+        let source_type = match &source_ty {
             Source::View(ty) | Source::Project(ty) => ty,
         };
         quote! {
@@ -331,7 +318,7 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
                 Self::from_fields(#(#initializers),*)
             }
         }
-    });
+    };
     let results = branches.iter().map(|branch| {
         let view = &branch.view;
         let names = branch.fields.iter().map(|field| &field.binding);
@@ -340,7 +327,7 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
             .iter()
             .map(|field| field_type(field, &quote!('a)));
         let lifetime = lifetime_field(branch.fields.iter().map(|field| &field.binding));
-        let projection = if let Some(Source::Project(source_type)) = &source_ty {
+        let projection = if let Source::Project(source_type) = &source_ty {
             let source = if branch.fields.is_empty() {
                 quote!(_source)
             } else {
@@ -393,22 +380,17 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
             let suffix = &field.path[column.field.path.len()..];
             if !suffix.is_empty() {
                 let member = quote!(self.#name.#(#suffix).*);
-                return match (field.mode, borrow_clone_source) {
-                    (Mode::Mut, true) => quote!(#binding: &mut #member),
-                    (Mode::Ref, true) => quote!(#binding: &#member),
-                    (Mode::Mut, false) => quote!(#binding: &mut *#member),
-                    (Mode::Ref, false) => quote!(#binding: &*#member),
-                    (Mode::Copy, _) => quote!(#binding: #member),
-                    (Mode::Clone, _) => quote!(#binding: ::core::clone::Clone::clone(&#member)),
+                return match field.mode {
+                    Mode::Mut => quote!(#binding: &mut *#member),
+                    Mode::Ref => quote!(#binding: &*#member),
+                    Mode::Copy => quote!(#binding: #member),
+                    Mode::Clone => quote!(#binding: ::core::clone::Clone::clone(&#member)),
                 };
             }
             match field.mode {
                 Mode::Mut => quote!(#binding: &mut *self.#name),
                 Mode::Ref => quote!(#binding: &*self.#name),
                 Mode::Copy => quote!(#binding: self.#name),
-                Mode::Clone if borrow_clone_source && column.field.mode == Mode::Clone => {
-                    quote!(#binding: ::core::clone::Clone::clone(self.#name))
-                }
                 Mode::Clone => quote!(#binding: ::core::clone::Clone::clone(&self.#name)),
             }
         });
@@ -458,15 +440,15 @@ mod tests {
     #[test]
     fn rejects_overlapping_borrows_in_the_same_branch() {
         rejected(
-            quote!(Loan [] { run Fields { mut a: u32, ref a as b: u32 } }),
+            quote!(Loan [View<'a>] { run Fields { mut a: u32, ref a as b: u32 } }),
             "two borrows of `a` overlap in the same branch",
         );
         rejected(
-            quote!(Loan [] { run Fields { mut a: Pair, ref a.b: u32 } }),
+            quote!(Loan [View<'a>] { run Fields { mut a: Pair, ref a.b: u32 } }),
             "two borrows of `a` and `a.b` overlap in the same branch",
         );
         rejected(
-            quote!(Loan [] { run Fields { mut a.b: u32, ref a: Pair } }),
+            quote!(Loan [View<'a>] { run Fields { mut a.b: u32, ref a: Pair } }),
             "two borrows of `a.b` and `a` overlap in the same branch",
         );
     }
@@ -474,11 +456,11 @@ mod tests {
     #[test]
     fn rejects_other_invalid_loan_declarations() {
         rejected(
-            quote!(Loan [] { run Fields { ref a as same: u32, ref b as same: u32 } }),
+            quote!(Loan [View<'a>] { run Fields { ref a as same: u32, ref b as same: u32 } }),
             "duplicate branch binding",
         );
         rejected(
-            quote!(Loan [] { read Read { ref a: u32 } copy_a CopyA { copy a: u32 } }),
+            quote!(Loan [View<'a>] { read Read { ref a: u32 } copy_a CopyA { copy a: u32 } }),
             "a field cannot mix value and reference loans",
         );
     }

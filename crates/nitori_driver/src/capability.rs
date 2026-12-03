@@ -81,6 +81,8 @@ impl<F> Contribute<F> for () {
 /// contribution's implementation with [`export_needs`](crate::export_needs)
 /// so the composition can read its declaration. The generated plan reads
 /// visible `List!` declarations from the part and the composition.
+/// Use the same spelling of `F` as in the registered contribution so the
+/// composition macro can find its declaration.
 pub type PartNeeds<F, Q, O> = <ContributionOf<O, F, Q> as Contribute<F>>::Needs;
 
 /// What the contribution `Self` to the family `F` does with `R`, its

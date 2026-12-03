@@ -150,12 +150,14 @@ fn locator_address(model: &Model<'_>, target: usize, locator: &super::Locator) -
 }
 
 fn leaves_at_lend_point<'s, 'a>(selection: &'s Selection<'a>, leaves: &mut Vec<&'s Selection<'a>>) {
-    if let Selection::List(items) = selection {
-        for item in items {
-            leaves_at_lend_point(item, leaves);
+    match selection {
+        Selection::List(items) => {
+            for item in items {
+                leaves_at_lend_point(item, leaves);
+            }
         }
-    } else {
-        leaves.push(selection);
+        Selection::EmptyContribution(_) => {}
+        _ => leaves.push(selection),
     }
 }
 
@@ -348,6 +350,7 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>) -> TokenStream {
         }
         Selection::Clock(clock) => lent_clock(clock),
         Selection::Wakes(priority) => wake_box(priority),
+        Selection::EmptyContribution(value) => value.clone(),
         Selection::List(items) => {
             let values = items.iter().map(|item| materialize(model, item));
             quote!(::nitori_driver::nitori_hetero::list![#(#values),*])

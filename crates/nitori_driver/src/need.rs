@@ -10,54 +10,10 @@
 //! supply a view at a live node. Represent an optional field or member
 //! inside that view, so its absence does not drop the operation.
 
-//! A local loan can name only fields supplied by its view.
-//!
-//! ```compile_fail,E0609
-//! use nitori_driver::driver::compile_loans;
-//! struct RootView<'a> { own: &'a mut u8 }
-//! compile_loans! {
-//!     Loan [RootView<'a>] { read Fields { ref child: u8 } }
-//! }
-//! ```
-//!
-//! A declared field's type is checked against the structure's field type.
-//!
-//! ```compile_fail,E0308
-//! use nitori_driver::driver::compile_loans;
-//! struct RootView<'a> { own: &'a mut u8 }
-//! compile_loans! {
-//!     Loan [RootView<'a>] { read Fields { ref own: u16 } }
-//! }
-//! ```
-//!
-//! A loan's branches reborrow in sequence. A branch must be released
-//! before the same field can be lent to a second branch.
-//!
-//! ```compile_fail,E0499
-//! use nitori_driver::driver::compile_loans;
-//! struct RootView<'a> { own: &'a mut u8 }
-//! compile_loans! {
-//!     Loan [RootView<'a>] {
-//!         first First { mut own: u8 }
-//!         second Second { mut own: u8 }
-//!     }
-//! }
-//! let mut own = 0;
-//! let mut loan = Loan::from_view(RootView { own: &mut own });
-//! let first = loan.first();
-//! let second = loan.second();
-//! *first.own += *second.own;
-//! ```
-//!
-//! A key needs to implement `Copy` for a branch to receive it with `copy`.
-//!
-//! ```compile_fail,E0507
-//! use nitori_driver::driver::compile_loans;
-//! struct LinkView { key: String }
-//! compile_loans! {
-//!     LinkLoan [LinkView] { read KeyFields { copy key: String } }
-//! }
-//! ```
+//! Use [`SequentialNeeds`] when successive steps must borrow the same
+//! field. Each branch lends its declared inputs for the duration of its
+//! callback. When that callback returns, the next branch can borrow the
+//! field again.
 use core::marker::PhantomData;
 
 mod cap;
@@ -189,6 +145,9 @@ impl<R: crate::structure::NodeKind, T: 'static> AddressForm for crate::structure
 ///
 /// The selected part must provide a unique matching component on the visible
 /// chain. This selector leaves the view of `N` unchanged.
+/// In a composition, `N` must be [`Mut`], [`Ref`], or [`WakerOf`]. Put
+/// `FromPart` directly on each such need in lists, [`Under`], [`At`], and
+/// capability declarations.
 pub struct FromPart<P, N>(PhantomData<fn() -> (P, N)>);
 
 impl<P: 'static, N: Need> Need for FromPart<P, N> {

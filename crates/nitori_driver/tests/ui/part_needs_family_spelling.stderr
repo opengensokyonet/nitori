@@ -1,0 +1,16 @@
+error[E0277]: no contribution of part `Owner` to family `alias::Family` matched by spelling, but this PartNeeds has nonempty inputs
+  --> tests/ui/part_needs_family_spelling.rs:49:32
+   |
+44 | / composition! {
+45 | |     impl for Q: Root, StillClock, ();
+46 | |     parts [Owner];
+47 | |     views { RootView for Root; }
+48 | |     scoped {
+49 | |         [Bad] on [Root] needs [PartNeeds<alias::Family, Q, Owner>];
+   | |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this family spelling did not select the registered contribution
+50 | |     }
+51 | | }
+   | |_- this error originates in the macro `__nitori_Q_scoped_operations` which comes from the expansion of the macro `::nitori_driver::__composition_finish`
+   |
+   = help: the trait `Bad::project::EmptyContributionNeeds` is not implemented for `Clock<nitori_driver::__private::calls::StillClock>`
+   = note: declared families: `Family`; use the declaration's family spelling in PartNeeds
