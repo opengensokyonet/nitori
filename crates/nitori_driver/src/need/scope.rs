@@ -76,26 +76,34 @@ impl<Q: Composition, K: MemberStorage<B>, B: NodeKind, P: Pos> ScopeSource
 type Key<P> = <<P as Pos>::Scope as ScopeSource>::Key;
 type State<'t, P> = <<P as Pos>::Scope as ScopeSource>::State<'t>;
 type NextKey<'t, P> = for<'s> fn(&'s State<'t, P>, &mut usize) -> Option<&'s Key<P>>;
+type FindKey<'t, P> = for<'s> fn(&'s State<'t, P>, &Key<P>) -> Option<&'s Key<P>>;
 type LendChild<'t, N, P> =
     for<'s> fn(&'s mut State<'t, P>, &Key<P>) -> View<'s, N, <P as Pos>::Inner>;
 
-/// The children borrowed in storage order, one at a time.
+/// The children of an anchor, borrowed one at a time.
 ///
 /// Each view is only live during its callback. The next invocation can
 /// borrow the same ancestor and see the effects of the previous one.
 pub struct Scope<'t, N: Need, P: Pos> {
     state: State<'t, P>,
     next_key: NextKey<'t, P>,
+    find_key: FindKey<'t, P>,
     lend: LendChild<'t, N, P>,
 }
 
 impl<'t, N: Need, P: Pos> Scope<'t, N, P> {
     /// Attaches the generated traversal and member projection.
     #[doc(hidden)]
-    pub fn new(state: State<'t, P>, next_key: NextKey<'t, P>, lend: LendChild<'t, N, P>) -> Self {
+    pub fn new(
+        state: State<'t, P>,
+        next_key: NextKey<'t, P>,
+        find_key: FindKey<'t, P>,
+        lend: LendChild<'t, N, P>,
+    ) -> Self {
         Self {
             state,
             next_key,
+            find_key,
             lend,
         }
     }
@@ -104,6 +112,26 @@ impl<'t, N: Need, P: Pos> Scope<'t, N, P> {
     pub fn keys(&self) -> impl Iterator<Item = &Key<P>> {
         let mut cursor = 0;
         iter::from_fn(move || (self.next_key)(&self.state, &mut cursor))
+    }
+
+    /// Borrows the child kept under `key` and returns `Some` with the result of `f`.
+    ///
+    /// Returns `None` without calling `f` if the key is absent. As with
+    /// [`for_each_mut`](Self::for_each_mut), the loan ends when the callback
+    /// returns. You can use the two methods in either order on the same scope.
+    ///
+    /// The lookup follows the path to the anchor and uses the child store's
+    /// key lookup. In that store, finding a child takes constant time for
+    /// [`AtMostOne`](crate::structure::AtMostOne) and is linear in the number
+    /// of slots for [`SlotVec`](crate::structure::SlotVec).
+    pub fn with_key<R>(
+        &mut self,
+        key: &Key<P>,
+        f: impl for<'m> FnOnce(View<'m, N, P::Inner>) -> R,
+    ) -> Option<R> {
+        // Use the stored key for the loan, just as for_each_mut does.
+        let key = (self.find_key)(&self.state, key)?.clone();
+        Some(f((self.lend)(&mut self.state, &key)))
     }
 
     /// Runs `f` on each child in storage order, releasing each loan before

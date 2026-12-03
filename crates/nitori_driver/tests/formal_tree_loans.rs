@@ -194,6 +194,11 @@ composition! {
         edit_links [EditLinks] on [Path] needs [
             EachChild<PathMark, LinkValue, SequentialNeeds<List![Ref<LinkValue>, Mut<LinkValue>, Ref<LinkValue>]>>
         ];
+        inspect_links [InspectLinks] on [Path] needs [
+            EachChild<PathMark, LinkValue, List![
+                Under<LinkValue, Ref<LinkValue>>, At<RootMark, Ref<RootMark>>, OwnKey<u32>
+            ]>
+        ];
     }
 }
 
@@ -293,4 +298,46 @@ fn each_child_lends_in_storage_order_and_reborrows_one_member() {
         driver.operate(&link_at(7), |view| ViewField::<LinkValue>::field(&view).0),
         Ok(Some(9))
     );
+}
+
+#[test]
+fn each_child_lends_by_key_and_can_still_visit_all_members() {
+    let (mut driver, path) = tree_with_links();
+    let seen = driver.operate_named().edit_links(&path, |mut scope| {
+        assert_eq!(
+            scope.with_key(&9, |_| panic!("key 9 is absent")),
+            None::<()>
+        );
+        let selected = scope.with_key(&7, |child| {
+            let (before, child) = child.next(|value| value.0);
+            let ((), child) = child.next(|value| value.0 += 5);
+            let (after, _) = child.next(|value| value.0);
+            (before, after)
+        });
+
+        let mut visited = Vec::new();
+        scope.for_each_mut(|&key, child| {
+            let (before, child) = child.next(|value| value.0);
+            let ((), _) = child.next(|value| value.0 += key);
+            visited.push((key, before));
+        });
+
+        let after = scope.with_key(&7, |child| child.next(|value| value.0).0);
+        (selected, visited, after)
+    });
+    assert_eq!(
+        seen,
+        Ok(Some((Some((2, 7)), vec![(8, 4), (7, 7)], Some(14))))
+    );
+}
+
+#[test]
+fn each_child_lends_nested_under_and_at_by_key() {
+    let (mut driver, path) = tree_with_links();
+    let seen = driver.operate_named().inspect_links(&path, |mut scope| {
+        scope.with_key(&7, |list_pat![link, root, key]| {
+            (link.into_inner().0, root.0, key)
+        })
+    });
+    assert_eq!(seen, Ok(Some(Some((2, 10, 7)))));
 }

@@ -102,6 +102,12 @@ fn build(
     let (extract_anchor, anchor_keys) = steps(model, anchor, false);
     let anchor_address = address(model, anchor, &anchor_keys);
     let (read_anchor, _) = steps(model, anchor, true);
+    let child_store = quote! {{
+        let _route = state.anchor.route();
+        let _node = &state.root;
+        #read_anchor
+        ::nitori_driver::driver::child_storage_ref::<#anchor_kind, #child_kind, _, _>(_node)
+    }};
     let child_key = format_ident!("key_{}", anchor_keys.len());
     let mut keys = anchor_keys;
     keys.push(child_key.clone());
@@ -119,12 +125,10 @@ fn build(
         #declarations
         let scope = ::nitori_driver::need::Scope::<#child_needs, #scope_position>::new(
             ::nitori_driver::need::ScopeState { root, context, anchor },
-            |state, slot| {
-                let _route = state.anchor.route();
-                let _node = &state.root;
-                #read_anchor
-                ::nitori_driver::driver::child_storage_ref::<#anchor_kind, #child_kind, _, _>(_node)
-                    .next_key(slot)
+            |state, slot| #child_store.next_key(slot),
+            |state, key| {
+                let children = #child_store;
+                children.key(children.find(key)?)
             },
             |state, key| {
                 let address = || {
