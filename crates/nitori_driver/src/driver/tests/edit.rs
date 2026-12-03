@@ -293,6 +293,33 @@ fn replaced_a_leaf_ends_then_starts_again() {
 }
 
 #[test]
+fn a_request_queued_before_replacement_reaches_the_new_child() {
+    let mut d = with_leaves(&[1]);
+    let root = KeyAddress::here();
+    let result = d.operate_named().request_batch(&root, |sequence| {
+        let ((), _) = sequence.skip().next(|list_pat![tops, leaves]| {
+            tops.push(NodeRequest::new(
+                root.clone(),
+                TopAsk::Replace(1, vec![], 9, Level::High),
+            ));
+            leaves.push(NodeRequest::new(leaf_at(1), 200));
+        });
+    });
+    assert_eq!(result, Ok(Some(())));
+    assert_eq!(
+        notes(),
+        [
+            "top Replace(1, [], 9, High)",
+            "end 1 Reason(9)",
+            "top: Ok(())",
+            "leaf 1 asked 200",
+            "end 1 Reason(200)",
+        ],
+    );
+    assert_eq!(d.operate(&leaf_at(1), |_| ()), Ok(None));
+}
+
+#[test]
 fn a_call_for_any_structure_ends_its_own_node_by_its_address() {
     let mut d = with_leaves(&[1]);
     ask(&mut d, vec![TopAsk::AddTwig(1, 8, true)]);

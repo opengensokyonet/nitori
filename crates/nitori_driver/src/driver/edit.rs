@@ -275,6 +275,13 @@ impl<'e, K: NodeKind, P: EditPos<K>> Edit<'e, K, P> {
     /// `start` with nothing in between. Its calls first wake at the
     /// inherited priority. The tree stays as it was if the key has no child
     /// or the process has no node serials left.
+    ///
+    /// Requests use key addresses. A request dispatched after this replacement
+    /// reaches the new child, even if it was queued before the replacement or
+    /// sent to this address while the old child was ending. The same rule
+    /// applies when ending a child and adding one at the same key in a batch.
+    /// This is provisional. Revisit it together with undelivered reasons
+    /// when users reuse keys within a batch or multipath work begins.
     pub fn replace<CK: NodeKind, I>(
         &mut self,
         key: KeyAt<K::Children, I>,
@@ -289,6 +296,11 @@ impl<'e, K: NodeKind, P: EditPos<K>> Edit<'e, K, P> {
         self.replace_at::<CK, I>(key, start, reason, self.core.edit_priority)
     }
     /// Like [`replace`](Self::replace), with the new calls first woken at `p`.
+    ///
+    /// Requests dispatched after the replacement go to the new child by key
+    /// address, including requests queued earlier or sent to that address
+    /// during the old child's end. See [`replace`](Self::replace) for the
+    /// provisional rule for reusing keys within a batch.
     pub fn replace_at<CK: NodeKind, I>(
         &mut self,
         key: KeyAt<K::Children, I>,

@@ -136,10 +136,24 @@ pub trait HandleRequest<K: NodeKind, Pr>: 'static {
     /// What the edit handle lends, at the node the request is for.
     type Needs: Need;
     /// Handle `request`, for the node `edit` is at.
+    ///
+    /// Dispatch uses the address at the time the request is handled. If a
+    /// node was replaced or ended and added again at the same key in this
+    /// batch, requests handled afterwards reach the new node. This includes
+    /// requests queued before the change and requests the old node sent to
+    /// itself while ending.
+    ///
+    /// This rule is provisional. Revisit it together with undelivered reasons
+    /// when users reuse keys within a batch or multipath work begins.
     fn handle<P: HandlerFor<K, Self, Pr>>(edit: Edit<'_, K, P>, request: K::Request);
     /// Receive the original request when its address has no live node at
     /// dispatch or when the driver is dropped. The address is the target's
     /// key path from the root of the composition that received the request.
+    ///
+    /// If a new node occupies the address by dispatch time in the same
+    /// batch, [`handle`](Self::handle) receives the request instead, even
+    /// when the old node sent it to itself while ending. See
+    /// [`handle`](Self::handle) for the provisional address reuse rule.
     fn undelivered<R: NodeKind>(request: NodeRequest<R, K>, reason: UndeliveredReason);
 }
 
