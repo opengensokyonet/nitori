@@ -169,9 +169,11 @@ impl HandleRequest<Top, Level> for TopHandler {
     }
 
     fn undelivered<R: NodeKind>(
-        NodeRequest { request, .. }: NodeRequest<R, Top>,
+        request: NodeRequest<R, Top>,
         reason: crate::request::UndeliveredReason,
     ) {
+        super::react::dropped_requests::observe_top(&request, reason);
+        let NodeRequest { request, .. } = request;
         note(format!("top request {request:?} undelivered: {reason:?}"));
     }
 }
@@ -202,9 +204,11 @@ impl HandleRequest<Leaf, Level> for LeafHandler {
     }
 
     fn undelivered<R: NodeKind>(
-        NodeRequest { request, .. }: NodeRequest<R, Leaf>,
+        request: NodeRequest<R, Leaf>,
         reason: crate::request::UndeliveredReason,
     ) {
+        super::react::dropped_requests::observe_leaf(&request, reason);
+        let NodeRequest { request, .. } = request;
         note(format!("leaf request {request} undelivered: {reason:?}"));
     }
 }

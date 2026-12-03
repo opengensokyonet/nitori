@@ -12,12 +12,13 @@ use super::{
 };
 use crate::{
     call::{
-        __pack::{CompList, KindDesc, KindOps, PackIndex, PackList, RequestQueues},
+        __pack::{CompList, HandleRequests, KindDesc, KindOps, PackIndex, PackList, RequestQueues},
         Composition, KindsOf,
         pack_at::{IxDesc, IxEndReason, IxOps, ix_table},
         request_lists, take_wakes,
     },
     component::EndCause,
+    request::UndeliveredReason,
     structure::NodeKind,
 };
 
@@ -160,17 +161,30 @@ impl<Q: Composition> Core<Q> {
     }
 
     /// The driver is dropped: every node ends, each after the nodes below
-    /// it, for [`EndCause::Dropped`]; what is put in meanwhile is
-    /// dropped.
+    /// it, for [`EndCause::Dropped`]. Let each handler receive its queued
+    /// requests as undelivered.
     pub(super) fn end_dropped(&mut self) {
-        let Some(root) = self.nodes.iter_live().find(|(_, n)| n.parent.is_none()) else {
-            return;
-        };
-        let root = root.0;
-        self.read_clock();
-        self.end_below(root, Ending::Dropped);
-        self.end_by_kind(root, Ending::Dropped);
-        request_lists::<Q>(&mut self.cx).clear_all();
+        let root = self
+            .nodes
+            .iter_live()
+            .find_map(|(id, n)| n.parent.is_none().then_some(id));
+        if let Some(root) = root {
+            self.read_clock();
+            self.end_below(root, Ending::Dropped);
+            self.end_by_kind(root, Ending::Dropped);
+        }
+        let mut order = core::mem::take(&mut self.order);
+        order.clear();
+        request_lists::<Q>(&mut self.cx).enqueue_all(0, &mut order);
+        order.sort_unstable();
+        for (_, kind) in order {
+            <Q::Pack as HandleRequests<Q, KindsOf<Q>>>::handle_first(
+                self,
+                kind,
+                |tables| tables,
+                Some(UndeliveredReason::DriverDropped),
+            );
+        }
         drop(take_wakes::<Q>(&mut self.cx));
         self.ready.clear();
         self.settles.clear();

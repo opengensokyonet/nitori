@@ -727,3 +727,165 @@ fn separate_branches_reborrow_a_field_and_its_member() {
     });
     assert_eq!(result, Ok(Some(())));
 }
+
+pub(super) mod dropped_requests {
+    use core::{any::Any, cell::RefCell};
+
+    use super::*;
+    use crate::{
+        component::{ArgsOf, Build, Component, ComponentView, EndCause, PartList},
+        need::OwnAddress,
+        request::UndeliveredReason,
+        structure::NodeKind,
+    };
+
+    #[derive(Debug, PartialEq)]
+    enum Delivery {
+        Top(NodeRequest<Top, Top>, UndeliveredReason),
+        Leaf(NodeRequest<Top, Leaf>, UndeliveredReason),
+    }
+
+    std::thread_local! {
+        static DELIVERIES: RefCell<Option<Vec<Delivery>>> = const { RefCell::new(None) };
+    }
+
+    fn observe<R: NodeKind, K: NodeKind>(
+        at: &KeyAddress<R, K>,
+        delivery: impl FnOnce(KeyAddress<Top, K>) -> Delivery,
+    ) {
+        DELIVERIES.with_borrow_mut(|deliveries| {
+            if let Some(deliveries) = deliveries {
+                // The handlers are generic over the root. Here the test enables
+                // recording only for the composition rooted at Top.
+                let at = (at as &dyn Any)
+                    .downcast_ref::<KeyAddress<Top, K>>()
+                    .unwrap();
+                deliveries.push(delivery(at.clone()));
+            }
+        });
+    }
+
+    pub(in crate::driver::tests) fn observe_top<R: NodeKind>(
+        request: &NodeRequest<R, Top>,
+        reason: UndeliveredReason,
+    ) {
+        observe(&request.at, |at| {
+            Delivery::Top(NodeRequest::new(at, request.request.clone()), reason)
+        });
+    }
+
+    pub(in crate::driver::tests) fn observe_leaf<R: NodeKind>(
+        request: &NodeRequest<R, Leaf>,
+        reason: UndeliveredReason,
+    ) {
+        observe(&request.at, |at| {
+            Delivery::Leaf(NodeRequest::new(at, request.request), reason)
+        });
+    }
+
+    #[derive(Numbered)]
+    struct QueueOnDrop;
+
+    part! {
+        impl<L> Part<L> for QueueOnDrop {
+            type Args = ();
+            components [Leaf: [QueueFromEnd]];
+            reactions [Top: [NodeEnding<Leaf> => QueueFromLeafEnding, NodeEnding<Top> => QueueFromTopEnding]];
+        }
+    }
+
+    struct QueueFromLeafEnding;
+    #[export_needs]
+    impl Reaction<NodeEnding<Leaf>> for QueueFromLeafEnding {
+        type Needs = List![
+            OwnAddress<KeyAddress<Top, Leaf>>,
+            Requests<NodeRequest<Top, Top>>,
+            Requests<NodeRequest<Top, Leaf>>,
+        ];
+
+        fn run<P: Pos>(list_pat![at, tops, leaves]: View<'_, Self::Needs, P>, _: ()) {
+            tops.push(NodeRequest::new(KeyAddress::here(), TopAsk::Note(1)));
+            leaves.push(NodeRequest::new(at, 2));
+        }
+    }
+
+    struct QueueFromTopEnding;
+    #[export_needs]
+    impl Reaction<NodeEnding<Top>> for QueueFromTopEnding {
+        type Needs = Requests<NodeRequest<Top, Top>>;
+
+        fn run<P: Pos>(tops: View<'_, Self::Needs, P>, _: ()) {
+            tops.push(NodeRequest::new(KeyAddress::here(), TopAsk::Note(5)));
+        }
+    }
+
+    #[derive(Numbered)]
+    struct QueueFromEnd;
+
+    #[export_needs]
+    impl<L: PartList<L>> Build<QueueOnDrop, L, Leaf> for QueueFromEnd {
+        fn build<P: Pos>(
+            _: &mut Vec<Step>,
+            _: &(),
+            _: &ArgsOf<L>,
+            _: View<'_, Self::BuildNeeds, P>,
+        ) -> Self {
+            Self
+        }
+    }
+
+    #[export_needs]
+    impl<L: PartList<L>> Component<QueueOnDrop, L, Leaf> for QueueFromEnd {
+        type Needs = List![
+            OwnAddress<KeyAddress<Top, Leaf>>,
+            Requests<NodeRequest<Top, Top>>,
+            Requests<NodeRequest<Top, Leaf>>,
+        ];
+
+        fn end<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>, cause: EndCause<'_, u8>) {
+            assert_eq!(cause, EndCause::Dropped);
+            let list_pat![at, tops, leaves] = view.needs;
+            leaves.push(NodeRequest::new(at, 3));
+            tops.push(NodeRequest::new(KeyAddress::here(), TopAsk::Note(4)));
+        }
+    }
+
+    struct Q;
+    composition! {
+        impl for Q: Top, TestClock, Level;
+        parts [Run, QueueOnDrop];
+        views {
+            RootView for Top;
+            LeafView for Leaf under Top key u32;
+            TwigView for Twig under Leaf key u32;
+        }
+        handlers [Top: TopHandler, Leaf: LeafHandler, Twig: TwigHandler];
+    }
+
+    #[test]
+    fn drop_reports_requests_from_ending_actions_in_queue_order() {
+        let mut driver = Driver::<Q>::new(clock(), (), list![(), ()], Level::Low);
+        core(&mut driver)
+            .add::<Leaf, _>(list![42], vec![], Level::Low)
+            .unwrap();
+
+        DELIVERIES.with_borrow_mut(|deliveries| *deliveries = Some(Vec::new()));
+        drop(driver);
+        let delivered = DELIVERIES.with_borrow_mut(|deliveries| deliveries.take().unwrap());
+
+        let root = KeyAddress::<Top, Top>::here();
+        let leaf = KeyAddress::<Top, Top>::child::<Leaf, _>(42);
+        let reason = UndeliveredReason::DriverDropped;
+        assert_eq!(
+            delivered,
+            [
+                Delivery::Top(NodeRequest::new(root.clone(), TopAsk::Note(1)), reason),
+                Delivery::Leaf(NodeRequest::new(leaf.clone(), 2), reason),
+                Delivery::Leaf(NodeRequest::new(leaf, 3), reason),
+                Delivery::Top(NodeRequest::new(root.clone(), TopAsk::Note(4)), reason),
+                Delivery::Top(NodeRequest::new(root, TopAsk::Note(5)), reason),
+            ]
+        );
+        notes();
+    }
+}

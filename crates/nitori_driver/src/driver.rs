@@ -305,8 +305,9 @@ impl<Q: Composition> Future for Driver<Q> {
 
 impl<Q: Composition> Drop for Driver<Q> {
     /// End every node, the nodes below before the node above, for
-    /// [`EndCause::Dropped`](crate::component::EndCause::Dropped); the
-    /// requests and wakes put in meanwhile are dropped. After a panic
+    /// [`EndCause::Dropped`](crate::component::EndCause::Dropped). Requests
+    /// left by ending nodes are reported to their handlers as undelivered
+    /// and pending wakes are dropped. After a panic
     /// through an entry, nothing is ended: the tree is dropped as it is.
     fn drop(&mut self) {
         let Some(core) = self.enter() else {

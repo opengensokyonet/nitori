@@ -13,12 +13,14 @@ pub type EmptyTable<Q> = TableOf<Q, NoKind, NoKindPos>;
 
 /// Dispatches requests through the named kind tables of a composition.
 pub trait HandleRequests<Q: Composition, L: KindList<Q>>: PackList<Q, L> {
-    /// Takes the first queued request for the selected kind.
+    /// Takes the first queued request for the selected kind. If a reason is
+    /// supplied, report the request as undelivered without looking up the node.
     #[allow(private_interfaces)]
     fn handle_first(
         core: &mut Core<Q>,
         kind: usize,
         tables: impl FnOnce(&mut Q::Tables) -> &mut Self::Tables,
+        undelivered: Option<UndeliveredReason>,
     );
 }
 
@@ -27,6 +29,7 @@ pub fn handle_named_request<Q, D, O>(
     core: &mut Core<Q>,
     table: impl FnOnce(&mut Q::Tables) -> &mut TableOf<Q, D, O>,
     request: impl FnOnce(&mut Q::RequestBoxes) -> &mut RequestList<NodeRequest<RootOf<Q>, D::Kind>>,
+    undelivered: Option<UndeliveredReason>,
 ) where
     Q: Composition,
     D: KindDesc<Q>,
@@ -35,6 +38,10 @@ pub fn handle_named_request<Q, D, O>(
     let Some((_, request)) = request(&mut core.cx.requests).pop() else {
         return;
     };
+    if let Some(reason) = undelivered {
+        O::undelivered(request, reason);
+        return;
+    }
     let route = request.at.route();
     let Some(ident) = resolve_ident(&core.root, route).filter(|&ident| core.nodes.has_ident(ident))
     else {
@@ -178,8 +185,9 @@ macro_rules! __compose_kind_tables {
                 core: &mut $crate::call::__pack::Core<$q>,
                 kind: usize,
                 tables: impl FnOnce(&mut <$q as $crate::call::Composition>::Tables) -> &mut Self::Tables,
+                undelivered: Option<$crate::request::UndeliveredReason>,
             ) {
-                $crate::__compose_kind_tables!(@requests [core kind tables] [$q]
+                $crate::__compose_kind_tables!(@requests [core kind tables undelivered] [$q]
                     [$first: $head] $([$field: $kind])*
                 );
             }
@@ -214,7 +222,7 @@ macro_rules! __compose_kind_tables {
     (@handler) => { $crate::call::Declared<$crate::call::NoNeeds> };
     (@components [$($component:ty),*]) => { $crate::nitori_hetero::List![$($component),*] };
     (@components) => { $crate::nitori_hetero::list::List0 };
-    (@requests [$core:ident $index:ident $tables:ident] [$q:ty]
+    (@requests [$core:ident $index:ident $tables:ident $undelivered:ident] [$q:ty]
         $([$field:ident: $kind:ty])+
     ) => {{
         #[allow(non_camel_case_types)]
@@ -227,6 +235,7 @@ macro_rules! __compose_kind_tables {
                     $core,
                     |all| &mut $tables(all).$field,
                     |requests| &mut requests.$field,
+                    $undelivered,
                 ),)+
             _ => {},
         }
@@ -282,9 +291,6 @@ macro_rules! __compose_kind_tables {
                 }
             }
 
-            fn clear_all(&mut self) {
-                $(self.$field.clear();)+
-            }
         }
 
         $crate::__compose_kind_tables!(@request_access [$tables $root] [$([$field: $kind])+]; $([$field: $kind])+);

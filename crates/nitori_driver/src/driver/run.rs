@@ -216,9 +216,12 @@ impl<Q: Composition> Core<Q> {
                         .is_some_and(|ident| self.nodes.has_ident(ident));
                     self.trace.push((_place, kind, there));
                 }
-                <Q::Pack as HandleRequests<Q, KindsOf<Q>>>::handle_first(self, kind, |tables| {
-                    tables
-                });
+                <Q::Pack as HandleRequests<Q, KindsOf<Q>>>::handle_first(
+                    self,
+                    kind,
+                    |tables| tables,
+                    None,
+                );
             }
             swap_wakes::<Q>(&mut self.cx, &mut wakes);
             any |= !wakes.is_empty();

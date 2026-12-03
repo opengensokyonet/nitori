@@ -266,6 +266,4 @@ pub trait RequestQueues<R: NodeKind> {
     /// The route of the first request queued in the box `kind`, with its
     /// place in the order.
     fn first(&self, kind: usize) -> Option<(u64, &KeyRoute<R>)>;
-    /// Drop every request in every box.
-    fn clear_all(&mut self);
 }

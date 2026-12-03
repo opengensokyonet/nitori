@@ -12,8 +12,8 @@
 //! The driver hands a request to its node's kind: the kind names its
 //! handler ([`NodeKind::Handler`]), which gets an edit handle at the
 //! node ([`Edit`]) and changes the node's own subtree with it. If no live
-//! node is at the address, the driver passes the request and the reason
-//! to [`HandleRequest::undelivered`].
+//! node is at the address or the driver is being dropped, the driver passes
+//! the original request and the reason to [`HandleRequest::undelivered`].
 use core::fmt;
 
 use nitori_hetero::list::List0;
@@ -26,11 +26,14 @@ use crate::{
 
 /// Why a request could not be delivered to its address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum UndeliveredReason {
     /// The node at the address ended during this batch.
     EndedThisBatch,
     /// There is no node at the address, and none ended there this batch.
     NoNode,
+    /// The driver is being dropped and will deliver no more requests.
+    DriverDropped,
 }
 
 /// A request for the node of the kind `K` at the key address `at` from
@@ -134,9 +137,9 @@ pub trait HandleRequest<K: NodeKind, Pr>: 'static {
     type Needs: Need;
     /// Handle `request`, for the node `edit` is at.
     fn handle<P: HandlerFor<K, Self, Pr>>(edit: Edit<'_, K, P>, request: K::Request);
-    /// Receive the original request when no live node is at its address
-    /// when dispatched. The address is the target's key path from the
-    /// root of the composition that received the request.
+    /// Receive the original request when its address has no live node at
+    /// dispatch or when the driver is dropped. The address is the target's
+    /// key path from the root of the composition that received the request.
     fn undelivered<R: NodeKind>(request: NodeRequest<R, K>, reason: UndeliveredReason);
 }
 

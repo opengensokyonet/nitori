@@ -52,8 +52,8 @@ and what each kind of node can be asked.
   names its handler (`HandleRequest`), which gets an edit handle
   (`Edit`) that adds, ends, replaces and moves nodes in the node's own
   subtree and lends the handler's needs at the node. When the address has
-  no live node, the handler receives the request through `undelivered` with
-  the reason. New calls first run
+  no live node or the driver is being dropped, the handler receives the
+  address, request and reason through `undelivered`. New calls first run
   at the priority of the current item, or at the initial priority passed to
   `Driver::new` during an external operation. Use `add_at` or `replace_at`
   to give the new calls another priority. Addition and replacement report

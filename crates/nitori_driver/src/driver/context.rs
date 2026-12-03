@@ -60,12 +60,6 @@ impl<R> RequestList<R> {
     pub(crate) fn pop(&mut self) -> Option<(u64, R)> {
         self.queue.pop_front()
     }
-    /// Drop every request, put in or queued.
-    #[doc(hidden)]
-    pub fn clear(&mut self) {
-        self.requests.clear();
-        self.queue.clear();
-    }
 }
 impl<R: crate::structure::NodeKind, K: crate::structure::NodeKind>
     RequestList<crate::request::NodeRequest<R, K>>

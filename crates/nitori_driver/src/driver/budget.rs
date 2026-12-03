@@ -24,6 +24,7 @@ pub trait PollBudget<Q: Composition>: Default {
 
 /// Work completed since the start of the current poll.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PollWork {
     /// Ready items processed, including calls and component wakes.
     pub items: u64,
