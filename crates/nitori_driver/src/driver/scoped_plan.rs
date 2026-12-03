@@ -63,7 +63,7 @@ pub trait PlanDepth<Q: Composition, K: NodeKind> {
 #[macro_export]
 macro_rules! __compose_scoped_plan {
     (
-        [$composition:ty; $visibility:vis]
+        [$composition:ty; $visibility:vis $operation_mode:ident]
         [$plan:ident] [$loan:ident<$lifetime:lifetime>] on [$kind:ty] {
             phases { $($name:ident => [$phase:ty] $(needs [$needs:ty])?),+ $(,)? }
         }
@@ -104,6 +104,7 @@ macro_rules! __compose_scoped_plan {
         impl $crate::driver::GeneratedProjection for $plan {}
 
         impl $crate::driver::ScopedProjection<$kind, $plan> for $composition {
+            type PlanOrigin = $crate::driver::BridgePlan;
             type Loan<'a> = $loan<'a>;
 
             fn project<'a>(
@@ -154,7 +155,7 @@ macro_rules! __compose_scoped_plan {
         $crate::driver::expect_live_plan::<$kind, $phase, _>(result, "scoped phase")
     }};
     (
-        [$composition:ty; $visibility:vis]
+        [$composition:ty; $visibility:vis $operation_mode:ident]
         [$plan:ident] [$loan:ty] on [$kind:ty] {
             |$root:ident, $at:ident, $context:ident| $projection:block
         }
@@ -175,6 +176,7 @@ macro_rules! __compose_scoped_plan {
         }
 
         impl $crate::driver::ScopedProjection<$kind, $plan> for $composition {
+            type PlanOrigin = $crate::__compose_scoped_plan!(@origin $operation_mode);
             type Loan<'a> = $loan;
 
             fn project<'a>(
@@ -184,6 +186,8 @@ macro_rules! __compose_scoped_plan {
             }
         }
     };
+    (@origin generated) => { $crate::driver::FormalPlan };
+    (@origin migration) => { $crate::driver::BridgePlan };
 }
 
 // A scoped firing holds the operation, then borrows each reaction's inputs
@@ -193,7 +197,7 @@ macro_rules! __compose_scoped_plan {
 #[macro_export]
 macro_rules! __compose_scoped_reactions {
     (
-        [$q:ty; $vis:vis] [$runner:ident] [$loan:ident] on [$kind:ty]
+        [$q:ty; $vis:vis $operation_mode:ident] [$runner:ident] [$loan:ident] on [$kind:ty]
         point [$point:ty] scope [$scope:ty] {
             $([$reaction:ty] with [$binding:ty])*
         }
@@ -249,6 +253,7 @@ macro_rules! __compose_scoped_reactions {
         impl $crate::driver::GeneratedProjection for $runner {}
 
         impl $crate::driver::ScopedProjection<$kind, $runner> for $q {
+            type PlanOrigin = $crate::__compose_scoped_plan!(@origin $operation_mode);
             type Loan<'a> = $loan<'a>;
 
             fn project<'a>(

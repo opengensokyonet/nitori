@@ -4,9 +4,9 @@
 use nitori_driver::{
     __collect_declarations, __migration_composition, __migration_export_shares, __migration_lend,
     __private::calls::StillClock,
-    call::NoNeeds,
+    call::{BindLoan, ContextOf, NoNeeds, RootMut},
     component::{ArgsOf, Build, Component, Part, PartList},
-    driver::{Driver, OperationView},
+    driver::{Driver, OperationView, ScopedNeed, ScopedOperation},
     export_needs,
     id::Numbered,
     need::{Mut, Pos, View},
@@ -76,6 +76,12 @@ macro_rules! legacy {
                     })
                 }
             }
+            scoped [ReadMeter] [&'a Meter] on [Root] {
+                |root, at, context| {
+                    let view = <Migrating as OperationView<Root>>::view(root, at, context)?;
+                    Some(view.meter)
+                }
+            }
             lifecycle started [Started] [StartedLoan] on [Root] from_scoped {
                 [Start] with [StartBinding]
             }
@@ -93,12 +99,58 @@ __migration_composition! {
     }
 }
 
+fn check_bridge<P>()
+where
+    P: ScopedOperation<Migrating, Root>
+        + BindLoan<Migrating, Root, ScopedNeed<Migrating, Root, P>>
+        + 'static,
+{
+}
+
 #[test]
 fn an_exported_need_uses_the_legacy_storage_row() {
+    check_bridge::<Started>();
+
     let mut driver = Driver::<Migrating>::new(StillClock, (), list![()], 0);
     assert_eq!(
         driver.operate(&KeyAddress::here(), |view| view.meter.0),
         Ok(Some(1))
+    );
+}
+
+struct ReadMeterManually;
+
+impl ScopedOperation<Migrating, Root> for ReadMeterManually {
+    type View<'a> = &'a Meter;
+
+    fn lend<R>(
+        root: RootMut<'_, Migrating>,
+        at: &KeyAddress<Root, Root>,
+        context: &mut ContextOf<Migrating>,
+        f: impl for<'a> FnOnce(Self::View<'a>) -> R,
+    ) -> Option<R> {
+        let view = <Migrating as OperationView<Root>>::view(root, at, context)?;
+        Some(f(view.meter))
+    }
+}
+
+#[test]
+fn legacy_scoped_projection_binds_through_the_bridge() {
+    check_bridge::<ReadMeter>();
+    let mut driver = Driver::<Migrating>::new(StillClock, (), list![()], 0);
+    assert_eq!(
+        driver.run_scoped::<Root, ReadMeter, _>(&KeyAddress::here(), |meter| meter.0),
+        Ok(Some(1)),
+    );
+}
+
+#[test]
+fn handwritten_scoped_operation_binds_through_the_bridge() {
+    check_bridge::<ReadMeterManually>();
+    let mut driver = Driver::<Migrating>::new(StillClock, (), list![()], 0);
+    assert_eq!(
+        driver.run_scoped::<Root, ReadMeterManually, _>(&KeyAddress::here(), |meter| meter.0),
+        Ok(Some(1)),
     );
 }
 
@@ -386,8 +438,8 @@ mod tree {
         );
         assert_eq!(
             driver.operate(&path, |view| {
-                view.requests.push(NodeRequest::new(path.clone(), (7, 2)));
                 view.requests.push(NodeRequest::new(path.clone(), (8, 4)));
+                view.requests.push(NodeRequest::new(path.clone(), (7, 2)));
             }),
             Ok(Some(()))
         );
@@ -439,7 +491,7 @@ mod tree {
                 });
                 (keys, values)
             }),
-            Ok(Some((vec![7, 8], vec![(7, 2, 9), (8, 4, 12)]))),
+            Ok(Some((vec![8, 7], vec![(8, 4, 12), (7, 2, 9)]))),
         );
         let updated = KeyAddress::<Conn, Conn>::below::<Path, _, Link>(
             1,

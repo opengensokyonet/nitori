@@ -83,8 +83,8 @@ pub use edit::{
 pub use named_operation::ScopedNeed;
 #[doc(hidden)]
 pub use named_operation::{
-    GeneratedProjection, MatchedPeers, OperationSet, Projection, ScopedOperation, ScopedProjection,
-    peer_fields,
+    BridgePlan, FormalPlan, GeneratedProjection, MatchedPeers, OperationSet, Projection,
+    ScopedOperation, ScopedProjection, peer_fields,
 };
 #[doc(hidden)]
 pub use nitori_driver_macros::compile_loans;

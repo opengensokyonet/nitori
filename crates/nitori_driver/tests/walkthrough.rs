@@ -18,14 +18,14 @@ use std::{
 
 use nitori_call::{LentAccess, call};
 use nitori_driver::{
-    call::{CallFamily, CallKind, Composition, LoanHost, LoanNeeds},
+    call::{BindLoan, CallFamily, CallKind, Composition, LoanHost, LoanNeeds},
     component::{ArgsOf, Build, Component, EndCause, FindArgs, Part, PartList, part_args},
     composition,
     driver::{Driver, Edit, HandlerFor, OperateError, ViewField},
     export_needs,
     id::Numbered,
     need::{At, FromPart, Mut, OwnKey, Pos, Ref, Requests, SequentialNeeds, View},
-    nitori_hetero::{List, list, list_pat},
+    nitori_hetero::{List, list, list::List0, list_pat},
     part,
     react::{NodeEnding, NodeStarted, Reaction},
     request::{HandleRequest, NodeRequest, UndeliveredReason},
@@ -355,6 +355,7 @@ composition! {
     locators { [Hub] on [Conn] => |_root, _from| KeyAddress::here(); }
     scoped {
         stream_state [StreamState] on [Stream] needs [List![Mut<Flow>, Ref<Tally>, OwnKey<u32>]];
+        empty_stream_needs [EmptyStreamNeeds] on [Stream] needs [List![]];
         tally [ReadTallyBatch] on [Conn]
             needs [SequentialNeeds<List![Ref<Tally>, Requests<NodeRequest<Conn, Conn>>]>];
     }
@@ -569,6 +570,33 @@ fn a_panic_stops_the_driver() {
     assert_eq!(notes(), Vec::<String>::new());
 }
 
+fn require_empty_binding<Q, K, P>()
+where
+    Q: Composition,
+    K: NodeKind,
+    P: BindLoan<Q, K, List0>,
+{
+}
+
+#[test]
+fn a_named_operation_lends_empty_needs_at_a_live_node() {
+    require_empty_binding::<Walk, Stream, EmptyStreamNeeds>();
+    let mut driver = new_driver();
+    assert_eq!(poll(&mut driver), Poll::Pending);
+    assert_eq!(
+        driver
+            .operate_named()
+            .empty_stream_needs(&stream(1), |needs: List0| needs),
+        Ok(Some(List0))
+    );
+    assert_eq!(
+        driver
+            .operate_named()
+            .empty_stream_needs(&stream(9), |_| ()),
+        Ok(None)
+    );
+}
+
 struct ParametricPlan;
 
 nitori_driver::__migration_bind_loan! {
@@ -580,16 +608,8 @@ nitori_driver::__migration_bind_loan! {
 
 #[test]
 fn binding_propagates_the_generic_head() {
-    use nitori_driver::{call::BindLoan, driver::PlanDepth, nitori_hetero::list::List0};
+    use nitori_driver::driver::PlanDepth;
 
-    fn require_binding<Q, K, P>()
-    where
-        Q: nitori_driver::call::Composition,
-        K: nitori_driver::structure::NodeKind,
-        P: BindLoan<Q, K, List0>,
-    {
-    }
-
-    require_binding::<Walk, Conn, ParametricPlan>();
+    require_empty_binding::<Walk, Conn, ParametricPlan>();
     assert_eq!(<ParametricPlan as PlanDepth<Walk, Conn>>::DEPTH, 0);
 }

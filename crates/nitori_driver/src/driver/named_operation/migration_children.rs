@@ -49,6 +49,7 @@ macro_rules! __migration_children_operation {
         impl $crate::driver::GeneratedProjection for $plan {}
 
         impl $crate::driver::ScopedProjection<$kind, $plan> for $q {
+            type PlanOrigin = $crate::driver::BridgePlan;
             type Loan<'a> = $scope<'a>;
 
             fn project<'a>(

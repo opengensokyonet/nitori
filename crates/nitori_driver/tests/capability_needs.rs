@@ -117,7 +117,29 @@ impl Contribute<Family> for ContributionSteps {
     type Needs = SequentialNeeds<List![Mut<Data>, Fire<Changed>]>;
 }
 
+#[derive(Numbered)]
+struct ReadFamily;
+
+struct ReadContribution;
+
+#[export_needs]
+impl Contribute<ReadFamily> for ReadContribution {
+    type Needs = Ref<Data>;
+}
+
 struct Assembled<V>(V);
+
+struct FlatCapability;
+
+#[export_needs]
+impl Capability for FlatCapability {
+    type Needs = Mut<Data>;
+    type Object<'a, P: Pos> = Assembled<View<'a, Self::Needs, P>>;
+
+    fn assemble<'a, P: Pos>(view: View<'a, Self::Needs, P>) -> Self::Object<'a, P> {
+        Assembled(view)
+    }
+}
 struct CapabilitySteps;
 
 #[export_needs]
@@ -165,7 +187,10 @@ struct Owner;
 part! {
     impl<L> Part<L> for Owner {
         type Args = ();
-        type Contributions = List![Contribution<Family, ContributionSteps>];
+        type Contributions = List![
+            Contribution<Family, ContributionSteps>,
+            Contribution<ReadFamily, ReadContribution>,
+        ];
         components [Root: [RootMark], Leaf: [Data]];
         reactions [
             Root: [Changed => ObserveOwnerRoot],
@@ -199,6 +224,9 @@ composition! {
         contribution [RunContribution] on [Leaf] needs [
             SequentialNeeds<List![PartNeeds<Family, Q, Owner>, Ref<Data>]>
         ];
+        direct [RunDirect] on [Leaf] needs [PartNeeds<Family, Q, Owner>];
+        read [Read] on [Leaf] needs [PartNeeds<ReadFamily, Q, Owner>];
+        update [Update] on [Leaf] needs [Cap<FlatCapability>];
         capability [RunCapability] on [Leaf] needs [Cap<CapabilitySteps>];
         nested [RunNested] on [Leaf] needs [Cap<CapabilityWithContribution>];
         capability_branch [RunCapabilityBranch] on [Leaf] needs [
@@ -271,6 +299,31 @@ fn part_needs_fires_inside_its_own_branch() {
         Ok(Some(1)),
     );
     assert_observations(&mut driver, &leaf);
+}
+
+#[test]
+fn scoped_contribution_can_lend_a_sequence_directly() {
+    let (mut driver, leaf) = with_leaf();
+    assert_eq!(
+        driver.operate_named().direct(&leaf, change_and_fire),
+        Ok(Some(())),
+    );
+    assert_observations(&mut driver, &leaf);
+}
+
+#[test]
+fn scoped_capability_and_contribution_can_lend_fields_directly() {
+    let (mut driver, leaf) = with_leaf();
+    assert_eq!(
+        driver
+            .operate_named()
+            .update(&leaf, |Assembled(data)| data.value = 7),
+        Ok(Some(())),
+    );
+    assert_eq!(
+        driver.operate_named().read(&leaf, |data| data.value),
+        Ok(Some(7))
+    );
 }
 
 #[test]
