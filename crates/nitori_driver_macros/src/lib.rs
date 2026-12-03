@@ -55,7 +55,11 @@ pub fn export_needs(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// Use an impl header, including any generic parameters and `where` clause.
 /// Inside the impl, declare `type Args` and list the part's `components` by
 /// node kind. The optional `calls` and `reactions` rows also use node kinds.
-/// A reaction entry has the form `Point => Reaction`.
+/// A reaction entry has the form `Point => Reaction`. A receiver type head
+/// has one exported impl per role. To use the same reaction for several points,
+/// put the point in a type parameter and list each specialization separately,
+/// such as `Started => Notify<Started>, Ended => Notify<Ended>`. Use separate
+/// receiver types for reactions with different behavior.
 ///
 /// For a kind with grouped construction, write its row in `constructors`.
 /// List `One<Component>` and `Group<Builder> => [OutputA, OutputB]` in
@@ -110,6 +114,12 @@ pub fn part(input: TokenStream) -> TokenStream {
 ///
 /// Needs for local loans match the registered component spelling after
 /// type substitution. Access components in the generated views by type.
+///
+/// The composition looks up one needs declaration per role and receiver
+/// type head. Two exported impls such as `impl Reaction<Started> for Notify`
+/// and `impl Reaction<Ended> for Notify` collide even though Rust permits the
+/// two trait impls. Export a single generic impl for `Notify<P>` and register
+/// each concrete point with [`part!`], or use separate receiver types.
 ///
 /// Write callback-bearing types at their definition paths or by their
 /// original names where both their types and callbacks are in scope, such

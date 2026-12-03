@@ -52,6 +52,43 @@ composition! {
 }
 ```
 
+## One exported declaration per receiver type head and role
+
+These two reaction impls would both export the same callback for `Notify`.
+Put the point in the receiver type, for example `Notify<P>` with one generic
+impl, or use separate receiver types for the two reactions.
+
+```compile_fail
+use nitori_driver::{
+    export_needs,
+    id::Numbered,
+    need::{Pos, View},
+    nitori_hetero::List,
+    react::{NodeEnding, NodeStarted, Reaction},
+    structure::NodeKind,
+};
+
+#[derive(Numbered)]
+struct Root;
+impl NodeKind for Root {
+    type Children = List![];
+}
+
+struct Notify;
+
+#[export_needs]
+impl Reaction<NodeStarted<Root>> for Notify {
+    type Needs = List![];
+    fn run<P: Pos>(_: View<'_, Self::Needs, P>, _: ()) {}
+}
+
+#[export_needs]
+impl Reaction<NodeEnding<Root>> for Notify {
+    type Needs = List![];
+    fn run<P: Pos>(_: View<'_, Self::Needs, P>, _: ()) {}
+}
+```
+
 ## Automatic lending diagnostics
 
 A reaction that needs `Ref<Meter>` cannot be composed when neither its node
