@@ -1,7 +1,0 @@
-error[E0080]: evaluation panicked: overlapping keyed Under loans traverse the same keyed layer with an exclusive need; merge into one Under and put any deeper Under in its member needs, anchored at that member
-  --> tests/ui/shared_keyed_layer.rs:74:13
-   |
-74 |             Under<RootAnchor, Ref<Limit>>,
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `Overlap::project::_` failed here
-   |
-   = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)

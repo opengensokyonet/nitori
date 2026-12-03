@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use proc_macro2::{Span, TokenStream};
+use proc_macro2::TokenStream;
 use quote::ToTokens;
 use syn::{Error, Result, Type};
 
@@ -10,7 +10,7 @@ use super::{Answers, Locator, Model, contribution, locator, request_kind};
 use crate::composition::{
     Component, NeedsFor, answer,
     declarations::spelling,
-    needs::{Needs, component, diagnostic, diagnostic_span, items, part_spelling, type_word},
+    needs::{Needs, component, diagnostic, items, part_spelling, type_word},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -39,7 +39,6 @@ pub(super) enum Selection<'a> {
         need: Box<Selection<'a>>,
     },
     Under {
-        span: Span,
         anchor: usize,
         member: usize,
         need: Box<Selection<'a>>,
@@ -255,7 +254,6 @@ impl<'a> Plan<'a> {
                 let need = self.resolve(model, *member, inner, &nested, None)?;
                 check_scope(model, ty, members, anchor, &need)?;
                 Ok(Selection::Under {
-                    span: diagnostic_span(ty),
                     anchor,
                     member: *member,
                     need: Box::new(need),

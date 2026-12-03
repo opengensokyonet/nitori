@@ -1,7 +1,0 @@
-error[E0080]: evaluation panicked: overlapping keyed Under loans select the same member kind; merge the needs into one Under<A, List![...]>
-  --> tests/ui/same_keyed_member_kind.rs:75:13
-   |
-75 |             Under<PathAnchor, Ref<Limit>>,
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `Overlap::project::_` failed here
-   |
-   = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
