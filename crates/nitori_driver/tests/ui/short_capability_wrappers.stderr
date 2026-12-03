@@ -1,0 +1,17 @@
+error: Fire holds the tree between short borrows and must occupy a branch on its own
+   --> tests/ui/short_capability_wrappers.rs:106:13
+    |
+106 |             Cap<Mixed>
+    |             ^^^^^^^^^^
+
+error: At holds the tree between short borrows and must occupy a branch on its own
+  --> tests/ui/short_capability_wrappers.rs:94:13
+   |
+94 |             At<State, Cap<Short>>,
+   |             ^^^^^^^^^^^^^^^^^^^^^
+
+error: Cap holds the tree between short borrows and must occupy a branch on its own
+  --> tests/ui/short_capability_wrappers.rs:80:13
+   |
+80 |             Cap<Short>,
+   |             ^^^^^^^^^^

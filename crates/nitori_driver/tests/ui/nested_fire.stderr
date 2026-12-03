@@ -1,0 +1,5 @@
+error: Fire holds the tree between short borrows and must occupy a branch on its own, outside Under, FromPart, and directly nested List!s
+  --> tests/ui/nested_fire.rs:37:13
+   |
+37 |             List![Fire<Point>],
+   |             ^^^^^^^^^^^^^^^^^^

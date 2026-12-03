@@ -6,7 +6,10 @@ use proc_macro2::TokenStream;
 use quote::ToTokens;
 use syn::{Error, Result, Type};
 
-use super::{Answers, Locator, Model, contribution, locator, request_kind};
+use super::{
+    Answers, ExpansionKey, Locator, Model, check_expansion, contribution, locator, request_kind,
+    sole_branch_message,
+};
 use crate::composition::{
     Component, NeedsFor, answer,
     declarations::spelling,
@@ -66,7 +69,7 @@ impl Selection<'_> {
 
 pub(super) struct Plan<'a> {
     answers: &'a Answers,
-    expanding: Vec<String>,
+    expanding: Vec<ExpansionKey>,
     has_contribution: bool,
     pub needs: Vec<Selection<'a>>,
     pub fields: BTreeMap<Column, Borrow>,
@@ -105,13 +108,7 @@ impl<'a> Plan<'a> {
         binding: NeedsFor<'_>,
         members: &[usize],
     ) -> Result<Selection<'a>> {
-        let key = spelling(source);
-        if self.expanding.contains(&key) {
-            return Err(Error::new_spanned(
-                source,
-                format!("cyclic needs of `{key}`"),
-            ));
-        }
+        let key = check_expansion(source, &binding, &self.expanding)?;
         let needs = answer(model, self.answers, source, binding)?;
         self.expanding.push(key);
         let result = needs
@@ -279,14 +276,7 @@ impl<'a> Plan<'a> {
                 })
             }
             ("PartNeeds", [family, composition, part]) => {
-                let q = &model.composition.name;
-                if spelling(composition) != quote::quote!(#q).to_string() {
-                    return Err(Error::new_spanned(
-                        composition,
-                        "PartNeeds must name this composition",
-                    ));
-                }
-                match contribution::find(model, part, family)? {
+                match contribution::find(model, family, composition, part)? {
                     Some(source) => {
                         if self.has_contribution {
                             return Err(Error::new_spanned(
@@ -302,7 +292,10 @@ impl<'a> Plan<'a> {
             }
             ("EachChild" | "SequentialNeeds" | "Fire", _) => Err(Error::new_spanned(
                 ty,
-                "this need holds the tree between short borrows; it cannot be borrowed alongside other fields or for every member of an Under",
+                format!(
+                    "{}, outside Under, FromPart, and directly nested List!s",
+                    sole_branch_message(&word),
+                ),
             )),
             ("OwnKey", [key])
                 if model.nodes[at]

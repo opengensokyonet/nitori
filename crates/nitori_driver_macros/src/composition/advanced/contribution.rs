@@ -8,7 +8,18 @@ use crate::composition::{
     needs::{items, part_spelling, type_word},
 };
 
-pub(super) fn find(model: &Model<'_>, part: &Type, family: &Type) -> Result<Option<Type>> {
+pub(super) fn find(
+    model: &Model<'_>,
+    family: &Type,
+    composition: &Type,
+    part: &Type,
+) -> Result<Option<Type>> {
+    if model.composition.name != spelling(composition) {
+        return Err(Error::new_spanned(
+            composition,
+            "PartNeeds must name this composition",
+        ));
+    }
     let part_name = part_spelling(model, part)?;
     let owner = model
         .composition

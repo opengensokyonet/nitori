@@ -1,0 +1,11 @@
+error: PartNeeds holds the tree between short borrows and must occupy a branch on its own
+  --> tests/ui/short_capability_requires_branch.rs:80:13
+   |
+80 |             PartNeeds<Family, Contributed, Owner>,
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: Cap holds the tree between short borrows and must occupy a branch on its own
+  --> tests/ui/short_capability_requires_branch.rs:67:13
+   |
+67 |             Cap<Short>,
+   |             ^^^^^^^^^^

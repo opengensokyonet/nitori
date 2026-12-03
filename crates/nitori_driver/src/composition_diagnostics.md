@@ -401,6 +401,76 @@ composition! {
 }
 ```
 
+A capability or contribution can declare its own `SequentialNeeds` with
+`Fire` steps. Give `Cap<C>` or `PartNeeds<F, Q, O>` its own branch when its
+view holds the tree for those steps. For example, use
+`SequentialNeeds<List![Ref<State>, Cap<Update>]>` to release the shared
+borrow before lending the capability. The same rule applies when the
+capability's needs contain a contribution that borrows in steps.
+
+```compile_fail
+#![feature(impl_trait_in_assoc_type)]
+#![allow(unused_imports, reason = "the diagnostic stops expansion before the needs are used")]
+
+use nitori_driver::{
+    __private::calls::StillClock,
+    capability::Capability,
+    component::Part,
+    composition, export_needs,
+    id::Numbered,
+    need::{Cap, Fire, Pos, SequentialNeeds, View, Wakes},
+    nitori_hetero::List,
+    part,
+    react::ReactionPoint,
+    structure::NodeKind,
+};
+
+#[derive(Numbered)]
+struct Root;
+impl NodeKind for Root {
+    type Children = List![];
+}
+
+#[derive(Numbered)]
+struct Point;
+impl ReactionPoint for Point {
+    type Payload<'a> = ();
+}
+
+struct Short;
+#[export_needs]
+impl Capability for Short {
+    type Needs = SequentialNeeds<List![Fire<Point>]>;
+    type Object<'a, P: Pos> = View<'a, Self::Needs, P>;
+
+    fn assemble<'a, P: Pos>(view: View<'a, Self::Needs, P>) -> Self::Object<'a, P> {
+        view
+    }
+}
+
+#[derive(Numbered)]
+struct Owner;
+part! {
+    impl<L> Part<L> for Owner {
+        type Args = ();
+        components [];
+    }
+}
+
+struct Q;
+composition! {
+    impl for Q: Root, StillClock, ();
+    parts [Owner];
+    views { RootView for Root; }
+    scoped {
+        [Bad] on [Root] needs [List![
+            Wakes<()>,
+            Cap<Short>,
+        ]];
+    }
+}
+```
+
 ## Taking multiple view fields
 
 A generated view lends each requested component once when calling

@@ -6,6 +6,7 @@ mod emit;
 mod fixed;
 mod resolve;
 mod sequence;
+mod wrapped;
 
 use std::collections::HashSet;
 
@@ -17,10 +18,10 @@ use syn::{
 };
 
 use super::{
-    Answers, Model,
+    Answers, Model, NeedsFor,
     declarations::{kw, spelling},
     group,
-    needs::{Needs, diagnostic, items, type_word},
+    needs::{Needs, diagnostic, type_word},
 };
 
 pub(super) struct Locator {
@@ -174,7 +175,7 @@ pub(super) fn project(
     needs: &Needs,
     marker: &TokenStream,
 ) -> Result<Projection> {
-    let projected = project_needs(model, answers, origin, needs, &[])?;
+    let projected = project_needs(model, answers, origin, needs, &[], &[])?;
     Ok(with_marker(projected, marker))
 }
 
@@ -189,78 +190,44 @@ fn with_marker(Projection { position, body }: Projection, marker: &TokenStream) 
     }
 }
 
-// These views retain the tree and context so they can make later short
-// borrows. Resolve an At around one of them before moving that state.
-fn holds_tree(ty: &Type) -> Result<bool> {
-    if resolve::list_type(ty) {
-        for item in items(ty)? {
-            if holds_tree(&item)? {
-                return Ok(true);
-            }
-        }
-        return Ok(false);
-    }
-    let Ok((word, args)) = type_word(ty) else {
-        return Ok(false);
-    };
-    match (word.as_str(), args.as_slice()) {
-        ("EachChild" | "SequentialNeeds" | "Fire", _) => Ok(true),
-        ("At", [_, inner]) => holds_tree(inner),
-        _ => Ok(false),
-    }
+fn sole_branch_message(name: &str) -> String {
+    format!("{name} holds the tree between short borrows and must occupy a branch on its own")
 }
 
-fn relocate_holding(
-    model: &Model<'_>,
-    answers: &Answers,
-    needs: &Needs,
-    firing: &[String],
-) -> Result<Option<Projection>> {
-    for need in &needs.items {
-        let Ok((word, args)) = type_word(&need.resolved) else {
-            continue;
-        };
-        let ("At", [target, inner]) = (word.as_str(), args.as_slice()) else {
-            continue;
-        };
-        if !holds_tree(inner)? {
-            continue;
-        }
-        let result = (|| {
-            if needs.items.len() != 1 {
-                return Err(Error::new_spanned(
-                    &need.resolved,
-                    "an At that holds the tree between short borrows must be the only input",
-                ));
-            }
-            let (target, selector) = locator(model, target)?;
-            let name = selector_name(model, selector);
-            let label = emit::locator_label(selector);
-            let kind = &model.nodes[target].view.kind;
-            let inputs = Needs::parse(inner, Type::clone)?;
-            let Projection { position, body } =
-                project_needs(model, answers, target, &inputs, firing)?;
-            let position = quote!(::nitori_driver::need::TreePosition<::nitori_driver::need::Single, #position>);
-            let position = if needs.list {
-                quote!(::nitori_driver::nitori_hetero::List![#position])
-            } else {
-                position
-            };
-            let body = quote! {
-                ::nitori_driver::structure::resolve_node(&root, at.route())?;
-                let selected = #name(&root, at.route());
-                let at = &selected;
-                let view = (move || { let context = context; #body })();
-                let view = ::nitori_driver::driver::expect_live_plan::<#kind, __NitoriPlan, _>(view, #label);
-                Some(::nitori_driver::need::LoanValues::into_view(
-                    ::nitori_driver::nitori_hetero::list![view]
-                ))
-            };
-            Ok(Projection { position, body })
-        })().map_err(|error| diagnostic(&need.declared, error))?;
-        return Ok(Some(result));
+fn require_sole_branch(needs: &Needs, ty: &Type) -> Result<()> {
+    if needs.items.len() != 1 {
+        let name = type_word(ty).map_or_else(|_| spelling(ty), |(word, _)| word);
+        return Err(diagnostic(ty, sole_branch_message(&name)));
     }
-    Ok(None)
+    Ok(())
+}
+
+/// The same declaration can implement both roles, or contribute to different families.
+#[derive(Clone, PartialEq, Eq)]
+struct ExpansionKey {
+    source: String,
+    family: Option<String>,
+}
+
+fn check_expansion(
+    source: &Type,
+    binding: &NeedsFor<'_>,
+    expanding: &[ExpansionKey],
+) -> Result<ExpansionKey> {
+    let key = ExpansionKey {
+        source: spelling(source),
+        family: match binding {
+            NeedsFor::Contribute(family) => Some(spelling(family)),
+            _ => None,
+        },
+    };
+    if expanding.contains(&key) {
+        return Err(Error::new_spanned(
+            source,
+            format!("cyclic needs of `{}`", key.source),
+        ));
+    }
+    Ok(key)
 }
 
 fn project_needs(
@@ -269,14 +236,15 @@ fn project_needs(
     origin: usize,
     needs: &Needs,
     firing: &[String],
+    expanding: &[ExpansionKey],
 ) -> Result<Projection> {
-    if let Some(projected) = relocate_holding(model, answers, needs, firing)? {
+    if let Some(projected) = wrapped::project(model, answers, origin, needs, firing, expanding)? {
         return Ok(projected);
     }
-    if let Some(projected) = branches::project(model, answers, origin, needs, firing)? {
+    if let Some(projected) = branches::project(model, answers, origin, needs, firing, expanding)? {
         return Ok(projected);
     }
-    if let Some(projected) = sequence::project(model, answers, origin, needs, firing)? {
+    if let Some(projected) = sequence::project(model, answers, origin, needs, firing, expanding)? {
         return Ok(projected);
     }
     let resolved = resolve::Plan::new(model, answers, origin, needs)?;

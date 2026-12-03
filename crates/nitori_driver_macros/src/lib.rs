@@ -94,6 +94,10 @@ pub fn part(input: TokenStream) -> TokenStream {
 /// `SequentialNeeds<List![First, Second]>`. Each step is a full set of
 /// needs. The caller advances through the branches in order and can fire
 /// a reaction point by naming `Fire<Point>` as a branch's input.
+/// A `Cap<C>` or `PartNeeds<F, Q, O>` whose declared needs hold the tree
+/// between short borrows must occupy its branch on its own. The composition
+/// projects those needs at the current lend point, then calls
+/// `Capability::assemble` for `Cap<C>` or returns the contribution's view.
 ///
 /// A tree loan can use `Under<A, T>` to borrow the members below the unique
 /// ancestor (or the current node) carrying `A`. For each `Under`, exactly one

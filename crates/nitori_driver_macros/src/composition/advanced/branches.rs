@@ -4,11 +4,11 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Error, Result, Type};
 
-use super::{Answers, Model, Projection, project_needs};
+use super::{Answers, ExpansionKey, Model, Projection, project_needs, require_sole_branch};
 use crate::composition::{
     answer,
     declarations::spelling,
-    needs::{Needs, diagnostic, items, type_word},
+    needs::{Needs, items, type_word},
 };
 
 pub(super) fn project(
@@ -17,6 +17,7 @@ pub(super) fn project(
     origin: usize,
     needs: &Needs,
     firing: &[String],
+    expanding: &[ExpansionKey],
 ) -> Result<Option<Projection>> {
     for need in &needs.items {
         let Ok((word, arguments)) = type_word(&need.resolved) else {
@@ -27,19 +28,9 @@ pub(super) fn project(
         else {
             continue;
         };
-        if needs.items.len() != 1 {
-            return Err(diagnostic(
-                &need.declared,
-                Error::new_spanned(
-                    &need.resolved,
-                    format!(
-                        "{word} holds the tree between short borrows and must be the only input"
-                    ),
-                ),
-            ));
-        }
+        require_sole_branch(needs, &need.declared)?;
         let checked = match word {
-            "SequentialNeeds" => branches(model, answers, origin, argument, firing)?,
+            "SequentialNeeds" => branches(model, answers, origin, argument, firing, expanding)?,
             _ => fire(model, answers, origin, argument, firing)?,
         };
         return Ok(Some(wrap(checked, needs.list)));
@@ -80,6 +71,7 @@ fn branches(
     origin: usize,
     list: &Type,
     firing: &[String],
+    expanding: &[ExpansionKey],
 ) -> Result<Projection> {
     if !matches!(list, Type::Macro(mac) if mac.mac.path.segments.last().is_some_and(|name| name.ident == "List"))
     {
@@ -95,7 +87,8 @@ fn branches(
     let reborrow = reborrow();
     for (index, branch) in items(list)?.iter().enumerate().rev() {
         let needs = Needs::parse(branch, Type::clone)?;
-        let Projection { position, body } = project_needs(model, answers, origin, &needs, firing)?;
+        let Projection { position, body } =
+            project_needs(model, answers, origin, &needs, firing, expanding)?;
         positions.push(position);
         table = quote!((
             |state| {
@@ -152,7 +145,10 @@ fn fire(
             reaction,
             super::super::NeedsFor::Reaction(point),
         )?;
-        let Projection { position, body } = project_needs(model, answers, origin, &needs, &firing)?;
+        // A reaction starts its own need expansion. The firing path detects
+        // cycles that pass through a reaction.
+        let Projection { position, body } =
+            project_needs(model, answers, origin, &needs, &firing, &[])?;
         run.push(quote! {{
             type __NitoriPlan = #reaction;
             #reborrow

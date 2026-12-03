@@ -4,7 +4,7 @@ use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 use syn::{Error, Result, Type};
 
-use super::{Answers, Model, Projection};
+use super::{Answers, ExpansionKey, Model, Projection, require_sole_branch};
 use crate::composition::{
     declarations::spelling,
     needs::{Needs, component, diagnostic, type_word},
@@ -16,6 +16,7 @@ pub(super) fn project(
     origin: usize,
     inputs: &Needs,
     firing: &[String],
+    expanding: &[ExpansionKey],
 ) -> Result<Option<Projection>> {
     for need in &inputs.items {
         let Ok((word, args)) = type_word(&need.resolved) else {
@@ -24,23 +25,43 @@ pub(super) fn project(
         let ("EachChild", [anchor, child, inner]) = (word.as_str(), args.as_slice()) else {
             continue;
         };
+        require_sole_branch(inputs, &need.declared)?;
         let result = (|| {
-            if inputs.items.len() != 1 {
-                return Err(Error::new_spanned(&need.resolved, "EachChild holds the tree while reborrowing its children and must be the only input"));
-            }
             let (anchor, _) = component(model, origin, anchor, None)?;
-            let candidates = model.nodes.iter().enumerate().filter(|(_, node)| {
-                node.parent == Some(anchor)
-                    && node.components.iter().any(|field| spelling(field.ty) == spelling(child))
-            }).map(|(index, _)| index).collect::<Vec<_>>();
+            let candidates = model
+                .nodes
+                .iter()
+                .enumerate()
+                .filter(|(_, node)| {
+                    node.parent == Some(anchor)
+                        && node
+                            .components
+                            .iter()
+                            .any(|field| spelling(field.ty) == spelling(child))
+                })
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>();
             let [child_kind] = candidates.as_slice() else {
-                return Err(Error::new_spanned(child, format!(
-                    "EachChild needs one direct child kind carrying `{}`; found {}",
-                    spelling(child), candidates.len(),
-                )));
+                return Err(Error::new_spanned(
+                    child,
+                    format!(
+                        "EachChild needs one direct child kind carrying `{}`; found {}",
+                        spelling(child),
+                        candidates.len(),
+                    ),
+                ));
             };
-            build(model, answers, [origin, anchor, *child_kind], inner, inputs.list, firing)
-        })().map_err(|error| diagnostic(&need.declared, error))?;
+            build(
+                model,
+                answers,
+                [origin, anchor, *child_kind],
+                inner,
+                inputs.list,
+                firing,
+                expanding,
+            )
+        })()
+        .map_err(|error| diagnostic(&need.declared, error))?;
         return Ok(Some(result));
     }
     Ok(None)
@@ -53,6 +74,7 @@ fn build(
     inner: &Type,
     list: bool,
     firing: &[String],
+    expanding: &[ExpansionKey],
 ) -> Result<Projection> {
     let inputs = Needs::parse(inner, Type::clone)?;
     let q = &model.composition.name;
@@ -61,7 +83,7 @@ fn build(
     let Projection {
         position: inner_position,
         body: inner_body,
-    } = super::project_needs(model, answers, child, &inputs, firing)?;
+    } = super::project_needs(model, answers, child, &inputs, firing, expanding)?;
     let scope_position = quote!(::nitori_driver::need::ChildScopePosition<#q, #anchor_kind, #child_kind, #inner_position>);
     let position = if list {
         quote!(::nitori_driver::nitori_hetero::List![#scope_position])
