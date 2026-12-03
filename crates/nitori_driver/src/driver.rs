@@ -109,7 +109,8 @@ pub use operation_path::{
 pub use operation_view::ViewField;
 #[doc(hidden)]
 pub use operation_view::{
-    FirstPartRow, OperationRow, RootContext, WakerSource, root_context, waker_source,
+    DistinctViewFields, FirstPartRow, OperationRow, RootContext, SelectViewFields, ViewFieldIndex,
+    ViewFieldSlot, ViewFieldSlots, WakerSource, root_context, waker_source,
 };
 #[doc(hidden)]
 pub use place::FkPlace;

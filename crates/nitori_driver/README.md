@@ -47,7 +47,8 @@ and what each kind of node can be asked.
   clock, a priority type and the views of its node kinds. The composition
   checks the loans for calls, components, constructors, handlers and
   reactions. External operations access components through `ViewField<T>`
-  and can use `parent` to reach an ancestor's view.
+  or take several at once with `view.into_fields::<List![A, B]>()`. Use
+  `parent` to reach an ancestor's view explicitly.
 - `request`: a request names its node by key address; the node's kind
   names its handler (`HandleRequest`), which gets an edit handle
   (`Edit`) that adds, ends, replaces and moves nodes in the node's own

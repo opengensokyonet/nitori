@@ -114,6 +114,8 @@ pub fn part(input: TokenStream) -> TokenStream {
 ///
 /// Needs for local loans match the registered component spelling after
 /// type substitution. Access components in the generated views by type.
+/// Use `view.into_fields::<List![A, B]>()` to take several as disjoint mutable
+/// references in the order listed. Each type can appear only once.
 ///
 /// The composition looks up one needs declaration per role and receiver
 /// type head. Two exported impls such as `impl Reaction<Started> for Notify`
@@ -292,8 +294,12 @@ fn mix(mut z: u64) -> u64 {
 
 /// The number as a list of bits, the highest first.
 fn bits(h: u64) -> proc_macro2::TokenStream {
+    bits_with_width(h, u64::BITS)
+}
+
+fn bits_with_width(h: u64, width: u32) -> proc_macro2::TokenStream {
     let mut out = quote!(::nitori_driver::id::BNil);
-    for i in 0..64 {
+    for i in 0..width {
         let bit = if (h >> i) & 1 == 1 {
             quote!(::nitori_driver::id::B1)
         } else {

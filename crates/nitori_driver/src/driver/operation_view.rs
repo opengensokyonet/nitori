@@ -1,11 +1,14 @@
 //! The root's independently borrowed components and operation handles.
 
 use nitori_clock::MonotonicClock;
-use nitori_hetero::list::NonEmpty;
+use nitori_hetero::list::{FullList, List, List0, NonEmpty, for_list_shapes};
 
 use crate::{
-    call::{__pack::RootRequestStorage, ClockOf, Composition, ContextOf, PriorityOf, RootOf},
-    id::{NumberValue, Numbered, number_of},
+    call::{
+        __pack::{AnyIs, RootRequestStorage},
+        ClockOf, Composition, ContextOf, PriorityOf, RootOf,
+    },
+    id::{False, NumberValue, Numbered, number_of},
     need::{ComponentWaker, LentClock, RequestBox, WakeBox},
     request::NodeRequest,
     structure::{KindFor, NodeIdent, NodeRead},
@@ -284,6 +287,8 @@ pub trait ViewField<T> {
     /// `field_mut` to keep the view for further access. To consume a view
     /// for an ancestor explicitly, pass its `parent` view. A reference
     /// returned from an exclusive view can also be coerced to a shared one.
+    /// Generated views also have `into_fields::<List![A, B]>()` to take
+    /// several distinct fields from one view.
     fn into_field(self) -> Self::Field;
 
     /// Borrows the component.
@@ -293,3 +298,91 @@ pub trait ViewField<T> {
     /// Returns the component's waker.
     fn waker(&self) -> ComponentWaker;
 }
+
+/// The disjoint component references of a generated view.
+pub trait ViewFieldSlots {
+    /// Slots that can each be taken once.
+    type Slots;
+    /// Moves the component references into slots.
+    fn into_field_slots(self) -> Self::Slots;
+}
+
+/// One selectable component slot.
+pub trait ViewFieldSlot<T>: ViewFieldSlots + ViewField<T> {
+    /// The slot's unique number in this view.
+    type Index: Numbered;
+    /// Moves the reference from its slot.
+    fn take_field(slots: &mut Self::Slots) -> Self::Field;
+}
+
+/// The type-level number assigned to a slot by the composition.
+pub struct ViewFieldIndex<N>(core::marker::PhantomData<N>);
+
+impl<N> Numbered for ViewFieldIndex<N> {
+    type Number = N;
+}
+
+/// The result of selecting the listed components of a view.
+pub trait SelectViewFields<V: ViewFieldSlots>: List {
+    /// The selected references, in the order of the requested components.
+    type Fields: List;
+    /// The selected slot indices.
+    type Indices: List;
+    /// Takes the selected components out of their slots. The caller proves
+    /// `DistinctViewFields` before selecting.
+    fn select(slots: &mut V::Slots) -> Self::Fields;
+}
+
+/// The slots selected by one call are distinct.
+#[diagnostic::on_unimplemented(
+    message = "`into_fields` requests a component more than once",
+    label = "component types must be distinct"
+)]
+pub trait DistinctViewFields {}
+
+/// Whether a component may still be taken from these slots.
+#[diagnostic::on_unimplemented(
+    message = "`into_fields` requests a component more than once",
+    label = "component types must be distinct"
+)]
+pub trait FieldNotSelected {}
+impl FieldNotSelected for False {}
+
+macro_rules! select_view_fields {
+    (empty $empty:path) => {
+        impl DistinctViewFields for $empty {}
+
+        impl<V: ViewFieldSlots> SelectViewFields<V> for $empty {
+            type Fields = List0;
+            type Indices = List0;
+            fn select(_: &mut V::Slots) -> List0 {
+                List0
+            }
+        }
+    };
+    (segment $krate:ident::list::$shape:ident; $tail:ident $value:ident;
+        ($head:ident $first:ident) $(($item:ident $rest:ident))*
+    ) => {
+        impl<$head: Numbered, $($item,)* $tail: FullList, Tail>
+            DistinctViewFields for $krate::list::$shape<$head, $($item,)* $tail>
+        where
+            Self: NonEmpty<Head = $head, Tail = Tail>,
+            Tail: DistinctViewFields + AnyIs<$head, Out: FieldNotSelected>,
+        {}
+
+        impl<V: ViewFieldSlot<$head>, $head, $($item,)* $tail: FullList, Tail: SelectViewFields<V>>
+            SelectViewFields<V> for $krate::list::$shape<$head, $($item,)* $tail>
+        where
+            Self: NonEmpty<Head = $head, Tail = Tail>,
+        {
+            type Fields = <Tail::Fields as List>::Prepended<V::Field>;
+            type Indices = <Tail::Indices as List>::Prepended<V::Index>;
+
+            fn select(slots: &mut V::Slots) -> Self::Fields {
+                let field = V::take_field(slots);
+                Tail::select(slots).prepend(field)
+            }
+        }
+    };
+}
+for_list_shapes!(select_view_fields);

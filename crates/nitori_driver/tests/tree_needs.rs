@@ -446,6 +446,22 @@ fn loans_below_a_key_and_at_a_selected_sibling_do_not_allocate() {
 }
 
 #[test]
+fn operate_takes_two_component_fields_together() {
+    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
+    add(&mut driver, Add::Leaf(9, 90));
+
+    assert_eq!(
+        driver.operate(&leaf_at(9), |view| {
+            let list_pat![root, leaf] = view.into_fields::<List![RootMark, LeafValue]>();
+            root.0 += 2;
+            leaf.0 += root.0;
+            (root.0, leaf.0)
+        }),
+        Ok(Some((43, 133))),
+    );
+}
+
+#[test]
 fn each_child_fixed_projection_does_not_allocate() {
     let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
     add(&mut driver, Add::Leaf(9, 90));

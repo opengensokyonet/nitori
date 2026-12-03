@@ -138,6 +138,13 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
         });
 
         let mut seen = HashSet::new();
+        let mut slot_types = Vec::new();
+        let mut slot_values = Vec::new();
+        let max_slots: usize = model
+            .chain(index)
+            .map(|node| model.nodes[node].components.len())
+            .sum();
+        let slot_width = usize::BITS - max_slots.leading_zeros();
         for node in model.chain(index) {
             let path = prefix(model, index, node);
             for component in &model.nodes[node].components {
@@ -148,6 +155,10 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
                     continue;
                 }
                 let field = &component.field;
+                let slot_number = crate::bits_with_width(slot_types.len() as u64, slot_width);
+                let slot_type = quote!(::core::option::Option<&'a mut #ty>);
+                slot_types.push(slot_type.clone());
+                slot_values.push(quote!(::core::option::Option::Some(self.#path #field)));
                 view_fields.push(quote! {
                     impl<'a> ::nitori_driver::driver::ViewField<#ty> for #view<'a> {
                         type Field = &'a mut #ty;
@@ -158,9 +169,38 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
                             self.#path wakers.#field
                         }
                     }
+                    impl<'a> ::nitori_driver::driver::ViewFieldSlot<#ty> for #view<'a> {
+                        type Index = ::nitori_driver::driver::ViewFieldIndex<#slot_number>;
+                        fn take_field(slots: &mut Self::Slots) -> Self::Field {
+                            let slot: &mut #slot_type =
+                                ::nitori_driver::nitori_hetero::list::Lookup::get_mut(slots);
+                            slot.take().expect("the requested view field occurs once in the selection")
+                        }
+                    }
                 });
             }
         }
+        view_fields.push(quote! {
+            impl<'a> ::nitori_driver::driver::ViewFieldSlots for #view<'a> {
+                type Slots = ::nitori_driver::nitori_hetero::List![#(#slot_types),*];
+                fn into_field_slots(self) -> Self::Slots {
+                    ::nitori_driver::nitori_hetero::list![#(#slot_values),*]
+                }
+            }
+            impl<'a> #view<'a> {
+                /// Takes several components as mutable references with the original loan lifetime.
+                ///
+                /// List distinct component types in the desired order. Each type follows the
+                /// same nearest-node and ambiguity rules as `ViewField`.
+                #view_visibility fn into_fields<L: ::nitori_driver::driver::SelectViewFields<Self>>(
+                    self,
+                ) -> L::Fields
+                where L::Indices: ::nitori_driver::driver::DistinctViewFields
+                {
+                    L::select(&mut ::nitori_driver::driver::ViewFieldSlots::into_field_slots(self))
+                }
+            }
+        });
     }
     if !model.composition.scoped.is_empty() {
         let scoped::Plans {
