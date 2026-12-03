@@ -1,0 +1,5 @@
+error: no visible component matches `Meter`; no components are registered on the visible chain
+  --> tests/ui/unmatched_need.rs:26:9
+   |
+26 |         Ref<Meter>;
+   |         ^^^^^^^^^^

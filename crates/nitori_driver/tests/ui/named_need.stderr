@@ -1,0 +1,5 @@
+error: need `ReportInput` is not supported here; write the component or context needs directly
+  --> tests/ui/named_need.rs:27:9
+   |
+27 |         ReportInput;
+   |         ^^^^^^^^^^^

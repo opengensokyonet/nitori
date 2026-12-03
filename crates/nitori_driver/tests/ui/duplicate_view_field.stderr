@@ -1,0 +1,23 @@
+error[E0277]: `into_fields` requests a component more than once
+  --> tests/ui/duplicate_view_field.rs:46:32
+   |
+46 |     let _ = view.into_fields::<List![Meter, Meter]>();
+   |                                ^^^^^^^^^^^^^^^^^^^ component types must be distinct
+   |
+   = help: the trait `driver::operation_view::FieldNotSelected` is not implemented for `True`
+help: the trait `driver::operation_view::FieldNotSelected` is implemented for `False`
+  --> src/driver/operation_view.rs
+   |
+   | impl FieldNotSelected for False {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `List2<ViewFieldIndex<BCons<B0, BNil>>, ViewFieldIndex<BCons<B0, BNil>>>` to implement `DistinctViewFields`
+note: required by a bound in `RootView::<'a>::into_fields`
+  --> tests/ui/duplicate_view_field.rs:39:1
+   |
+39 | / composition! {
+40 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+41 | |     parts [Fields];
+42 | |     views { RootView for Root; }
+43 | | }
+   | |_^ required by this bound in `RootView::<'a>::into_fields`
+   = note: this error originates in the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)

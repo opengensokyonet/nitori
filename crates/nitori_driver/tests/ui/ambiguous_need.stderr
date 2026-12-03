@@ -1,0 +1,5 @@
+error: ambiguous component `Meter` registered by `ChildMeters` on `Leaf`, `ParentMeters` on `Root`; qualify the need with FromPart<Part, …>
+  --> tests/ui/ambiguous_need.rs:48:9
+   |
+48 |         Ref<Meter>;
+   |         ^^^^^^^^^^

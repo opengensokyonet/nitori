@@ -1,0 +1,5 @@
+error: overlapping borrow of `State` on `Root`
+  --> tests/ui/exclusive_borrow_in_branch.rs:44:13
+   |
+44 |             Mut<State>,
+   |             ^^^^^^^^^^

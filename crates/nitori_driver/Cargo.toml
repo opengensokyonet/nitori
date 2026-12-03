@@ -19,3 +19,6 @@ nitori_clock.workspace = true
 nitori_driver_macros.workspace = true
 nitori_hetero.workspace = true
 snafu.workspace = true
+
+[dev-dependencies]
+trybuild.workspace = true

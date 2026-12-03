@@ -1,0 +1,5 @@
+error: no visible component matches `MeterAlias`; visible registered spellings: `Meter`
+  --> tests/ui/component_spelling.rs:39:9
+   |
+39 |         Ref<MeterAlias>;
+   |         ^^^^^^^^^^^^^^^
