@@ -9,7 +9,7 @@ use syn::{Ident, Result, Type};
 use super::{
     Answers, BuiltFields, Model, NeedsFor, advanced, answer,
     declarations::spelling,
-    needs::{BuildNeeds, Needs, prefix},
+    needs::{BuildNeeds, Fields, Needs, prefix},
     scoped,
 };
 
@@ -289,7 +289,15 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
                 &quote!(#marker),
             )?);
         } else {
-            declarations.push(binding(model, index, &marker, plan, &needs, base)?);
+            declarations.push(binding(
+                model,
+                index,
+                &marker,
+                plan,
+                &needs,
+                base,
+                &mut helpers,
+            )?);
         }
     }
     for (slot, call) in node.calls.iter().enumerate() {
@@ -306,7 +314,15 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
                 &quote!(#call),
             )?);
         } else {
-            declarations.push(binding(model, index, call, &prefix, &needs, base)?);
+            declarations.push(binding(
+                model,
+                index,
+                call,
+                &prefix,
+                &needs,
+                base,
+                &mut helpers,
+            )?);
         }
     }
     if let Some(handler) = node.handler {
@@ -325,7 +341,15 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
                 &quote!(#handler),
             )?);
         } else {
-            declarations.push(binding(model, index, handler, &prefix, &needs, base)?);
+            declarations.push(binding(
+                model,
+                index,
+                handler,
+                &prefix,
+                &needs,
+                base,
+                &mut helpers,
+            )?);
         }
     }
     let mut runners = Vec::new();
@@ -374,7 +398,8 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
             let name = format_ident!("{runner}Fields{slot}");
             let method = format_ident!("lend_{slot}");
             let needs = answer(model, answers, reaction, NeedsFor::Reaction(&point_type))?;
-            let fields = needs.fields(model, index)?;
+            let Fields { fields, checks } = needs.fields(model, index)?;
+            helpers.extend(checks);
             branches.push(quote!([#reaction] #method #name { #(#fields),* }));
         }
         declarations.push(quote! {
@@ -402,13 +427,15 @@ fn binding(
     prefix: &Ident,
     needs: &Needs,
     base: TokenStream,
+    helpers: &mut Vec<TokenStream>,
 ) -> Result<TokenStream> {
     let node = &model.nodes[index];
     let kind = &node.view.kind;
     let view = &node.view.name;
     let union = format_ident!("{prefix}Loan");
     let branch = format_ident!("{prefix}Fields");
-    let fields = needs.fields(model, index)?;
+    let Fields { fields, checks } = needs.fields(model, index)?;
+    helpers.extend(checks);
     Ok(quote! {
         call [#marker] [#union] needs [#base]
             on [#kind] from [#view<'a>] {
@@ -441,6 +468,7 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
         let own = &own_args[step.owner];
         let BuildNeeds {
             values,
+            checks,
             uses_key: key,
             borrows_parent: parent,
         } = answer(model, answers, ty, NeedsFor::Build { owner, kind })?.build(model, index)?;
@@ -469,6 +497,7 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
                 }
             }
         };
+        constructors.extend(checks);
         constructors.push(construction);
     }
     let fields = node.components.iter().map(|component| &component.field);

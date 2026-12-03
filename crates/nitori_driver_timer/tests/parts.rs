@@ -2,20 +2,27 @@
 //! find another part's arguments, and the composition can have its own
 //! list of contributions.
 #![feature(impl_trait_in_assoc_type)]
+#![allow(
+    clippy::type_complexity,
+    reason = "the fixture exercises the projected timer type in the exported needs"
+)]
 #[macro_use]
 mod common;
 
-use std::{future::Future, pin::Pin, task::Context};
+use std::{future::Future, pin::Pin, task::Context, time::Duration};
 
 use nitori_driver::{
+    call::Composition,
     capability::{Contribute, ContributionOf, EachRun, PartContribution},
     component::{ArgsOf, Build, Component, FindArgs, Part, PartList, part_args},
     composition,
     driver::{Driver, ShortContribution, ViewField},
     export_needs,
     id::Numbered,
-    need::{Pos, View},
-    nitori_hetero::{List, list, list::List0},
+    need::{
+        ComponentWaker, EachChild, Members, Mut, OwnKey, Pos, SequentialNeeds, Under, View, WakerOf,
+    },
+    nitori_hetero::{List, list, list::List0, list_pat},
     part,
     request::NodeRequest,
     structure::KeyAddress,
@@ -46,6 +53,13 @@ part! {
 pub struct Reads {
     own: u64,
     other: Option<u32>,
+    projected: Option<ProjectedLoans>,
+}
+
+struct ProjectedLoans {
+    timer_waker: ComponentWaker,
+    under: Vec<(u32, ComponentWaker)>,
+    each_child: Vec<(u32, ComponentWaker)>,
 }
 #[export_needs]
 impl<L: PartList<L> + FindArgs<Other, L>> Build<Base, L, Leaf> for Reads {
@@ -55,13 +69,87 @@ impl<L: PartList<L> + FindArgs<Other, L>> Build<Base, L, Leaf> for Reads {
         Reads {
             own: *own,
             other: part_args::<Other, L>(args).copied(),
+            projected: None,
         }
     }
 }
 
+pub trait DriverComposition {
+    type Composition: Composition<Clock = FakeClock, Priority = Level>;
+}
+
+impl<C: Composition<Clock = FakeClock, Priority = Level>, Rows> DriverComposition
+    for nitori_driver::structure::PartsWithRows<
+        List![Base, Other, nitori_driver_timer::Part<C>],
+        Rows,
+    >
+{
+    type Composition = C;
+}
+
 #[export_needs]
-impl<L: PartList<L> + FindArgs<Other, L>> Component<Base, L, Leaf> for Reads {
-    type Needs = List![];
+impl<L: PartList<L> + FindArgs<Other, L> + DriverComposition> Component<Base, L, Leaf> for Reads {
+    type Needs = SequentialNeeds<
+        List![
+            List![
+                Mut<
+                    nitori_driver_timer::TimerTable<
+                        nitori_driver::call::ClockOf<L::Composition>,
+                        nitori_driver::call::PriorityOf<L::Composition>,
+                    >,
+                >,
+                WakerOf<Reads>,
+                WakerOf<
+                    nitori_driver_timer::TimerTable<
+                        nitori_driver::call::ClockOf<L::Composition>,
+                        nitori_driver::call::PriorityOf<L::Composition>,
+                    >,
+                >,
+            ],
+            Under<
+                nitori_driver_timer::TimerTable<
+                    nitori_driver::call::ClockOf<L::Composition>,
+                    nitori_driver::call::PriorityOf<L::Composition>,
+                >,
+                List![OwnKey<u32>, WakerOf<Reads>],
+            >,
+            EachChild<
+                nitori_driver_timer::TimerTable<
+                    nitori_driver::call::ClockOf<L::Composition>,
+                    nitori_driver::call::PriorityOf<L::Composition>,
+                >,
+                Reads,
+                List![OwnKey<u32>, WakerOf<Reads>],
+            >,
+            Mut<Reads>,
+        ],
+    >;
+
+    fn wake<P: Pos>(sequence: View<'_, Self::Needs, P>) {
+        let (timer_waker, sequence) = sequence.next(|list_pat![table, waker, timer_waker]| {
+            let at = table.get(&waker).unwrap_or_default() + Duration::from_secs(1);
+            table.set(at, &waker, Level::Low);
+            timer_waker
+        });
+        let (under, sequence) = sequence.next(|members| {
+            members
+                .iter()
+                .map(|(_, list_pat![key, waker])| (*key, *waker))
+                .collect()
+        });
+        let (each_child, sequence) = sequence.next(|mut scope| {
+            let mut observed = Vec::new();
+            scope.for_each_mut(|_, list_pat![key, waker]| observed.push((key, waker)));
+            observed
+        });
+        sequence.next(|reads| {
+            reads.projected = Some(ProjectedLoans {
+                timer_waker,
+                under,
+                each_child,
+            });
+        });
+    }
 }
 
 /// A family, and what the composition's list gives for `Other`.
@@ -121,4 +209,50 @@ fn timer_part_with_part_args_and_listed_contributions() {
         })
         .unwrap();
     assert_eq!(tally, Some(1));
+}
+
+#[test]
+fn component_borrows_timer_table_through_its_parts_composition() {
+    let mut driver = Driver::<Q>::new(FakeClock::default(), (), list![7, 9, ()], Level::Low);
+    driver
+        .operate(&KeyAddress::here(), |view| {
+            view.requests.push(NodeRequest::new(KeyAddress::here(), 1));
+            view.requests.push(NodeRequest::new(KeyAddress::here(), 2));
+        })
+        .unwrap()
+        .unwrap();
+    let address = leaf(1);
+    driver
+        .operate(&address, |mut view| {
+            let waker = ViewField::<Reads>::waker(&view);
+            ViewField::<Table>::field_mut(&mut view).set(
+                Duration::from_secs(5),
+                &waker,
+                Level::Low,
+            );
+            view.wakes.wake(&waker, Level::Low);
+        })
+        .unwrap()
+        .unwrap();
+
+    let (_, waker) = outer();
+    let _ = Pin::new(&mut driver).poll(&mut Context::from_waker(&waker));
+
+    let expected = [1, 2].map(|key| {
+        let waker = driver
+            .operate(&leaf(key), |view| ViewField::<Reads>::waker(&view))
+            .unwrap()
+            .unwrap();
+        (key, waker)
+    });
+    let at = driver
+        .operate(&address, |view| {
+            let projected = ViewField::<Reads>::field(&view).projected.as_ref().unwrap();
+            assert_eq!(projected.timer_waker, ViewField::<Table>::waker(&view));
+            assert_eq!(projected.under, expected);
+            assert_eq!(projected.each_child, expected);
+            ViewField::<Table>::field(&view).get(&ViewField::<Reads>::waker(&view))
+        })
+        .unwrap();
+    assert_eq!(at, Some(Some(Duration::from_secs(6))));
 }

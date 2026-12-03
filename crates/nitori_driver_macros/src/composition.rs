@@ -636,7 +636,7 @@ fn answer(
     binding: NeedsFor<'_>,
 ) -> Result<needs::Needs> {
     let q = &model.composition.name;
-    let (role, arguments) = match binding {
+    let (role, module, arguments) = match binding {
         NeedsFor::Build { owner, kind } | NeedsFor::Component { owner, kind } => {
             let role = if matches!(binding, NeedsFor::Build { .. }) {
                 "Build"
@@ -645,6 +645,7 @@ fn answer(
             };
             (
                 role,
+                "component",
                 vec![
                     owner.clone(),
                     syn::parse_quote!(::nitori_driver::call::PartsOf<#q>),
@@ -652,14 +653,19 @@ fn answer(
                 ],
             )
         }
-        NeedsFor::Call(kind) => ("CallKind", vec![syn::parse_quote!(#q), kind.clone()]),
+        NeedsFor::Call(kind) => (
+            "CallKind",
+            "call",
+            vec![syn::parse_quote!(#q), kind.clone()],
+        ),
         NeedsFor::Handler(kind) => (
             "HandleRequest",
+            "request",
             vec![kind.clone(), model.composition.priority.clone()],
         ),
-        NeedsFor::Reaction(point) => ("Reaction", vec![point.clone()]),
-        NeedsFor::Capability => ("Capability", Vec::new()),
-        NeedsFor::Contribute(family) => ("Contribute", vec![family.clone()]),
+        NeedsFor::Reaction(point) => ("Reaction", "react", vec![point.clone()]),
+        NeedsFor::Capability => ("Capability", "capability", Vec::new()),
+        NeedsFor::Contribute(family) => ("Contribute", "capability", vec![family.clone()]),
     };
     let path = callback_path(ty, role)?;
     let key = path_spelling(&path);
@@ -675,5 +681,20 @@ fn answer(
         &export.declaration.trait_arguments,
         &arguments,
     );
-    needs::Needs::parse(&export.declaration.needs, |need| substitute.resolve(need))
+    let name = format_ident!("{role}");
+    let module = format_ident!("{module}");
+    let member = format_ident!(
+        "{}",
+        if role == "Build" {
+            "BuildNeeds"
+        } else {
+            "Needs"
+        }
+    );
+    let generics = (!arguments.is_empty()).then(|| quote!(<#(#arguments),*>));
+    let base = quote!(<#ty as ::nitori_driver::#module::#name #generics>::#member);
+    Ok(
+        needs::Needs::parse(&export.declaration.needs, |need| substitute.resolve(need))?
+            .with_type(needs::NeedType::root(base)),
+    )
 }

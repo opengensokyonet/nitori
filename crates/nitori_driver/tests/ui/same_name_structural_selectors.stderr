@@ -1,0 +1,17 @@
+error: declare an At selector for `Meter < Alias >` in this composition
+   --> tests/ui/same_name_structural_selectors.rs:114:41
+    |
+114 |             [Selected] on [Root] needs [At<Meter<Alias>, Ref<Meter<First>>>];
+    |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: EachChild needs one direct child kind carrying `LeafAlias`; found 0
+  --> tests/ui/same_name_structural_selectors.rs:96:38
+   |
+96 |             [Child] on [Root] needs [EachChild<Meter<First>, LeafAlias, Ref<LeafField>>];
+   |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: Under requires one member kind under `Meter < First >` carrying all of its component needs; found 0
+  --> tests/ui/same_name_structural_selectors.rs:77:39
+   |
+77 |             [Member] on [Root] needs [Under<Meter<First>, Ref<Meter<Alias>>>];
+   |                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

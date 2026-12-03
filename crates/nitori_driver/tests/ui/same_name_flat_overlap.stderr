@@ -1,0 +1,5 @@
+error: overlapping borrow of `component_0`; `Meter < Wrong >` matched the registration `Meter < First >` by type name
+  --> tests/ui/same_name_flat_overlap.rs:54:9
+   |
+54 |         Mut<Meter<First>>,
+   |         ^^^^^^^^^^^^^^^^^

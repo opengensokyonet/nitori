@@ -230,9 +230,20 @@ composition! {
 }
 ```
 
-Automatic matching uses the registered spelling of the component type.
-Rust resolves `MeterAlias` to `Meter`, but the composition requires
-`Ref<Meter>` because the part registered `Meter`.
+For `Mut`, `Ref`, `WakerOf` and the anchors of `Under` and `EachChild`,
+the composition first looks for the registered spelling after type
+substitution. If there is no exact match on the visible chain, it can use
+a unique registration with the same last path segment, ignoring the path
+prefix and generic arguments during lookup. The generated check takes the
+component type from the declared needs and requires exact type equality.
+A mismatch gives a Rust type error at the need, even if the registered type
+can dereference to the requested type. With several same-name candidates,
+the composition lists the registered spellings. If the selected registration
+overlaps another borrow, the error identifies the match by type name.
+
+Selecting an `Under` member kind, an `EachChild` child kind, or an `At`
+selector uses the declared spelling. A differently named alias such as
+`MeterAlias` also fails to match a registration for `Meter`.
 
 ```compile_fail
 #![feature(impl_trait_in_assoc_type)]

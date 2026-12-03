@@ -1,0 +1,40 @@
+error[E0308]: mismatched types
+  --> tests/ui/capability_same_name_mut.rs:22:1
+   |
+22 | / composition! {
+23 | |     impl for Q: Root, StillClock, ();
+24 | |     parts [Fields];
+25 | |     views { RootView for Root; }
+...  |
+29 | | }
+   | | ^
+   | | |
+   | | expected `Option<&mut Meter<Second>>`, found `Option<&mut Meter<First>>`
+   | |_arguments to this function are incorrect
+   |   this return type influences the call expression's return type
+   |
+   = note: expected enum `Option<&mut Meter<Second>>`
+              found enum `Option<&mut Meter<First>>`
+note: function defined here
+  --> src/driver/operate.rs
+   |
+   | pub fn expect_live_plan<K: NodeKind, Plan, R>(result: Option<R>, operation: &'static str) -> R {
+   |        ^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/capability_same_name_mut.rs:13:13
+   |
+13 |           Mut<Meter<Second>>;
+   |               ^^^^^^^^^^^^^ expected `Second`, found `First`
+...
+22 | / composition! {
+23 | |     impl for Q: Root, StillClock, ();
+24 | |     parts [Fields];
+25 | |     views { RootView for Root; }
+...  |
+29 | | }
+   | |_- in this macro invocation
+   |
+   = note: expected struct `PhantomData<fn(Meter<Second>) -> Meter<Second>>`
+              found struct `PhantomData<fn(Meter<First>) -> Meter<First>>`
+   = note: this error originates in the macro `__nitori_Q_scoped_operations` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)

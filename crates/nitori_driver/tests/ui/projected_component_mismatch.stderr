@@ -1,0 +1,132 @@
+error[E0308]: mismatched types
+  --> tests/ui/projected_component_mismatch.rs:80:17
+   |
+80 |         WakerOf<Meter<L::Composition>>,
+   |                 ^^^^^^^^^^^^^^^^^^^^^ expected `Wrong`, found `First`
+   |
+   = note: expected struct `PhantomData<fn(Meter<Wrong>) -> Meter<Wrong>>`
+              found struct `PhantomData<fn(Meter<First>) -> Meter<First>>`
+
+error[E0308]: mismatched types
+  --> tests/ui/projected_component_mismatch.rs:81:15
+   |
+81 |         Under<Meter<L::Composition>, Ref<LeafField>>,
+   |               ^^^^^^^^^^^^^^^^^^^^^ expected `Wrong`, found `First`
+   |
+   = note: expected struct `PhantomData<fn(Meter<Wrong>) -> Meter<Wrong>>`
+              found struct `PhantomData<fn(Meter<First>) -> Meter<First>>`
+
+error[E0308]: mismatched types
+  --> tests/ui/projected_component_mismatch.rs:82:19
+   |
+82 |         EachChild<Meter<L::Composition>, LeafField, Ref<LeafField>>,
+   |                   ^^^^^^^^^^^^^^^^^^^^^ expected `Wrong`, found `First`
+   |
+   = note: expected struct `PhantomData<fn(Meter<Wrong>) -> Meter<Wrong>>`
+              found struct `PhantomData<fn(Meter<First>) -> Meter<First>>`
+
+error[E0308]: mismatched types
+  --> tests/ui/projected_component_mismatch.rs:89:22
+   |
+89 |     type Needs = Ref<Meter<Wrong>>;
+   |                      ^^^^^^^^^^^^ expected `Wrong`, found `First`
+   |
+   = note: expected struct `PhantomData<fn(Meter<Wrong>) -> Meter<Wrong>>`
+              found struct `PhantomData<fn(Meter<First>) -> Meter<First>>`
+
+error[E0277]: the trait bound `List1<&Meter<First>>: nitori_driver::need::LoanValues<&Meter<Wrong>>` is not satisfied
+   --> tests/ui/projected_component_mismatch.rs:114:1
+    |
+114 | / composition! {
+115 | |     impl for Q: Root, StillClock, ();
+116 | |     parts [Fields];
+117 | |     views {
+...   |
+126 | | }
+    | | ^
+    | | |
+    | |_the trait `nitori_driver::need::LoanValues<&Meter<Wrong>>` is not implemented for `List1<&Meter<First>>`
+    |   required by a bound introduced by this call
+    |
+help: the trait `LoanValues<&Meter<Wrong>>` is not implemented for `List1<&Meter<First>>`
+      but trait `LoanValues<&Meter<First>>` is implemented for it
+   --> src/need.rs
+    |
+    | impl<T> LoanValues<T> for nitori_hetero::list::List1<T> {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for that trait implementation, expected `First`, found `Wrong`
+    = note: this error originates in the macro `$crate::__compose_operations` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `List1<&Meter<First>>: nitori_driver::need::LoanValues<&Meter<Wrong>>` is not satisfied
+   --> tests/ui/projected_component_mismatch.rs:114:1
+    |
+114 | / composition! {
+115 | |     impl for Q: Root, StillClock, ();
+116 | |     parts [Fields];
+117 | |     views {
+...   |
+126 | | }
+    | |_^ the trait `nitori_driver::need::LoanValues<&Meter<Wrong>>` is not implemented for `List1<&Meter<First>>`
+    |
+help: the trait `LoanValues<&Meter<Wrong>>` is not implemented for `List1<&Meter<First>>`
+      but trait `LoanValues<&Meter<First>>` is implemented for it
+   --> src/need.rs
+    |
+    | impl<T> LoanValues<T> for nitori_hetero::list::List1<T> {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for that trait implementation, expected `First`, found `Wrong`
+
+error[E0308]: mismatched types
+   --> tests/ui/projected_component_mismatch.rs:50:27
+    |
+ 50 |       type BuildNeeds = Ref<Meter<L::Composition>>;
+    |                             ^^^^^^^^^^^^^^^^^^^^^ expected `Wrong`, found `First`
+...
+114 | / composition! {
+115 | |     impl for Q: Root, StillClock, ();
+116 | |     parts [Fields];
+117 | |     views {
+...   |
+126 | | }
+    | |_- in this macro invocation
+    |
+    = note: expected struct `PhantomData<fn(Meter<Wrong>) -> Meter<Wrong>>`
+               found struct `PhantomData<fn(Meter<First>) -> Meter<First>>`
+    = note: this error originates in the macro `__nitori_Q_1_operations` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `List1<&Meter<First>>: nitori_driver::need::LoanValues<&Meter<Wrong>>` is not satisfied
+   --> tests/ui/projected_component_mismatch.rs:114:1
+    |
+114 | / composition! {
+115 | |     impl for Q: Root, StillClock, ();
+116 | |     parts [Fields];
+117 | |     views {
+...   |
+126 | | }
+    | |_^ the trait `nitori_driver::need::LoanValues<&Meter<Wrong>>` is not implemented for `List1<&Meter<First>>`
+    |
+help: the trait `LoanValues<&Meter<Wrong>>` is not implemented for `List1<&Meter<First>>`
+      but trait `LoanValues<&Meter<First>>` is implemented for it
+   --> src/need.rs
+    |
+    | impl<T> LoanValues<T> for nitori_hetero::list::List1<T> {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = help: for that trait implementation, expected `First`, found `Wrong`
+
+error[E0308]: mismatched types
+   --> tests/ui/projected_component_mismatch.rs:99:22
+    |
+ 99 |       type Needs = Ref<Meter<Wrong>>;
+    |                        ^^^^^^^^^^^^ expected `Wrong`, found `First`
+...
+114 | / composition! {
+115 | |     impl for Q: Root, StillClock, ();
+116 | |     parts [Fields];
+117 | |     views {
+...   |
+126 | | }
+    | |_- in this macro invocation
+    |
+    = note: expected struct `PhantomData<fn(Meter<Wrong>) -> Meter<Wrong>>`
+               found struct `PhantomData<fn(Meter<First>) -> Meter<First>>`
+    = note: this error originates in the macro `__nitori_Q_scoped_operations` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)

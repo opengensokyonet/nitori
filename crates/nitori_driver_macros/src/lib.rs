@@ -118,8 +118,21 @@ pub fn part(input: TokenStream) -> TokenStream {
 /// typed key address for a live node of the declared kind carrying `B`.
 /// Every `At<Hub, _>` in the composition uses that selector.
 ///
-/// Needs for local loans match the registered component spelling after
-/// type substitution. Access components in the generated views by type.
+/// `Mut`, `Ref`, `WakerOf` and the anchors of `Under` and `EachChild`
+/// first match the registered spelling after type substitution. With no
+/// exact match on the visible chain, a unique registration with the same
+/// last path segment can supply the loan. This fallback ignores the path
+/// prefix and the generic arguments when selecting a candidate.
+/// The generated loan then checks type equality against the corresponding
+/// type in the declared needs, so different types give a Rust type error
+/// at the need. With several same-name registrations, the diagnostic lists
+/// the spellings to use. An overlap diagnostic identifies a registration
+/// selected by name.
+/// Selecting the member kind of an `Under`, the child kind of an
+/// `EachChild`, or the selector of an `At` requires the declared spelling.
+///
+///
+/// Access components in the generated views by type.
 /// Use `view.into_fields::<List![A, B]>()` to take several as disjoint mutable
 /// references in the order listed. Each type can appear only once.
 ///

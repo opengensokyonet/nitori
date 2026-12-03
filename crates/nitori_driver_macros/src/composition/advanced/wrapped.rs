@@ -20,12 +20,14 @@ pub(super) fn project(
     firing: &[String],
     expanding: &[ExpansionKey],
 ) -> Result<Option<Projection>> {
-    for need in &needs.items {
+    for (index, need) in needs.items.iter().enumerate() {
         let ty = &need.resolved;
         let at_need = |error| diagnostic(&need.declared, error);
         // A nested list can retain the tree only through a wrapper.
         if super::resolve::list_type(ty) {
-            let inner = Needs::parse(ty, Type::clone).map_err(at_need)?;
+            let inner = Needs::parse(ty, Type::clone)
+                .map_err(at_need)?
+                .with_type(needs.item_type(index));
             if let Some(holding) =
                 holding_input(model, answers, &inner, expanding, true).map_err(at_need)?
             {
@@ -40,7 +42,9 @@ pub(super) fn project(
         };
         let projected = match (word.as_str(), args.as_slice()) {
             ("At", [target, inner]) => {
-                let inputs = Needs::parse(inner, Type::clone).map_err(at_need)?;
+                let inputs = Needs::parse(inner, Type::clone)
+                    .map_err(at_need)?
+                    .with_type(needs.item_type(index).arg("At", 1, 2));
                 if holding_input(model, answers, &inputs, expanding, false)
                     .map_err(at_need)?
                     .is_none()

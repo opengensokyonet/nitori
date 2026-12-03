@@ -1,0 +1,5 @@
+error: overlapping borrow of `Meter < < Root as Input > :: Value >` on `Root`; `Meter < < Root as Input > :: Value >` matched the registration `Meter < First >` by type name
+  --> tests/ui/same_name_overlap.rs:63:13
+   |
+63 |             Mut<Meter<<Root as Input>::Value>>,
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

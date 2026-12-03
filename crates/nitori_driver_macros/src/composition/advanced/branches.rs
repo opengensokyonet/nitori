@@ -8,7 +8,7 @@ use super::{Answers, ExpansionKey, Model, Projection, project_needs, require_sol
 use crate::composition::{
     answer,
     declarations::spelling,
-    needs::{Needs, items, type_word},
+    needs::{NeedType, Needs, items, type_word},
 };
 
 pub(super) fn project(
@@ -19,7 +19,7 @@ pub(super) fn project(
     firing: &[String],
     expanding: &[ExpansionKey],
 ) -> Result<Option<Projection>> {
-    for need in &needs.items {
+    for (index, need) in needs.items.iter().enumerate() {
         let Ok((word, arguments)) = type_word(&need.resolved) else {
             continue;
         };
@@ -30,7 +30,15 @@ pub(super) fn project(
         };
         require_sole_branch(needs, &need.declared)?;
         let checked = match word {
-            "SequentialNeeds" => branches(model, answers, origin, argument, firing, expanding)?,
+            "SequentialNeeds" => branches(
+                model,
+                answers,
+                origin,
+                argument,
+                firing,
+                expanding,
+                &needs.item_type(index).arg("SequentialNeeds", 0, 1),
+            )?,
             _ => fire(model, answers, origin, argument, firing)?,
         };
         return Ok(Some(wrap(checked, needs.list)));
@@ -72,6 +80,7 @@ fn branches(
     list: &Type,
     firing: &[String],
     expanding: &[ExpansionKey],
+    expected: &NeedType,
 ) -> Result<Projection> {
     if !matches!(list, Type::Macro(mac) if mac.mac.path.segments.last().is_some_and(|name| name.ident == "List"))
     {
@@ -85,8 +94,9 @@ fn branches(
     let mut positions = Vec::new();
     let mut table = quote!(());
     let reborrow = reborrow();
-    for (index, branch) in items(list)?.iter().enumerate().rev() {
-        let needs = Needs::parse(branch, Type::clone)?;
+    let inputs = items(list)?;
+    for (index, branch) in inputs.iter().enumerate().rev() {
+        let needs = Needs::parse(branch, Type::clone)?.with_type(expected.list(index));
         let Projection { position, body } =
             project_needs(model, answers, origin, &needs, firing, expanding)?;
         positions.push(position);
@@ -104,9 +114,11 @@ fn branches(
     positions.reverse();
     let positions = quote!(::nitori_driver::nitori_hetero::List![#(#positions),*]);
     let position = quote!(::nitori_driver::need::BranchPosition<#q, #kind, #positions>);
-    let body = quote!(
-        ::nitori_driver::need::Sequential::<#list, #positions, #position>::new(state, #table)
-    );
+    let (declarations, list_type) = expected.project();
+    let body = quote!({
+        #declarations
+        ::nitori_driver::need::Sequential::<#list_type, #positions, #position>::new(state, #table)
+    });
     Ok(Projection { position, body })
 }
 

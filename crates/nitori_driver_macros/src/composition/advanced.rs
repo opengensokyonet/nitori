@@ -21,7 +21,7 @@ use super::{
     Answers, Model, NeedsFor,
     declarations::{kw, spelling},
     group,
-    needs::{Needs, diagnostic, type_word},
+    needs::{Fields, Needs, diagnostic, type_word},
 };
 
 pub(super) struct Locator {
@@ -258,6 +258,8 @@ fn project_needs(
     } else {
         body
     };
+    let checks = &resolved.checks;
+    let body = quote!(#(#checks)* #body);
     Ok(Projection { position, body })
 }
 
@@ -266,11 +268,12 @@ fn flat_projection(model: &Model<'_>, origin: usize, needs: &Needs) -> Result<Pr
     let q = &model.composition.name;
     let view = &model.nodes[origin].view.name;
     let kind = &model.nodes[origin].view.kind;
-    let fields = needs.fields(model, origin)?;
+    let Fields { fields, checks } = needs.fields(model, origin)?;
     let bindings = (0..fields.len()).map(|index| format_ident!("need_{index}"));
     Ok(Projection {
         position: quote!(::nitori_driver::need::EmptyPos),
         body: quote! {
+            #(#checks)*
             ::nitori_driver::driver::compile_loans!(
                 NeedsLoan [@project #view<'a>] { lend NeedsFields { #(#fields),* } }
             );

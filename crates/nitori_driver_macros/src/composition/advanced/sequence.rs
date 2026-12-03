@@ -18,7 +18,7 @@ pub(super) fn project(
     firing: &[String],
     expanding: &[ExpansionKey],
 ) -> Result<Option<Projection>> {
-    for need in &inputs.items {
+    for (index, need) in inputs.items.iter().enumerate() {
         let Ok((word, args)) = type_word(&need.resolved) else {
             continue;
         };
@@ -27,7 +27,12 @@ pub(super) fn project(
         };
         require_sole_branch(inputs, &need.declared)?;
         let result = (|| {
-            let (anchor, _) = component(model, origin, anchor, None)?;
+            let expected = inputs.item_type(index);
+            let matched = component(model, origin, anchor, None)?;
+            let inner =
+                Needs::parse(inner, Type::clone)?.with_type(expected.arg("EachChild", 2, 3));
+            let check = matched.check(&expected.arg("EachChild", 0, 3), anchor);
+            let anchor = matched.node;
             let candidates = model
                 .nodes
                 .iter()
@@ -51,15 +56,19 @@ pub(super) fn project(
                     ),
                 ));
             };
-            build(
+            let Projection { position, body } = build(
                 model,
                 answers,
                 [origin, anchor, *child_kind],
-                inner,
+                &inner,
                 inputs.list,
                 firing,
                 expanding,
-            )
+            )?;
+            Ok(Projection {
+                position,
+                body: quote!(#check #body),
+            })
         })()
         .map_err(|error| diagnostic(&need.declared, error))?;
         return Ok(Some(result));
@@ -71,19 +80,18 @@ fn build(
     model: &Model<'_>,
     answers: &Answers,
     [origin, anchor, child]: [usize; 3],
-    inner: &Type,
+    inputs: &Needs,
     list: bool,
     firing: &[String],
     expanding: &[ExpansionKey],
 ) -> Result<Projection> {
-    let inputs = Needs::parse(inner, Type::clone)?;
     let q = &model.composition.name;
     let anchor_kind = &model.nodes[anchor].view.kind;
     let child_kind = &model.nodes[child].view.kind;
     let Projection {
         position: inner_position,
         body: inner_body,
-    } = super::project_needs(model, answers, child, &inputs, firing, expanding)?;
+    } = super::project_needs(model, answers, child, inputs, firing, expanding)?;
     let scope_position = quote!(::nitori_driver::need::ChildScopePosition<#q, #anchor_kind, #child_kind, #inner_position>);
     let position = if list {
         quote!(::nitori_driver::nitori_hetero::List![#scope_position])
@@ -99,6 +107,7 @@ fn build(
     keys.push(child_key.clone());
     let child_address = address(model, child, &keys);
     let origin_kind = &model.nodes[origin].view.kind;
+    let (declarations, child_needs) = inputs.ty().project();
     let body = quote! {
         let _: &::nitori_driver::structure::KeyAddress<_, #origin_kind> = at;
         ::nitori_driver::structure::resolve_node(&root, at.route())?;
@@ -107,7 +116,8 @@ fn build(
             #extract_anchor
             #anchor_address
         };
-        let scope = ::nitori_driver::need::Scope::<#inner, #scope_position>::new(
+        #declarations
+        let scope = ::nitori_driver::need::Scope::<#child_needs, #scope_position>::new(
             ::nitori_driver::need::ScopeState { root, context, anchor },
             |state, slot| {
                 let _route = state.anchor.route();

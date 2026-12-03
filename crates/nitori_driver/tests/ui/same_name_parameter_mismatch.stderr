@@ -1,0 +1,52 @@
+error[E0277]: the trait bound `List1<&mut Meter<First>>: nitori_driver::need::LoanValues<&mut Meter<Second>>` is not satisfied
+  --> tests/ui/same_name_parameter_mismatch.rs:65:1
+   |
+65 | / composition! {
+66 | |     impl for Q: Root, StillClock, ();
+67 | |     parts [Fields];
+68 | |     views { RootView for Root; }
+...  |
+77 | | }
+   | |_^ the trait `nitori_driver::need::LoanValues<&mut Meter<Second>>` is not implemented for `List1<&mut Meter<First>>`
+   |
+help: the trait `LoanValues<&mut Meter<Second>>` is not implemented for `List1<&mut Meter<First>>`
+      but trait `LoanValues<&mut Meter<First>>` is implemented for it
+  --> src/need.rs
+   |
+   | impl<T> LoanValues<T> for nitori_hetero::list::List1<T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `First`, found `Second`
+
+error[E0308]: mismatched types
+  --> tests/ui/same_name_parameter_mismatch.rs:71:17
+   |
+65 | / composition! {
+66 | |     impl for Q: Root, StillClock, ();
+67 | |     parts [Fields];
+68 | |     views { RootView for Root; }
+...  |
+71 | |             Mut<Meter<Second>>
+   | |                 ^^^^^^^^^^^^^ expected `Second`, found `First`
+...  |
+77 | | }
+   | |_- this error originates in the macro `__nitori_Q_scoped_operations` which comes from the expansion of the macro `::nitori_driver::__composition_finish`
+   |
+   = note: expected struct `PhantomData<fn(Meter<Second>) -> Meter<Second>>`
+              found struct `PhantomData<fn(Meter<First>) -> Meter<First>>`
+
+error[E0308]: mismatched types
+  --> tests/ui/same_name_parameter_mismatch.rs:74:21
+   |
+65 | / composition! {
+66 | |     impl for Q: Root, StillClock, ();
+67 | |     parts [Fields];
+68 | |     views { RootView for Root; }
+...  |
+74 | |             WakerOf<Meter<Second>>
+   | |                     ^^^^^^^^^^^^^ expected `Second`, found `First`
+...  |
+77 | | }
+   | |_- this error originates in the macro `__nitori_Q_scoped_operations` which comes from the expansion of the macro `::nitori_driver::__composition_finish`
+   |
+   = note: expected struct `PhantomData<fn(Meter<Second>) -> Meter<Second>>`
+              found struct `PhantomData<fn(Meter<First>) -> Meter<First>>`

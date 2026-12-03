@@ -13,7 +13,7 @@ use super::{
 use crate::composition::{
     Component, NeedsFor, answer,
     declarations::spelling,
-    needs::{Needs, component, diagnostic, items, part_spelling, type_word},
+    needs::{NeedType, Needs, component, diagnostic, items, part_spelling, type_word},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -72,7 +72,9 @@ pub(super) struct Plan<'a> {
     expanding: Vec<ExpansionKey>,
     has_contribution: bool,
     pub needs: Vec<Selection<'a>>,
+    pub checks: Vec<TokenStream>,
     pub fields: BTreeMap<Column, Borrow>,
+    fallbacks: BTreeMap<Column, String>,
     pub wakers: BTreeSet<Column>,
 }
 
@@ -88,12 +90,21 @@ impl<'a> Plan<'a> {
             expanding: Vec::new(),
             has_contribution: false,
             needs: Vec::new(),
+            checks: Vec::new(),
             fields: BTreeMap::new(),
+            fallbacks: BTreeMap::new(),
             wakers: BTreeSet::new(),
         };
-        for need in &needs.items {
+        for (index, need) in needs.items.iter().enumerate() {
             let selected = result
-                .resolve(model, origin, &need.resolved, &[], None)
+                .resolve(
+                    model,
+                    origin,
+                    &need.resolved,
+                    &[],
+                    None,
+                    &needs.item_type(index),
+                )
                 .map_err(|error| diagnostic(&need.declared, error))?;
             result.needs.push(selected);
         }
@@ -114,9 +125,17 @@ impl<'a> Plan<'a> {
         let result = needs
             .items
             .iter()
-            .map(|need| {
-                self.resolve(model, at, &need.resolved, members, None)
-                    .map_err(|error| diagnostic(&need.declared, error))
+            .enumerate()
+            .map(|(index, need)| {
+                self.resolve(
+                    model,
+                    at,
+                    &need.resolved,
+                    members,
+                    None,
+                    &needs.item_type(index),
+                )
+                .map_err(|error| diagnostic(&need.declared, error))
             })
             .collect::<Result<Vec<_>>>();
         self.expanding.pop();
@@ -135,12 +154,17 @@ impl<'a> Plan<'a> {
         ty: &Type,
         members: &[usize],
         owner: Option<&Type>,
+        expected: &NeedType,
     ) -> Result<Selection<'a>> {
         if list_type(ty) {
+            let items = items(ty)?;
             return Ok(Selection::List(
-                items(ty)?
+                items
                     .iter()
-                    .map(|item| self.resolve(model, at, item, members, None))
+                    .enumerate()
+                    .map(|(index, item)| {
+                        self.resolve(model, at, item, members, None, &expected.list(index))
+                    })
                     .collect::<Result<_>>()?,
             ));
         }
@@ -148,17 +172,33 @@ impl<'a> Plan<'a> {
         match (word.as_str(), args.as_slice()) {
             ("FromPart", [owner, inner]) => {
                 part_spelling(model, owner)?;
-                self.resolve(model, at, inner, members, Some(owner))
+                self.resolve(
+                    model,
+                    at,
+                    inner,
+                    members,
+                    Some(owner),
+                    &expected.arg("FromPart", 1, 2),
+                )
             }
             ("Ref" | "Mut" | "WakerOf", [component_type]) => {
-                let (kind, field) = component(model, at, component_type, owner)?;
+                let matched = component(model, at, component_type, owner)?;
+                let kind = matched.node;
+                let field = matched.component;
                 let column = column(model, kind, field);
+                let need = match word.as_str() {
+                    "Ref" => "Ref",
+                    "Mut" => "Mut",
+                    _ => "WakerOf",
+                };
+                self.checks
+                    .extend(matched.check(&expected.arg(need, 0, 1), component_type));
                 if word == "WakerOf" {
                     if model.legacy
                         && model.nodes[kind]
                             .components
                             .iter()
-                            .filter(|component| spelling(component.ty) == spelling(component_type))
+                            .filter(|component| spelling(component.ty) == spelling(field.ty))
                             .nth(1)
                             .is_some()
                     {
@@ -188,20 +228,30 @@ impl<'a> Plan<'a> {
                     .get(&column)
                     .is_some_and(|&old| old == Borrow::Exclusive || mode == Borrow::Exclusive)
                 {
+                    let note = matched
+                        .fallback_note(component_type)
+                        .or_else(|| self.fallbacks.get(&column).cloned())
+                        .map_or_else(String::new, |note| format!("; {note}"));
                     return Err(Error::new_spanned(
                         ty,
                         format!(
-                            "overlapping borrow of `{}` on `{}`",
+                            "overlapping borrow of `{}` on `{}`{note}",
                             spelling(component_type),
                             spelling(&model.nodes[kind].view.kind)
                         ),
                     ));
                 }
+                if let Some(note) = matched.fallback_note(component_type) {
+                    self.fallbacks.insert(column, note);
+                }
                 self.fields.insert(column, mode);
                 Ok(Selection::Component(column, mode))
             }
             ("Under", [anchor_type, inner]) => {
-                let (anchor, _) = component(model, at, anchor_type, None)?;
+                let matched = component(model, at, anchor_type, None)?;
+                let anchor = matched.node;
+                self.checks
+                    .extend(matched.check(&expected.arg("Under", 0, 2), anchor_type));
                 let mut direct = Vec::new();
                 let mut nested = Vec::new();
                 subjects(model, inner, None, &mut direct, &mut nested)?;
@@ -248,7 +298,14 @@ impl<'a> Plan<'a> {
                 };
                 let mut nested = members.to_vec();
                 nested.push(*member);
-                let need = self.resolve(model, *member, inner, &nested, None)?;
+                let need = self.resolve(
+                    model,
+                    *member,
+                    inner,
+                    &nested,
+                    None,
+                    &expected.arg("Under", 1, 2),
+                )?;
                 check_scope(model, ty, members, anchor, &need)?;
                 Ok(Selection::Under {
                     anchor,
@@ -258,7 +315,14 @@ impl<'a> Plan<'a> {
             }
             ("At", [target_type, inner]) => {
                 let (target, selector) = locator(model, target_type)?;
-                let need = self.resolve(model, target, inner, members, None)?;
+                let need = self.resolve(
+                    model,
+                    target,
+                    inner,
+                    members,
+                    None,
+                    &expected.arg("At", 1, 2),
+                )?;
                 check_scope(model, ty, members, target, &need)?;
                 Ok(Selection::At {
                     from: at,

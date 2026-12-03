@@ -1,9 +1,11 @@
 //! Match each need to a field on the visible chain.
 
-use proc_macro2::TokenStream;
-use quote::{format_ident, quote};
+use std::collections::HashMap;
+
+use proc_macro2::{Span, TokenStream};
+use quote::{format_ident, quote, quote_spanned};
 use syn::{
-    Error, GenericArgument, PathArguments, Result, Token, Type, parse::Parser,
+    Error, GenericArgument, Ident, PathArguments, Result, Token, Type, parse::Parser,
     punctuated::Punctuated, spanned::Spanned,
 };
 
@@ -12,9 +14,92 @@ use super::{
     declarations::{spelling, type_path},
 };
 
+/// The type of the whole need as seen by Rust, and the path to one of its inputs.
+#[derive(Clone)]
+pub(super) struct NeedType {
+    base: TokenStream,
+    path: Vec<NeedStep>,
+}
+
+#[derive(Clone)]
+enum NeedStep {
+    List(usize),
+    Arg {
+        word: &'static str,
+        index: usize,
+        len: usize,
+    },
+}
+
+impl NeedType {
+    pub fn root(base: TokenStream) -> Self {
+        Self {
+            base,
+            path: Vec::new(),
+        }
+    }
+
+    pub fn list(&self, index: usize) -> Self {
+        let mut ty = self.clone();
+        ty.path.push(NeedStep::List(index));
+        ty
+    }
+
+    pub fn arg(&self, word: &'static str, index: usize, len: usize) -> Self {
+        let mut ty = self.clone();
+        ty.path.push(NeedStep::Arg { word, index, len });
+        ty
+    }
+
+    /// Take arguments from the declared needs without emitting their spelling.
+    /// For wrappers the projection traits are local to the generated block.
+    pub fn project(&self) -> (TokenStream, TokenStream) {
+        let mut declarations = TokenStream::new();
+        let mut ty = self.base.clone();
+        for (depth, step) in self.path.iter().enumerate() {
+            match *step {
+                NeedStep::List(index) => {
+                    for _ in 0..index {
+                        ty = quote!(<#ty as ::nitori_driver::nitori_hetero::list::NonEmpty>::Tail);
+                    }
+                    ty = quote!(<#ty as ::nitori_driver::nitori_hetero::list::NonEmpty>::Head);
+                }
+                NeedStep::Arg { word, index, len } => {
+                    let name =
+                        format_ident!("__NitoriNeedArgument{depth}", span = Span::mixed_site());
+                    let word = format_ident!("{word}");
+                    let params = (0..len).map(|i| format_ident!("T{i}")).collect::<Vec<_>>();
+                    let output = &params[index];
+                    declarations.extend(quote! {
+                        trait #name { type Output; }
+                        impl<#(#params),*> #name for ::nitori_driver::need::#word<#(#params),*> {
+                            type Output = #output;
+                        }
+                    });
+                    ty = quote!(<#ty as #name>::Output);
+                }
+            }
+        }
+        (declarations, ty)
+    }
+
+    fn check(&self, required: &Type, registered: &Type) -> TokenStream {
+        let (declarations, expected) = self.project();
+        let span = diagnostic_span(required);
+        quote_spanned! {span=>
+            const _: () = {
+                #declarations
+                let _: ::core::marker::PhantomData<fn(#expected) -> #expected> =
+                    ::core::marker::PhantomData::<fn(#registered) -> #registered>;
+            };
+        }
+    }
+}
+
 pub(super) struct Needs {
     pub(super) items: Vec<Need>,
     pub(super) list: bool,
+    ty: NeedType,
 }
 
 pub(super) struct Need {
@@ -25,6 +110,7 @@ pub(super) struct Need {
 impl Needs {
     pub fn parse(ty: &Type, mut resolve: impl FnMut(&Type) -> Type) -> Result<Self> {
         Ok(Self {
+            ty: NeedType::root(quote!(#ty)),
             list: matches!(ty, Type::Macro(mac) if mac.mac.path.segments.last().is_some_and(|name| name.ident == "List")),
             items: items(ty)?
                 .into_iter()
@@ -36,26 +122,61 @@ impl Needs {
         })
     }
 
-    pub fn fields(&self, model: &Model<'_>, node: usize) -> Result<Vec<TokenStream>> {
-        self.items
-            .iter()
-            .enumerate()
-            .map(|(index, need)| {
-                let Field { mode, path, ty } = field(model, node, node, &need.resolved, None)
-                    .map_err(|error| diagnostic(&need.declared, error))?;
-                let span = diagnostic_span(&need.declared);
-                let binding = format_ident!("need_{index}", span = span);
-                Ok(quote!(#mode #path as #binding: #ty))
-            })
-            .collect()
+    pub fn with_type(mut self, ty: NeedType) -> Self {
+        self.ty = ty;
+        self
+    }
+
+    pub fn ty(&self) -> &NeedType {
+        &self.ty
+    }
+
+    pub fn item_type(&self, index: usize) -> NeedType {
+        if self.list {
+            self.ty.list(index)
+        } else {
+            self.ty.clone()
+        }
+    }
+
+    pub fn fields(&self, model: &Model<'_>, node: usize) -> Result<Fields> {
+        let mut fields = Vec::new();
+        let mut checks = Vec::new();
+        let mut borrowed = HashMap::new();
+        for (index, need) in self.items.iter().enumerate() {
+            let field = field(
+                model,
+                node,
+                node,
+                &need.resolved,
+                None,
+                &self.item_type(index),
+            )
+            .map_err(|error| diagnostic(&need.declared, error))?;
+            check_field_overlap(&mut borrowed, &field, &need.declared)?;
+            let Field {
+                mode,
+                path,
+                ty,
+                check,
+                ..
+            } = field;
+            checks.extend(check);
+            let span = diagnostic_span(&need.declared);
+            let binding = format_ident!("need_{index}", span = span);
+            fields.push(quote!(#mode #path as #binding: #ty));
+        }
+        Ok(Fields { fields, checks })
     }
 
     pub fn build(&self, model: &Model<'_>, node: usize) -> Result<BuildNeeds> {
         let child = &model.nodes[node];
         let mut values = Vec::new();
+        let mut checks = Vec::new();
         let mut uses_key = false;
         let mut borrows_parent = false;
-        for need in &self.items {
+        let mut borrowed = HashMap::new();
+        for (index, need) in self.items.iter().enumerate() {
             let select = || {
                 if let Ok((word, args)) = type_word(&need.resolved)
                     && let ("OwnKey", [ty]) = (word.as_str(), args.as_slice())
@@ -76,14 +197,27 @@ impl Needs {
                         "the root constructor has no parent components to borrow",
                     )
                 })?;
-                field(model, parent, parent, &need.resolved, None).map(Some)
+                field(
+                    model,
+                    parent,
+                    parent,
+                    &need.resolved,
+                    None,
+                    &self.item_type(index),
+                )
+                .map(Some)
             };
             let value = match select().map_err(|error| diagnostic(&need.declared, error))? {
                 None => {
                     uses_key = true;
                     quote!(::core::clone::Clone::clone(new_key))
                 }
-                Some(Field { mode, path, .. }) => {
+                Some(field) => {
+                    check_field_overlap(&mut borrowed, &field, &need.declared)?;
+                    let Field {
+                        mode, path, check, ..
+                    } = field;
+                    checks.extend(check);
                     borrows_parent = true;
                     let source = quote!(build_view.#path);
                     match mode.to_string().as_str() {
@@ -98,14 +232,21 @@ impl Needs {
         }
         Ok(BuildNeeds {
             values,
+            checks,
             uses_key,
             borrows_parent,
         })
     }
 }
 
+pub(super) struct Fields {
+    pub fields: Vec<TokenStream>,
+    pub checks: Vec<TokenStream>,
+}
+
 pub(super) struct BuildNeeds {
     pub values: Vec<TokenStream>,
+    pub checks: Vec<TokenStream>,
     pub uses_key: bool,
     pub borrows_parent: bool,
 }
@@ -185,12 +326,42 @@ pub(super) fn part_spelling(model: &Model<'_>, part: &Type) -> Result<String> {
     }
 }
 
+pub(super) struct ComponentMatch<'a> {
+    pub node: usize,
+    pub component: &'a Component<'a>,
+    pub by_name: bool,
+}
+
+fn type_head(ty: &Type) -> Option<&Ident> {
+    let Type::Path(ty) = ty else {
+        return None;
+    };
+    ty.path.segments.last().map(|segment| &segment.ident)
+}
+
+impl ComponentMatch<'_> {
+    pub fn check(&self, expected: &NeedType, required: &Type) -> Option<TokenStream> {
+        self.by_name
+            .then(|| expected.check(required, self.component.ty))
+    }
+
+    pub fn fallback_note(&self, required: &Type) -> Option<String> {
+        self.by_name.then(|| {
+            format!(
+                "`{}` matched the registration `{}` by type name",
+                spelling(required),
+                spelling(self.component.ty),
+            )
+        })
+    }
+}
+
 pub(super) fn component<'a>(
     model: &'a Model<'_>,
     at: usize,
     ty: &Type,
     owner: Option<&Type>,
-) -> Result<(usize, &'a Component<'a>)> {
+) -> Result<ComponentMatch<'a>> {
     let key = spelling(ty);
     let requested_owner = owner.map(|part| part_spelling(model, part)).transpose()?;
     let visible = model
@@ -213,9 +384,32 @@ pub(super) fn component<'a>(
         .filter(|(_, component)| spelling(component.ty) == key)
         .collect::<Vec<_>>();
     match candidates.as_slice() {
-        [candidate] => Ok(*candidate),
+        [(node, component)] => Ok(ComponentMatch {
+            node: *node,
+            component,
+            by_name: false,
+        }),
         [] => {
-            let mut registered = visible
+            let same_name = type_head(ty).map_or_else(Vec::new, |head| {
+                visible
+                    .iter()
+                    .copied()
+                    .filter(|(_, component)| type_head(component.ty) == Some(head))
+                    .collect()
+            });
+            if let [(node, component)] = same_name.as_slice() {
+                return Ok(ComponentMatch {
+                    node: *node,
+                    component,
+                    by_name: true,
+                });
+            }
+            let registered = if same_name.is_empty() {
+                &visible
+            } else {
+                &same_name
+            };
+            let mut registered = registered
                 .iter()
                 .map(|(_, component)| spelling(component.ty))
                 .collect::<Vec<_>>();
@@ -225,9 +419,14 @@ pub(super) fn component<'a>(
                 requested_owner.map_or_else(String::new, |owner| format!(" from part `{owner}`"));
             let available = if registered.is_empty() {
                 String::from("no components are registered on the visible chain")
-            } else {
+            } else if same_name.is_empty() {
                 format!(
                     "visible registered spellings: `{}`",
+                    registered.join("`, `")
+                )
+            } else {
+                format!(
+                    "multiple components have the same type name; use one of the registered spellings: `{}`",
                     registered.join("`, `")
                 )
             };
@@ -277,6 +476,43 @@ struct Field {
     mode: TokenStream,
     path: TokenStream,
     ty: TokenStream,
+    check: Option<TokenStream>,
+    borrow: Option<FieldBorrow>,
+}
+
+#[derive(Clone)]
+struct FieldBorrow {
+    exclusive: bool,
+    fallback: Option<String>,
+}
+
+fn check_field_overlap(
+    borrowed: &mut HashMap<String, FieldBorrow>,
+    field: &Field,
+    need: &Type,
+) -> Result<()> {
+    let Some(next) = &field.borrow else {
+        return Ok(());
+    };
+    let path = field.path.to_string();
+    let Some(prior) = borrowed.get_mut(&path) else {
+        borrowed.insert(path, next.clone());
+        return Ok(());
+    };
+    // Leave the existing exact-match diagnostics to the typed loan generator.
+    if (prior.exclusive || next.exclusive)
+        && let Some(note) = next.fallback.as_ref().or(prior.fallback.as_ref())
+    {
+        return Err(diagnostic(
+            need,
+            format!("overlapping borrow of `{path}`; {note}"),
+        ));
+    }
+    prior.exclusive |= next.exclusive;
+    if let Some(fallback) = &next.fallback {
+        prior.fallback = Some(fallback.clone());
+    }
+    Ok(())
 }
 
 fn field(
@@ -285,14 +521,39 @@ fn field(
     at: usize,
     need: &Type,
     owner: Option<&Type>,
+    expected: &NeedType,
 ) -> Result<Field> {
     let (word, args) = type_word(need)?;
+    let mut check = None;
+    let mut borrow = None;
     let (mode, path, ty) = match (word.as_str(), args.as_slice()) {
         ("FromPart", [part, inner]) if owner.is_none() => {
-            return field(model, start, at, inner, Some(part));
+            return field(
+                model,
+                start,
+                at,
+                inner,
+                Some(part),
+                &expected.arg("FromPart", 1, 2),
+            );
         }
         ("Mut" | "Ref" | "WakerOf", [ty]) => {
-            let (node, component) = component(model, at, ty, owner)?;
+            let matched = component(model, at, ty, owner)?;
+            let kind = match word.as_str() {
+                "Mut" => "Mut",
+                "Ref" => "Ref",
+                _ => "WakerOf",
+            };
+            check = matched.check(&expected.arg(kind, 0, 1), ty);
+            if kind != "WakerOf" {
+                borrow = Some(FieldBorrow {
+                    exclusive: kind == "Mut",
+                    fallback: matched.fallback_note(ty),
+                });
+            }
+            let ComponentMatch {
+                node, component, ..
+            } = matched;
             let prefix = prefix(model, start, node);
             let name = &component.field;
             let component_type = component.ty;
@@ -363,5 +624,11 @@ fn field(
             ));
         }
     };
-    Ok(Field { mode, path, ty })
+    Ok(Field {
+        mode,
+        path,
+        ty,
+        check,
+        borrow,
+    })
 }

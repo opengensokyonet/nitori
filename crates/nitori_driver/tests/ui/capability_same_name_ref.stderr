@@ -1,0 +1,17 @@
+error[E0308]: mismatched types
+  --> tests/ui/capability_same_name_ref.rs:13:13
+   |
+13 |           Ref<Meter<Second>>;
+   |               ^^^^^^^^^^^^^ expected `Second`, found `First`
+...
+22 | / composition! {
+23 | |     impl for Q: Root, StillClock, ();
+24 | |     parts [Fields];
+25 | |     views { RootView for Root; }
+...  |
+29 | | }
+   | |_- in this macro invocation
+   |
+   = note: expected struct `PhantomData<fn(Meter<Second>) -> Meter<Second>>`
+              found struct `PhantomData<fn(Meter<First>) -> Meter<First>>`
+   = note: this error originates in the macro `__nitori_Q_scoped_operations` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)

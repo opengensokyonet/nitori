@@ -1,0 +1,5 @@
+error: no visible component matches `Meter < Third >`; multiple components have the same type name; use one of the registered spellings: `Meter < First >`, `Meter < Second >`
+  --> tests/ui/same_name_candidates.rs:60:13
+   |
+60 |             Mut<Meter<Third>>
+   |             ^^^^^^^^^^^^^^^^^
