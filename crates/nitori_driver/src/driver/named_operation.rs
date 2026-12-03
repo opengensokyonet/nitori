@@ -1,4 +1,4 @@
-//! Composition-specific external operations declared by the parts.
+//! External operations declared in a composition's `scoped` block.
 
 use super::{
     Driver, OperateError,
@@ -37,7 +37,7 @@ pub trait GeneratedProjection {}
 /// A static projection generated for a named operation.
 #[doc(hidden)]
 pub trait ScopedProjection<K: NodeKind, Plan>: Composition {
-    /// The concrete view of the operation's fields or phases.
+    /// The borrowed view of the operation's declared inputs.
     type Loan<'a>;
 
     /// Selects the inputs without running the caller. Only a missing anchor gives `None`.
@@ -117,7 +117,7 @@ impl<Q: Composition> Driver<Q> {
 #[doc(hidden)]
 macro_rules! __compose_operations {
     ([$q:ty; $vis:vis $ops:ident] [$([$($declarations:tt)*])*]) => {
-        /// The operations declared by the parts of this composition.
+        /// The named operations declared in this composition's `scoped` block.
         $vis struct $ops<'d> {
             driver: &'d mut $crate::driver::Driver<$q>,
         }
@@ -206,8 +206,8 @@ macro_rules! __compose_operations {
         }
         $($tail:tt)*
     ) => {
-        $crate::__compose_operations!(
-            @lifecycle_loan $when [$vis $union] [$source] {
+        $crate::driver::compile_loans!(
+            $vis $union [$source] {
                 $($method $branch { $($mode $($field).+ $(as $binding)? : $ty),* })*
             }
         );
@@ -232,7 +232,9 @@ macro_rules! __compose_operations {
                 $(
                     let branch = loan.$method();
                     <$reaction as $crate::react::Reaction<Point>>::run::<$crate::need::EmptyPos>(
-                        $crate::__compose_operations!(@values [] [$($crate::__compose_operations!(@argument [branch] [$($field).+] [$($binding)?])),*]),
+                        $crate::need::LoanValues::into_view($crate::nitori_hetero::list![
+                            $($crate::__compose_operations!(@argument [branch] [$($field).+] [$($binding)?])),*
+                        ]),
                         (),
                     );
                 )*
@@ -244,9 +246,6 @@ macro_rules! __compose_operations {
     };
     (@lifecycle_point started [$kind:ty]) => { $crate::react::NodeStarted<$kind> };
     (@lifecycle_point ending [$kind:ty]) => { $crate::react::NodeEnding<$kind> };
-    (@lifecycle_loan $point:ident [$vis:vis $union:ident] [$source:ty] $branches:tt) => {
-        $crate::driver::compile_loans!($vis $union [$source] $branches);
-    };
     (
         @register [$q:ty; $vis:vis $ops:ident]
         call [$marker:ty] [$union:ident] needs [$base:ty] on [$kind:ty] from [$source:ty] {
@@ -270,10 +269,9 @@ macro_rules! __compose_operations {
                 let source = <$q as $crate::driver::OperationView<$kind>>::view(root, at, context)?;
                 $crate::__compose_operations!(@loan_kind [$crate::__compose_operations] [
                     [source _branch; $union, $method, $branch] {
-                        Some(f($crate::__compose_operations!(
-                            @values []
-                            [$($crate::__compose_operations!(@argument [_branch] [$($field).+] [$($binding)?])),*]
-                        )))
+                        Some(f($crate::need::LoanValues::into_view($crate::nitori_hetero::list![
+                            $($crate::__compose_operations!(@argument [_branch] [$($field).+] [$($binding)?])),*
+                        ])))
                     }
                 ]; $($mode)*)
             }
@@ -298,9 +296,6 @@ macro_rules! __compose_operations {
         let $fields = loan.$method();
         $body
     }};
-    (@values [] [$($value:expr),*]) => {
-        $crate::need::LoanValues::into_view($crate::nitori_hetero::list![$($value),*])
-    };
     (@argument [$branch:ident] [$($path:ident).+] [$binding:ident]) => { $branch.$binding };
     (@argument [$branch:ident] [$parent:ident.$($path:ident).+] []) => {
         $crate::__compose_operations!(@argument [$branch] [$($path).+] [])

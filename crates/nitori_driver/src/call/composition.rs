@@ -15,7 +15,6 @@ use crate::request::NodeRequest;
 use nitori_hetero::list::List0;
 
 use crate::{
-    component::construction::{BuildRootShares, build_root},
     component::{ArgsOf, PartList},
     driver::{
         ItemLimit, PollBudget,
@@ -103,19 +102,6 @@ pub type RootMut<'a, Q> = RootBorrow<'a, RootNode<Q>>;
 /// every kind of the structure, in the order of [`KindsOf`].
 pub type ContextOf<Q> = DriverContext<ClockOf<Q>, PriorityOf<Q>, <Q as Composition>::RequestBoxes>;
 
-/// The root of a new tree of the root kind `R` for the parts `Pt`, which
-/// [`composition!`](crate::composition!) defines [`Composition::root`]
-/// with.
-#[doc(hidden)]
-#[allow(private_bounds)]
-pub fn new_root<R, Pt>(start: &mut R::Start, args: &ArgsOf<Pt>) -> Node<R, Pt>
-where
-    R: KindFor<Pt>,
-    Pt: PartList<Pt> + BuildRootShares<R, Pt, Data = <R as KindFor<Pt>>::Data>,
-{
-    new_root_data::<R, Pt>(build_root::<R, Pt>(start, args))
-}
-
 /// Creates a detached root from the declared root build's data.
 #[doc(hidden)]
 pub fn new_root_data<K: KindFor<P>, P>(data: K::Data) -> Node<K, P> {
@@ -192,35 +178,32 @@ macro_rules! __compose_registered {
         $ops_vis:vis operations $ops:ident {
             $([$($ops_share:ident)::+]($($ops_args:tt)*)),* $(,)?
         }
-        $(node_views { $($views:tt)* })?
+        node_views { $($views:tt)* }
         component_rows $layout_vis:vis $row_layout:ident { $($storages:tt)* }
         kind_tables $table_vis:vis $named_pack:ident, $named_tables:ident { $($table_fields:tt)* }
-        $(root_build [$root_plan:ty])?
+        root_build [$root_plan:ty]
         $(budget [$budget:ty])?
     ) => {
-        $crate::__compose_registered!(@named_tables
-            [$q; root [$($root_plan)?]] [$table_vis $named_pack, $named_tables { $($table_fields)* }]
+        $crate::__compose_kind_tables!(
+            $q; root [$root_plan]; $table_vis $named_pack, $named_tables { $($table_fields)* }
         );
         $crate::__compose_registered!(@base
             [$q; $root; $crate::structure::PartsWithRows<$parts, $row_layout>;
              $clock; $priority; $crate::__compose_registered!(@contributions [$($contributions)?])]
-            [$named_pack] [$($root_plan)?] [$($budget)?]
+            [$named_pack] [$root_plan] [$($budget)?]
         );
         $crate::__compose_root_view!(
-            @collect [$q; $root; $vis $view; $wakers; [$root_storage]] [];
+            @collect [$q; $root; $vis $view; $wakers; $root_storage] [];
             $([$($share)::+]($($args)*)),*
         );
         $crate::__collect_operations!(
             @collect [$q; $ops_vis $ops] [];
             $([$($ops_share)::+]($($ops_args)*)),*
         );
-        $( $crate::__compose_registered!(@node_views [$q] $($views)*);)?
+        $crate::__compose_registered!(@node_views [$q] $($views)*);
         /// Layout of this composition's component rows.
         $layout_vis struct $row_layout;
         $crate::__compose_registered!(@component_rows [$parts; $row_layout] $($storages)*);
-    };
-    (@named_tables [$q:ty; root [$($root_plan:ty)?]] [$($tables:tt)+]) => {
-        $crate::__compose_kind_tables!($q; root [$($root_plan)?]; $($tables)+);
     };
     (@contributions []) => { $crate::nitori_hetero::list::List0 };
     (@contributions [$contributions:ty]) => { $contributions };
@@ -241,28 +224,20 @@ macro_rules! __compose_registered {
         }
     )*) => {$(
         $crate::__compose_root_view!(
-            @collect [child [$q; $vis $view, $wakers; $kind; [$storage]; [$($key)?]; [$([$anchor => $child_kind; $ancestor])+]]] [];
+            @collect [child [$q; $vis $view, $wakers; $kind; $storage; [$($key)?]; [$([$anchor => $child_kind; $ancestor])+]]] [];
             $([$($share)::+]($($args)*)),*
         );
     )*};
     (impl for $($declaration:tt)*) => {
-        ::core::compile_error!("declare root_view, operations and kind_tables for this composition");
+        ::core::compile_error!("incomplete generated composition layout");
     };
     (@make_pack $q:ty; [$pack:ident]) => {
         $pack!()
     };
-    (@make_root [$q:ty; $root:ty; $parts:ty] [] $start:ident $args:ident) => {
-        $crate::call::__pack::new_root::<$root, $parts>($start, $args)
-    };
-    (@make_root [$q:ty; $root:ty; $parts:ty] [$plan:ty] $start:ident $args:ident) => {
-        $crate::call::__pack::new_root_data::<$root, $parts>(
-            <$plan as $crate::driver::BuildRoot<$q>>::construct($start, $args)
-        )
-    };
     (@request_boxes [$pack:ident]) => {
         type RequestBoxes = $pack!(@requests);
     };
-    (@base [$q:ty; $root:ty; $parts:ty; $clock:ty; $priority:ty; $contributions:ty] $pack:tt $root_plan:tt [$($budget:ty)?]) => {
+    (@base [$q:ty; $root:ty; $parts:ty; $clock:ty; $priority:ty; $contributions:ty] $pack:tt [$root_plan:ty] [$($budget:ty)?]) => {
         impl $crate::call::Composition for $q {
             type Root = $root;
             type Parts = $parts;
@@ -284,7 +259,9 @@ macro_rules! __compose_registered {
                 start: &mut <$root as $crate::structure::NodeKind>::Start,
                 args: &$crate::component::ArgsOf<$parts>,
             ) -> $crate::call::RootNode<Self> {
-                $crate::__compose_registered!(@make_root [Self; $root; $parts] $root_plan start args)
+                $crate::call::__pack::new_root_data::<$root, $parts>(
+                    <$root_plan as $crate::driver::BuildRoot<Self>>::construct(start, args)
+                )
             }
         }
     };

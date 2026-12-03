@@ -145,7 +145,7 @@ pub(crate) mod pack_at {
 pub mod __pack {
     pub use super::pack::{EmptyTable, HandleRequests, handle_named_request};
     pub use super::{
-        composition::{new_root, new_root_data},
+        composition::new_root_data,
         index::PackIndex,
         kinds::{
             AllKinds, AnyIs, Comp, FindAt, FindInKids, FindKind, HasKind, InPart, KidKinds,

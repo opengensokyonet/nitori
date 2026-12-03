@@ -24,23 +24,19 @@ impl<X: 'static> MemberNeed for WakerOf<X> {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ComponentWaker {
     node: NodeIdent,
-    component: ComponentTarget,
-}
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub(crate) enum ComponentTarget {
-    // A generated view follows the part/constructor order of the node.
-    Slot(usize),
+    slot: usize,
 }
 
 impl ComponentWaker {
-    pub(crate) fn new(node: NodeIdent, component: ComponentTarget) -> Self {
-        Self { node, component }
+    pub(crate) fn new(node: NodeIdent, slot: usize) -> Self {
+        Self { node, slot }
     }
     /// The node it wakes.
     pub(crate) fn node(&self) -> NodeIdent {
         self.node
     }
-    pub(crate) fn component(&self) -> ComponentTarget {
-        self.component
+    /// The component's slot in the node's construction order.
+    pub(crate) fn slot(&self) -> usize {
+        self.slot
     }
 }

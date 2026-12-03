@@ -87,8 +87,8 @@ pub fn part(input: TokenStream) -> TokenStream {
 /// write
 /// `scoped { read [Read] on [Kind] needs [List![Ref<A>, Mut<B>]]; }`
 /// after the view and handler declarations. The loan uses the same view
-/// shape as a call. A declaration without a method name supplies a plan
-/// for use by other operations or phases.
+/// shape as a call. A declaration without a method name supplies a typed
+/// borrowing plan for use by other operations.
 ///
 /// A loan that needs overlapping fields in successive steps can use
 /// `SequentialNeeds<List![First, Second]>`. Each step is a full set of

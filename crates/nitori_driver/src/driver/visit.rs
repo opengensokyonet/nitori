@@ -38,12 +38,12 @@ impl<Q: Composition> KindVisit<Q> for PollCall<'_, '_, Q> {
     }
 }
 
-/// Wake the component in slot `component` of the node `number`.
+/// Wake the component at `slot` of the node kept under `number`.
 pub(super) struct WakeComponent<'a, Q: Composition> {
     pub(super) root: &'a mut RootNode<Q>,
     pub(super) cx: &'a mut ContextOf<Q>,
     pub(super) number: u32,
-    pub(super) component: crate::need::ComponentTarget,
+    pub(super) slot: usize,
 }
 impl<Q: Composition> KindVisit<Q> for WakeComponent<'_, Q> {
     type Out = ();
@@ -52,8 +52,7 @@ impl<Q: Composition> KindVisit<Q> for WakeComponent<'_, Q> {
             return;
         };
         // A waker of a component the node does not have wakes nothing.
-        let crate::need::ComponentTarget::Slot(slot) = self.component;
-        let _ = O::Comps::wake_slot(self.root, &e.fk, self.cx, slot);
+        let _ = O::Comps::wake_slot(self.root, &e.fk, self.cx, self.slot);
     }
 }
 

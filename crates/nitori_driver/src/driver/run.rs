@@ -168,7 +168,7 @@ impl<Q: Composition> Core<Q> {
                     settles.push((item, p));
                 }
             }
-            Target::Component(component) => {
+            Target::Component(slot) => {
                 let Self {
                     root, cx, tables, ..
                 } = self;
@@ -179,7 +179,7 @@ impl<Q: Composition> Core<Q> {
                         root,
                         cx,
                         number: item.node,
-                        component,
+                        slot,
                     },
                 );
             }
@@ -234,7 +234,7 @@ impl<Q: Composition> Core<Q> {
                 {
                     let item = Item {
                         node: node.number,
-                        target: Target::Component(waker.component()),
+                        target: Target::Component(waker.slot()),
                     };
                     self.ready.wake(item, p);
                 }

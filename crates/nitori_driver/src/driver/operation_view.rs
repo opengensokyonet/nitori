@@ -45,7 +45,7 @@ impl WakerSource {
     /// Creates the waker for a generated row's component slot.
     #[doc(hidden)]
     pub fn component_at(self, slot: usize) -> ComponentWaker {
-        ComponentWaker::new(self.0, crate::need::ComponentTarget::Slot(slot))
+        ComponentWaker::new(self.0, slot)
     }
 }
 /// Reads the node identity without borrowing its data.
@@ -56,9 +56,6 @@ pub fn waker_source<K: KindFor<P>, P>(node: &impl NodeRead<K, P>) -> WakerSource
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __compose_root_view {
-    (@waker slots $source:ident $slots:ident) => {
-        $source.component_at($slots.next().expect("component slots fit in usize"))
-    };
     (
         @collect $definition:tt $rows:tt;
         [$($share:ident)::+]($($args:tt)*) $(, $($remaining:tt)*)?
@@ -90,7 +87,7 @@ macro_rules! __compose_root_view {
         $crate::__compose_child_view!(@bind $definition $rows);
     };
     (
-        @collect [$q:ty; $root:ty; $vis:vis $view:ident; $wakers:ident; $storage:tt]
+        @collect [$q:ty; $root:ty; $vis:vis $view:ident; $wakers:ident; $storage:ident]
         [$([$($name:ident: $ty:ty),*])*];
     ) => {
         /// An external operation's view of the root.
@@ -143,11 +140,11 @@ macro_rules! __compose_root_view {
                 _: (),
                 _: Option<()>,
             ) -> Self {
-                $crate::__bind_operation_fields!(data, $storage; $([$($name),*]),*);
+                let $storage { $($($name,)*)* .. } = data;
                 let mut slots = 0..;
                 let _ = &mut slots;
                 let wakers = $wakers {
-                    $($($name: $crate::__compose_root_view!(@waker slots source slots),)*)*
+                    $($($name: source.component_at(slots.next().expect("component slots fit in usize")),)*)*
                 };
                 let $crate::driver::RootContext { clock, wakes, requests } = context;
                 Self {
@@ -156,14 +153,6 @@ macro_rules! __compose_root_view {
                 }
             }
         }
-    };
-}
-
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __bind_operation_fields {
-    ($data:ident, [$storage:ident]; $([$($name:ident),*]),*) => {
-        let $storage { $($($name,)*)* .. } = $data;
     };
 }
 

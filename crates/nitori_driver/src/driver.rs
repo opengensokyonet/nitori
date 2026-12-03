@@ -97,7 +97,7 @@ pub use operation_capability::{
 pub use operation_capability::{ShortCapability, ShortContribution};
 #[doc(hidden)]
 pub use operation_path::{
-    ChildKeyStep, OperationContext, OperationStep, child_address, child_key_step, child_storage,
+    ChildKeyStep, OperationContext, OperationStep, child_address, child_key_step,
     child_storage_ref, kind_operation_context, operation_context, operation_step,
 };
 pub use operation_view::ViewField;

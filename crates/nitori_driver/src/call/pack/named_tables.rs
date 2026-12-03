@@ -64,18 +64,17 @@ pub fn handle_named_request<Q, D, O>(
 #[macro_export]
 macro_rules! __compose_kind_tables {
     (
-        $q:ty; root [$($root_plan:ty)?]; $vis:vis $pack:ident, $tables:ident {
-            $first:ident: $head:ty $(
+        $q:ty; root [$root_plan:ty]; $vis:vis $pack:ident, $tables:ident {
+            $first:ident: $head:ty
                 [$head_start:ty, $head_end:ty]
-                $(handler [$head_handler:ty])?
-                $(components [$($head_component:ty),* $(,)?])?
-            )?
-            $(, $field:ident: $kind:ty $(
+                handler [$head_handler:ty]
+                components [$($head_component:ty),* $(,)?]
+            $(, $field:ident: $kind:ty
                 [$start:ty, $end:ty]
-                $(handler [$handler:ty])?
-                $(components [$($component:ty),* $(,)?])?
-                $(build [$builder:ty])?
-            )?)* $(,)?
+                handler [$handler:ty]
+                components [$($component:ty),* $(,)?]
+                build [$builder:ty]
+            )* $(,)?
         }
     ) => {
         /// One table for each of the kinds of this composition.
@@ -115,15 +114,10 @@ macro_rules! __compose_kind_tables {
             () => {{
                 $crate::call::__pack::check_composition::<$q>();
                 $pack::__from_kinds(
-                    $crate::__compose_kind_tables!(@proof $q; [$head] $(
-                        [$head_start, $head_end] $(handler [$head_handler])?
-                        $(components [$($head_component),*])?
-                    )? $(build [$root_plan])?),
-                    $($crate::__compose_kind_tables!(@proof $q; [$kind] $(
-                        [$start, $end] $(handler [$handler])?
-                        $(components [$($component),*])?
-                        $(build [$builder])?
-                    )?),)*
+                    $crate::__compose_kind_tables!(@proof $q; [$head] [$head_start, $head_end]
+                        [$head_handler] [$($head_component),*] [$root_plan]),
+                    $($crate::__compose_kind_tables!(@proof $q; [$kind] [$start, $end]
+                        [$handler] [$($component),*] [$builder]),)*
                 )
             }};
         }
@@ -199,29 +193,17 @@ macro_rules! __compose_kind_tables {
             $crate::call::__pack::EmptyTable<$q>,
         >
     };
-    (@proof $q:ty; [$kind:ty]) => {
-        $crate::__compose_kind_tables!(@proof $q; [$kind] [(), ()])
-    };
     (
         @proof $q:ty; [$kind:ty] [$start:ty, $end:ty]
-        $(handler [$handler:ty])? $(components $components:tt)? $(build [$builder:ty])?
+        [$handler:ty] [$($component:ty),*] [$builder:ty]
     ) => {
         $crate::call::__pack::prove_declared_kind::<
             $q, $kind, $start, $end, _,
-            $crate::__compose_kind_tables!(@handler $([$handler])?),
-            $crate::__compose_kind_tables!(@components $($components)?),
-            $crate::__compose_kind_tables!(@build $([$builder])?),
+            $crate::call::Declared<$handler>,
+            $crate::nitori_hetero::List![$($component),*],
+            $crate::call::Declared<$builder>,
         >()
     };
-    (@build [$builder:ty]) => { $crate::call::Declared<$builder> };
-    (@build) => { $crate::call::Declared<$crate::call::__pack::RootBuild> };
-    (@proof $q:ty; [$kind:ty] build [$builder:ty]) => {
-        ::core::compile_error!("declare the root kind's lifecycle when selecting its constructor")
-    };
-    (@handler [$handler:ty]) => { $crate::call::Declared<$handler> };
-    (@handler) => { $crate::call::Declared<$crate::call::NoNeeds> };
-    (@components [$($component:ty),*]) => { $crate::nitori_hetero::List![$($component),*] };
-    (@components) => { $crate::nitori_hetero::list::List0 };
     (@requests [$core:ident $index:ident $tables:ident $undelivered:ident] [$q:ty]
         $([$field:ident: $kind:ty])+
     ) => {{

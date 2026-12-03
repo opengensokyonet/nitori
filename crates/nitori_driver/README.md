@@ -24,8 +24,9 @@ and what each kind of node can be asked.
   A callback can take a scalar, a canonical list or a named structure.
   `#[export_needs]` lets a composition match a declared component type
   along the node's chain of ancestors. Use `FromPart<P, N>` to select a
-  component contributed by part `P`. Explicit plans can project other
-  branches and reborrow their fields in successive phases.
+  component contributed by part `P`. Use `Under` to borrow from a subtree,
+  `At` to select a lend point, and `SequentialNeeds` to borrow overlapping
+  fields in separate steps.
 - `component`: a `Build` runs when the node is added. An ordinary
   component list builds each component in order. A share can also list
   `Constructors<List![One<A>, Group<B>]>` to run single and grouped
@@ -66,8 +67,10 @@ and what each kind of node can be asked.
   before anything else runs. A poll gives way after 128 ready items by
   default. A composition can use `budget [Type]` to decide between items
   using the next priority, the clock and the work already done.
-  `Driver::operate` borrows the selected kind's named view, with the components and handles of the selected node and its ancestors.
-  `Driver::operate_named` runs a cross-node loan declared by a part.
+  `Driver::operate` borrows the selected node's view, which provides its
+  components, clock, wake and request boxes, and component wakers. Use
+  `parent` to reach an ancestor's view. `Driver::operate_named` gives
+  access to the methods declared in `composition!`'s `scoped` block.
   Dropping the driver ends every node, the nodes below first; after a
   panic through it, no component's operation runs again.
 - `id`: the type-level numbers (`#[derive(Numbered)]`) of components,

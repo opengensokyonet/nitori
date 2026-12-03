@@ -9,8 +9,8 @@ use crate::{
     need::{LentClock, WakeBox},
     request::NodeRequest,
     structure::{
-        Address, ChildAt, ChildIndex, ChildMut, ChildOfKind, ChildRef, ChildStores, HandleAt,
-        KeyAt, KeyRoute, KindFor, NodeKind, NodeMut, NodeRead, StorageAt, Store, StoreOf,
+        Address, ChildAt, ChildIndex, ChildOfKind, ChildRef, ChildStores, HandleAt, KeyAt,
+        KeyRoute, KindFor, NodeKind, NodeMut, NodeRead, StorageAt, Store, StoreOf,
     },
 };
 
@@ -84,26 +84,6 @@ where
 {
     let (key, below) = <K::Children as ChildIndex<I>>::project_key(route.below_here()?)?;
     Some(ChildKeyStep { key, below })
-}
-
-/// Borrows the child storage selected by its kind.
-#[doc(hidden)]
-#[allow(clippy::type_complexity)]
-pub fn child_storage<'a, K, C, P, I>(
-    node: NodeMut<'a, K, P>,
-) -> ChildMut<'a, StorageAt<K::Children, I>, C, P>
-where
-    K: KindFor<P>,
-    C: KindFor<P>,
-    K::Children: ChildAt<I, P> + ChildOfKind<C, I>,
-    P: 'a,
-    <K::Children as ChildStores<P>>::Stores: 'a,
-    <C::Children as ChildStores<P>>::Stores: 'a,
-    StoreOf<StorageAt<K::Children, I>, crate::structure::Node<C, P>>: 'a,
-{
-    ChildMut {
-        store: <K::Children as ChildAt<I, P>>::store_mut(node.children.stores),
-    }
 }
 
 /// Borrows the child storage shared, with its kind fixed.
@@ -180,7 +160,7 @@ where
 macro_rules! __compose_child_view {
     (
         @bind [
-            $q:ty; $vis:vis $view:ident, $wakers:ident; $kind:ty; $storage:tt; [$($key:ty)?];
+            $q:ty; $vis:vis $view:ident, $wakers:ident; $kind:ty; $storage:ident; [$($key:ty)?];
             [$([$anchor:ty => $child_kind:ty; $ancestor:ident])+]
         ]
         [$([$($name:ident: $ty:ty),*])*]
@@ -264,11 +244,11 @@ macro_rules! __compose_child_view {
                 parent: $crate::__compose_child_view!(@parent 'a; $($ancestor),+),
                 key: Option<$crate::__compose_child_view!(@key_type [$($key)?])>,
             ) -> Self {
-                $crate::__bind_operation_fields!(data, $storage; $([$($name),*]),*);
+                let $storage { $($($name,)*)* .. } = data;
                 let mut slots = 0..;
                 let _ = &mut slots;
                 let wakers = $wakers {
-                    $($($name: $crate::__compose_root_view!(@waker slots source slots),)*)*
+                    $($($name: source.component_at(slots.next().expect("component slots fit in usize")),)*)*
                 };
                 let $crate::driver::RootContext { clock, wakes, requests } = context;
                 $crate::__compose_child_view!(@consume_key key [$($key)?]);
