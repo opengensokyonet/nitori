@@ -2,7 +2,6 @@
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
-use std::collections::BTreeMap;
 use syn::Ident;
 
 use super::{
@@ -28,10 +27,17 @@ pub(super) fn top_position(
 
 /// A physical storage may be optional even when its view declares a key.
 pub(super) fn check_keyed_members(model: &Model<'_>, selections: &[Selection<'_>]) -> TokenStream {
+    struct KeyedLoan {
+        member: usize,
+        route: TokenStream,
+        edges: Vec<usize>,
+        exclusive: bool,
+    }
+
     fn visit(
         model: &Model<'_>,
         selection: &Selection<'_>,
-        earlier: &mut BTreeMap<usize, Vec<TokenStream>>,
+        earlier: &mut Vec<KeyedLoan>,
         checks: &mut TokenStream,
     ) {
         match selection {
@@ -43,16 +49,51 @@ pub(super) fn check_keyed_members(model: &Model<'_>, selections: &[Selection<'_>
             } => {
                 let route = member_route(model, *anchor, *member);
                 let keyed = quote!(<#route as ::nitori_driver::need::MemberRoute>::HAS_KEYS);
-                let routes = earlier.entry(*member).or_default();
-                if !routes.is_empty() {
+                let edges = model
+                    .chain(*member)
+                    .take_while(|kind| kind != anchor)
+                    .collect::<Vec<_>>();
+                let exclusive = need.is_exclusive();
+                for prior in earlier.iter() {
+                    if prior.member == *member {
+                        let prior_keyed = &prior.route;
+                        checks.extend(quote_spanned! { *span=>
+                            const _: () = ::core::assert!(
+                                !(#keyed && #prior_keyed),
+                                "overlapping keyed Under loans select the same member kind; merge the needs into one Under<A, List![...]>"
+                            );
+                        });
+                        continue;
+                    }
+                    if !exclusive && !prior.exclusive {
+                        continue;
+                    }
+                    let shared_edges = edges.iter().filter(|child| prior.edges.contains(child));
+                    let shared_keyed = shared_edges
+                        .map(|&child| {
+                            let parent = model.nodes[child]
+                                .parent
+                                .expect("a route edge has a parent");
+                            let route = member_route(model, parent, child);
+                            quote!(<#route as ::nitori_driver::need::MemberRoute>::HAS_KEYS)
+                        })
+                        .collect::<Vec<_>>();
+                    if shared_keyed.is_empty() {
+                        continue;
+                    }
                     checks.extend(quote_spanned! { *span=>
                         const _: () = ::core::assert!(
-                            !(#keyed && (#(#routes)||*)),
-                            "overlapping keyed Under loans select the same member kind; merge the needs into one Under<A, List![...]>"
+                            !(#(#shared_keyed)||*),
+                            "overlapping keyed Under loans traverse the same keyed layer with an exclusive need; merge into one Under and put any deeper Under in its member needs, anchored at that member"
                         );
                     });
                 }
-                routes.push(keyed);
+                earlier.push(KeyedLoan {
+                    member: *member,
+                    route: keyed,
+                    edges,
+                    exclusive,
+                });
                 visit(model, need, earlier, checks);
             }
             Selection::At { need, .. } | Selection::Capability { need, .. } => {
@@ -68,7 +109,7 @@ pub(super) fn check_keyed_members(model: &Model<'_>, selections: &[Selection<'_>
     }
 
     let mut checks = TokenStream::new();
-    let mut earlier = BTreeMap::new();
+    let mut earlier = Vec::new();
     for selection in selections {
         visit(model, selection, &mut earlier, &mut checks);
     }

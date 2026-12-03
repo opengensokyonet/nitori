@@ -66,9 +66,9 @@ composition! {
         nested_unders_one_member_at_a_time [NestedUndersOne] on [Conn1]
             needs [EachChild<ConnCore, SentRecords, Under<SentRecords, Ref<Planner>>>];
         a_plus_at_each_member_reads_above_it [PlusReadsAbove] on [Conn1]
-            needs [Under<ConnCore, List![Mut<SentRecords>, Under<ConnCore, Ref<LinkCore>>]>];
+            needs [Under<ConnCore, List![Mut<SentRecords>, Under<SentRecords, Ref<LinkCore>>]>];
         a_plus_one_member_at_a_time_reads_above_it [PlusReadsAboveOne] on [Conn1]
-            needs [List![Under<ConnCore, Mut<SentRecords>>, Under<ConnCore, Ref<LinkCore>>]];
+            needs [SequentialNeeds<List![Under<ConnCore, Ref<LinkCore>>, Under<ConnCore, Mut<SentRecords>>]>];
         a_locator_above_each_member_in_a_plus [LocateEntryInPlus] on [Conn1]
             needs [Under<ConnCore, List![OwnKey<LinkId>, Ref<LinkCore>, At<Credit, Ref<Credit>>]>];
         one_member_at_a_time_takes_above_it_exclusive [MutAboveOneAtATime] on [Conn1]
@@ -236,9 +236,13 @@ fn a_plus_at_each_member_reads_above_it() {
     let mut driver = walk_driver();
     let got = driver
         .operate_named()
-        .a_plus_at_each_member_reads_above_it(&KeyAddress::here(), |loan| {
-            loan.iter()
-                .map(|(key, list_pat![_records, links])| (*key, links.len()))
+        .a_plus_at_each_member_reads_above_it(&KeyAddress::here(), |mut loan| {
+            let total = loan
+                .iter()
+                .map(|(_, list_pat![_records, links])| links.len())
+                .sum();
+            loan.iter_mut()
+                .map(|(key, _)| (*key, total))
                 .collect::<Vec<_>>()
         })
         .unwrap();
@@ -250,15 +254,16 @@ fn a_plus_one_member_at_a_time_reads_above_it() {
     let mut driver = walk_driver();
     let got = driver
         .operate_named()
-        .a_plus_one_member_at_a_time_reads_above_it(
-            &KeyAddress::here(),
-            |list_pat![mut records, links]| {
+        .a_plus_one_member_at_a_time_reads_above_it(&KeyAddress::here(), |sequence| {
+            let (total, sequence) = sequence.next(|links| links.len());
+            let (paths, _) = sequence.next(|mut records| {
                 records
                     .iter_mut()
-                    .map(|(&key, _records)| (key, links.len()))
+                    .map(|(&key, _records)| (key, total))
                     .collect::<Vec<_>>()
-            },
-        )
+            });
+            paths
+        })
         .unwrap();
     assert_eq!(got, Some(vec![(PathKey(10), 3), (PathKey(20), 3)]));
 }

@@ -115,6 +115,9 @@ impl<X: 'static> Need for Ref<X> {
 /// A single loan can have only one keyed `Under` per member kind, even
 /// when different anchors reach that kind. To take several components at
 /// each member, put their needs in one `Under<A, List![...]>`.
+/// Two keyed loans also overlap if they traverse the same keyed edge and
+/// either loans a component exclusively there or below it. Merge them into
+/// one `Under`, anchoring a deeper `Under` at its member.
 pub struct Under<A, T>(PhantomData<fn() -> (A, T)>);
 impl<A: 'static, T: MemberNeed> Need for Under<A, T> {
     type View<'t, P: Pos> = T::Collected<'t, P>;
