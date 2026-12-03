@@ -10,7 +10,7 @@ use nitori_hetero::{List, list, list_pat};
 
 use super::fixture::clock;
 use crate::{
-    component::{ArgsOf, Build, Component, ComponentView, EndCause, Part, PartList},
+    component::{ArgsOf, Build, Component, EndCause, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor, ViewField},
     export_needs,
@@ -131,19 +131,13 @@ struct Primary {
 }
 #[export_needs]
 impl<O: Part<L>, L: PartList<L>> Component<O, L, Leaf> for Primary {
-    type Needs = List![Mut<Factory>];
+    type Needs = List![Mut<Self>, Mut<Factory>];
 
-    fn wake<P: Pos>(ComponentView { state: primary, .. }: ComponentView<'_, Self, Self::Needs, P>) {
+    fn wake<P: Pos>(list_pat![primary, _factory]: View<'_, Self::Needs, P>) {
         primary.wakes += 1;
     }
 
-    fn end<P: Pos>(
-        ComponentView {
-            state: primary,
-            needs: list_pat![factory],
-        }: ComponentView<'_, Self, Self::Needs, P>,
-        cause: EndCause<'_, u8>,
-    ) {
+    fn end<P: Pos>(list_pat![primary, factory]: View<'_, Self::Needs, P>, cause: EndCause<'_, u8>) {
         if let EndCause::Reason(reason) = cause {
             factory.ended.push((primary.token.id, *reason));
         }

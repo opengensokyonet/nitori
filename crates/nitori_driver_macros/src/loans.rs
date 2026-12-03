@@ -21,7 +21,6 @@ struct Input {
 enum Source {
     View(Type),
     Project(Type),
-    State(Type),
     Ancestors(Type),
     Storage(Type),
 }
@@ -52,7 +51,6 @@ mod kw {
     syn::custom_keyword!(storage);
     syn::custom_keyword!(ancestors);
     syn::custom_keyword!(project);
-    syn::custom_keyword!(state);
 }
 
 struct Field {
@@ -78,13 +76,8 @@ impl Parse for Input {
             Some(Source::Ancestors(source.parse()?))
         } else if source.peek(Token![@]) {
             source.parse::<Token![@]>()?;
-            if source.peek(kw::state) {
-                source.parse::<kw::state>()?;
-                Some(Source::State(source.parse()?))
-            } else {
-                source.parse::<kw::project>()?;
-                Some(Source::Project(source.parse()?))
-            }
+            source.parse::<kw::project>()?;
+            Some(Source::Project(source.parse()?))
         } else {
             Some(Source::View(source.parse()?))
         };
@@ -317,7 +310,7 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
         }
     }
     let (columns, positions) = columns_of(&branches)?;
-    let compatibility_type = matches!(source_ty, Some(Source::Project(_) | Source::State(_))).then(
+    let compatibility_type = matches!(source_ty, Some(Source::Project(_))).then(
         || quote!(#[allow(dead_code, reason = "the direct projection can bypass this loan type")]),
     );
 
@@ -349,16 +342,13 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
             let path = &column.field.path;
             match (kind, column.field.mode) {
                 (
-                    Source::View(_) | Source::Project(_) | Source::State(_) | Source::Ancestors(_),
+                    Source::View(_) | Source::Project(_) | Source::Ancestors(_),
                     Mode::Mut | Mode::Copy | Mode::Clone,
                 )
                 | (Source::Storage(_), Mode::Copy) => {
                     quote!(source.#(#path).*)
                 }
-                (
-                    Source::View(_) | Source::Project(_) | Source::State(_) | Source::Ancestors(_),
-                    Mode::Ref,
-                ) => {
+                (Source::View(_) | Source::Project(_) | Source::Ancestors(_), Mode::Ref) => {
                     quote!(&*source.#(#path).*)
                 }
                 (Source::Storage(_), Mode::Mut) => quote!(&mut source.#(#path).*),
@@ -366,7 +356,7 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
             }
         });
         let (constructor, source_type) = match kind {
-            Source::View(ty) | Source::Project(ty) | Source::State(ty) | Source::Ancestors(ty) => {
+            Source::View(ty) | Source::Project(ty) | Source::Ancestors(ty) => {
                 (quote!(from_view), quote!(#ty))
             }
             Source::Storage(ty) => (quote!(from_storage), quote!(&'a mut #ty)),

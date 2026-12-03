@@ -4,7 +4,7 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Error, Result, Type};
 
-use super::{Answers, Model, Projection, project_with_state};
+use super::{Answers, Model, Projection, project_needs};
 use crate::composition::{
     answer,
     declarations::spelling,
@@ -16,7 +16,6 @@ pub(super) fn project(
     answers: &Answers,
     origin: usize,
     needs: &Needs,
-    component_state: bool,
     firing: &[String],
 ) -> Result<Option<Projection>> {
     for need in &needs.items {
@@ -28,7 +27,7 @@ pub(super) fn project(
         else {
             continue;
         };
-        if component_state || needs.items.len() != 1 {
+        if needs.items.len() != 1 {
             return Err(diagnostic(
                 &need.declared,
                 Error::new_spanned(
@@ -96,8 +95,7 @@ fn branches(
     let reborrow = reborrow();
     for (index, branch) in items(list)?.iter().enumerate().rev() {
         let needs = Needs::parse(branch, Type::clone)?;
-        let Projection { position, body } =
-            project_with_state(model, answers, origin, &needs, None, firing)?;
+        let Projection { position, body } = project_needs(model, answers, origin, &needs, firing)?;
         positions.push(position);
         table = quote!((
             |state| {
@@ -154,8 +152,7 @@ fn fire(
             reaction,
             super::super::NeedsFor::Reaction(point),
         )?;
-        let Projection { position, body } =
-            project_with_state(model, answers, origin, &needs, None, &firing)?;
+        let Projection { position, body } = project_needs(model, answers, origin, &needs, &firing)?;
         run.push(quote! {{
             type __NitoriPlan = #reaction;
             #reborrow

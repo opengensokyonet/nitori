@@ -19,9 +19,7 @@ use std::{
 use nitori_call::{LentAccess, call};
 use nitori_driver::{
     call::{CallFamily, CallKind, Composition, LoanHost, LoanNeeds},
-    component::{
-        ArgsOf, Build, Component, ComponentView, EndCause, FindArgs, Part, PartList, part_args,
-    },
+    component::{ArgsOf, Build, Component, EndCause, FindArgs, Part, PartList, part_args},
     composition,
     driver::{Driver, Edit, HandlerFor, OperateError, ViewField},
     export_needs,
@@ -152,8 +150,9 @@ impl<L: PartList<L>> Build<Core, L, Conn> for Hub {
 }
 #[export_needs]
 impl<L: PartList<L>> Component<Core, L, Conn> for Hub {
-    fn end<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>, cause: EndCause<'_, ()>) {
-        note(format!("end hub {cause:?} ended={}", view.state.ended));
+    type Needs = Ref<Self>;
+    fn end<P: Pos>(view: View<'_, Self::Needs, P>, cause: EndCause<'_, ()>) {
+        note(format!("end hub {cause:?} ended={}", view.ended));
     }
 }
 
@@ -216,19 +215,15 @@ impl<L> Component<Core, L, Stream> for Flow
 where
     L: PartList<L> + FindArgs<Audit, L> + 'static,
 {
-    type Needs = List![At<Hub, Mut<Tally>>];
-    fn wake<P: Pos>(
-        ComponentView {
-            state,
-            needs: list_pat![tally],
-        }: ComponentView<'_, Self, Self::Needs, P>,
-    ) {
+    type Needs = List![Mut<Self>, At<Hub, Mut<Tally>>];
+    fn wake<P: Pos>(list_pat![state, tally]: View<'_, Self::Needs, P>) {
         state.credit = (state.credit + 1).min(state.limit);
         tally.flow_wakes += 1;
         note(format!("wake flow {} credit={}", state.id, state.credit));
     }
-    fn end<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>, cause: EndCause<'_, ()>) {
-        note(format!("end flow {} {cause:?}", view.state.id));
+    fn end<P: Pos>(view: View<'_, Self::Needs, P>, cause: EndCause<'_, ()>) {
+        let list_pat![state, _tally] = view;
+        note(format!("end flow {} {cause:?}", state.id));
     }
 }
 

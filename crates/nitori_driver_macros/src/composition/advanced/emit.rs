@@ -198,12 +198,7 @@ fn key_name(kind: usize) -> Ident {
     format_ident!("_key_{kind}")
 }
 
-pub(super) fn projection(
-    model: &Model<'_>,
-    origin: usize,
-    plan: &Plan<'_>,
-    state: Option<Column>,
-) -> TokenStream {
+pub(super) fn projection(model: &Model<'_>, origin: usize, plan: &Plan<'_>) -> TokenStream {
     let composition = &model.composition.name;
     let origin_index = format_ident!("_origin");
     let slots = (0..plan.needs.len())
@@ -219,13 +214,12 @@ pub(super) fn projection(
         let var = kind_context(i);
         quote!(let #var = ::nitori_driver::driver::kind_operation_context::<#composition, #kind, _>(&_contexts);)
     });
-    let context_only = state.is_none()
-        && plan.needs.iter().all(|need| {
-            matches!(
-                need,
-                Selection::Requests(_) | Selection::Clock(_) | Selection::Wakes(_)
-            )
-        });
+    let context_only = plan.needs.iter().all(|need| {
+        matches!(
+            need,
+            Selection::Requests(_) | Selection::Clock(_) | Selection::Wakes(_)
+        )
+    });
     let values = quote!(::nitori_driver::need::LoanValues::into_view(
         ::nitori_driver::nitori_hetero::list![#(#values),*]
     ));
@@ -259,19 +253,6 @@ pub(super) fn projection(
             }
         }
     };
-    let result = match state {
-        Some(state) => {
-            let name = column_name(state, "field");
-            let kind = &model.nodes[state.kind].view.kind;
-            quote!(::nitori_driver::component::ComponentView {
-                state: ::nitori_driver::driver::expect_live_plan::<#kind, __NitoriPlan, _>(
-                    #name[#origin_index].take(), "component state projection"
-                ),
-                needs: #values,
-            })
-        }
-        None => values,
-    };
     quote! {
         #(let mut #point_names = ::nitori_driver::driver::ProjectionVec::new();)*
         {
@@ -286,7 +267,7 @@ pub(super) fn projection(
         #tree
         let _contexts = ::nitori_driver::driver::operation_context::<#composition>(context);
         #(#contexts)*
-        Some(#result)
+        Some(#values)
     }
 }
 

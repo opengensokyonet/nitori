@@ -13,8 +13,8 @@
 //! calls: [`build`](Build::build) when the node is added,
 //! [`wake`](Component::wake) when the component's waker is woken,
 //! [`end`](Component::end) when the node ends. Each is lent a view, as a
-//! call is: `wake` and `end` the component itself, exclusive, then its
-//! [`Needs`](Component::Needs) at its node ([`ComponentView`]); `build`
+//! call is: `wake` and `end` their declared [`Needs`](Component::Needs) at
+//! the component's node, and `build`
 //! its [`BuildNeeds`](Build::BuildNeeds), taken at the new node from
 //! the nodes above it, which are there already: its own key is
 //! [`OwnKey`](crate::need::OwnKey), the components of the parent and above
@@ -306,49 +306,6 @@ impl<O: Part<L>, L, Parts: FindArgs<O, L>, Layout> FindArgs<O, L>
         Parts::find(args)
     }
 }
-/// The view a component's [`wake`](Component::wake) and
-/// [`end`](Component::end) are lent for `'a`: the component's state and
-/// its declared needs at the position `P`.
-///
-/// Destructure `state` together with the shape given by the need:
-///
-/// ```
-/// use nitori_driver::{
-///     component::ComponentView,
-///     need::{Members, Mut, Pos, Ref, Under},
-///     nitori_hetero::{List, list_pat},
-/// };
-///
-/// fn scalar<P: Pos>(ComponentView { state, needs }: ComponentView<'_, u32, Mut<u32>, P>) {
-///     *state += *needs;
-/// }
-///
-/// fn segmented<P: Pos>(
-///     ComponentView { state, needs: list_pat![limit, used] }:
-///         ComponentView<'_, u32, List![Ref<u32>, Mut<u32>], P>,
-/// ) {
-///     *used += (*state).min(*limit);
-/// }
-///
-/// struct Budget;
-///
-/// fn drain<P: Pos>(
-///     ComponentView { state, mut needs }: ComponentView<'_, u32, Under<Budget, Mut<u32>>, P>,
-/// ) {
-///     *state = 0;
-///     for (_, remaining) in needs.iter_mut() {
-///         *state += **remaining;
-///         **remaining = 0;
-///     }
-/// }
-/// ```
-pub struct ComponentView<'a, C, N: Need, P: Pos> {
-    /// The component's own state, borrowed exclusively.
-    pub state: &'a mut C,
-    /// The view of the component's declared needs.
-    pub needs: View<'a, N, P>,
-}
-
 /// Why a node ends, as its components' [`end`](Component::end) is told;
 /// `R` is its kind's reason ([`NodeKind::EndReason`]).
 #[derive(Debug, PartialEq, Eq)]
@@ -374,25 +331,72 @@ impl<R> Copy for EndCause<'_, R> {}
 /// default. Each operation is generic over the position `P` of its needs,
 /// as a call is over the structure: the driver gives the position it
 /// inferred where the structure is known.
+///
+/// To use the component's own state, declare `Mut<Self>` or `Ref<Self>` in
+/// `Needs`. If more than one part provides the type, qualify the need with
+/// [`FromPart`](crate::need::FromPart). To notify other components after
+/// changing state, put [`Fire`](crate::need::Fire) in a later branch of
+/// [`SequentialNeeds`](crate::need::SequentialNeeds), passing the result
+/// from the first branch as a local value.
+///
+/// Destructure the view according to the declared need:
+///
+/// ```
+/// use nitori_driver::{
+///     need::{Members, Mut, Pos, Ref, Under, View},
+///     nitori_hetero::{List, list_pat},
+/// };
+///
+/// struct Total(u32);
+/// struct Limit(u32);
+/// struct Budget;
+///
+/// fn scalar<P: Pos>(total: View<'_, Mut<Total>, P>) {
+///     total.0 += 1;
+/// }
+///
+/// fn capped<P: Pos>(list_pat![total, limit]: View<'_, List![Mut<Total>, Ref<Limit>], P>) {
+///     total.0 = (total.0 + 1).min(limit.0);
+/// }
+///
+/// fn drain<P: Pos>(
+///     list_pat![total, mut members]: View<'_, List![Mut<Total>, Under<Budget, Mut<u32>>], P>,
+/// ) {
+///     for (_, remaining) in members.iter_mut() {
+///         total.0 += **remaining;
+///         **remaining = 0;
+///     }
+/// }
+/// ```
+///
+/// With empty needs the view has no component state:
+///
+/// ```compile_fail,E0609
+/// use nitori_driver::{
+///     component::{Component, Part, PartList},
+///     need::{Pos, View},
+///     structure::NodeKind,
+/// };
+///
+/// struct Counter(u32);
+///
+/// impl<O: Part<L>, L: PartList<L>, K: NodeKind> Component<O, L, K> for Counter {
+///     fn wake<P: Pos>(view: View<'_, Self::Needs, P>) {
+///         view.0 += 1;
+///     }
+/// }
+/// ```
 pub trait Component<O: Part<L>, L: PartList<L>, K: NodeKind>: Sized + 'static {
     /// What [`wake`](Component::wake) and [`end`](Component::end) take
-    /// around the node besides the component: needs, lent at the node;
-    /// none by default.
+    /// at the node. Defaults to an empty list.
     type Needs: Need = List0;
     /// The component's waker was woken.
-    fn wake<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>) {
-        let _ = view;
-    }
+    fn wake<P: Pos>(_view: View<'_, Self::Needs, P>) {}
     /// The node ends for `cause`, after every descendant has ended.
     /// Its [`NodeEnding`](crate::react::NodeEnding) reactions have run and
     /// its calls have been dropped. After all its components have ended,
     /// the driver removes the node, dropping its components.
-    fn end<P: Pos>(
-        view: ComponentView<'_, Self, Self::Needs, P>,
-        cause: EndCause<'_, K::EndReason>,
-    ) {
-        let _ = (view, cause);
-    }
+    fn end<P: Pos>(_view: View<'_, Self::Needs, P>, _cause: EndCause<'_, K::EndReason>) {}
 }
 
 /// Construct one component or a list of components in the share of part

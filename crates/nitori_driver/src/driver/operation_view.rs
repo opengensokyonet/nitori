@@ -127,12 +127,6 @@ macro_rules! __compose_root_view {
                 $field_vis $name: $crate::need::ComponentWaker,)*)*
         }
 
-        $crate::__compose_local_components!(
-            [$q; $root; $view; $storage; [$([$($name),*])*]]
-            [$([$($name: $ty,)*])*]
-            |root, _at| { root.into_data() }
-        );
-
         impl $crate::driver::OperationView<$root> for $q {
             type View<'a> = $view<'a>;
 
@@ -177,72 +171,6 @@ macro_rules! __compose_root_view {
                 }
             }
         }
-    };
-}
-
-/// Supplies the local fields when the composition uses a hand-written view.
-#[doc(hidden)]
-pub trait OperationRow<'a, Q: crate::driver::OperationView<K>, K: crate::structure::NodeKind> {
-    /// Borrows the row where the operation runs.
-    fn __project_components(source: crate::driver::Projection<'a, '_, Q, K>)
-    -> Option<Q::View<'a>>;
-}
-
-impl<'a, Q: crate::driver::OperationView<K>, K: crate::structure::NodeKind> OperationRow<'a, Q, K>
-    for Q::View<'a>
-{
-    fn __project_components(
-        source: crate::driver::Projection<'a, '_, Q, K>,
-    ) -> Option<Q::View<'a>> {
-        Q::view(source.root, source.at, source.context)
-    }
-}
-
-// The local components can be projected without borrowing context or
-// constructing the enclosing view and its ancestors.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __compose_local_components {
-    ($definition:tt $rows:tt |$root:ident, $at:ident| $row:block) => {
-        $crate::__compose_local_components!(@fields $definition [|$root, $at| $row] []; $rows);
-    };
-    (@fields $definition:tt $body:tt [$($fields:tt)*]; [[$($row:tt)*] $($rest:tt)*]) => {
-        $crate::__compose_local_components!(
-            @fields $definition $body [$($fields)* $($row)*]; [$($rest)*]
-        );
-    };
-    (@fields $definition:tt $body:tt []; []) => {};
-    (
-        @fields [$q:ty; $kind:ty; $view:ident; $storage:tt; $rows:tt]
-        [|$root:ident, $at:ident| $row:block]
-        [$($name:ident: $ty:ty,)+]; []
-    ) => {
-        $crate::__compose_local_components!(
-            @declare [$q; $kind; $view; $storage; $rows]
-            [$($name: $ty),+] |$root, $at| $row
-        );
-    };
-    (
-        @declare [$q:ty; $kind:ty; $view:ident; $storage:tt; [$([$($field:ident),*])*]]
-        [$($name:ident: $ty:ty),+] |$root:ident, $at:ident| $row:block
-    ) => {
-        const _: () = {
-            #[allow(dead_code)]
-            struct Components<'a> {
-                $(pub $name: &'a mut $ty,)+
-            }
-
-            impl<'a> $view<'a> {
-                fn __project_components(
-                    $crate::driver::Projection { root: $root, at: $at, context: _ }:
-                        $crate::driver::Projection<'a, '_, $q, $kind>,
-                ) -> ::core::option::Option<Components<'a>> {
-                    let data = $row;
-                    $crate::__bind_operation_fields!(data, $storage; $([$($field),*]),*);
-                    Some(Components { $($name,)+ })
-                }
-            }
-        };
     };
 }
 

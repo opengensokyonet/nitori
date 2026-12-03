@@ -19,12 +19,12 @@ use super::{
     fixture::{clock, note, notes},
 };
 use crate::{
-    component::{ArgsOf, Build, Component, ComponentView, EndCause, Part, PartList},
+    component::{ArgsOf, Build, Component, EndCause, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor, ViewField},
     export_needs,
     id::Numbered,
-    need::{OwnKey, Pos, View},
+    need::{OwnKey, Pos, Ref, View},
     part,
     request::{HandleRequest, NodeRequest},
     structure::{KeyAddress, NodeKind, SlotVec},
@@ -94,8 +94,8 @@ impl<L: PartList<L>> Build<Deep, L, Bud> for Mark {
 
 #[export_needs]
 impl<L: PartList<L>> Component<Deep, L, Bud> for Mark {
-    fn end<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>, cause: EndCause<'_, ()>) {
-        let me = view.state;
+    type Needs = Ref<Self>;
+    fn end<P: Pos>(me: View<'_, Self::Needs, P>, cause: EndCause<'_, ()>) {
         note(format!("end bud {} {cause:?}", me.key));
     }
 }

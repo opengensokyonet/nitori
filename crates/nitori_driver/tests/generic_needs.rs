@@ -13,7 +13,7 @@ use nitori_call::{LentAccess, call};
 use nitori_driver::{
     __private::calls::StillClock,
     call::{CallFamily, CallKind, ClockOf, Composition, Declared, LoanNeeds, PriorityOf, RootOf},
-    component::{ArgsOf, Build, Component, ComponentView, Part, PartList},
+    component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor, ViewField, child_key_step},
     export_needs,
@@ -91,8 +91,9 @@ impl<L: PartList<L>> Build<Fields, L, Root> for WakeCount {
 
 #[export_needs]
 impl<L: PartList<L>> Component<Fields, L, Root> for WakeCount {
-    fn wake<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>) {
-        view.state.0 += 1;
+    type Needs = Mut<Self>;
+    fn wake<P: Pos>(view: View<'_, Self::Needs, P>) {
+        view.0 += 1;
     }
 }
 

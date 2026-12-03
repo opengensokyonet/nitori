@@ -14,7 +14,7 @@ use nitori_hetero::list::{
 
 use super::{
     CallKind, Comp, Composition, ContextOf, Declared, KindOpsInternal, KindsOf, Lent, Loan,
-    NoNeeds, PartsOf, PriorityOf, RootMut, RootNode, RootOf, RunsOn,
+    NoNeeds, PartsOf, PriorityOf, RootNode, RootOf, RunsOn,
     host::CallHost,
     kinds::{KindsOnce, ListRest},
     lending::LendCall,
@@ -25,7 +25,7 @@ use nitori_hetero::list::List0;
 use crate::{
     capability::contribution::{ListedKnown, OwnListedOnce},
     component::{
-        ArgsOf, Component, ComponentView, EndCause, Part, PartsNumbered,
+        ArgsOf, Component, EndCause, Part, PartsNumbered,
         construction::{BuildRootShares, build_root},
     },
     driver::{
@@ -33,12 +33,11 @@ use crate::{
         RunLifecycle, checked_plan_result, missing_live_plan,
     },
     id::{NumberValue, Numbered, number_of},
-    need::{EmptyPos, Need, Pos},
+    need::Pos,
     react::{NodeEnding, NodeStarted},
     request::{HandleRequest, NodeRequest, UndeliveredReason},
     structure::{
-        ChildrenOf, KeyAddress, KindFor, MoveError, Node, NodeIdent, NodeKind, OccupiedError,
-        RouteInfo,
+        ChildrenOf, KindFor, MoveError, Node, NodeIdent, NodeKind, OccupiedError, RouteInfo,
         route::{AddressOf, InKid, IsSelf, Locate},
     },
 };
@@ -227,63 +226,6 @@ pub trait ProveChildren<Q, I> {
     type Out;
 }
 type ComponentNeeds<Q, K, O, C> = <C as Component<O, PartsOf<Q>, K>>::Needs;
-
-/// The named loan of a component's wake and end operations at a node kind.
-#[doc(hidden)]
-pub trait BindComponent<Q, K, O, C>
-where
-    Q: Composition,
-    K: NodeKind,
-    O: Part<PartsOf<Q>>,
-    C: Component<O, PartsOf<Q>, K>,
-{
-    /// The position at which this declaration lends the component's inputs.
-    type Position: Pos = EmptyPos;
-
-    /// Borrows the component and its needs at the given address. Only a
-    /// missing node gives `None`. A component that can run without one of
-    /// its inputs represents its absence in the view.
-    fn bind<R>(
-        root: RootMut<'_, Q>,
-        at: &KeyAddress<RootOf<Q>, K>,
-        context: &mut ContextOf<Q>,
-        f: impl for<'a> FnOnce(ComponentView<'a, C, ComponentNeeds<Q, K, O, C>, Self::Position>) -> R,
-    ) -> Option<R>;
-}
-
-/// A component projection generated from the composition's named fields.
-#[doc(hidden)]
-pub trait ComponentProjection<K: NodeKind, Marker, Owner, State: 'static>: Composition {
-    /// The inputs declared alongside the component.
-    type Needs: Need;
-    /// The position at which this projection lends the component's inputs.
-    type Position: Pos = EmptyPos;
-
-    /// Selects the component and its inputs. Only a missing node gives `None`.
-    fn project<'a>(
-        source: crate::driver::Projection<'a, '_, Self, K>,
-    ) -> Option<ComponentView<'a, State, Self::Needs, Self::Position>>;
-}
-
-impl<Q, K, O, C, Marker> BindComponent<Q, K, O, C> for Marker
-where
-    Q: ComponentProjection<K, Marker, O, C, Needs = ComponentNeeds<Q, K, O, C>>,
-    K: NodeKind,
-    O: Part<PartsOf<Q>>,
-    C: Component<O, PartsOf<Q>, K>,
-    Marker: crate::driver::GeneratedProjection,
-{
-    type Position = Q::Position;
-
-    fn bind<R>(
-        root: RootMut<'_, Q>,
-        at: &KeyAddress<RootOf<Q>, K>,
-        context: &mut ContextOf<Q>,
-        f: impl for<'a> FnOnce(ComponentView<'a, C, ComponentNeeds<Q, K, O, C>, Self::Position>) -> R,
-    ) -> Option<R> {
-        Q::project(crate::driver::Projection { root, at, context }).map(f)
-    }
-}
 
 // ------------------------------------------------------------------ building
 
@@ -646,7 +588,7 @@ where
     (RootOf<Q>, RouteOf<Q, K>): AddressOf<FkOf<Q, K>, Kind0 = RootOf<Q>, Target = K>,
     O: Part<PartsOf<Q>>,
     C: Component<O, PartsOf<Q>, K>,
-    Marker: BindComponent<Q, K, O, C>,
+    Marker: super::BindLoan<Q, K, ComponentNeeds<Q, K, O, C>>,
 {
     fn wake(root: &mut RootNode<Q>, at: &FkOf<Q, K>, cx: &mut ContextOf<Q>) -> Option<()> {
         let address = <(RootOf<Q>, RouteOf<Q, K>) as AddressOf<_>>::address(at);

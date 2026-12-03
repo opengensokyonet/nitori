@@ -80,17 +80,13 @@ impl<'a> Plan<'a> {
         answers: &'a Answers,
         origin: usize,
         needs: &Needs,
-        state: Option<Column>,
     ) -> Result<Self> {
         let mut result = Self {
             answers,
             expanding: Vec::new(),
             has_contribution: false,
             needs: Vec::new(),
-            fields: state
-                .into_iter()
-                .map(|column| (column, Borrow::Exclusive))
-                .collect(),
+            fields: BTreeMap::new(),
             wakers: BTreeSet::new(),
         };
         for need in &needs.items {

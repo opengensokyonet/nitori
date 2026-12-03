@@ -15,7 +15,6 @@ pub(super) fn project(
     answers: &Answers,
     origin: usize,
     inputs: &Needs,
-    component_state: bool,
     firing: &[String],
 ) -> Result<Option<Projection>> {
     for need in &inputs.items {
@@ -26,7 +25,7 @@ pub(super) fn project(
             continue;
         };
         let result = (|| {
-            if component_state || inputs.items.len() != 1 {
+            if inputs.items.len() != 1 {
                 return Err(Error::new_spanned(&need.resolved, "EachChild holds the tree while reborrowing its children and must be the only input"));
             }
             let (anchor, _) = component(model, origin, anchor, None)?;
@@ -62,7 +61,7 @@ fn build(
     let Projection {
         position: inner_position,
         body: inner_body,
-    } = super::project_with_state(model, answers, child, &inputs, None, firing)?;
+    } = super::project_needs(model, answers, child, &inputs, firing)?;
     let scope_position = quote!(::nitori_driver::need::ChildScopePosition<#q, #anchor_kind, #child_kind, #inner_position>);
     let position = if list {
         quote!(::nitori_driver::nitori_hetero::List![#scope_position])

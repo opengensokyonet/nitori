@@ -13,12 +13,12 @@ use std::{
 };
 
 use nitori_driver::{
-    component::{ArgsOf, Build, Component, ComponentView, EndCause, Part, PartList},
+    component::{ArgsOf, Build, Component, EndCause, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor, ViewField},
     export_needs,
     id::Numbered,
-    need::{Mut, OwnKey, Pos, View, WakerOf},
+    need::{Mut, OwnKey, Pos, Ref, View, WakerOf},
     nitori_hetero::{List, list, list::List0, list_pat},
     part,
     request::{HandleRequest, NodeRequest},
@@ -199,17 +199,15 @@ impl<L: PartList<L>> Component<Run, L, Leaf> for Alarm {
     // Match the spelling registered by the timer part.
     #[rustfmt::skip]
     type Needs = List![
+        Ref<Self>,
         Mut<nitori_driver_timer::TimerTable<
             nitori_driver::call::ClockOf<AlarmDriver>,
             nitori_driver::call::PriorityOf<AlarmDriver>
         >>,
         WakerOf<Alarm>
     ];
-    fn wake<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>) {
-        let ComponentView {
-            state: me,
-            needs: list_pat![table, waker],
-        } = view;
+    fn wake<P: Pos>(view: View<'_, Self::Needs, P>) {
+        let list_pat![me, table, waker] = view;
         LOG.with(|l| l.borrow_mut().push(me.0));
         let next = NEXT.with(|n| {
             let mut n = n.borrow_mut();
@@ -219,11 +217,8 @@ impl<L: PartList<L>> Component<Run, L, Leaf> for Alarm {
             table.set(at, &waker, Level::Low);
         }
     }
-    fn end<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>, _: EndCause<'_, ()>) {
-        let ComponentView {
-            needs: list_pat![table, waker],
-            ..
-        } = view;
+    fn end<P: Pos>(view: View<'_, Self::Needs, P>, _: EndCause<'_, ()>) {
+        let list_pat![_me, table, waker] = view;
         if CLEAR_ON_END.with(|c| c.get()) {
             table.clear(&waker);
         }

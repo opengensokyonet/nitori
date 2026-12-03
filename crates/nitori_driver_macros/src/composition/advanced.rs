@@ -174,7 +174,7 @@ pub(super) fn project(
     needs: &Needs,
     marker: &TokenStream,
 ) -> Result<Projection> {
-    let projected = project_with_state(model, answers, origin, needs, None, &[])?;
+    let projected = project_needs(model, answers, origin, needs, &[])?;
     Ok(with_marker(projected, marker))
 }
 
@@ -187,25 +187,6 @@ fn with_marker(Projection { position, body }: Projection, marker: &TokenStream) 
             #body
         },
     }
-}
-
-pub(super) fn project_component(
-    model: &Model<'_>,
-    answers: &Answers,
-    origin: usize,
-    needs: &Needs,
-    slot: usize,
-) -> Result<Projection> {
-    let marker = &model.nodes[origin].components[slot].plan;
-    let projected = project_with_state(
-        model,
-        answers,
-        origin,
-        needs,
-        Some(resolve::Column { kind: origin, slot }),
-        &[],
-    )?;
-    Ok(with_marker(projected, &quote!(#marker)))
 }
 
 // These views retain the tree and context so they can make later short
@@ -233,7 +214,6 @@ fn relocate_holding(
     model: &Model<'_>,
     answers: &Answers,
     needs: &Needs,
-    component_state: bool,
     firing: &[String],
 ) -> Result<Option<Projection>> {
     for need in &needs.items {
@@ -247,7 +227,7 @@ fn relocate_holding(
             continue;
         }
         let result = (|| {
-            if component_state || needs.items.len() != 1 {
+            if needs.items.len() != 1 {
                 return Err(Error::new_spanned(
                     &need.resolved,
                     "an At that holds the tree between short borrows must be the only input",
@@ -259,7 +239,7 @@ fn relocate_holding(
             let kind = &model.nodes[target].view.kind;
             let inputs = Needs::parse(inner, Type::clone)?;
             let Projection { position, body } =
-                project_with_state(model, answers, target, &inputs, None, firing)?;
+                project_needs(model, answers, target, &inputs, firing)?;
             let position = quote!(::nitori_driver::need::TreePosition<::nitori_driver::need::Single, #position>);
             let position = if needs.list {
                 quote!(::nitori_driver::nitori_hetero::List![#position])
@@ -283,34 +263,29 @@ fn relocate_holding(
     Ok(None)
 }
 
-fn project_with_state(
+fn project_needs(
     model: &Model<'_>,
     answers: &Answers,
     origin: usize,
     needs: &Needs,
-    state: Option<resolve::Column>,
     firing: &[String],
 ) -> Result<Projection> {
-    if let Some(projected) = relocate_holding(model, answers, needs, state.is_some(), firing)? {
+    if let Some(projected) = relocate_holding(model, answers, needs, firing)? {
         return Ok(projected);
     }
-    if let Some(projected) =
-        branches::project(model, answers, origin, needs, state.is_some(), firing)?
-    {
+    if let Some(projected) = branches::project(model, answers, origin, needs, firing)? {
         return Ok(projected);
     }
-    if let Some(projected) =
-        sequence::project(model, answers, origin, needs, state.is_some(), firing)?
-    {
+    if let Some(projected) = sequence::project(model, answers, origin, needs, firing)? {
         return Ok(projected);
     }
-    let resolved = resolve::Plan::new(model, answers, origin, needs, state)?;
-    if state.is_none() && !model.legacy && !uses_tree(model, origin, needs) {
+    let resolved = resolve::Plan::new(model, answers, origin, needs)?;
+    if !model.legacy && !uses_tree(model, origin, needs) {
         return flat_projection(model, origin, needs);
     }
     let position = emit::top_position(model, &resolved.needs, needs.list);
-    let body = emit::projection(model, origin, &resolved, state);
-    let body = if let Some((keyed, direct)) = fixed::projection(model, origin, &resolved, state) {
+    let body = emit::projection(model, origin, &resolved);
+    let body = if let Some((keyed, direct)) = fixed::projection(model, origin, &resolved) {
         quote!(if !(#keyed) { #direct } else { #body })
     } else {
         body

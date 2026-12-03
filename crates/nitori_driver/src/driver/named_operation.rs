@@ -236,26 +236,59 @@ macro_rules! __compose_operations {
         $crate::__compose_operations!(@register [$q; $vis $ops; $operation_mode] $($tail)*);
     };
     (
-        @register [$q:ty; $vis:vis $ops:ident; $operation_mode:ident]
+        @register [$q:ty; $vis:vis $ops:ident; migration]
         component [$plan:ident] owner [$owner:ty] state [$component:ty]
-        on [$kind:ty] $body:tt
+        on [$kind:ty] { |$root:ident, $at:ident, $context:ident| $body:block }
         $($tail:tt)*
     ) => {
-        $crate::__compose_component_plan!([$q; $vis] [$plan] owner [$owner] state [$component]
-            on [$kind] $body);
-        $crate::__compose_operations!(@register [$q; $vis $ops; $operation_mode] $($tail)*);
+        /// Migration compatibility. Remove at the end of phase 3.
+        #[doc(hidden)]
+        $vis struct $plan;
+
+        $crate::__compose_operations! {
+            @register [$q; $vis $ops; migration]
+            call [$plan] needs [$crate::__compose_operations!(@component_needs [$q, $kind, $owner, $component])]
+            on [$kind] {
+                |$root, $at, $context, f| {
+                    #[allow(unused_mut)]
+                    let mut $root = $root;
+                    (move || $body)().map(f)
+                }
+            }
+            $($tail)*
+        }
     };
     (
-        @register [$q:ty; $vis:vis $ops:ident; $operation_mode:ident]
+        @register [$q:ty; $vis:vis $ops:ident; migration]
         component [$plan:ident] [$union:ident] owner [$owner:ty] state [$component:ty]
-        on [$kind:ty] from [$source:ty] $(output [$output:ident])? { $($branch:tt)* }
+        on [$kind:ty] from [$source:ty] $(output [$output:ident])? {
+            $method:ident $branch:ident {
+                mut $state:ident : $state_ty:ty
+                $(, $mode:ident $($field:ident).+ $(as $binding:ident)? : $ty:ty)*
+                $(,)?
+            }
+        }
         $($tail:tt)*
     ) => {
-        $crate::__compose_component_plan!(
-            [$q; $vis] [$plan] [$union] owner [$owner] state [$component]
-            on [$kind] from [$source] $(output [$output])? { $($branch)* }
-        );
-        $crate::__compose_operations!(@register [$q; $vis $ops; $operation_mode] $($tail)*);
+        /// Migration compatibility. Remove at the end of phase 3.
+        #[doc(hidden)]
+        $vis struct $plan;
+
+        // The old leading state field is a marker. Like any other loan, only
+        // the fields listed as inputs are borrowed.
+        $crate::__compose_operations! {
+            @register [$q; $vis $ops; migration]
+            call [$plan] [$union] needs [$crate::__compose_operations!(@component_needs [$q, $kind, $owner, $component])]
+            on [$kind] from [$source] $(output [$output])? {
+                $method $branch { $($mode $($field).+ $(as $binding)? : $ty),* }
+            }
+            $($tail)*
+        }
+    };
+    (@component_needs [$q:ty, $kind:ty, $owner:ty, $component:ty]) => {
+        <$component as $crate::component::Component<
+            $owner, $crate::call::PartsOf<$q>, $kind
+        >>::Needs
     };
     (@register $target:tt handler $($declaration:tt)+) => {
         $crate::__compose_operations!(@register $target call $($declaration)+);

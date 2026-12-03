@@ -13,10 +13,7 @@ use super::fixtures::*;
 use crate::{
     call::tests::contributed as wire,
     capability::Contribution,
-    component::{
-        ArgsOf, Build, Component, ComponentView, EndCause, FindArgs, Held, Part, PartList,
-        part_args,
-    },
+    component::{ArgsOf, Build, Component, EndCause, FindArgs, Held, Part, PartList, part_args},
     export_needs,
     id::Numbered,
     need::{Members, Mut, OwnKey, Pos, Ref, Under, View},
@@ -127,12 +124,9 @@ impl<O: Part<L>, L, K: NodeKind> Component<O, L, K> for LinkCore
 where
     L: PartList<L> + FindArgs<Loss, L>,
 {
-    type Needs = List![Ref<Keys>, Mut<RecoveryFactory>];
-    fn wake<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>) {
-        let ComponentView {
-            state: me,
-            needs: list_pat![keys, factory],
-        } = view;
+    type Needs = List![Mut<Self>, Ref<Keys>, Mut<RecoveryFactory>];
+    fn wake<P: Pos>(view: View<'_, Self::Needs, P>) {
+        let list_pat![me, keys, factory] = view;
         me.rx += keys.epoch;
         factory.made += 1;
     }
@@ -160,12 +154,9 @@ impl<L: PartList<L>> Build<Core, L, LinkPath> for Planner {
 
 #[export_needs]
 impl<L: PartList<L>> Component<Core, L, LinkPath> for Planner {
-    type Needs = List![Ref<LinkCore>];
-    fn end<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>, cause: EndCause<'_, u8>) {
-        let ComponentView {
-            state: me,
-            needs: list_pat![core],
-        } = view;
+    type Needs = List![Ref<Self>, Ref<LinkCore>];
+    fn end<P: Pos>(view: View<'_, Self::Needs, P>, cause: EndCause<'_, u8>) {
+        let list_pat![me, core] = view;
         log(format!("end {cause:?} pn={} rx={}", me.next_pn, core.rx));
     }
 }

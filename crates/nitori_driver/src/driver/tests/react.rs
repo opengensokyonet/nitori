@@ -733,7 +733,7 @@ pub(super) mod dropped_requests {
 
     use super::*;
     use crate::{
-        component::{ArgsOf, Build, Component, ComponentView, EndCause, PartList},
+        component::{ArgsOf, Build, Component, EndCause, PartList},
         need::OwnAddress,
         request::UndeliveredReason,
         structure::NodeKind,
@@ -842,9 +842,9 @@ pub(super) mod dropped_requests {
             Requests<NodeRequest<Top, Leaf>>,
         ];
 
-        fn end<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>, cause: EndCause<'_, u8>) {
+        fn end<P: Pos>(view: View<'_, Self::Needs, P>, cause: EndCause<'_, u8>) {
             assert_eq!(cause, EndCause::Dropped);
-            let list_pat![at, tops, leaves] = view.needs;
+            let list_pat![at, tops, leaves] = view;
             leaves.push(NodeRequest::new(at, 3));
             tops.push(NodeRequest::new(KeyAddress::here(), TopAsk::Note(4)));
         }

@@ -19,7 +19,7 @@ use nitori_driver::{
     capability::{
         Capability, Contribute, Contribution, ContributionOf, EachRun, PartContribution, PartNeeds,
     },
-    component::{ArgsOf, Build, Component, ComponentView, Part, PartList},
+    component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor, ShortContribution, ViewField, child_key_step},
     export_needs,
@@ -173,16 +173,14 @@ impl<L: PartList<L>> Component<Fields, L, OptionalChild> for OptionalValue {}
 #[export_needs]
 impl<L: PartList<L>> Component<Fields, L, Leaf> for LeafValue {
     type Needs = List![
+        Mut<Self>,
         Under<RootMark, Ref<OptionalValue>>,
         OwnKey<u32>,
         OwnAddress<KeyAddress<Root, Leaf>>,
     ];
 
-    fn wake<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>) {
-        let ComponentView {
-            state,
-            needs: list_pat![optional, key, address],
-        } = view;
+    fn wake<P: Pos>(view: View<'_, Self::Needs, P>) {
+        let list_pat![state, optional, key, address] = view;
         assert_eq!(address, leaf_at(key));
         state.0 += optional.iter().map(|(_, node)| node.0).sum::<u32>() + key;
     }

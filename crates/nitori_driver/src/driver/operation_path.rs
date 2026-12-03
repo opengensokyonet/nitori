@@ -213,25 +213,6 @@ macro_rules! __compose_child_view {
                 $field_vis $name: $crate::need::ComponentWaker,)*)*
         }
 
-        $crate::__compose_local_components!(
-            [$q; $kind; $view; $storage; [$([$($name),*])*]]
-            [$([$($name: $ty,)*])*]
-            |root, at| {
-                let address = $crate::structure::resolve_node(&root, at.route())?;
-                let node = root.into_parts();
-                $(
-                    let (handle, below) = $crate::driver::child_address::<$anchor, $child_kind, _>(&address)?;
-                    let node = $crate::driver::child_storage::<$anchor, $child_kind, _, _>(node)
-                        .get_mut(handle)?;
-                    let address = below;
-                )+
-                if address.below_here().is_some() {
-                    return None;
-                }
-                node.data
-            }
-        );
-
         impl $crate::driver::OperationView<$kind> for $q {
             type View<'a> = $view<'a>;
 

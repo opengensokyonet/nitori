@@ -1,4 +1,4 @@
-//! The entry point used to lend a call its needs.
+//! Bindings that lend an operation its needs.
 
 use core::marker::PhantomData;
 
@@ -20,7 +20,7 @@ use crate::{
 /// A lending bound to a composition's named field declaration.
 pub struct Declared<Name>(PhantomData<fn() -> Name>);
 
-/// A declaration that gives the call its view by borrowing named fields.
+/// A declaration that gives a driver operation its view.
 #[doc(hidden)]
 pub trait BindLoan<Q: Composition, K: NodeKind, N: Need> {
     /// The position at which this declaration lends its inputs.

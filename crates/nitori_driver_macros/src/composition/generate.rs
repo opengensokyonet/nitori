@@ -265,44 +265,32 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
     let mut declarations = Vec::new();
     let mut helpers = Vec::new();
 
-    for (slot, component) in node.components.iter().enumerate() {
+    for component in &node.components {
         let ty = component.ty;
         let owner = &model.composition.parts[component.owner];
-        let field = &component.field;
         let plan = &component.plan;
-        let union = format_ident!("{plan}Loan");
-        let branch = format_ident!("{plan}Fields");
+        let marker: Type = syn::parse_quote!(#plan);
         let needs = answer(model, answers, ty, NeedsFor::Component { owner, kind })?;
-        if advanced::uses_tree(model, index, &needs) {
-            let advanced::Projection { position, body } =
-                advanced::project_component(model, answers, index, &needs, slot)?;
-            let vis = &model.nodes[0].view.visibility;
-            helpers.push(quote! {
-                /// Borrows the component state and its declared inputs.
-                #vis struct #plan;
-                impl ::nitori_driver::driver::GeneratedProjection for #plan {}
-                impl ::nitori_driver::call::ComponentProjection<#kind, #plan, #owner, #ty> for #q {
-                    type Needs = <#ty as ::nitori_driver::component::Component<
-                        #owner, ::nitori_driver::call::PartsOf<#q>, #kind
-                    >>::Needs;
-                    type Position = #position;
-                    fn project<'a>(
-                        ::nitori_driver::driver::Projection { root, at, context }:
-                            ::nitori_driver::driver::Projection<'a, '_, Self, #kind>,
-                    ) -> Option<::nitori_driver::component::ComponentView<'a, #ty, Self::Needs, Self::Position>> {
-                        #body
-                    }
-                }
-            });
-            continue;
-        }
-        let fields = needs.fields(model, index)?;
-        declarations.push(quote! {
-            component [#plan] [#union] owner [#owner] state [#ty]
-                on [#kind] from [#view<'a>] {
-                    lend #branch { mut #field: #ty #(, #fields)* }
-                }
+        let base = quote!(<#ty as ::nitori_driver::component::Component<
+            #owner, ::nitori_driver::call::PartsOf<#q>, #kind
+        >>::Needs);
+        let vis = &model.nodes[0].view.visibility;
+        helpers.push(quote! {
+            /// The loan of the component's declared needs.
+            #vis struct #plan;
         });
+        if advanced::uses_tree(model, index, &needs) {
+            helpers.push(advanced::binding(
+                model,
+                answers,
+                index,
+                &needs,
+                &base,
+                &quote!(#marker),
+            )?);
+        } else {
+            declarations.push(binding(model, index, &marker, plan, &needs, base)?);
+        }
     }
     for (slot, call) in node.calls.iter().enumerate() {
         let prefix = format_ident!("{view}Call{slot}");

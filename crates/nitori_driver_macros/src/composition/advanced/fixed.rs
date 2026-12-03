@@ -11,7 +11,7 @@ use super::{
         assemble, children, column_name, edge_storage, kind_context, lent_clock, locator_label,
         member_route, wake_box, waker,
     },
-    resolve::{Borrow, Column, Plan, Selection},
+    resolve::{Borrow, Plan, Selection},
     selector_name, sequence,
 };
 
@@ -19,7 +19,6 @@ pub(super) fn projection(
     model: &Model<'_>,
     origin: usize,
     plan: &Plan<'_>,
-    state: Option<Column>,
 ) -> Option<(TokenStream, TokenStream)> {
     let mut leaves = Vec::new();
     for selection in &plan.needs {
@@ -49,7 +48,6 @@ pub(super) fn projection(
             },
         )
     } else if let [(target, locator)] = locators.as_slice()
-        && state.is_none_or(|state| state.kind == 0)
         && leaves.iter().all(|need| match need {
             Selection::At { .. }
             | Selection::Requests(_)
@@ -124,12 +122,6 @@ pub(super) fn projection(
     let values = quote!(::nitori_driver::need::LoanValues::into_view(
         ::nitori_driver::nitori_hetero::list![#(#values),*]
     ));
-    let result = if let Some(state) = state {
-        let field = column_name(state, "field");
-        quote!(::nitori_driver::component::ComponentView { state: #field.take()?, needs: #values })
-    } else {
-        values
-    };
     let body = quote! {
         #locate
         #read_route
@@ -139,7 +131,7 @@ pub(super) fn projection(
         #row
         let _contexts = ::nitori_driver::driver::operation_context::<#q>(context);
         #(#contexts)*
-        Some(#result)
+        Some(#values)
     };
     Some((quote!(false #(|| #keyed)*), body))
 }

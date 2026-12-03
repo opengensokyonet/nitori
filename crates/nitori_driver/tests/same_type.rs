@@ -10,7 +10,7 @@ use core::{
 
 use nitori_driver::{
     __private::calls::StillClock,
-    component::{ArgsOf, Build, Component, ComponentView, Part, PartList},
+    component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::Driver,
     export_needs,
@@ -61,9 +61,10 @@ impl<O: Part<L, Args = u32>, L: PartList<L>> Build<O, L, Root> for Meter {
 }
 
 #[export_needs]
-impl<O: Part<L>, L: PartList<L>> Component<O, L, Root> for Meter {
-    fn wake<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>) {
-        view.state.0 *= 2;
+impl<O: Part<L> + 'static, L: PartList<L>> Component<O, L, Root> for Meter {
+    type Needs = FromPart<O, Mut<Self>>;
+    fn wake<P: Pos>(view: View<'_, Self::Needs, P>) {
+        view.0 *= 2;
     }
 }
 

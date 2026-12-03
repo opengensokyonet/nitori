@@ -17,7 +17,7 @@ use nitori_hetero::{List, list_pat};
 
 use crate::{
     call::{CallFamily, CallKind, Composition, Declared, LoanHost, LoanNeeds},
-    component::{ArgsOf, Build, Component, ComponentView, EndCause, Part, PartList},
+    component::{ArgsOf, Build, Component, EndCause, Part, PartList},
     composition,
     driver::{Edit, HandlerFor},
     export_needs,
@@ -310,16 +310,13 @@ impl<L: PartList<L>> Build<Run, L, Twig> for Tip {
 
 #[export_needs]
 impl<L: PartList<L>> Component<Run, L, Twig> for Tip {
-    type Needs = List![Ref<Ctl>];
-    fn wake<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>) {
-        let ComponentView {
-            state: me,
-            needs: list_pat![leaf],
-        } = view;
+    type Needs = List![Ref<Self>, Ref<Ctl>];
+    fn wake<P: Pos>(view: View<'_, Self::Needs, P>) {
+        let list_pat![me, leaf] = view;
         note(format!("tip {} under {}", me.key, leaf.key));
     }
-    fn end<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>, cause: EndCause<'_, ()>) {
-        let me = view.state;
+    fn end<P: Pos>(view: View<'_, Self::Needs, P>, cause: EndCause<'_, ()>) {
+        let list_pat![me, _leaf] = view;
         note(format!("end twig {} {cause:?}", me.key));
     }
 }
@@ -363,7 +360,7 @@ impl<L: PartList<L>> Build<Run, L, Top> for Hub {
 
 #[export_needs]
 impl<L: PartList<L>> Component<Run, L, Top> for Hub {
-    fn end<P: Pos>(_: ComponentView<'_, Self, Self::Needs, P>, cause: EndCause<'_, ()>) {
+    fn end<P: Pos>(_: View<'_, Self::Needs, P>, cause: EndCause<'_, ()>) {
         note(format!("end top {cause:?}"));
     }
 }
@@ -396,12 +393,9 @@ impl<L: PartList<L>> Build<Run, L, Leaf> for Ctl {
 
 #[export_needs]
 impl<L: PartList<L>> Component<Run, L, Leaf> for Ctl {
-    type Needs = List![WakerOf<Ctl>, Wakes<Level>];
-    fn wake<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>) {
-        let ComponentView {
-            state: me,
-            needs: list_pat![own, wakes],
-        } = view;
+    type Needs = List![Mut<Self>, WakerOf<Ctl>, Wakes<Level>];
+    fn wake<P: Pos>(view: View<'_, Self::Needs, P>) {
+        let list_pat![me, own, wakes] = view;
         note(format!("ctl {}", me.key));
         if me.boom {
             panic!("the component panics");
@@ -411,8 +405,8 @@ impl<L: PartList<L>> Component<Run, L, Leaf> for Ctl {
             wakes.wake(&own, Level::Low);
         }
     }
-    fn end<P: Pos>(view: ComponentView<'_, Self, Self::Needs, P>, cause: EndCause<'_, u8>) {
-        let me = view.state;
+    fn end<P: Pos>(view: View<'_, Self::Needs, P>, cause: EndCause<'_, u8>) {
+        let list_pat![me, _own, _wakes] = view;
         note(format!("end {} {cause:?}", me.key));
     }
 }
