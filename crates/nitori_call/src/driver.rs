@@ -1240,13 +1240,15 @@ where
         }
         let mut held = pin!(S::released());
         let deferred = call.views_deferred();
-        if acquisition.as_mut().acquire(
+        // Whether a view was newly acquired does not matter: a source that
+        // constructs its view holds one without acquiring. Each slot gets
+        // what is held; one whose acquisition would wait gets none.
+        let _ = acquisition.as_mut().acquire(
             held.as_mut(),
             deferred,
             &mut Context::from_waker(Waker::noop()),
-        ) {
-            acquisition.lend(lender, held, DeliverDeferred(call));
-        }
+        );
+        acquisition.lend(lender, held, DeliverDeferred(call));
     }
 }
 
