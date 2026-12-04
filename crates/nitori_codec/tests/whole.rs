@@ -4,7 +4,7 @@
 //! (`Interrupted`); one that moved nothing leaves it as it was. On a
 //! resource as a receiver, as an access, and behind two kinds of lock.
 #![feature(impl_trait_in_assoc_type)]
-use bytes::{Buf, BufMut};
+use bytes::{Buf, BufMut, BytesMut};
 use core::{
     future::{Future, poll_fn},
     marker::PhantomData,
@@ -20,8 +20,9 @@ use nitori_codec::{
     DecodeFrom, DecodeOn, Poison, PoisonError, PoisonState, Whole, prelude::*, whole::TrackedAccess,
 };
 use nitori_io::{
-    AtEnd, AtEndExt, Min, Read, ReadResult, ReadSegment, Skip, SkipExt, Write, WriteResult,
-    WriteSegment,
+    AtEnd, AtEndExt, ChunkResult, ChunkSegment, ExactLen, ExactLenExt, Filled, LentBuffer,
+    LentOutcome, LentSegment, Min, Read, ReadChunk, ReadChunkExt, ReadResult, ReadSegment, Skip,
+    SkipExt, Write, WriteLent, WriteLentResult, WriteResult, WriteSegment,
     adapters::ReadLimit,
     calls::{ReadArrayError, WriteArrayError},
 };
@@ -208,6 +209,42 @@ impl<F: Skip> Skip for PayloadFamily<F> {
         F::poll_skip(this.inner, cx, maximum).map_err(PayloadError::Inner)
     }
 }
+impl<F: ReadChunk> ReadChunk for PayloadFamily<F> {
+    type Chunk = F::Chunk;
+    fn poll_read_chunk<'v>(
+        host: Pin<&mut PayloadView<'v, F>>,
+        cx: &mut Context<'_>,
+        maximum: NonZeroUsize,
+    ) -> Poll<ChunkResult<Self>>
+    where
+        Self: 'v,
+    {
+        let this = host.project();
+        if let Err(refusal) = this.state.check() {
+            return Poll::Ready(Err(PayloadError::Refused(refusal)));
+        }
+        F::poll_read_chunk(this.inner, cx, maximum).map_err(PayloadError::Inner)
+    }
+}
+impl<F: WriteLent<()>> WriteLent<()> for PayloadFamily<F> {
+    type Buffer<'l> = F::Buffer<'l>;
+    fn poll_write_lent<'v, T, A, Fill>(
+        host: Pin<&mut PayloadView<'v, F>>,
+        cx: &mut Context<'_>,
+        wanted: NonZeroUsize,
+        fill: Fill,
+    ) -> Poll<WriteLentResult<Self, (), T, A>>
+    where
+        Self: 'v,
+        Fill: for<'l> FnOnce(&mut LentBuffer<Self::Buffer<'l>>) -> Result<Filled<T, ()>, A>,
+    {
+        let this = host.project();
+        if let Err(refusal) = this.state.check() {
+            return Poll::Ready(Err(PayloadError::Refused(refusal)));
+        }
+        F::poll_write_lent(this.inner, cx, wanted, fill).map_err(PayloadError::Inner)
+    }
+}
 impl<F: AtEnd> AtEnd for PayloadFamily<F> {
     type RemainderError = PayloadError<F::RemainderError>;
     fn poll_at_end<'v>(
@@ -222,6 +259,23 @@ impl<F: AtEnd> AtEnd for PayloadFamily<F> {
             return Poll::Ready(Err(PayloadError::Refused(refusal)));
         }
         F::poll_at_end(this.inner, cx).map_err(PayloadError::Inner)
+    }
+}
+
+impl<F: ExactLen> ExactLen for PayloadFamily<F> {
+    type Length = F::Length;
+    fn poll_remaining_len<'v>(
+        host: Pin<&mut PayloadView<'v, F>>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<F::Length, Self::RemainderError>>
+    where
+        Self: 'v,
+    {
+        let this = host.project();
+        if let Err(refusal) = this.state.check() {
+            return Poll::Ready(Err(PayloadError::Refused(refusal)));
+        }
+        F::poll_remaining_len(this.inner, cx).map_err(PayloadError::Inner)
     }
 }
 
@@ -270,6 +324,34 @@ impl Read for Dribble {
         })))
     }
 }
+/// A chunk is one byte, as a read is, on the same budget.
+impl ReadChunk for Dribble {
+    type Chunk = &'static [u8];
+    fn poll_read_chunk<'v>(
+        host: Pin<&mut Self::ReceiverView<'v>>,
+        _: &mut Context<'_>,
+        _: NonZeroUsize,
+    ) -> Poll<ChunkResult<Self>>
+    where
+        Self: 'v,
+    {
+        let this = host.get_pin_mut().get_mut();
+        if this.data.is_empty() {
+            return Poll::Ready(Err(()));
+        }
+        if this.budget == 0 {
+            this.budget = this.refill;
+            return Poll::Pending;
+        }
+        this.budget -= 1;
+        let (chunk, rest) = this.data.split_at(1);
+        this.data = rest;
+        Poll::Ready(Ok(Some(ChunkSegment {
+            chunk,
+            metadata: (),
+        })))
+    }
+}
 impl Skip for Dribble {
     type Count = usize;
     fn poll_skip<'v, M: Min<usize, Output = usize> + Clone>(
@@ -296,6 +378,19 @@ impl AtEnd for Dribble {
         Self: 'v,
     {
         Poll::Ready(Ok(host.get_pin_mut().data.is_empty()))
+    }
+}
+
+impl ExactLen for Dribble {
+    type Length = usize;
+    fn poll_remaining_len<'v>(
+        host: Pin<&mut Self::ReceiverView<'v>>,
+        _: &mut Context<'_>,
+    ) -> Poll<Result<usize, !>>
+    where
+        Self: 'v,
+    {
+        Poll::Ready(Ok(host.get_pin_mut().data.len()))
     }
 }
 
@@ -366,6 +461,46 @@ impl Write<()> for Trickle {
             count: NonZeroUsize::MIN,
             report: (),
         })))
+    }
+}
+
+/// A loan is one byte, as a write is, on the same budget.
+impl WriteLent<()> for Trickle {
+    type Buffer<'l> = &'l mut BytesMut;
+    fn poll_write_lent<'v, T, A, Fill>(
+        host: Pin<&mut Self::ReceiverView<'v>>,
+        _: &mut Context<'_>,
+        _: NonZeroUsize,
+        fill: Fill,
+    ) -> Poll<Result<Option<LentOutcome<(), T, A>>, !>>
+    where
+        Self: 'v,
+        Fill: for<'l> FnOnce(&mut LentBuffer<&'l mut BytesMut>) -> Result<Filled<T, ()>, A>,
+    {
+        let this = host.get_pin_mut().get_mut();
+        if this.budget == 0 {
+            return Poll::Pending;
+        }
+        let mut spare = BytesMut::with_capacity(1);
+        let result = {
+            let mut lent = LentBuffer::new(&mut spare, NonZeroUsize::MIN).expect("room for one");
+            fill(&mut lent)
+        };
+        let kept = NonZeroUsize::new(spare.len()).filter(|count| *count <= NonZeroUsize::MIN);
+        let outcome = match (result, kept) {
+            (Ok(Filled { value, options: () }), Some(count)) => {
+                this.budget -= 1;
+                this.written.extend_from_slice(&spare);
+                LentOutcome::Kept(LentSegment {
+                    count,
+                    report: (),
+                    value,
+                })
+            }
+            (Ok(Filled { value, options: () }), None) => LentOutcome::NotKept(value),
+            (Err(abandoned), _) => LentOutcome::GaveUp(abandoned),
+        };
+        Poll::Ready(Ok(Some(outcome)))
     }
 }
 
@@ -488,6 +623,91 @@ impl<S: ReceiverAccess<Family: Read<Metadata = ()> + Poison>> DecodeOn<S> for Vi
     }
 }
 
+/// Reads a chunk, then waits for ever.
+struct ChunkThenWait;
+impl<S: ReceiverAccess<Family: ReadChunk<Metadata = ()>>> DecodeOn<S> for ChunkThenWait {
+    type Error = ();
+    async fn decode_on(io: &mut S) -> Result<Self, ()> {
+        io.read_chunk(NonZeroUsize::MIN).await.map_err(|_| ())?;
+        core::future::pending().await
+    }
+}
+
+/// Reads one byte, then asks how many bytes are left.
+#[derive(Debug, PartialEq)]
+struct ByteThenLen {
+    byte: [u8; 1],
+    left: usize,
+}
+impl<S> DecodeOn<S> for ByteThenLen
+where
+    S: ReceiverAccess<Family: Read<Metadata = ()> + ExactLen<Length = usize>>,
+{
+    type Error = ();
+    async fn decode_on(io: &mut S) -> Result<Self, ()> {
+        let byte = io.decode::<[u8; 1]>().await.map_err(|_| ())?;
+        let left = io.remaining_len().await.map_err(|_| ())?;
+        Ok(Self { byte, left })
+    }
+}
+
+/// What the fill of a loan does.
+#[derive(Clone, Copy, Debug)]
+enum Loan {
+    /// Puts a byte and returns.
+    Put,
+    /// Returns without putting a byte.
+    Nothing,
+    /// Puts a byte and gives up.
+    GiveUp,
+}
+
+/// Lends the sink once, with a fill that does what the loan says, then waits
+/// for ever.
+struct Lends(Loan);
+impl<S: ReceiverAccess<Family: WriteLent<(), Report = ()>>> EncodeOn<S> for Lends {
+    type Output = ();
+    type Error = ();
+    async fn encode_on(self, io: &mut S) -> Result<(), ()> {
+        let fill = self.0;
+        poll_fn(|cx| {
+            io.poll_access(cx, |access, cx| {
+                S::Family::poll_write_lent(access.into_pin(), cx, NonZeroUsize::MIN, |lent| {
+                    match fill {
+                        Loan::Put | Loan::GiveUp => lent.buffer().put_u8(b'x'),
+                        Loan::Nothing => {}
+                    }
+                    match fill {
+                        Loan::GiveUp => Err(()),
+                        Loan::Put | Loan::Nothing => Ok(Filled {
+                            value: (),
+                            options: (),
+                        }),
+                    }
+                })
+            })
+        })
+        .await
+        .map_err(|_| ())?;
+        core::future::pending().await
+    }
+}
+
+/// Decodes a whole value that fails after it moved bytes, whatever the
+/// resource answers, then reads one byte of its own.
+#[derive(Debug, PartialEq)]
+struct AfterFailedInner([u8; 1]);
+impl<S: ReceiverAccess<Family: Read<Metadata = ()> + Poison>> DecodeOn<S> for AfterFailedInner
+where
+    for<'t> Whole<[u8; 2]>: DecodeFrom<&'t mut S, Error = ArrayError<S>>,
+{
+    type Error = ArrayError<S>;
+    async fn decode_on(io: &mut S) -> Result<Self, Self::Error> {
+        let _ = io.decode::<Whole<[u8; 2]>>().await;
+        io.decode::<[u8; 1]>().await.map(Self)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Calls: only the family's bounds beside the access.
 
@@ -566,6 +786,42 @@ async fn visit_with_a_panic<F: Read<Metadata = ()> + Poison>(
     io: &mut impl ReceiverAccess<Family = F>,
 ) -> Result<Whole<VisitorPanics>, ReadArrayError<F::Error>> {
     Whole::<VisitorPanics>::decode_from(&mut *io).await
+}
+
+#[call]
+async fn read_chunk_then_wait<F: ReadChunk<Metadata = ()> + Poison>(
+    io: &mut impl ReceiverAccess<Family = F>,
+) -> Result<Whole<ChunkThenWait>, ()> {
+    Whole::<ChunkThenWait>::decode_from(&mut *io).await
+}
+
+#[call]
+async fn read_byte_then_len<F: Read<Metadata = ()> + ExactLen<Length = usize> + Poison>(
+    io: &mut impl ReceiverAccess<Family = F>,
+) -> Result<Whole<ByteThenLen>, ()> {
+    Whole::<ByteThenLen>::decode_from(&mut *io).await
+}
+
+#[call]
+async fn ask_len<F: ExactLen>(
+    io: &mut impl ReceiverAccess<Family = F>,
+) -> Result<F::Length, F::RemainderError> {
+    io.remaining_len().await
+}
+
+#[call]
+async fn lend_then_wait<F: WriteLent<(), Report = ()> + Poison>(
+    io: &mut impl ReceiverAccess<Family = F>,
+    fill: Loan,
+) -> Result<(), ()> {
+    io.encode(Whole(Lends(fill))).await
+}
+
+#[call]
+async fn read_after_failed_inner<F: Read<Metadata = ()> + Poison>(
+    io: &mut impl ReceiverAccess<Family = F>,
+) -> Result<Whole<AfterFailedInner>, ReadArrayError<F::Error>> {
+    Whole::<AfterFailedInner>::decode_from(&mut *io).await
 }
 
 /// Encodes a whole value of two bytes.
@@ -1029,6 +1285,95 @@ fn a_call_that_unwinds_exits() {
 }
 
 // ---------------------------------------------------------------------------
+// The other capabilities: loans, chunks, lengths
+
+/// A loan the sink kept counts as moved bytes; one it did not keep, or one
+/// whose fill gave up, does not. The call is dropped after the loan.
+#[test]
+fn a_loan_moves_bytes_only_when_the_sink_keeps_them() {
+    for (loan, seen, written) in [
+        (Loan::Put, Seen::Midway, &b"x"[..]),
+        (Loan::Nothing, Seen::InLine, b""),
+        (Loan::GiveUp, Seen::InLine, b""),
+    ] {
+        let mut payload = Payload::new(Trickle {
+            budget: 9,
+            ..Trickle::default()
+        });
+        {
+            let mut call = pin!(payload.lend_then_wait_unpin(loan));
+            assert!(poll_once(call.as_mut()).is_pending());
+        }
+        assert_eq!(payload.seen(), seen, "{loan:?}");
+        assert_eq!(payload.io.written, written, "{loan:?}");
+    }
+}
+
+/// A chunk that was given counts as moved bytes.
+#[test]
+fn a_chunk_moves_bytes() {
+    let mut payload = probe(b"abcd", 9);
+    {
+        let mut call = pin!(payload.read_chunk_then_wait_unpin());
+        assert!(poll_once(call.as_mut()).is_pending());
+    }
+    assert_eq!(payload.seen(), Seen::Midway);
+    assert_eq!(payload.io.data, b"bcd");
+    // A chunk that waits moved none.
+    let mut payload = probe(b"abcd", 0);
+    {
+        let mut call = pin!(payload.read_chunk_then_wait_unpin());
+        assert!(poll_once(call.as_mut()).is_pending());
+    }
+    assert_eq!(payload.seen(), Seen::InLine);
+}
+
+/// The holder asks how many bytes are left while its value is midway; the
+/// same query from outside the value is refused.
+#[test]
+fn the_holder_asks_how_many_bytes_are_left() {
+    let mut payload = probe(b"abc", 9);
+    assert_eq!(
+        ok(poll_once(pin!(payload.read_byte_then_len_unpin()).as_mut())),
+        Some(Whole(ByteThenLen {
+            byte: *b"a",
+            left: 2
+        }))
+    );
+    assert_eq!(payload.seen(), Seen::InLine);
+    // Outside any value, the resource in line answers.
+    assert_eq!(
+        ok(poll_once(pin!(payload.ask_len_unpin()).as_mut())),
+        Some(2)
+    );
+    // Another value midway: the same query from outside it is refused.
+    let mut payload = probe(b"ab", 1);
+    {
+        let mut call = pin!(payload.read_whole_unpin());
+        assert!(poll_once(call.as_mut()).is_pending());
+    }
+    assert_eq!(payload.seen(), Seen::Midway);
+    assert!(matches!(
+        poll_once(pin!(payload.ask_len_unpin()).as_mut()),
+        Poll::Ready(Err(PayloadError::Refused(PoisonError::Midway)))
+    ));
+}
+
+/// A whole value inside fails after it moved bytes: the resource is
+/// interrupted, and the call of the value around it is refused, saying so.
+#[test]
+fn after_an_inner_value_failed_the_outer_value_is_refused() {
+    let mut payload = probe(b"a", 9);
+    assert_eq!(
+        refusal(poll_once(
+            pin!(payload.read_after_failed_inner_unpin()).as_mut()
+        )),
+        Some(Seen::Interrupted)
+    );
+    assert_eq!(payload.seen(), Seen::Interrupted);
+}
+
+// ---------------------------------------------------------------------------
 // Behind a lock
 
 /// A lock the tests hold from outside a call.
@@ -1227,3 +1572,92 @@ macro_rules! lock_tests {
 
 lock_tests!(std_mutex, std::sync::Mutex<Probe>);
 lock_tests!(futures_mutex, futures_util::lock::Mutex<Probe>);
+
+// ---------------------------------------------------------------------------
+// A resource that does not call `check`
+
+/// Like [`Payload`], but its capabilities do not call `check`: it keeps the
+/// state and refuses no one.
+struct Lax<R> {
+    io: R,
+    state: PoisonState,
+}
+struct LaxFamily<F>(PhantomData<fn(F) -> F>);
+pin_project_lite::pin_project! {
+    struct LaxView<'v, F> where F: ReceiverFamily, F: 'v {
+        #[pin]
+        inner: F::ReceiverView<'v>,
+        state: &'v mut PoisonState,
+    }
+}
+impl<F: ReceiverFamily> ReceiverFamily for LaxFamily<F> {
+    type ReceiverView<'v>
+        = LaxView<'v, F>
+    where
+        Self: 'v;
+}
+impl<R: Receiver + Unpin> Receiver for Lax<R> {
+    type Family = LaxFamily<R::Family>;
+    fn view<'v>(self: Pin<&'v mut Self>) -> LaxView<'v, R::Family>
+    where
+        Self::Family: 'v,
+    {
+        let this = self.get_mut();
+        LaxView {
+            inner: Pin::new(&mut this.io).view(),
+            state: &mut this.state,
+        }
+    }
+}
+impl<F: ReceiverFamily> Poison for LaxFamily<F> {
+    fn visit_poison_state<'v, R>(
+        view: Pin<&mut LaxView<'v, F>>,
+        visit: impl FnOnce(&mut PoisonState) -> R,
+    ) -> R
+    where
+        Self: 'v,
+    {
+        visit(view.project().state)
+    }
+}
+impl<F: Read> Read for LaxFamily<F> {
+    type Error = F::Error;
+    type Metadata = F::Metadata;
+    fn poll_read<'v, O: BufMut + ?Sized>(
+        host: Pin<&mut LaxView<'v, F>>,
+        cx: &mut Context<'_>,
+        out: &mut O,
+    ) -> Poll<ReadResult<Self>>
+    where
+        Self: 'v,
+    {
+        F::poll_read(host.project().inner, cx, out)
+    }
+}
+
+/// Another value moves bytes while one is midway, on a resource that does
+/// not refuse it: no assertion fails, the resource is interrupted, and the
+/// value that was midway completes on an interrupted resource.
+#[test]
+fn a_resource_that_does_not_check_is_interrupted_without_panicking() {
+    let lock = std::sync::Mutex::new(Lax {
+        io: Dribble {
+            data: b"abcdef",
+            budget: 1,
+            refill: 0,
+        },
+        state: PoisonState::new(),
+    });
+    let state = || seen(lock.lock().unwrap().state.check());
+    let mut first = pin!((&lock).read_whole_unpin());
+    assert!(poll_once(first.as_mut()).is_pending());
+    assert_eq!(state(), Seen::Midway);
+    lock.lock().unwrap().io.budget = 9;
+    assert!(
+        ok(poll_once(pin!((&lock).read_whole_byte_unpin()).as_mut())).is_some(),
+        "the resource does not refuse the other value"
+    );
+    assert_eq!(state(), Seen::Interrupted);
+    assert!(ok(poll_once(first.as_mut())).is_some());
+    assert_eq!(state(), Seen::Interrupted);
+}
