@@ -255,6 +255,15 @@ write `<A::Family as Write<()>>::Error`. Arguments, outputs and items may mentio
 access only through its family. Crates that define operations enable
 `impl_trait_in_assoc_type`.
 
+The access may have other trait bounds besides its family's, as in
+`A: ReceiverAccess<Family = F> + PoisonAccess` or
+`&mut (impl ReceiverAccess<Family = F> + PoisonAccess)`, for a trait a crate
+built on accesses gives some of them, such as `PoisonAccess` of
+`nitori_codec`; these bounds mention neither the access
+nor the family. The operation then runs on the accesses and the executors
+whose slots satisfy them. An operation on several accesses bounds each only
+by its family.
+
 `#[call]` keeps the function and generates:
 
 - the operation struct `ReadRecord`, named after the function, with the other
@@ -465,6 +474,17 @@ same time. A slot and every access derived from it stay within the
 operation. With the `std` feature, a slot is `Send` and only the thread
 polling the call may use its view. Without `std` a slot is neither
 `Send` nor `Sync`.
+
+`ReceiverSlot::run_or_defer::<Op>()` runs a `ViewOperation` that holds
+nothing on the slot's view, or, without one, puts it off until the call is
+lent a view again. An operation's destructor runs without a view: when an
+executor of this crate is dropped before the operation finishes, it drops
+the operation, then runs what was put off on a view of each receiver. A lock
+executor acquires the view for it only if it can at once. Whoever polls a
+`Call` itself does the same with `abandon`, `views_deferred` and
+`deliver_deferred`, and a `LentCall` with `abandon_with_views`; a call
+dropped otherwise loses what was put off. Because a dropped executor uses
+its receiver, it borrows the receiver until it is dropped.
 
 A type that holds an access can implement `ProvideAccess` by forwarding its
 stored access's `access_plan` or by calling `project_access` with a

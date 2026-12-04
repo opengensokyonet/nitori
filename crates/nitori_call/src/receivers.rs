@@ -93,8 +93,11 @@ pub(crate) mod cells {
         unsafe fn lend(&self, lends: R::Lends<'_>, waker: &Waker, intercepting: bool) -> bool;
         /// Move the branches of the cells `lend` marked to `out`.
         fn take_answered(&self, out: &mut Vec<Waker>);
-        /// End the poll: no cell lends a view.
+        /// End the poll: run what waits for a view on the views still lent,
+        /// then no cell lends a view.
         fn clear(&self);
+        /// Whether some cell keeps an operation for its next view.
+        fn deferred(&self) -> R::Flags;
         /// Whether some cell's operation reached a release point with a
         /// releasable view.
         fn offered(&self) -> R::Flags;
@@ -155,8 +158,13 @@ pub(crate) mod cells {
         }
         #[inline]
         fn clear(&self) {
+            self.run_deferred();
             self.view.set(None);
             self.root.clear();
+        }
+        #[inline]
+        fn deferred(&self) -> bool {
+            self.has_deferred()
         }
         #[inline]
         fn offered(&self) -> bool {
@@ -215,6 +223,10 @@ macro_rules! tuple_receivers {
             #[inline]
             fn clear(&self) {
                 $(cells::CellSet::<$name>::clear(&self.$index);)+
+            }
+            #[inline]
+            fn deferred(&self) -> ($($name::Flags,)+) {
+                ($(cells::CellSet::<$name>::deferred(&self.$index),)+)
             }
             #[inline]
             fn offered(&self) -> ($($name::Flags,)+) {

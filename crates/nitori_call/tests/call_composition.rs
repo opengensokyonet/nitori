@@ -157,9 +157,12 @@ fn results_and_events_follow_the_source() {
 fn awaiting_keeps_only_the_final_value() {
     let mut total = 0usize;
     let mut cx = Context::from_waker(Waker::noop());
-    let empty =
-        pin!(Pin::new(&mut total).execute(CallResults(IterCalls(std::iter::empty::<Add>()))));
-    assert_eq!(empty.poll(&mut cx), Poll::Ready(()));
+    {
+        // The executor borrows the receiver until it is dropped.
+        let empty =
+            pin!(Pin::new(&mut total).execute(CallResults(IterCalls(std::iter::empty::<Add>()))));
+        assert_eq!(empty.poll(&mut cx), Poll::Ready(()));
+    }
     let events = CallEvents(IterCalls([Add::new(1), Add::new(2)].into_iter()));
     assert_eq!(
         pin!(Pin::new(&mut total).execute(events)).poll(&mut cx),

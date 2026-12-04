@@ -361,11 +361,14 @@ fn a_tuple_of_receivers_lends_a_view_of_each_on_every_poll() {
         second: b"b",
         between: &|| {},
     };
-    let mut write = pin!(nitori_call::CallExecutor::execute(
-        outputs.as_mut(),
-        operation
-    ));
-    assert!(poll_once(write.as_mut()).is_ready());
+    {
+        // The executor borrows the receivers until it is dropped.
+        let mut write = pin!(nitori_call::CallExecutor::execute(
+            outputs.as_mut(),
+            operation
+        ));
+        assert!(poll_once(write.as_mut()).is_ready());
+    }
     assert_eq!(outputs.0, b"a");
     assert_eq!(outputs.1, b"b");
 }

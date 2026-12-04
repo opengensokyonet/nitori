@@ -897,25 +897,29 @@ fn operation_errors_accept_borrowed_payloads_without_diagnostic_traits() {
     check_read!(ReadExact::new(&mut buffer, 2));
     check_read!(ReadToEnd::new(&mut buffer));
 
-    let mut chunks = pin!(CallExecutor::execute(
-        Pin::new(&mut host),
-        ReadChunks::new(2, nz(2))
-    ));
-    let Some(ControlFlow::Break(Err(error))) = run(next(chunks.as_mut())) else {
-        panic!("expected chunk host failure");
-    };
-    assert_eq!(error.host_error().0, message);
-    assert_eq!(error.to_string(), "read failed after 0 bytes");
-
-    let mut exact = pin!(CallExecutor::execute(
-        Pin::new(&mut host),
-        ReadChunksExact::new(2, nz(2))
-    ));
-    let Some(ControlFlow::Break(Err(error))) = run(next(exact.as_mut())) else {
-        panic!("expected exact chunk host failure");
-    };
-    assert_eq!(error.host_error().unwrap().0, message);
-    assert_eq!(error.to_string(), "read failed after 0 bytes");
+    // Each executor borrows the host until it is dropped.
+    {
+        let mut chunks = pin!(CallExecutor::execute(
+            Pin::new(&mut host),
+            ReadChunks::new(2, nz(2))
+        ));
+        let Some(ControlFlow::Break(Err(error))) = run(next(chunks.as_mut())) else {
+            panic!("expected chunk host failure");
+        };
+        assert_eq!(error.host_error().0, message);
+        assert_eq!(error.to_string(), "read failed after 0 bytes");
+    }
+    {
+        let mut exact = pin!(CallExecutor::execute(
+            Pin::new(&mut host),
+            ReadChunksExact::new(2, nz(2))
+        ));
+        let Some(ControlFlow::Break(Err(error))) = run(next(exact.as_mut())) else {
+            panic!("expected exact chunk host failure");
+        };
+        assert_eq!(error.host_error().unwrap().0, message);
+        assert_eq!(error.to_string(), "read failed after 0 bytes");
+    }
 
     let mut input = Bytes::from_static(b"x");
     let returned = run(CallExecutor::execute(

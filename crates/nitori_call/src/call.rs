@@ -491,6 +491,41 @@ where
         self.cells.offered()
     }
 
+    /// Which slots keep operations put off until they are lent a view
+    /// ([`ReceiverSlot::run_or_defer`](crate::ReceiverSlot::run_or_defer)),
+    /// such as those of an operation dropped by [`abandon`](Self::abandon).
+    pub fn views_deferred(&self) -> R::Flags {
+        self.cells.deferred()
+    }
+
+    /// Drop the operation before it finishes, as when the call is dropped.
+    /// Its destructor runs without views: what it puts off for a view waits
+    /// in the call, for [`deliver_deferred`](Self::deliver_deferred). The
+    /// call is then terminated.
+    pub fn abandon(self: Pin<&mut Self>) {
+        // SAFETY: the running future is dropped in place, as in poll_step.
+        let this = unsafe { self.get_unchecked_mut() };
+        *this.state.get_mut() = State::Finished;
+        this.finished = true;
+    }
+
+    /// Run what the slots put off on the views the caller lends, one for
+    /// each slot it has a view of; the operation is not polled. Executors
+    /// call it after [`abandon`](Self::abandon) when
+    /// [`views_deferred`](Self::views_deferred) names a slot.
+    pub fn deliver_deferred(self: Pin<&mut Self>, lends: R::Lends<'_>) {
+        let this = self.into_ref().get_ref();
+        assert!(!this.poisoned.get(), "call used after a panic");
+        let guard = LendGuard::<R> {
+            cells: &this.cells,
+            poisoned: &this.poisoned,
+        };
+        // SAFETY: the lends outlive this function, whose guard clears them;
+        // clearing runs what was put off.
+        unsafe { this.cells.lend(lends, Waker::noop(), false) };
+        guard.finish();
+    }
+
     /// Advance the operation with this poll's views, one for each slot that
     /// the caller lends. `Continue` holds an emitted item and `Break` the
     /// final value, after which the call is done. The call needs a view when

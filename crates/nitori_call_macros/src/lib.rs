@@ -190,6 +190,9 @@ struct Operation {
     /// The item type of an emitter parameter, for operations that emit.
     yield_type: Option<Type>,
     sync: bool,
+    /// Bounds the access must satisfy besides its family's, such as a
+    /// trait of a crate built on accesses.
+    access_bounds: Punctuated<TypeParamBound, Token![+]>,
 }
 
 /// Where generated code is placed: the macro's module, or the struct's module.
@@ -485,7 +488,15 @@ impl Operation {
         let unpin = format_ident!("{}_unpin", name);
         let lifetimes = &self.lifetimes;
         let parameters = &self.method_generics.params;
-        let predicates = self.predicates(&self.method_generics, &family, Place::Outside);
+        let mut predicates = self.predicates(&self.method_generics, &family, Place::Outside);
+        // The other bounds of the access hold for the executor's slots only
+        // as the family allows: the method asks for them.
+        if !self.access_bounds.is_empty() {
+            let bounds = self.access_bounds.iter();
+            predicates.push(parse_quote!(
+                for<'__s> <#family as #runtime::Receivers>::Slots<'__s>: #(#bounds)+*
+            ));
+        }
         let mut methods = quote! {
             fn #name<'__d, #(#lifetimes,)* #parameters>(
                 self: ::core::pin::Pin<&'__d mut Self>,
@@ -796,6 +807,7 @@ fn primitive(
         output,
         yield_type: None,
         sync,
+        access_bounds: Punctuated::new(),
     };
 
     let struct_name = &operation.struct_name;
@@ -919,8 +931,22 @@ fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
         kind: access_kind,
         bounds: family_bounds,
         family: family_name,
+        extra: access_bounds,
     } = take_access_bounds(&access.ty, &mut generics, &[])?;
     reject_hosted_lent(&options, access_kind, access.ty.span())?;
+    // The other bounds are stated for each access the operation runs on, by
+    // their own words.
+    for name in family_name.iter().chain(&access_name) {
+        if let Some(bound) = access_bounds
+            .iter()
+            .find(|bound| mentions(quote!(#bound), &name.to_string()))
+        {
+            return Err(Error::new(
+                bound.span(),
+                format!("the other bounds of the access may not mention `{name}`"),
+            ));
+        }
+    }
     // Explicit arguments for calling the function from the operation's future.
     let turbofish: Vec<Tokens> = signature
         .generics
@@ -1050,6 +1076,7 @@ fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
         output,
         yield_type,
         sync: options.sync,
+        access_bounds,
     };
 
     let function = &operation.name;
@@ -1079,6 +1106,7 @@ fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
         };
     let predicates = operation.family_predicates(&start_family, Place::Inside);
     let access_predicate = operation.access_family_predicate(&quote!(__A));
+    let extra_bounds: Vec<&TypeParamBound> = operation.access_bounds.iter().collect();
     let mut definition = operation.struct_definition(false);
     let (emitter_type, emitter_argument) = match &operation.yield_type {
         Some(item) => (
@@ -1090,7 +1118,7 @@ fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
     definition.extend(quote! {
         impl<'__s, #parameters __A, #family_impl_parameter> #runtime::Start<'__s, __A> for #struct_name<#arguments>
         where
-            __A: #access_bound,
+            __A: #access_bound #(+ #extra_bounds)*,
             #access_predicate
             #family_equality
             <__A as #runtime::ReceiverAccess>::Family: #bounds,
@@ -1124,6 +1152,9 @@ fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
         operation.predicates(&operation.method_generics, &self_family, Place::Outside);
     let path = operation.struct_path();
     let arguments = operation.arguments_for(Some(&self_family));
+    // The operation runs on `&mut Self`, which must satisfy the other bounds.
+    let extra_predicate = (!extra_bounds.is_empty())
+        .then(|| quote!(&'__a mut Self: #(#extra_bounds)+*,));
     let access_methods = match &operation.yield_type {
         // An emitting child has a cell of its own for its items.
         Some(_) => quote! {
@@ -1131,7 +1162,7 @@ fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
                 &'__a mut self,
                 #(#names: #types),*
             ) -> #runtime::Child<&'__a mut Self, #path<#arguments>>
-            where Self: ::core::marker::Sized, #(#method_predicates,)*
+            where Self: ::core::marker::Sized, #extra_predicate #(#method_predicates,)*
             {
                 #runtime::Child::new(#path::new(#(#names),*), self)
             }
@@ -1141,7 +1172,7 @@ fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
                 &'__a mut self,
                 #(#names: #types),*
             ) -> <#path<#arguments> as #runtime::Start<'static, &'__a mut Self>>::Fut
-            where Self: ::core::marker::Sized, #(#method_predicates,)*
+            where Self: ::core::marker::Sized, #extra_predicate #(#method_predicates,)*
             {
                 #runtime::Start::start(#path::new(#(#names),*), self, #runtime::__private::detached())
             }
@@ -1329,13 +1360,14 @@ fn take_access_bounds(
     generics: &mut Generics,
     earlier: &[AccessBounds],
 ) -> Result<AccessBounds> {
-    let (access, kind, bound) = take_access(ty, generics)?;
+    let (access, kind, bound, extra) = take_access(ty, generics)?;
     match bound {
         FamilyBound::Bounds(bounds) => Ok(AccessBounds {
             access,
             kind,
             bounds,
             family: None,
+            extra,
         }),
         FamilyBound::Named(family)
             if earlier
@@ -1347,6 +1379,7 @@ fn take_access_bounds(
                 kind,
                 bounds: Punctuated::new(),
                 family: Some(family),
+                extra,
             })
         }
         FamilyBound::Named(family) => {
@@ -1362,6 +1395,7 @@ fn take_access_bounds(
                 kind,
                 bounds,
                 family: Some(family),
+                extra,
             })
         }
     }
@@ -1377,6 +1411,8 @@ struct AccessBounds {
     bounds: Punctuated<TypeParamBound, Token![+]>,
     /// The family's type parameter, if it is named.
     family: Option<Ident>,
+    /// The access's trait bounds besides the access trait.
+    extra: Punctuated<TypeParamBound, Token![+]>,
 }
 
 /// Remove type parameter `ident` from `generics`; return its bounds, from its
@@ -1419,11 +1455,17 @@ fn take_type_parameter(
 }
 
 /// Remove the access type from `generics`; return its name, if it has one,
-/// which trait bounds it, and how it bounds its family.
+/// which trait bounds it, how it bounds its family, and its other trait
+/// bounds.
 fn take_access(
     ty: &Type,
     generics: &mut Generics,
-) -> Result<(Option<Ident>, AccessKind, FamilyBound)> {
+) -> Result<(
+    Option<Ident>,
+    AccessKind,
+    FamilyBound,
+    Punctuated<TypeParamBound, Token![+]>,
+)> {
     let Type::Reference(reference) = ty else {
         return Err(Error::new(
             ty.span(),
@@ -1436,10 +1478,15 @@ fn take_access(
             "the access must be a mutable reference",
         ));
     }
-    match &*reference.elem {
+    // `&mut (impl A + B)` is written with parentheses.
+    let mut elem = &*reference.elem;
+    while let Type::Paren(syn::TypeParen { elem: inner, .. }) = elem {
+        elem = inner;
+    }
+    match elem {
         Type::ImplTrait(bounds) => {
             let (kind, bound) = family_bounds(&bounds.bounds, ty)?;
-            Ok((None, kind, bound))
+            Ok((None, kind, bound, other_bounds(&bounds.bounds)))
         }
         Type::Path(path) if path.qself.is_none() && path.path.get_ident().is_some() => {
             let ident = path.path.get_ident().unwrap().clone();
@@ -1450,7 +1497,7 @@ fn take_access(
                 )
             })?;
             let (kind, bound) = family_bounds(&bounds, ty)?;
-            Ok((Some(ident), kind, bound))
+            Ok((Some(ident), kind, bound, other_bounds(&bounds)))
         }
         _ => Err(Error::new(
             ty.span(),
@@ -1482,6 +1529,21 @@ fn access_trait(bound: &TypeParamBound) -> Option<(AccessKind, &syn::PathSegment
     } else {
         None
     }
+}
+
+/// The trait bounds among `bounds` besides the access traits and `?Sized`.
+fn other_bounds(
+    bounds: &Punctuated<TypeParamBound, Token![+]>,
+) -> Punctuated<TypeParamBound, Token![+]> {
+    bounds
+        .iter()
+        .filter(|bound| {
+            matches!(bound, TypeParamBound::Trait(trait_bound)
+                if matches!(trait_bound.modifier, syn::TraitBoundModifier::None))
+                && access_trait(bound).is_none()
+        })
+        .cloned()
+        .collect()
 }
 
 /// The access traits among `bounds`: which kind of access they make, and how

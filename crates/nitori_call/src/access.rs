@@ -63,10 +63,14 @@ pub struct ViewCell<F: ReceiverFamily> {
     /// or for the answer to its offer; allocated when the first one asks.
     branches: Branches,
     pub(crate) root: RootWaker,
+    /// The operations put off while no view was lent, for the next view lent
+    /// ([`ReceiverSlot::run_or_defer`]); present only while some wait.
+    deferred: Deferred<F>,
 }
 impl<F: ReceiverFamily> ViewCell<F> {
     pub(crate) fn new() -> Self {
         Self {
+            deferred: Cell::new(None),
             view: Cell::new(None),
             lender: Cell::new(ThreadMark::NONE),
             releasable: Cell::new(false),
@@ -94,6 +98,35 @@ impl<F: ReceiverFamily> ViewCell<F> {
             out.append(&mut branches);
         }
     }
+    /// Whether an operation waits for the next view lent.
+    pub(crate) fn has_deferred(&self) -> bool {
+        // SAFETY: the list changes only through take and set, and no
+        // reference to it outlives this read.
+        unsafe { &*self.deferred.as_ptr() }.is_some()
+    }
+    /// Run the operations put off for a view on the view lent now, if any.
+    #[inline]
+    pub(crate) fn run_deferred(&self) {
+        if self.has_deferred()
+            && let Some(view) = self.view.get()
+        {
+            self.run_deferred_on(view);
+        }
+    }
+    #[cold]
+    fn run_deferred_on(&self, view: RawViewLoan<F>) {
+        assert!(
+            self.lender.get() == ThreadMark::current(),
+            "a view lent to a call used outside the thread polling it"
+        );
+        // An operation that defers another while these run finds the view
+        // lent and runs it at once.
+        for run in *self.deferred.take().unwrap_or_default() {
+            // SAFETY: the view is lent for this poll, on this thread, and
+            // nothing else uses it while the cell runs these.
+            unsafe { run(view) }
+        }
+    }
     fn release_point(&self) -> ReleasePoint<'_> {
         ReleasePoint(Offer {
             lent: self.view.get().is_some(),
@@ -110,6 +143,10 @@ impl<F: ReceiverFamily> ViewCell<F> {
 /// that an idle cell spends one word on them, as most never have any.
 #[allow(clippy::box_collection)]
 type Branches = Cell<Option<Box<Vec<Waker>>>>;
+
+/// The operations waiting for a slot's next view, as for [`Branches`].
+#[allow(clippy::box_collection)]
+type Deferred<F> = Cell<Option<Box<Vec<unsafe fn(RawViewLoan<F>)>>>>;
 
 /// Keep the waker of a branch waiting for a slot's view or answer. Every
 /// branch that waits is kept until the slot is answered.
@@ -533,6 +570,43 @@ impl<F: ReceiverFamily> ReceiverSlot<'_, F> {
             brand: PhantomData,
         }
     }
+
+    /// Run `Op` on this poll's view, or, without one, put it off until the
+    /// call is lent a view again: it runs before anything else uses that
+    /// view, or at the end of that poll. In the operation's destructor there
+    /// is no view: what it puts off reaches the receiver when the owner of
+    /// the call delivers it
+    /// ([`Call::deliver_deferred`](crate::Call::deliver_deferred)), as the
+    /// executors of this crate do when they are dropped; a call dropped
+    /// without that loses it.
+    ///
+    /// The operation holds nothing: it is made with [`Default`] when it runs.
+    pub fn run_or_defer<Op: ViewOperation<F, Output = ()> + Default>(&mut self) {
+        // SAFETY: new's contract. No other thread uses the cell meanwhile:
+        // see the Send implementation.
+        let cell = unsafe { &*self.cell };
+        if let Some(view) = cell.view.get() {
+            assert!(
+                cell.lender.get() == ThreadMark::current(),
+                "a view lent to a call used outside the thread polling it"
+            );
+            cell.run_deferred();
+            // SAFETY: as in `raw_visit`.
+            unsafe { view.apply(Op::default()) }
+        } else {
+            /// # Safety
+            /// As for [`RawViewLoan::apply`].
+            unsafe fn run<F: ReceiverFamily, Op: ViewOperation<F, Output = ()> + Default>(
+                view: RawViewLoan<F>,
+            ) {
+                // SAFETY: the caller's contract.
+                unsafe { view.apply(Op::default()) }
+            }
+            let mut deferred = cell.deferred.take().unwrap_or_default();
+            deferred.push(run::<F, Op>);
+            cell.deferred.set(Some(deferred));
+        }
+    }
 }
 #[allow(private_bounds)]
 impl<F: ReceiverFamily> RawAccess for ReceiverSlot<'_, F> {
@@ -557,6 +631,7 @@ impl<F: ReceiverFamily> RawAccess for ReceiverSlot<'_, F> {
                     cell.lender.get() == ThreadMark::current(),
                     "a view lent to a call used outside the thread polling it"
                 );
+                cell.run_deferred();
                 // SAFETY: the call lent this view for its current poll, on
                 // this thread. No other use of it is in progress: the slot
                 // and every access derived from it are borrowed mutably for

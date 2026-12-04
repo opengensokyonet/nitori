@@ -143,8 +143,15 @@ pub(crate) fn expand(
             kind,
             bounds,
             family,
+            extra,
         } = taken;
         reject_hosted_lent(&options, kind, input.span())?;
+        if let Some(bound) = extra.first() {
+            return Err(syn::Error::new(
+                bound.span(),
+                "an operation on several accesses bounds each only by its family",
+            ));
+        }
         accesses.push(Access {
             name: access,
             kind,

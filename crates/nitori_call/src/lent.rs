@@ -291,6 +291,14 @@ impl<F: ReceiverFamily> crate::access::RawAccess for LentSlot<'_, F> {
         self.0.release_point()
     }
 }
+impl<F: ReceiverFamily> LentSlot<'_, F> {
+    /// Run `Op` on the view, or, in the operation's destructor, which has
+    /// none, put it off as [`ReceiverSlot::run_or_defer`] does, for
+    /// [`LentCall::abandon_with_views`].
+    pub fn run_or_defer<Op: crate::ViewOperation<F, Output = ()> + Default>(&mut self) {
+        self.0.run_or_defer::<Op>();
+    }
+}
 impl<F: ReceiverFamily> ProvideAccess for LentSlot<'_, F> {
     type AccessFamily = F;
     type Lentness = crate::AtHand;
@@ -577,5 +585,17 @@ where
         R: 'a,
     {
         self.call().poll_return_with_views(views.lends(), cx).lent()
+    }
+
+    /// Drop the operation before it finishes, then run what it put off for
+    /// a view ([`LentSlot::run_or_defer`]) on `views`. The call is then
+    /// terminated.
+    pub fn abandon_with_views<'a, V: LentViews<'a, R>>(self: Pin<&mut Self>, views: V)
+    where
+        R: 'a,
+    {
+        let mut call = self.call();
+        call.as_mut().abandon();
+        call.deliver_deferred(views.lends());
     }
 }
