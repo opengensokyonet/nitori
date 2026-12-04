@@ -23,10 +23,8 @@ where
     <V::Decoded as AttachIo<S, V>>::__Detached: DecodeDetached<S, Value = V>,
 {
     type Error = V::Error;
-    #[allow(refining_impl_trait)]
-    fn decode_from(
-        source: S,
-    ) -> <<V::Decoded as AttachIo<S, V>>::__Detached as DecodeDetached<S>>::Decoding {
+    type Decoding = <<V::Decoded as AttachIo<S, V>>::__Detached as DecodeDetached<S>>::Decoding;
+    fn decode_from(source: S) -> Self::Decoding {
         <<V::Decoded as AttachIo<S, V>>::__Detached as DecodeDetached<S>>::decode_detached(source)
     }
     fn __framework(_: Framework) {}

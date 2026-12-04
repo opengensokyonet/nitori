@@ -219,9 +219,12 @@ where
         Into<KeepsIo<V::With<Slot<'a, R>>>>,
 {
     type Error = E;
-    async fn decode_from(mut receiver: R) -> Result<V, E> {
-        let Detached(value) = receiver.decode_unpin::<Detached<V>>().await?;
-        Ok(value.map_io(|_| receiver))
+    type Decoding = impl Future<Output = Result<V, E>>;
+    fn decode_from(mut receiver: R) -> Self::Decoding {
+        async move {
+            let Detached(value) = receiver.decode_unpin::<Detached<V>>().await?;
+            Ok(value.map_io(|_| receiver))
+        }
     }
     fn __framework(_: Framework) {}
 }

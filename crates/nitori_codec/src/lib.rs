@@ -74,8 +74,12 @@ pub trait EncodeOn<S> {
 pub trait DecodeFrom<S, How: AccessMode = OnAccess>: Sized {
     /// Why decoding failed.
     type Error;
+    /// The future of [`decode_from`](Self::decode_from). It is named, not
+    /// `impl Future`, so that a call generic over the source can prove the
+    /// future `Send` (rust#100013).
+    type Decoding: Future<Output = Result<Self, Self::Error>>;
     /// Read the value from `source`.
-    fn decode_from(source: S) -> impl Future<Output = Result<Self, Self::Error>>;
+    fn decode_from(source: S) -> Self::Decoding;
     #[doc(hidden)]
     fn __framework(_: entry::Framework);
 }
@@ -182,20 +186,40 @@ widen_usize! {
 pub trait Decode: ReceiverAccess {
     /// Decode a `V` from this access, borrowed for the decoding.
     ///
-    /// In a call generic over the access, decode a value that keeps the
-    /// borrowed access with `V::decode_from(&mut *io)` instead: the future
-    /// of `decode` cannot be proven `Send` there (rust#100013), the one of
-    /// [`DecodeFrom::decode_from`] can.
-    fn decode<'a, V: DecodeFrom<&'a mut Self>>(
-        &'a mut self,
-    ) -> impl Future<Output = Result<V, V::Error>>
+    /// The future is [`DecodeFrom::decode_from`]'s, named, so a call
+    /// generic over the access can prove it `Send`, also for a value that
+    /// keeps the borrowed access.
+    fn decode<'a, V: DecodeFrom<&'a mut Self>>(&'a mut self) -> Decoding<V, V::Decoding>
     where
         Self: Sized,
     {
-        V::decode_from(self)
+        Decoding {
+            future: V::decode_from(self),
+            value: core::marker::PhantomData,
+        }
     }
 }
 impl<A: ReceiverAccess + ?Sized> Decode for A {}
+
+pin_project_lite::pin_project! {
+    /// The future of [`Decode::decode`]: `F`, the
+    /// [`Decoding`](DecodeFrom::Decoding) of `V`, which names `V` so that
+    /// `io.decode::<V>()` leaves nothing to infer.
+    pub struct Decoding<V, F> {
+        #[pin]
+        future: F,
+        value: core::marker::PhantomData<fn() -> V>,
+    }
+}
+impl<V, E, F: Future<Output = Result<V, E>>> Future for Decoding<V, F> {
+    type Output = Result<V, E>;
+    fn poll(
+        self: core::pin::Pin<&mut Self>,
+        cx: &mut core::task::Context<'_>,
+    ) -> core::task::Poll<Self::Output> {
+        self.project().future.poll(cx)
+    }
+}
 
 /// Encode values into this access inside an operation: `io.encode(value)`.
 pub trait Encode: ReceiverAccess {

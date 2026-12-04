@@ -105,3 +105,33 @@ fn an_output_that_keeps_a_borrowed_sink_is_send() {
     send(io.tag_then_rest_unpin());
     assert_eq!(io, b"xy");
 }
+
+/// `io.decode` for a value that keeps the borrowed source.
+#[call]
+async fn held_by_method<A: ReceiverAccess<Family: Read<Metadata = (), Error = !>>>(
+    io: &mut A,
+) -> [u8; 2] {
+    let held = io.decode::<Held<_>>().await.unwrap();
+    let [rest] = held.io.decode::<[u8; 1]>().await.unwrap();
+    [held.tag, rest]
+}
+
+#[test]
+fn decoding_by_method_is_send() {
+    let mut io = &b"xyz"[..];
+    assert_eq!(send(io.held_by_method_unpin()), *b"xy");
+}
+
+/// `io.encode` for an output that keeps the borrowed sink.
+#[call]
+async fn tag_by_method<A: ReceiverAccess<Family: Write<(), Report = (), Error = !>>>(io: &mut A) {
+    let written = io.encode(Tag(b'x')).await.unwrap();
+    written.io.encode(*b"y").await.unwrap();
+}
+
+#[test]
+fn encoding_by_method_is_send() {
+    let mut io = Vec::new();
+    send(io.tag_by_method_unpin());
+    assert_eq!(io, b"xy");
+}
