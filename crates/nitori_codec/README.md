@@ -12,14 +12,8 @@ capabilities. This includes call slots and types that offer access through
 `ProvideAccess`.
 
 The framework supplies `DecodeFrom<S, How>` and `EncodeInto<S, How>` as
-the entry points. It reports the start of each value through the access plan
-to any attached `nitori_call::TrackValues` trackers. A value ends with a
-completion report on success or an abandonment report on error or when
-its in-progress future is dropped, even if it transferred no bytes. Each
-tracker can use those reports and the IO it observed to decide how to handle
-an abandonment. Decode and encode fields through `decode` and `encode`
-or their `DecodeFrom` and `EncodeInto` entry points so they get their own
-nested reports.
+the entry points. Decode and encode fields through `decode` and `encode`
+or their `DecodeFrom` and `EncodeInto` entry points.
 
 Inside an operation, `Decode` and `Encode` borrow an access through
 `io.decode::<V>()` and `io.encode(value)`. On an executor such as a
@@ -68,9 +62,8 @@ mode from the IO argument.
 defaults to `EncodeOn::Output`. When the value keeps its source, set
 `Decoded = KeepsIo<Self>`. When the output keeps its sink, set
 `Encoded = KeepsIo<Self::Output>`. Build the value with `KeepsIo::new`,
-which gives the closure a `Vacant` slot for the IO. The framework reports
-completion before filling the slot with the access or receiver. With
-`OnReceiver`, the call's built-in slot has no tracker attached.
+which gives the closure a `Vacant` slot for the IO. The framework fills
+the slot with the access or receiver once the value is decoded or encoded.
 
 Implement `staged::MapIo` for the value that holds the IO. The derive
 supports structs and enums. Use `#[map_io(S)]` when `S` is the IO type

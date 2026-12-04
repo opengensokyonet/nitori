@@ -3,7 +3,7 @@
 use crate::{
     DecodeFrom, DecodeOn, EncodeInto, EncodeOn,
     host::{DecodeHostExt, EncodeHostExt},
-    scoped::Framework,
+    entry::Framework,
 };
 use core::{
     future::Future,
@@ -45,7 +45,7 @@ pub struct IoParts<V, IO> {
 
 /// A value that keeps its IO, decoded or encoded with the IO's place
 /// vacant: what [`DecodeOn`] or [`EncodeOn`] gives for such a value, which
-/// the framework completes with the IO once the value is finished.
+/// the framework completes with the IO once the value is decoded or encoded.
 ///
 /// ```
 /// # #![feature(impl_trait_in_assoc_type)]
@@ -105,7 +105,7 @@ pub trait AttachIo<S, V>: attach_sealed::Sealed<S, V> {
 impl<S, V> attach_sealed::Sealed<S, V> for V {}
 /// A value that keeps nothing of the IO.
 impl<S, V> AttachIo<S, V> for V {
-    type __Detached = crate::scoped::Whole<V>;
+    type __Detached = crate::entry::Unkept<V>;
     fn attach_io(self, _: S) -> V {
         self
     }
@@ -123,7 +123,7 @@ where
     V: MapIo<Io = S>,
     V::With<Vacant>: MapIo<With<S> = V>,
 {
-    type __Detached = crate::scoped::Kept<V::With<Vacant>>;
+    type __Detached = crate::entry::Kept<V::With<Vacant>>;
     fn attach_io(self, io: S) -> V {
         self.0.map_io(|_| io)
     }
@@ -142,7 +142,7 @@ where
     V: MapIo<Io = S>,
     V::With<Vacant>: MapIo<With<S> = V>,
 {
-    type __Detached = crate::scoped::KeptOption<V::With<Vacant>>;
+    type __Detached = crate::entry::KeptOption<V::With<Vacant>>;
     fn attach_io(self, io: S) -> Option<V> {
         self.map(|kept| kept.attach_io(io))
     }

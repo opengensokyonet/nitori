@@ -12,7 +12,7 @@ mod impls;
 pub mod option;
 pub mod payload;
 pub mod prelude;
-mod scoped;
+mod entry;
 pub mod staged;
 mod value;
 
@@ -21,16 +21,12 @@ mod value;
 ///
 /// Implement it for every access that can provide the value's bytes,
 /// usually `S: ReceiverAccess` with a bound on the family. The framework
-/// gives [`DecodeFrom`] for it: it tells the access where the value starts
-/// and whether it was finished or abandoned ([`TrackValues`]), so read the
-/// value's fields through [`Decode::decode`] or their [`DecodeFrom`], not
-/// through their `decode_on`.
+/// gives [`DecodeFrom`] for it; read the value's fields through
+/// [`Decode::decode`] or their [`DecodeFrom`].
 ///
 /// A value that keeps the source, decoded in stages, reads what comes first
 /// and returns [`KeepsIo<Self>`](staged::KeepsIo) as [`Decoded`](Self::Decoded):
-/// the framework puts the source in once the value is finished.
-///
-/// [`TrackValues`]: nitori_call::TrackValues
+/// the framework puts the source in once the value is decoded.
 pub trait DecodeOn<S>: Sized {
     /// Why decoding failed.
     type Error;
@@ -45,8 +41,8 @@ pub trait DecodeOn<S>: Sized {
 /// Encode a value on an access borrowed for the encoding: what a value
 /// implements to be encoded.
 ///
-/// As for [`DecodeOn`], the framework gives [`EncodeInto`] for it and
-/// tells the access where the value starts and ends. The value chooses its
+/// As for [`DecodeOn`], the framework gives [`EncodeInto`] for it. The
+/// value chooses its
 /// output: usually the sink's reports of the bytes written, merged; for a
 /// source written out as a payload, also the count and the merged metadata
 /// of what was read; for a value written in stages, a value that keeps the
@@ -79,7 +75,7 @@ pub trait DecodeFrom<S, How: AccessMode = OnAccess>: Sized {
     /// Read the value from `source`.
     fn decode_from(source: S) -> impl Future<Output = Result<Self, Self::Error>>;
     #[doc(hidden)]
-    fn __framework(_: scoped::Framework);
+    fn __framework(_: entry::Framework);
 }
 
 /// Encode a value into a sink of type `S`, as [`DecodeFrom`] decodes.
@@ -94,7 +90,7 @@ pub trait EncodeInto<S, How: AccessMode = OnAccess> {
     /// Write the value into `sink`.
     fn encode_into(self, sink: S) -> impl Future<Output = Result<Self::Output, Self::Error>>;
     #[doc(hidden)]
-    fn __framework(_: scoped::Framework);
+    fn __framework(_: entry::Framework);
 }
 
 /// The number of bytes a value encodes to.

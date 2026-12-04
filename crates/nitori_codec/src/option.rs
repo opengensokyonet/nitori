@@ -1,5 +1,5 @@
 //! A value that may be absent at the end of its source.
-use crate::{DecodeOn, scoped::decode_scoped, staged::AttachIo};
+use crate::{DecodeOn, staged::AttachIo};
 use nitori_call::ReceiverAccess;
 use nitori_io::{AtEnd, AtEndExt as _};
 use snafu::{ResultExt as _, Snafu};
@@ -8,10 +8,8 @@ use snafu::{ResultExt as _, Snafu};
 /// whose decoding the end of the source is an error of `T`'s.
 ///
 /// The source answers whether it has ended without giving up a byte
-/// ([`AtEnd`]). The `T` is a value of its own inside the `Option`: its
-/// start and end are reported to the source as for any field. A `T` that
-/// keeps the source keeps it in `Some`; at the end, a source given by value
-/// is dropped with the `None`.
+/// ([`AtEnd`]). A `T` that keeps the source keeps it in `Some`; at the end,
+/// a source given by value is dropped with the `None`.
 impl<S, T> DecodeOn<S> for Option<T>
 where
     S: ReceiverAccess<Family: AtEnd>,
@@ -24,7 +22,7 @@ where
         if io.at_end().await.context(decode_option_error::AtEndSnafu)? {
             return Ok(None);
         }
-        decode_scoped::<S, T>(io)
+        T::decode_on(io)
             .await
             .map(Some)
             .context(decode_option_error::ValueSnafu)

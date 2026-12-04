@@ -1,65 +1,17 @@
-//! The value scope the framework draws around each decoding and encoding.
+//! The entry points the framework gives for each value.
 use crate::{
     DecodeFrom, DecodeOn, EncodeInto, EncodeOn,
     staged::{AttachIo, KeepsIo, MapIo, Vacant},
 };
 use core::{future::Future, marker::PhantomData};
-use nitori_call::{
-    __private::{ValueEvent, report_value},
-    ReceiverAccess,
-};
+use nitori_call::ReceiverAccess;
 
 /// Only the framework implements [`DecodeFrom`] and [`EncodeInto`].
 #[derive(Debug)]
 pub struct Framework(());
 
-/// Reports the end of a value: abandoned unless it was finished.
-struct Scope<'a, S: ReceiverAccess> {
-    io: &'a mut S,
-    finished: Option<ValueEvent>,
-    abandoned: ValueEvent,
-}
-
-impl<S: ReceiverAccess> Drop for Scope<'_, S> {
-    fn drop(&mut self) {
-        report_value(self.io, self.finished.take().unwrap_or(self.abandoned));
-    }
-}
-
-/// Decode a `V` on `io` inside its value scope.
-pub(crate) async fn decode_scoped<S: ReceiverAccess, V: DecodeOn<S>>(
-    io: &mut S,
-) -> Result<V::Decoded, V::Error> {
-    report_value(io, ValueEvent::DecodeStarted);
-    let mut scope = Scope {
-        io,
-        finished: None,
-        abandoned: ValueEvent::DecodeAbandoned,
-    };
-    let decoded = V::decode_on(&mut *scope.io).await?;
-    scope.finished = Some(ValueEvent::DecodeFinished);
-    Ok(decoded)
-}
-
-/// Encode `value` on `io` inside its value scope.
-pub(crate) async fn encode_scoped<S: ReceiverAccess, V: EncodeOn<S>>(
-    value: V,
-    io: &mut S,
-) -> Result<V::Encoded, V::Error> {
-    report_value(io, ValueEvent::EncodeStarted);
-    let mut scope = Scope {
-        io,
-        finished: None,
-        abandoned: ValueEvent::EncodeAbandoned,
-    };
-    let encoded = value.encode_on(&mut *scope.io).await?;
-    scope.finished = Some(ValueEvent::EncodeFinished);
-    Ok(encoded)
-}
-
-/// A value decoded on the access it is given: the start and the end of the
-/// value are reported to the access, and a value that keeps the source gets
-/// it once it is finished.
+/// A value decoded on the access it is given: a value that keeps the source
+/// gets it once it is decoded.
 ///
 /// The future is the one `DecodeDetached` gives for the value named
 /// without the source, so that a value that keeps a borrowed source is
@@ -95,13 +47,13 @@ pub trait DecodeDetached<S>: Sized {
 }
 
 /// A value that keeps nothing of the source.
-pub struct Whole<V>(PhantomData<fn() -> V>);
+pub struct Unkept<V>(PhantomData<fn() -> V>);
 
-impl<S: ReceiverAccess, V: DecodeOn<S, Decoded = V>> DecodeDetached<S> for Whole<V> {
+impl<S: ReceiverAccess, V: DecodeOn<S, Decoded = V>> DecodeDetached<S> for Unkept<V> {
     type Value = V;
     type Decoding = impl Future<Output = Result<V, V::Error>>;
     fn decode_detached(mut source: S) -> Self::Decoding {
-        async move { decode_scoped::<S, V>(&mut source).await }
+        async move { V::decode_on(&mut source).await }
     }
 }
 
@@ -118,7 +70,7 @@ where
     type Decoding = impl Future<Output = Result<D::With<S>, <D::With<S> as DecodeOn<S>>::Error>>;
     fn decode_detached(mut source: S) -> Self::Decoding {
         async move {
-            let decoded = decode_scoped::<S, D::With<S>>(&mut source).await?;
+            let decoded = D::With::<S>::decode_on(&mut source).await?;
             Ok(decoded.attach_io(source))
         }
     }
@@ -141,7 +93,7 @@ where
     >;
     fn decode_detached(mut source: S) -> Self::Decoding {
         async move {
-            let decoded = decode_scoped::<S, Option<D::With<S>>>(&mut source).await?;
+            let decoded = <Option<D::With<S>>>::decode_on(&mut source).await?;
             Ok(decoded.attach_io(source))
         }
     }
@@ -152,7 +104,7 @@ impl<S: ReceiverAccess, V: EncodeOn<S>> EncodeInto<S> for V {
     type Output = V::Output;
     type Error = V::Error;
     async fn encode_into(self, mut sink: S) -> Result<V::Output, V::Error> {
-        let encoded = encode_scoped(self, &mut sink).await?;
+        let encoded = self.encode_on(&mut sink).await?;
         Ok(encoded.attach_io(sink))
     }
     fn __framework(_: Framework) {}
