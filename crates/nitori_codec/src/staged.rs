@@ -95,6 +95,9 @@ mod attach_sealed {
 /// an `Option` of it does so when there is a value. Only this crate
 /// implements it.
 pub trait AttachIo<S, V>: attach_sealed::Sealed<S, V> {
+    /// `V` named without the IO, for the framework to decode it.
+    #[doc(hidden)]
+    type __Detached;
     /// Make the value with `io`.
     fn attach_io(self, io: S) -> V;
 }
@@ -102,6 +105,7 @@ pub trait AttachIo<S, V>: attach_sealed::Sealed<S, V> {
 impl<S, V> attach_sealed::Sealed<S, V> for V {}
 /// A value that keeps nothing of the IO.
 impl<S, V> AttachIo<S, V> for V {
+    type __Detached = crate::scoped::Whole<V>;
     fn attach_io(self, _: S) -> V {
         self
     }
@@ -119,6 +123,7 @@ where
     V: MapIo<Io = S>,
     V::With<Vacant>: MapIo<With<S> = V>,
 {
+    type __Detached = crate::scoped::Kept<V::With<Vacant>>;
     fn attach_io(self, io: S) -> V {
         self.0.map_io(|_| io)
     }
@@ -137,6 +142,7 @@ where
     V: MapIo<Io = S>,
     V::With<Vacant>: MapIo<With<S> = V>,
 {
+    type __Detached = crate::scoped::KeptOption<V::With<Vacant>>;
     fn attach_io(self, io: S) -> Option<V> {
         self.map(|kept| kept.attach_io(io))
     }

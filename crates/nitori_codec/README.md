@@ -189,7 +189,7 @@ assert_eq!((header.kind.value, header.length.value), ([1], [0, 5]));
 A base value does not decode from a source with metadata, which would drop
 it:
 
-```compile_fail,E0271
+```compile_fail,E0277
 #![feature(impl_trait_in_assoc_type)]
 use nitori_call::{ReceiverAccess, call};
 use nitori_codec::prelude::*;

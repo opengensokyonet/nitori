@@ -70,6 +70,9 @@ pub trait EncodeOn<S> {
 ///
 /// The framework implements it for every [`DecodeOn`] value; values do not
 /// implement it themselves.
+#[diagnostic::on_unimplemented(
+    note = "the framework gives `DecodeFrom` for each `DecodeOn` implementation: check the bounds of the value's `DecodeOn` for this source, such as the metadata the source must give"
+)]
 pub trait DecodeFrom<S, How: AccessMode = OnAccess>: Sized {
     /// Why decoding failed.
     type Error;
@@ -180,6 +183,11 @@ widen_usize! {
 /// Decode values from this access inside an operation: `io.decode::<V>()`.
 pub trait Decode: ReceiverAccess {
     /// Decode a `V` from this access, borrowed for the decoding.
+    ///
+    /// In a call generic over the access, decode a value that keeps the
+    /// borrowed access with `V::decode_from(&mut *io)` instead: the future
+    /// of `decode` cannot be proven `Send` there (rust#100013), the one of
+    /// [`DecodeFrom::decode_from`] can.
     fn decode<'a, V: DecodeFrom<&'a mut Self>>(
         &'a mut self,
     ) -> impl Future<Output = Result<V, V::Error>>
