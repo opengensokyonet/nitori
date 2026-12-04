@@ -60,7 +60,7 @@ fn address_type(model: &Model<'_>, kind: usize) -> TokenStream {
     quote!(::nitori_driver::structure::KeyAddress<#root, #kind>)
 }
 
-pub(super) fn children<'a>(
+pub(in crate::composition) fn children<'a>(
     model: &'a Model<'_>,
     parent: usize,
 ) -> impl Iterator<Item = usize> + 'a {
@@ -71,13 +71,21 @@ pub(super) fn children<'a>(
         .filter_map(move |(kind, node)| (node.parent == Some(parent)).then_some(kind))
 }
 
-pub(super) fn edge_storage(model: &Model<'_>, parent: usize, child: usize) -> TokenStream {
+pub(in crate::composition) fn edge_storage(
+    model: &Model<'_>,
+    parent: usize,
+    child: usize,
+) -> TokenStream {
     let parent = &model.nodes[parent].view.kind;
     let child = &model.nodes[child].view.kind;
     quote!(<#parent as ::nitori_driver::need::MemberStorage<#child>>::Storage)
 }
 
-pub(super) fn member_route(model: &Model<'_>, anchor: usize, member: usize) -> TokenStream {
+pub(in crate::composition) fn member_route(
+    model: &Model<'_>,
+    anchor: usize,
+    member: usize,
+) -> TokenStream {
     let route = model
         .chain(member)
         .take_while(|&index| index != anchor)

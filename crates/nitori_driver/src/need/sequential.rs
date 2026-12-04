@@ -98,6 +98,13 @@ pub trait NonEmptyBranches: BranchList {
         Binding<Self::Head, P::Head, S>,
         <Self::Tail as BranchList>::Table<P::Tail, S>,
     );
+
+    /// Constructs the branch table from its first binding and remaining table.
+    #[doc(hidden)]
+    fn join<P: Pos, S: BranchSource>(
+        head: Binding<Self::Head, P::Head, S>,
+        tail: <Self::Tail as BranchList>::Table<P::Tail, S>,
+    ) -> Self::Table<P, S>;
 }
 
 macro_rules! branch_lists {
@@ -126,6 +133,13 @@ macro_rules! branch_lists {
                 table: Self::Table<P, S>,
             ) -> (Binding<$head, P::Head, S>, <<Self as NonEmpty>::Tail as BranchList>::Table<P::Tail, S>) {
                 table
+            }
+
+            fn join<P: Pos, S: BranchSource>(
+                head: Binding<Self::Head, P::Head, S>,
+                tail: <Self::Tail as BranchList>::Table<P::Tail, S>,
+            ) -> Self::Table<P, S> {
+                (head, tail)
             }
         }
     };

@@ -48,6 +48,7 @@ mod construction_plan;
 pub(crate) mod context;
 mod edit;
 mod end;
+pub(crate) mod external;
 mod named_operation;
 mod nodes;
 mod operate;
@@ -80,6 +81,7 @@ pub use edit::{
     ChildEditAt, ChildOps, ChildOpsList, ChildPos, FkAppend, FkStep, HandlerAt, NoChildEdit,
     NoChildOps, NthChildOps,
 };
+pub use external::{Lend, Lent};
 #[doc(hidden)]
 pub use named_operation::{
     GeneratedProjection, OperationSet, Projection, ScopedOperation, ScopedProjection,

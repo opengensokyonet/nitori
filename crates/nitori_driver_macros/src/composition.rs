@@ -3,6 +3,7 @@
 mod advanced;
 mod callback_batch;
 mod declarations;
+mod external;
 mod generate;
 mod needs;
 mod scoped;

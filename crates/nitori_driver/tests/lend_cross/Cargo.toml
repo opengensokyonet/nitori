@@ -1,0 +1,12 @@
+[package]
+name = "nitori_driver_lend_fixture"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+nitori_driver = { path = "../..", default-features = false }
+
+[features]
+default = ["std"]
+std = ["nitori_driver/std"]

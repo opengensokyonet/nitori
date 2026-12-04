@@ -7,6 +7,42 @@ error[E0119]: conflicting implementations of trait `ComponentRegistrationsMustUs
 50 |         components [Root: [Meter<Alias>]];
    |                            ^^^^^^^^^^^^ conflicting implementation for `Meter<Byte>`
 
+error[E0119]: conflicting implementations of trait `nitori_driver::__private::lending::LocalField<Root, Meter<Byte>>` for type `Q`
+  --> tests/ui/component_registration_alias.rs:55:1
+   |
+55 | / composition! {
+56 | |     impl for Q: Root, StillClock, ();
+   | |              ^
+   | |              |
+   | |______________first implementation here
+   |                conflicting implementation for `Q`
+   |
+   = note: this error originates in the macro `::nitori_driver::__composition_finish` which comes from the expansion of the macro `::nitori_driver::__composition_parts` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0119]: conflicting implementations of trait `nitori_driver::__private::lending::VisibleField<Root, Meter<Byte>>` for type `Q`
+  --> tests/ui/component_registration_alias.rs:55:1
+   |
+55 | / composition! {
+56 | |     impl for Q: Root, StillClock, ();
+   | |              ^
+   | |              |
+   | |______________first implementation here
+   |                conflicting implementation for `Q`
+   |
+   = note: this error originates in the macro `::nitori_driver::__composition_finish` which comes from the expansion of the macro `::nitori_driver::__composition_parts` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0119]: conflicting implementations of trait `nitori_driver::__private::lending::MemberCandidates<Root, Meter<Byte>>` for type `Q`
+  --> tests/ui/component_registration_alias.rs:55:1
+   |
+55 | / composition! {
+56 | |     impl for Q: Root, StillClock, ();
+   | |              ^
+   | |              |
+   | |______________first implementation here
+   |                conflicting implementation for `Q`
+   |
+   = note: this error originates in the macro `::nitori_driver::__composition_finish` which comes from the expansion of the macro `::nitori_driver::__composition_parts` (in Nightly builds, run with -Z macro-backtrace for more info)
+
 error[E0119]: conflicting implementations of trait `ViewField<Meter<Byte>>` for type `RootView<'_>`
   --> tests/ui/component_registration_alias.rs:55:1
    |

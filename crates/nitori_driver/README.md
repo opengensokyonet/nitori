@@ -71,6 +71,8 @@ and what each kind of node can be asked.
   components, clock, wake and request boxes, and component wakers. Use
   `parent` to reach an ancestor's view. `Driver::operate_named` gives
   access to the methods declared in `composition!`'s `scoped` block.
+  Code generic over the composition can use `Driver::lend` at a key address
+  with a `Lend<K, Needs>` bound for the supported need expressions.
   Dropping the driver ends every node, the nodes below first; after a
   panic through it, no component's operation runs again.
 - `id`: the type-level numbers (`#[derive(Numbered)]`) of components,

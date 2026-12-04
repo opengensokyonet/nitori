@@ -1,0 +1,50 @@
+error[E0277]: the trait bound `driver::external::fields::OnPath: driver::external::fields::Field<Layout, Root, Absent>` is not satisfied
+  --> tests/ui/lend_missing_component.rs:11:51
+   |
+11 |     let _ = driver().lend::<Root, Mut<Absent>, _>(&KeyAddress::here(), |_| ());
+   |                      ----                         ^^^^^^^^^^^^^^^^^^^ the trait `driver::external::fields::Field<Layout, Root, Absent>` is not implemented for `driver::external::fields::OnPath`
+   |                      |
+   |                      required by a bound introduced by this call
+   |
+help: the trait `Field<Layout, Root, Absent>` is not implemented for `driver::external::fields::OnPath`
+      but trait `Field<Layout, Root, State>` is implemented for it
+  --> src/driver/external/fields.rs
+   |
+   | / impl<Q, K, T: 'static> Field<Q, K, T> for OnPath
+   | | where
+   | |     Q: VisibleField<K, T> + PathRow<K, Q::Owner> + SlotAt<Q::Owner, Q::Column, T>,
+   | |     Q::Owner: KindFor<PartsOf<Q>>,
+   | |__________________________________^
+   = help: for that trait implementation, expected `State`, found `Absent`
+   = note: required for `Mut<Absent>` to implement `driver::external::fields::Simultaneous<Layout, Root, driver::external::fields::OnPath>`
+   = note: required for `Mut<Absent>` to implement `driver::external::Project<Layout, Root>`
+   = note: required for `Layout` to implement `Lend<Root, Mut<Absent>>`
+note: required by a bound in `driver::external::<impl Driver<Q>>::lend`
+  --> src/driver/external.rs
+   |
+   | impl<Q: Composition> Driver<Q> {
+...
+   |     pub fn lend<K: NodeKind, N: Need, R>(
+...
+   |         Q: Lend<K, N>,
+   |            ^^^^^^^^^^ required by this bound in `driver::external::<impl Driver<Q>>::lend`
+
+error[E0277]: the trait bound `driver::external::fields::OnPath: driver::external::fields::Field<Layout, Root, Absent>` is not satisfied
+  --> tests/ui/lend_missing_component.rs:11:13
+   |
+11 |     let _ = driver().lend::<Root, Mut<Absent>, _>(&KeyAddress::here(), |_| ());
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `driver::external::fields::Field<Layout, Root, Absent>` is not implemented for `driver::external::fields::OnPath`
+   |
+help: the trait `Field<Layout, Root, Absent>` is not implemented for `driver::external::fields::OnPath`
+      but trait `Field<Layout, Root, State>` is implemented for it
+  --> src/driver/external/fields.rs
+   |
+   | / impl<Q, K, T: 'static> Field<Q, K, T> for OnPath
+   | | where
+   | |     Q: VisibleField<K, T> + PathRow<K, Q::Owner> + SlotAt<Q::Owner, Q::Column, T>,
+   | |     Q::Owner: KindFor<PartsOf<Q>>,
+   | |__________________________________^
+   = help: for that trait implementation, expected `State`, found `Absent`
+   = note: required for `Mut<Absent>` to implement `driver::external::fields::Simultaneous<Layout, Root, driver::external::fields::OnPath>`
+   = note: required for `Mut<Absent>` to implement `driver::external::Project<Layout, Root>`
+   = note: required for `Layout` to implement `Lend<Root, Mut<Absent>>`

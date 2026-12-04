@@ -1,0 +1,78 @@
+error[E0277]: this need form is not yet supported in a list of simultaneous external loans
+ --> tests/ui/lend_overlap_under.rs:9:45
+  |
+9 |     let _ = driver().lend::<Root, Needs, _>(&KeyAddress::here(), |_| ());
+  |                      ----                   ^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+  |                      |
+  |                      required by a bound introduced by this call
+  |
+  = help: the trait `driver::external::fields::Simultaneous<Layout, Root, driver::external::fields::OnPath>` is not implemented for `List2<Mut<State>, Under<State, nitori_driver::need::Ref<State>>>`
+help: the trait `driver::external::fields::Simultaneous<Q, K, S>` is conditionally implemented for `List2<A, B, R>`
+ --> src/driver/external/fields.rs
+  |
+  | /          impl<Q: Composition, K, S: Slots<Q, K>, $($item,)+ $tail: FullList>
+  | |              Simultaneous<Q, K, S> for $krate::list::$shape<$($item,)+ $tail>
+  | |          where
+  | |              Self: Need + NonEmpty,
+  | |              Head<Self>: Simultaneous<Q, K, S,
+  | |                  Columns: Compatible<<Tail<Self> as Simultaneous<Q, K, S>>::Columns>>,
+  | |                           ---------------------------------------------------------- unsatisfied requirement introduced here: `<<List2<_, _, _> as NonEmpty>::Head as driver::external::fields::Simultaneous<_, _, _>>::Columns: driver::external::fields::Compatible<<<List2<_, _, _> as NonEmpty>::Tail as driver::external::fields::Simultaneous<_, _, _>>::Columns>`
+  | |              Tail<Self>: Simultaneous<Q, K, S>,
+  | |                          --------------------- unsatisfied requirement introduced here: `<List2<_, _, _> as NonEmpty>::Tail: driver::external::fields::Simultaneous<_, _, _>`
+  | |              for<'a> View<'a, Self, ListPos<Q, K, S, Self>>: JoinView<
+  | | _____________________________________________________________-
+  | ||                 View<'a, Head<Self>, FieldPosition<Q, K, S, Head<Self>>>,
+  | ||                 View<'a, Tail<Self>, FieldPosition<Q, K, S, Tail<Self>>>,
+  | ||             >,
+  | ||_____________-^
+  |  |_____________|
+  |                unsatisfied requirement introduced here: `for<'a> <List2<_, _, _> as Need>::View<'a, driver::external::fields::ListPosition<<<List2<_, _, _> as NonEmpty>::Head as driver::external::fields::Simultaneous<_, _, _>>::Position, <<List2<_, _, _> as NonEmpty>::Tail as driver::external::fields::Simultaneous<_, _, _>>::Position>>: driver::external::fields::JoinView<<<List2<_, _, _> as NonEmpty>::Head as Need>::View<'a, <<List2<_, _, _> as NonEmpty>::Head as driver::external::fields::Simultaneous<_, _, _>>::Position>, <<List2<_, _, _> as NonEmpty>::Tail as Need>::View<'a, <<List2<_, _, _> as NonEmpty>::Tail as driver::external::fields::Simultaneous<_, _, _>>::Position>>`
+...
+  |    for_list_shapes!(simultaneous_lists);
+  |    ------------------------------------ in this macro invocation
+  = note: required for `List2<Mut<State>, Under<State, nitori_driver::need::Ref<State>>>` to implement `driver::external::Project<Layout, Root>`
+  = note: required for `Layout` to implement `Lend<Root, List2<Mut<State>, Under<State, nitori_driver::need::Ref<State>>>>`
+note: required by a bound in `driver::external::<impl Driver<Q>>::lend`
+ --> src/driver/external.rs
+  |
+  | impl<Q: Composition> Driver<Q> {
+...
+  |     pub fn lend<K: NodeKind, N: Need, R>(
+...
+  |         Q: Lend<K, N>,
+  |            ^^^^^^^^^^ required by this bound in `driver::external::<impl Driver<Q>>::lend`
+  = note: this error originates in the macro `simultaneous_lists` which comes from the expansion of the macro `for_list_shapes` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: this need form is not yet supported in a list of simultaneous external loans
+ --> tests/ui/lend_overlap_under.rs:9:13
+  |
+9 |     let _ = driver().lend::<Root, Needs, _>(&KeyAddress::here(), |_| ());
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+  |
+  = help: the trait `driver::external::fields::Simultaneous<Layout, Root, driver::external::fields::OnPath>` is not implemented for `List2<Mut<State>, Under<State, nitori_driver::need::Ref<State>>>`
+help: the trait `driver::external::fields::Simultaneous<Q, K, S>` is conditionally implemented for `List2<A, B, R>`
+ --> src/driver/external/fields.rs
+  |
+  | /          impl<Q: Composition, K, S: Slots<Q, K>, $($item,)+ $tail: FullList>
+  | |              Simultaneous<Q, K, S> for $krate::list::$shape<$($item,)+ $tail>
+  | |          where
+  | |              Self: Need + NonEmpty,
+  | |              Head<Self>: Simultaneous<Q, K, S,
+  | |                  Columns: Compatible<<Tail<Self> as Simultaneous<Q, K, S>>::Columns>>,
+  | |                           ---------------------------------------------------------- unsatisfied requirement introduced here: `<<List2<_, _, _> as NonEmpty>::Head as driver::external::fields::Simultaneous<_, _, _>>::Columns: driver::external::fields::Compatible<<<List2<_, _, _> as NonEmpty>::Tail as driver::external::fields::Simultaneous<_, _, _>>::Columns>`
+  | |              Tail<Self>: Simultaneous<Q, K, S>,
+  | |                          --------------------- unsatisfied requirement introduced here: `<List2<_, _, _> as NonEmpty>::Tail: driver::external::fields::Simultaneous<_, _, _>`
+  | |              for<'a> View<'a, Self, ListPos<Q, K, S, Self>>: JoinView<
+  | | _____________________________________________________________-
+  | ||                 View<'a, Head<Self>, FieldPosition<Q, K, S, Head<Self>>>,
+  | ||                 View<'a, Tail<Self>, FieldPosition<Q, K, S, Tail<Self>>>,
+  | ||             >,
+  | ||_____________-^
+  |  |_____________|
+  |                unsatisfied requirement introduced here: `for<'a> <List2<_, _, _> as Need>::View<'a, driver::external::fields::ListPosition<<<List2<_, _, _> as NonEmpty>::Head as driver::external::fields::Simultaneous<_, _, _>>::Position, <<List2<_, _, _> as NonEmpty>::Tail as driver::external::fields::Simultaneous<_, _, _>>::Position>>: driver::external::fields::JoinView<<<List2<_, _, _> as NonEmpty>::Head as Need>::View<'a, <<List2<_, _, _> as NonEmpty>::Head as driver::external::fields::Simultaneous<_, _, _>>::Position>, <<List2<_, _, _> as NonEmpty>::Tail as Need>::View<'a, <<List2<_, _, _> as NonEmpty>::Tail as driver::external::fields::Simultaneous<_, _, _>>::Position>>`
+...
+  |    for_list_shapes!(simultaneous_lists);
+  |    ------------------------------------ in this macro invocation
+  = note: required for `List2<Mut<State>, Under<State, nitori_driver::need::Ref<State>>>` to implement `driver::external::Project<Layout, Root>`
+  = note: required for `Layout` to implement `Lend<Root, List2<Mut<State>, Under<State, nitori_driver::need::Ref<State>>>>`
+  = note: this error originates in the macro `simultaneous_lists` which comes from the expansion of the macro `for_list_shapes` (in Nightly builds, run with -Z macro-backtrace for more info)

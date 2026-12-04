@@ -308,8 +308,10 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
             >
         >::CHECK;
     };
+    let external_facts = super::external::facts(model);
     Ok(quote! {
         #check_view_order
+        #external_facts
         #(#callbacks)*
         ::nitori_driver::__compose_registered! {
             impl for #q: #root, ::nitori_driver::nitori_hetero::List![#(#parts),*], #clock, #priority #contributions;

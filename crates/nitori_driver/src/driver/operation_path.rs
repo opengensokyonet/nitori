@@ -19,8 +19,8 @@ type RequestLoans<'a, Q> =
 
 /// The operation context, borrowed once for all the views on a path.
 pub struct OperationContext<'a, Q: Composition> {
-    clock: &'a LentClock<ClockOf<Q>>,
-    wakes: WakeBox<'a, PriorityOf<Q>>,
+    pub(super) clock: &'a LentClock<ClockOf<Q>>,
+    pub(super) wakes: WakeBox<'a, PriorityOf<Q>>,
     requests: RequestLoans<'a, Q>,
 }
 

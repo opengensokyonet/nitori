@@ -3,6 +3,7 @@
 mod branches;
 mod contribution;
 mod emit;
+pub(super) use emit::{children, edge_storage, member_route};
 mod fixed;
 mod resolve;
 mod sequence;
@@ -28,6 +29,12 @@ pub(super) struct Locator {
     component: Type,
     kind: Type,
     select: Expr,
+}
+
+impl Locator {
+    pub(super) fn external_registration(&self, model: &Model<'_>) -> (&Type, &Type, syn::Ident) {
+        (&self.component, &self.kind, selector_name(model, self))
+    }
 }
 
 impl Parse for Locator {
