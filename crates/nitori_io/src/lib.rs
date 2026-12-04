@@ -20,6 +20,12 @@ use core::{
 };
 
 pub mod adapters;
+
+#[doc(hidden)]
+pub mod __private {
+    //! What the exported macros name.
+    pub use bytes;
+}
 #[cfg(feature = "std")]
 pub mod bridge;
 mod impls;

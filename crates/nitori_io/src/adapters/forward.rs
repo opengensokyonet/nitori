@@ -1,5 +1,14 @@
-// Generate a family's capability impl from its inner view. `pass` forwards
-// the call unchanged. `with` lets the wrapper adjust the call via a helper.
+/// Implement a capability of a family whose view wraps a view of the family
+/// `inner`: `pass` forwards each call to the inner view, which the view's
+/// `get_pin_mut` gives; `with helper` calls the view's method `helper` with
+/// the call's arguments and a closure that makes the call on the inner view,
+/// so that the wrapper can adjust or observe it.
+///
+/// Every combinator forwards each capability it does not change, and the
+/// crate that defines a new capability forwards it through the combinators.
+/// For crates that build on this one; not a stable interface.
+#[doc(hidden)]
+#[macro_export]
 macro_rules! forward {
     (@call pass; $host:ident, $cx:ident, ($($arg:expr),*), $closure:expr) => {
         ($closure)($host.get_pin_mut(), $cx, $($arg),*)
@@ -12,7 +21,7 @@ macro_rules! forward {
         impl<$($g)*> $crate::Read for $fam $(where $($w)*)? {
             type Error = <$F as $crate::Read>::Error;
             type Metadata = $meta;
-            fn poll_read<'v, Output: ::bytes::BufMut + ?Sized>(
+            fn poll_read<'v, Output: $crate::__private::bytes::BufMut + ?Sized>(
                 host: ::core::pin::Pin<&mut Self::ReceiverView<'v>>,
                 cx: &mut ::core::task::Context<'_>,
                 output: &mut Output,
@@ -20,7 +29,7 @@ macro_rules! forward {
             where
                 Self: 'v,
             {
-                forward!(@call $how $($h)?; host, cx, (output),
+                $crate::forward!(@call $how $($h)?; host, cx, (output),
                     |io, cx, output| <$F as $crate::Read>::poll_read(io, cx, output))
             }
         }
@@ -36,7 +45,7 @@ macro_rules! forward {
             where
                 Self: 'v,
             {
-                forward!(@call $how $($h)?; host, cx, (maximum),
+                $crate::forward!(@call $how $($h)?; host, cx, (maximum),
                     |io, cx, maximum| <$F as $crate::ReadChunk>::poll_read_chunk(io, cx, maximum))
             }
         }
@@ -53,7 +62,7 @@ macro_rules! forward {
                 Self: 'v,
                 Maximum: $crate::Min<Self::Count, Output = Self::Count> + Clone,
             {
-                forward!(@call $how $($h)?; host, cx, (maximum),
+                $crate::forward!(@call $how $($h)?; host, cx, (maximum),
                     |io, cx, maximum| <$F as $crate::Skip>::poll_skip(io, cx, maximum))
             }
         }
@@ -68,7 +77,7 @@ macro_rules! forward {
             where
                 Self: 'v,
             {
-                forward!(@call $how $($h)?; host, cx, (),
+                $crate::forward!(@call $how $($h)?; host, cx, (),
                     |io, cx| <$F as $crate::AtEnd>::poll_at_end(io, cx))
             }
         }
@@ -83,7 +92,7 @@ macro_rules! forward {
             where
                 Self: 'v,
             {
-                forward!(@call $how $($h)?; host, cx, (),
+                $crate::forward!(@call $how $($h)?; host, cx, (),
                     |io, cx| <$F as $crate::ExactLen>::poll_remaining_len(io, cx))
             }
         }
@@ -92,7 +101,7 @@ macro_rules! forward {
         impl<$($g)*> $crate::Write<$O> for $fam $(where $($w)*)? {
             type Error = <$F as $crate::Write<$IO>>::Error;
             type Report = <$F as $crate::Write<$IO>>::Report;
-            fn poll_write<'v, I: ::bytes::Buf + ?Sized>(
+            fn poll_write<'v, I: $crate::__private::bytes::Buf + ?Sized>(
                 host: ::core::pin::Pin<&mut Self::ReceiverView<'v>>,
                 cx: &mut ::core::task::Context<'_>,
                 input: &mut I,
@@ -101,7 +110,7 @@ macro_rules! forward {
             where
                 Self: 'v,
             {
-                forward!(@call $how $($h)?; host, cx, (input, options),
+                $crate::forward!(@call $how $($h)?; host, cx, (input, options),
                     |io, cx, input, options| <$F as $crate::Write<$IO>>::poll_write(io, cx, input, options))
             }
         }
@@ -121,7 +130,7 @@ macro_rules! forward {
                 Self: 'v,
                 Fill: for<'l> FnOnce(&mut $crate::LentBuffer<Self::Buffer<'l>>) -> Result<$crate::Filled<T, $O>, A>,
             {
-                forward!(@call $how $($h)?; host, cx, (wanted),
+                $crate::forward!(@call $how $($h)?; host, cx, (wanted),
                     |io, cx, wanted| <$F as $crate::WriteLent<$O>>::poll_write_lent(io, cx, wanted, fill))
             }
         }

@@ -200,3 +200,6 @@ forward!(ReadChunk for [F: ReadChunk<Metadata = M>, M: Combine] Merging<F, M>, i
 forward!(Skip for [F: Skip<Metadata = M>, M: Combine] Merging<F, M>, inner F, pass);
 forward!(AtEnd for [F: AtEnd, M] Merging<F, M>, inner F, pass);
 forward!(ExactLen for [F: ExactLen, M] Merging<F, M>, inner F, pass);
+// Only reads carry metadata; writes pass through.
+forward!(Write<O> for [F: crate::Write<O>, O, M] Merging<F, M>, inner F, options O, pass);
+forward!(WriteLent<O> for [F: crate::WriteLent<O>, O, M] Merging<F, M>, inner F, pass);

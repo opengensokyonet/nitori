@@ -265,6 +265,9 @@ quota answers the end. Both answer at the boundary without polling the inner
 view. The budget survives Pending and
 cancellation. `into_parts` returns `io` and the remaining `quota` or `budget` in a
 struct. `borrowing(io, &mut budget)` updates a budget stored by the caller.
+Each adapter of this crate forwards the capabilities it does not change: a
+read budget writes, a write budget reads, a metadata merger writes and an
+options mapping reads, as the wrapped IO does.
 
 `ReadLimit<IO, L = usize, B = L>` uses a logical quota of type `L`. All
 unsigned integer widths, `Infinite`, and custom quotas are supported. A

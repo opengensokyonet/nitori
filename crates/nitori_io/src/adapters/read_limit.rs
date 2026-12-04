@@ -214,6 +214,9 @@ forward!(Read for [F: Read, L] Limited<F, L>, inner F, Metadata = F::Metadata, w
     where [L: Clone + Min<usize, Output = usize> + SubAssign<<usize as Min<L>>::Output>, usize: Min<L>]);
 forward!(ReadChunk for [F: ReadChunk, L] Limited<F, L>, inner F, with poll_read_chunk_with,
     where [L: Clone + Min<usize, Output = usize> + SubAssign<<usize as Min<L>>::Output>, usize: Min<L>]);
+// The limit counts what is read; writes pass through.
+forward!(Write<O> for [F: crate::Write<O>, O, L] Limited<F, L>, inner F, options O, pass);
+forward!(WriteLent<O> for [F: crate::WriteLent<O>, O, L] Limited<F, L>, inner F, pass);
 
 impl<F: AtEnd, L: Clone + Min<usize, Output = usize>> AtEnd for Limited<F, L> {
     type RemainderError = F::RemainderError;
