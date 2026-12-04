@@ -218,11 +218,11 @@ impl PoisonState {
                 self.standing = Standing::Midway(Layers { owner, depth });
                 depth
             }
-            // `check` refuses the calls of other owners while one is midway,
-            // so a call of another owner moved no bytes. Should it, the
-            // resource is out of line for good: level 0 matches no layer.
+            // A resource that calls `check` refuses the calls of other owners
+            // while one is midway, so they move no bytes. One that does not
+            // call it lets them: the resource is out of line for good, and
+            // level 0 matches no layer.
             Standing::Midway(_) => {
-                debug_assert!(false, "a call refused by `check` moved bytes");
                 self.standing = Standing::Interrupted;
                 0
             }
