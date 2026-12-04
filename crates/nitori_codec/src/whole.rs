@@ -25,7 +25,7 @@ use nitori_call::{
     ReceiverSlot, ViewOperation, ViewProjection, project_access,
 };
 use nitori_io::{
-    AtEnd, ExactLen, LentOutcome, Read, ReadChunk, Skip, Write, WriteLent,
+    AtEnd, ExactLen, LentOutcome, Min, Read, ReadChunk, Skip, Write, WriteLent,
     adapters::{
         Chunked, Limited, MappedOptions, MergedMetadata, Merging, OptionsMapping, ReadChunkSkip,
         ReadLimit, ReadSkip, Skippable, WriteLimit, WriteLimited,
@@ -228,7 +228,9 @@ impl<A: ReceiverAccess + PoisonAccess> PoisonAccess for TrackedAccess<'_, A> {
 /// The family of a [`TrackedAccess`]: the capabilities of `F`, each
 /// recording whether a call moved bytes.
 ///
-/// This crate implements the capabilities of `nitori_io` for it. A crate
+/// This crate implements the capabilities of `nitori_io` for it; [`Skip`]
+/// when `F`'s count compares with `usize`, as the integer counts do, so that
+/// the `Some(0)` a zero maximum gets is not taken for moved bytes. A crate
 /// that defines another capability implements it for `Tracked<F>` as well:
 /// it calls the capability of `F` on [`TrackedView::get_pin_mut`] and, when
 /// the call moved bytes, calls [`TrackedView::progressed`].
@@ -281,6 +283,30 @@ impl<'v, F: ReceiverFamily> TrackedView<'v, F> {
     ) -> Poll<Result<Option<T>, E>> {
         let poll = call(self.as_mut().get_pin_mut(), cx, argument);
         if let Poll::Ready(Ok(Some(_))) = &poll {
+            self.progressed();
+        }
+        poll
+    }
+
+    /// [`track_with`](Self::track_with) for a skip, where `Some(0)` (the
+    /// answer to a zero maximum) moved nothing.
+    fn track_skip_with<M, E>(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        maximum: M,
+        call: impl FnOnce(
+            Pin<&mut F::ReceiverView<'v>>,
+            &mut Context<'_>,
+            M,
+        ) -> Poll<Result<Option<F::Count>, E>>,
+    ) -> Poll<Result<Option<F::Count>, E>>
+    where
+        F: Skip<Count: Clone + Min<usize, Output = usize>>,
+    {
+        let poll = call(self.as_mut().get_pin_mut(), cx, maximum);
+        if let Poll::Ready(Ok(Some(count))) = &poll
+            && count.clone().min(1) != 0
+        {
             self.progressed();
         }
         poll
@@ -344,7 +370,7 @@ impl<F: ReceiverFamily> ViewProjection<F> for TrackedProjection {
 
 nitori_io::forward!(Read for [F: Read] Tracked<F>, inner F, Metadata = <F as Read>::Metadata, with track_with);
 nitori_io::forward!(ReadChunk for [F: ReadChunk] Tracked<F>, inner F, with track_with);
-nitori_io::forward!(Skip for [F: Skip] Tracked<F>, inner F, with track_with);
+nitori_io::forward!(Skip for [F: Skip<Count: Clone + Min<usize, Output = usize>>] Tracked<F>, inner F, with track_skip_with);
 nitori_io::forward!(AtEnd for [F: AtEnd] Tracked<F>, inner F, pass);
 nitori_io::forward!(ExactLen for [F: ExactLen] Tracked<F>, inner F, pass);
 nitori_io::forward!(Write<O> for [F: Write<O>, O] Tracked<F>, inner F, options O, with track_write_with);
