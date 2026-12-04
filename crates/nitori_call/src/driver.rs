@@ -443,7 +443,7 @@ where
         // SAFETY: the call is structurally pinned, and this is its
         // destructor.
         let (host, mut call) = unsafe { Pin::new_unchecked(self) }.project();
-        if call.is_terminated() {
+        if call.is_terminated() || call.is_poisoned() {
             return;
         }
         call.as_mut().abandon();
@@ -1231,7 +1231,7 @@ where
         // SAFETY: the parts are structurally pinned, and this is their
         // destructor.
         let (mut acquisition, lender, mut call) = unsafe { Pin::new_unchecked(self) }.project();
-        if call.is_terminated() {
+        if call.is_terminated() || call.is_poisoned() {
             return;
         }
         call.as_mut().abandon();

@@ -57,10 +57,10 @@ macro_rules! forward {
                 host: ::core::pin::Pin<&mut Self::ReceiverView<'v>>,
                 cx: &mut ::core::task::Context<'_>,
                 maximum: Maximum,
-            ) -> ::core::task::Poll<Result<Option<Self::Count>, <Self as $crate::Read>::Error>>
+            ) -> ::core::task::Poll<::core::result::Result<::core::option::Option<Self::Count>, <Self as $crate::Read>::Error>>
             where
                 Self: 'v,
-                Maximum: $crate::Min<Self::Count, Output = Self::Count> + Clone,
+                Maximum: $crate::Min<Self::Count, Output = Self::Count> + ::core::clone::Clone,
             {
                 $crate::forward!(@call $how $($h)?; host, cx, (maximum),
                     |io, cx, maximum| <$F as $crate::Skip>::poll_skip(io, cx, maximum))
@@ -73,7 +73,7 @@ macro_rules! forward {
             fn poll_at_end<'v>(
                 host: ::core::pin::Pin<&mut Self::ReceiverView<'v>>,
                 cx: &mut ::core::task::Context<'_>,
-            ) -> ::core::task::Poll<Result<bool, Self::RemainderError>>
+            ) -> ::core::task::Poll<::core::result::Result<bool, Self::RemainderError>>
             where
                 Self: 'v,
             {
@@ -88,7 +88,7 @@ macro_rules! forward {
             fn poll_remaining_len<'v>(
                 host: ::core::pin::Pin<&mut Self::ReceiverView<'v>>,
                 cx: &mut ::core::task::Context<'_>,
-            ) -> ::core::task::Poll<Result<Self::Length, Self::RemainderError>>
+            ) -> ::core::task::Poll<::core::result::Result<Self::Length, Self::RemainderError>>
             where
                 Self: 'v,
             {
@@ -128,7 +128,7 @@ macro_rules! forward {
             ) -> ::core::task::Poll<$crate::WriteLentResult<Self, $O, T, A>>
             where
                 Self: 'v,
-                Fill: for<'l> FnOnce(&mut $crate::LentBuffer<Self::Buffer<'l>>) -> Result<$crate::Filled<T, $O>, A>,
+                Fill: for<'l> ::core::ops::FnOnce(&mut $crate::LentBuffer<Self::Buffer<'l>>) -> ::core::result::Result<$crate::Filled<T, $O>, A>,
             {
                 $crate::forward!(@call $how $($h)?; host, cx, (wanted),
                     |io, cx, wanted| <$F as $crate::WriteLent<$O>>::poll_write_lent(io, cx, wanted, fill))

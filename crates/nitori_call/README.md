@@ -259,7 +259,8 @@ The access may have other trait bounds besides its family's, as in
 `A: ReceiverAccess<Family = F> + PoisonAccess` or
 `&mut (impl ReceiverAccess<Family = F> + PoisonAccess)`, for a trait a crate
 built on accesses gives some of them, such as `PoisonAccess` of
-`nitori_codec`. Such a trait is not a subtrait of `ReceiverAccess`: the
+`nitori_codec`. The methods on accesses run the operation on `&mut Self`, so
+such a trait is implemented for `&mut A` whenever it is for `A`. Such a trait is not a subtrait of `ReceiverAccess`: the
 compiler would prefer the bound it implies over the framework's
 implementation for a call's slot, and lose the slot's family. These bounds
 mention neither the access
@@ -483,7 +484,13 @@ nothing on the slot's view, or, without one, puts it off until the call is
 lent a view again. An operation's destructor runs without a view: when an
 executor of this crate is dropped before the operation finishes, it drops
 the operation, then runs what was put off on a view of each receiver. A lock
-executor acquires the view for it only if it can at once. Whoever polls a
+executor acquires the view for it only if its acquisition completes at once;
+a `std::sync::Mutex` blocks for it, as it does when polled, so dropping such
+an executor while the same thread holds the lock deadlocks. An operation that
+returns while a slot without a view keeps something put off is not done: the
+call holds its value and asks for a view (`CallPoll::NeedsView`), runs what
+was put off on it, then gives the value. A call whose poll panicked delivers
+nothing. Whoever polls a
 `Call` itself does the same with `abandon`, `views_deferred` and
 `deliver_deferred`, and a `LentCall` with `abandon_with_views`; a call
 dropped otherwise loses what was put off. Because a dropped executor uses

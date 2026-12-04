@@ -179,3 +179,43 @@ fn operations_bound_by_another_trait_run_on_accesses_and_executors() {
     marked.sync_mark_twice_unpin();
     assert_eq!(marked.marks, 2);
 }
+
+/// Gives up the view, then marks the access and returns: the mark is put
+/// off in a poll without a view.
+#[call(sync)]
+async fn mark_after_release<F: ReceiverFamily>(
+    io: &mut (impl ReceiverAccess<Family = F> + MarkAccess),
+) {
+    io.release_view().await;
+    io.mark();
+}
+
+#[test]
+fn an_operation_that_returns_after_putting_off_waits_for_a_view() {
+    let lock = std::sync::Mutex::new(Marked::default());
+    (&lock).sync_mark_after_release_unpin();
+    assert_eq!(lock.lock().unwrap().marks, 1);
+}
+
+#[test]
+fn a_call_runs_what_was_put_off_at_the_end_of_its_next_lent_poll() {
+    let mut marked = Marked::default();
+    let mut call = pin!(nitori_call::Call::<Direct<Marked>, _>::new(
+        MarkAfterRelease::new()
+    ));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(matches!(
+        call.as_mut().poll_with(None, &mut cx),
+        CallPoll::NeedsView
+    ));
+    assert!(!call.is_terminated());
+    let mut view = pin!(Pin::new(&mut marked).view());
+    let poll = call
+        .as_mut()
+        .poll_with(Some(Lend::Fixed(view.as_mut())), &mut cx);
+    assert!(matches!(
+        poll,
+        CallPoll::Ready(core::ops::ControlFlow::Break(()))
+    ));
+    assert_eq!(marked.marks, 1);
+}
