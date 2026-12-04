@@ -261,7 +261,7 @@ impl PoisonState {
 }
 
 /// Why a resource refused a capability call for the [`Whole`] values on it.
-#[derive(Debug, Snafu)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Snafu)]
 pub enum PoisonError {
     /// A `Whole` value failed after it moved bytes: the resource no longer
     /// lines up with values, for good.
