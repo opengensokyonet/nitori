@@ -126,6 +126,40 @@ assert_eq!(input.sync_decode_unpin::<Option<[u8; 1]>>().unwrap(), Some(*b"x"));
 assert_eq!(input.sync_decode_unpin::<Option<[u8; 1]>>().unwrap(), None);
 ```
 
+## Values that must not stop midway
+
+A value can fail, or its future can be dropped, after it read or wrote
+some of its bytes. The resource then no longer lines up with values: the
+next value would start inside this one. `Whole<T>` decodes or encodes its
+`T` on a `whole::TrackedAccess` over the access it borrowed, whose
+capabilities record whether a call moved bytes. When the value fails or is
+dropped after that, it poisons the resource through the access: the access
+implements `PoisonAccess`, and the resource's family `Poison`, typically
+as a flag that makes later reads fail. A value that fails before moving a
+byte, such as at the end of the source, leaves the resource as it was.
+Values that are not `Whole` record nothing and need nothing of the access.
+
+A call's slot gives the verdict to its view at once, or, when the value is
+dropped between polls, once the call is lent a view again: the executors
+of `nitori_call` lend one to deliver it when they are dropped. An access
+that keeps a state of its own, such as the reader of a frame's payload,
+can take the verdict into that state. The adapters of `nitori_io` pass it
+on to what they wrap, as accesses and as families.
+
+The record belongs to one decoding or encoding. Between two `Whole`
+values the resource is in line, so a structure whose fields are `Whole`
+can stop between them; a structure that must not is itself `Whole`, and
+its fields poison it when they are poisoned. `PoisonAccess` bounds the
+access of a `#[call]` operation beside `ReceiverAccess`, as in
+`io: &mut (impl ReceiverAccess<Family = F> + PoisonAccess)`; it runs on the
+executors whose family implements `Poison`.
+
+`whole::Tracked<F>` implements the capabilities of `nitori_io`: a read, a
+skip or a write that gives something moved bytes, as does a loan whose
+bytes the sink kept. A crate that defines another capability implements it
+for `Tracked<F>` with `TrackedView::get_pin_mut` and
+`TrackedView::progressed`.
+
 ## Metadata
 
 A source's reads carry metadata, such as whether the bytes arrived in

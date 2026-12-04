@@ -2,8 +2,8 @@
 //! by the executors that drop an unfinished call.
 #![feature(impl_trait_in_assoc_type)]
 use nitori_call::{
-    CallPoll, Direct, DirectView, Lend, LentCall, LentSlot, Receiver, ReceiverAccess, ReceiverFamily,
-    ReceiverSlot, ViewLoan, ViewOperation, call, direct_receiver,
+    CallPoll, Direct, DirectView, Lend, LentCall, LentSlot, Receiver, ReceiverAccess,
+    ReceiverFamily, ReceiverSlot, ViewLoan, ViewOperation, call, direct_receiver,
 };
 use std::{
     future::{Future, pending},
@@ -35,8 +35,10 @@ impl ViewOperation<Direct<Marked>> for Mark {
     }
 }
 
-/// An access that marks its receiver now, or once it is lent a view.
-trait MarkAccess: ReceiverAccess {
+/// An access that marks its receiver now, or once it is lent a view. Not a
+/// subtrait of `ReceiverAccess`, which as a bound beside it would hide the
+/// family of a call's slot.
+trait MarkAccess {
     fn mark(&mut self);
 }
 impl MarkAccess for ReceiverSlot<'_, Direct<Marked>> {
@@ -66,7 +68,10 @@ impl<A: MarkAccess> Drop for MarkOnDrop<'_, A> {
 /// Marks the access if `first`, then waits forever, marking it once more
 /// when dropped.
 #[call]
-async fn wait<F: ReceiverFamily>(io: &mut (impl ReceiverAccess<Family = F> + MarkAccess), first: bool) {
+async fn wait<F: ReceiverFamily>(
+    io: &mut (impl ReceiverAccess<Family = F> + MarkAccess),
+    first: bool,
+) {
     if first {
         io.mark();
     }
@@ -133,7 +138,9 @@ fn a_lent_call_abandoned_with_views_delivers_on_them() {
 #[test]
 fn a_call_delivers_what_was_put_off_on_its_next_view() {
     let mut marked = Marked::default();
-    let mut call = pin!(nitori_call::Call::<Direct<Marked>, _>::new(Wait::new(false)));
+    let mut call = pin!(nitori_call::Call::<Direct<Marked>, _>::new(Wait::new(
+        false
+    )));
     let mut cx = Context::from_waker(Waker::noop());
     {
         let mut view = pin!(Pin::new(&mut marked).view());

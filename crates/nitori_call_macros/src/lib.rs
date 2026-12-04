@@ -1153,8 +1153,8 @@ fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
     let path = operation.struct_path();
     let arguments = operation.arguments_for(Some(&self_family));
     // The operation runs on `&mut Self`, which must satisfy the other bounds.
-    let extra_predicate = (!extra_bounds.is_empty())
-        .then(|| quote!(&'__a mut Self: #(#extra_bounds)+*,));
+    let extra_predicate =
+        (!extra_bounds.is_empty()).then(|| quote!(&'__a mut Self: #(#extra_bounds)+*,));
     let access_methods = match &operation.yield_type {
         // An emitting child has a cell of its own for its items.
         Some(_) => quote! {
@@ -1457,15 +1457,7 @@ fn take_type_parameter(
 /// Remove the access type from `generics`; return its name, if it has one,
 /// which trait bounds it, how it bounds its family, and its other trait
 /// bounds.
-fn take_access(
-    ty: &Type,
-    generics: &mut Generics,
-) -> Result<(
-    Option<Ident>,
-    AccessKind,
-    FamilyBound,
-    Punctuated<TypeParamBound, Token![+]>,
-)> {
+fn take_access(ty: &Type, generics: &mut Generics) -> Result<TakenAccess> {
     let Type::Reference(reference) = ty else {
         return Err(Error::new(
             ty.span(),
@@ -1506,6 +1498,14 @@ fn take_access(
         )),
     }
 }
+
+/// The name, kind, family bound and other bounds of an access.
+type TakenAccess = (
+    Option<Ident>,
+    AccessKind,
+    FamilyBound,
+    Punctuated<TypeParamBound, Token![+]>,
+);
 
 /// How an access bounds its family.
 enum FamilyBound {

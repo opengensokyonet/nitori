@@ -1240,10 +1240,11 @@ where
         }
         let mut held = pin!(S::released());
         let deferred = call.views_deferred();
-        if acquisition
-            .as_mut()
-            .acquire(held.as_mut(), deferred, &mut Context::from_waker(Waker::noop()))
-        {
+        if acquisition.as_mut().acquire(
+            held.as_mut(),
+            deferred,
+            &mut Context::from_waker(Waker::noop()),
+        ) {
             acquisition.lend(lender, held, DeliverDeferred(call));
         }
     }

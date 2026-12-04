@@ -7,14 +7,16 @@ use core::future::Future;
 use nitori_call::{AccessMode, OnAccess, ReceiverAccess};
 use staged::AttachIo;
 
+mod entry;
 pub mod host;
 mod impls;
 pub mod option;
 pub mod payload;
 pub mod prelude;
-mod entry;
 pub mod staged;
 mod value;
+pub mod whole;
+pub use whole::{Poison, PoisonAccess, Whole};
 
 /// Decode a value on an access borrowed for the decoding: what a value
 /// implements to be decoded.

@@ -2,8 +2,8 @@
 //! or on a receiver held by value.
 use crate::{
     DecodeFrom, DecodeOn, EncodeInto, EncodeOn,
-    host::{DecodeHostExt, EncodeHostExt},
     entry::Framework,
+    host::{DecodeHostExt, EncodeHostExt},
 };
 use core::{
     future::Future,

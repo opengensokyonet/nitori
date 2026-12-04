@@ -259,7 +259,10 @@ The access may have other trait bounds besides its family's, as in
 `A: ReceiverAccess<Family = F> + PoisonAccess` or
 `&mut (impl ReceiverAccess<Family = F> + PoisonAccess)`, for a trait a crate
 built on accesses gives some of them, such as `PoisonAccess` of
-`nitori_codec`; these bounds mention neither the access
+`nitori_codec`. Such a trait is not a subtrait of `ReceiverAccess`: the
+compiler would prefer the bound it implies over the framework's
+implementation for a call's slot, and lose the slot's family. These bounds
+mention neither the access
 nor the family. The operation then runs on the accesses and the executors
 whose slots satisfy them. An operation on several accesses bounds each only
 by its family.
