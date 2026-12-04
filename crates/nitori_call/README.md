@@ -478,23 +478,6 @@ operation. With the `std` feature, a slot is `Send` and only the thread
 polling the call may use its view. Without `std` a slot is neither
 `Send` nor `Sync`.
 
-`ReceiverSlot::run_or_defer::<Op>()` runs a `ViewOperation` that holds
-nothing on the slot's view, or, without one, puts it off until the call is
-lent a view again. An operation's destructor runs without a view: when an
-executor of this crate is dropped before the operation finishes, it drops
-the operation, then runs what was put off on a view of each receiver. A lock
-executor acquires the view for it only if its acquisition completes at once;
-a `std::sync::Mutex` blocks for it, as it does when polled, so dropping such
-an executor while the same thread holds the lock deadlocks. An operation that
-returns while a slot without a view keeps something put off is not done: the
-call holds its value and asks for a view (`CallPoll::NeedsView`), runs what
-was put off on it, then gives the value. A call whose poll panicked delivers
-nothing. Whoever polls a
-`Call` itself does the same with `abandon`, `views_deferred` and
-`deliver_deferred`, and a `LentCall` with `abandon_with_views`; a call
-dropped otherwise loses what was put off. Because a dropped executor uses
-its receiver, it borrows the receiver until it is dropped.
-
 A type that holds an access can implement `ProvideAccess` by forwarding its
 stored access's `access_plan` or by calling `project_access` with a
 `ViewProjection`. The framework-issued plan carries the family and whether

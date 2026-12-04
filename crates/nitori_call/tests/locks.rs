@@ -362,7 +362,6 @@ fn a_tuple_of_receivers_lends_a_view_of_each_on_every_poll() {
         between: &|| {},
     };
     {
-        // The executor borrows the receivers until it is dropped.
         let mut write = pin!(nitori_call::CallExecutor::execute(
             outputs.as_mut(),
             operation

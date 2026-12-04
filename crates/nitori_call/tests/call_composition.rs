@@ -158,7 +158,6 @@ fn awaiting_keeps_only_the_final_value() {
     let mut total = 0usize;
     let mut cx = Context::from_waker(Waker::noop());
     {
-        // The executor borrows the receiver until it is dropped.
         let empty =
             pin!(Pin::new(&mut total).execute(CallResults(IterCalls(std::iter::empty::<Add>()))));
         assert_eq!(empty.poll(&mut cx), Poll::Ready(()));

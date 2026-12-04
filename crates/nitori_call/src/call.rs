@@ -226,9 +226,7 @@ impl<R: Receivers> LendGuard<'_, R> {
 }
 impl<R: Receivers> Drop for LendGuard<'_, R> {
     fn drop(&mut self) {
-        // Unwinding: what was put off for a view is not run, so that it
-        // cannot panic again.
-        self.cells.clear_views();
+        self.cells.clear();
         self.poisoned.set(true);
     }
 }
@@ -419,9 +417,6 @@ where
     intercept: OnceCell<Arc<Intercept>>,
     emitted: ItemCell<Yield<R, Op>>,
     poisoned: Cell<bool>,
-    /// The final value of an operation that returned while a slot kept an
-    /// operation put off for a view: given once that is run.
-    held: Option<Output<R, Op>>,
     finished: bool,
     _pinned: PhantomPinned,
 }
@@ -473,7 +468,6 @@ where
             intercept: OnceCell::new(),
             emitted: ItemCell::new(),
             poisoned: Cell::new(false),
-            held: None,
             finished: false,
             _pinned: PhantomPinned,
         }
@@ -483,12 +477,6 @@ where
     /// again.
     pub fn is_terminated(&self) -> bool {
         self.finished
-    }
-
-    /// Whether a poll panicked: the call must not be polled, and what its
-    /// slots put off is not delivered.
-    pub(crate) fn is_poisoned(&self) -> bool {
-        self.poisoned.get()
     }
 
     /// Which slots need a view, as of the last poll: their operation asked
@@ -501,46 +489,6 @@ where
     /// poll; the next poll answers by lending it again or not.
     pub fn views_offered(&self) -> R::Flags {
         self.cells.offered()
-    }
-
-    /// Which slots keep operations put off until they are lent a view
-    /// ([`ReceiverSlot::run_or_defer`](crate::ReceiverSlot::run_or_defer)),
-    /// such as those of an operation dropped by [`abandon`](Self::abandon).
-    pub fn views_deferred(&self) -> R::Flags {
-        self.cells.deferred()
-    }
-
-    /// Drop the operation before it finishes, as when the call is dropped.
-    /// Its destructor runs without views: what it puts off for a view waits
-    /// in the call, for [`deliver_deferred`](Self::deliver_deferred). The
-    /// call is then terminated.
-    pub fn abandon(self: Pin<&mut Self>) {
-        // SAFETY: the running future is dropped in place, as in poll_step.
-        let this = unsafe { self.get_unchecked_mut() };
-        *this.state.get_mut() = State::Finished;
-        this.held = None;
-        this.finished = true;
-    }
-
-    /// Run what the slots put off on the views the caller lends, one for
-    /// each slot it has a view of; the operation is not polled. Executors
-    /// call it after [`abandon`](Self::abandon) when
-    /// [`views_deferred`](Self::views_deferred) names a slot.
-    pub fn deliver_deferred(self: Pin<&mut Self>, lends: R::Lends<'_>) {
-        let this = self.into_ref().get_ref();
-        assert!(
-            this.finished,
-            "deferred operations delivered to a running call"
-        );
-        assert!(!this.poisoned.get(), "call used after a panic");
-        let guard = LendGuard::<R> {
-            cells: &this.cells,
-            poisoned: &this.poisoned,
-        };
-        // SAFETY: the lends outlive this function, whose guard clears them;
-        // clearing runs what was put off.
-        unsafe { this.cells.lend(lends, Waker::noop(), false) };
-        guard.finish();
     }
 
     /// Advance the operation with this poll's views, one for each slot that
@@ -589,9 +537,6 @@ where
         // pointers into the cells, so they are only accessed through shared
         // references.
         let this = unsafe { self.get_unchecked_mut() };
-        if this.held.is_some() {
-            return this.poll_held(lends);
-        }
         let (cells, intercept, emitted, poisoned, state) = (
             &this.cells,
             &this.intercept,
@@ -649,14 +594,6 @@ where
             intercept.get_or_init(|| Arc::new(Intercept::new()));
         }
         let poll = match poll {
-            // The operation returned while a slot without a view kept an
-            // operation put off for one: the value waits for it.
-            Poll::Ready(ControlFlow::Break(output))
-                if <R::Cells as CellSet<R>>::any(cells.deferred()) =>
-            {
-                this.held = Some(output);
-                return CallPoll::NeedsView;
-            }
             // A release point reached in the poll that emits an item is
             // answered by the next poll like an offer.
             Poll::Ready(value) => CallPoll::Ready(value),
@@ -669,34 +606,6 @@ where
         };
         this.finished = matches!(poll, CallPoll::Ready(ControlFlow::Break(_)));
         poll
-    }
-}
-
-impl<R, Op> Call<R, Op>
-where
-    R: Receivers,
-    Op: Operation<R> + for<'s> Start<'s, R::Slots<'s>>,
-{
-    /// Run what the slots put off on this poll's views, then give the held
-    /// final value if nothing waits any more.
-    #[cold]
-    fn poll_held(
-        &mut self,
-        lends: R::Lends<'_>,
-    ) -> CallPoll<ControlFlow<Output<R, Op>, Yield<R, Op>>> {
-        let (cells, poisoned) = (&self.cells, &self.poisoned);
-        assert!(!poisoned.get(), "call polled after a panic");
-        let guard = LendGuard::<R> { cells, poisoned };
-        // SAFETY: the lends outlive this function, whose guard clears them;
-        // clearing runs what was put off. The operation has finished, so no
-        // future points into the cells.
-        unsafe { cells.lend(lends, Waker::noop(), false) };
-        guard.finish();
-        if <R::Cells as CellSet<R>>::any(cells.deferred()) {
-            return CallPoll::NeedsView;
-        }
-        self.finished = true;
-        CallPoll::Ready(ControlFlow::Break(self.held.take().unwrap()))
     }
 }
 

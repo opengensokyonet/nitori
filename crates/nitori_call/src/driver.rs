@@ -13,7 +13,7 @@ use core::{
     marker::PhantomData,
     ops::ControlFlow,
     pin::{Pin, pin},
-    task::{Context, Poll, Waker, ready},
+    task::{Context, Poll, ready},
 };
 use futures_core::{FusedFuture, FusedStream, Stream};
 
@@ -322,21 +322,6 @@ mod hosts {
         }
     }
 
-    /// Runs what the slots of an abandoned call put off for a view on the
-    /// lends it is given.
-    pub struct DeliverDeferred<'c, R: Receivers, Op: RootOperation<R>>(
-        pub Pin<&'c mut crate::Call<R, Op>>,
-    );
-    impl<R: Receivers, Op: RootOperation<R>> LendsVisitor<R> for DeliverDeferred<'_, R, Op> {
-        type Output = ();
-        fn visit<'x>(self, lends: R::Lends<'x>)
-        where
-            R: 'x,
-        {
-            self.0.deliver_deferred(lends);
-        }
-    }
-
     /// Constructs a view of each receiver for one poll.
     pub trait Hosts {
         type Receivers: Receivers;
@@ -393,12 +378,7 @@ mod hosts {
     }
     for_tuples!(tuple_hosts);
 }
-use hosts::{DeliverDeferred, Hosts, LendsVisitor, PollCall};
-
-/// Whether some slot of `call` keeps an operation for its next view.
-fn any_deferred<R: Receivers, Op: RootOperation<R>>(call: &Call<R, Op>) -> bool {
-    <R::Cells as crate::receivers::cells::CellSet<R>>::any(call.views_deferred())
-}
+use hosts::{Hosts, LendsVisitor, PollCall};
 
 /// An operation run on a receiver, or a tuple of them, with a view of each
 /// constructed on each poll.
@@ -429,27 +409,6 @@ where
         (&mut this.host, unsafe {
             Pin::new_unchecked(&mut this.call)
         })
-    }
-}
-/// Dropped before the operation finishes: the operation is dropped, then
-/// what it put off for a view runs on a view of each receiver
-/// ([`ReceiverSlot::run_or_defer`](crate::ReceiverSlot::run_or_defer)).
-impl<H, Op> Drop for BoundCall<'_, H, Op>
-where
-    H: Hosts + ?Sized,
-    Op: RootOperation<H::Receivers>,
-{
-    fn drop(&mut self) {
-        // SAFETY: the call is structurally pinned, and this is its
-        // destructor.
-        let (host, mut call) = unsafe { Pin::new_unchecked(self) }.project();
-        if call.is_terminated() || call.is_poisoned() {
-            return;
-        }
-        call.as_mut().abandon();
-        if any_deferred(&call) {
-            host.as_mut().with_views(DeliverDeferred(call));
-        }
     }
 }
 impl<H, Op> fmt::Debug for BoundCall<'_, H, Op>
@@ -1215,40 +1174,6 @@ where
         f.debug_struct("Drive")
             .field("terminated", &self.call.is_terminated())
             .finish_non_exhaustive()
-    }
-}
-
-/// Dropped before the operation finishes: the operation is dropped, then
-/// what it put off for a view runs on views acquired for it, if they can be
-/// acquired at once; an acquisition that would wait loses it.
-impl<'view, S, Op, L, R> Drop for Drive<'view, S, Op, L, R>
-where
-    S: Acquisitions<'view, L, Receivers = R>,
-    R: Receivers,
-    Op: RootOperation<R>,
-{
-    fn drop(&mut self) {
-        // SAFETY: the parts are structurally pinned, and this is their
-        // destructor.
-        let (mut acquisition, lender, mut call) = unsafe { Pin::new_unchecked(self) }.project();
-        if call.is_terminated() || call.is_poisoned() {
-            return;
-        }
-        call.as_mut().abandon();
-        if !any_deferred(&call) {
-            return;
-        }
-        let mut held = pin!(S::released());
-        let deferred = call.views_deferred();
-        // Whether a view was newly acquired does not matter: a source that
-        // constructs its view holds one without acquiring. Each slot gets
-        // what is held; one whose acquisition would wait gets none.
-        let _ = acquisition.as_mut().acquire(
-            held.as_mut(),
-            deferred,
-            &mut Context::from_waker(Waker::noop()),
-        );
-        acquisition.lend(lender, held, DeliverDeferred(call));
     }
 }
 

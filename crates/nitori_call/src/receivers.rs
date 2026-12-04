@@ -93,19 +93,13 @@ pub(crate) mod cells {
         unsafe fn lend(&self, lends: R::Lends<'_>, waker: &Waker, intercepting: bool) -> bool;
         /// Move the branches of the cells `lend` marked to `out`.
         fn take_answered(&self, out: &mut Vec<Waker>);
-        /// End the poll: run what waits for a view on the views still lent,
-        /// then no cell lends a view.
+        /// End the poll: no cell lends a view.
         fn clear(&self);
-        /// End the poll without running what waits for a view, as when it
-        /// unwinds.
-        fn clear_views(&self);
-        /// Whether some cell keeps an operation for its next view.
-        fn deferred(&self) -> R::Flags;
         /// Whether some cell's operation reached a release point with a
         /// releasable view.
         fn offered(&self) -> R::Flags;
-        /// Whether some cell's operation asked for a view, a branch still
-        /// waits for one, or an operation was put off until one is lent.
+        /// Whether some cell's operation asked for a view, or a branch still
+        /// waits for one.
         fn needed(&self) -> R::Flags;
         fn any(flags: R::Flags) -> bool;
         /// Whether a branch waits for some cell.
@@ -161,17 +155,8 @@ pub(crate) mod cells {
         }
         #[inline]
         fn clear(&self) {
-            self.run_deferred();
-            self.clear_views();
-        }
-        #[inline]
-        fn clear_views(&self) {
             self.view.set(None);
             self.root.clear();
-        }
-        #[inline]
-        fn deferred(&self) -> bool {
-            self.has_deferred()
         }
         #[inline]
         fn offered(&self) -> bool {
@@ -179,7 +164,7 @@ pub(crate) mod cells {
         }
         #[inline]
         fn needed(&self) -> bool {
-            self.requested.get() || self.waiting() || self.has_deferred()
+            self.requested.get() || self.waiting()
         }
         #[inline]
         fn any(flag: bool) -> bool {
@@ -230,14 +215,6 @@ macro_rules! tuple_receivers {
             #[inline]
             fn clear(&self) {
                 $(cells::CellSet::<$name>::clear(&self.$index);)+
-            }
-            #[inline]
-            fn clear_views(&self) {
-                $(cells::CellSet::<$name>::clear_views(&self.$index);)+
-            }
-            #[inline]
-            fn deferred(&self) -> ($($name::Flags,)+) {
-                ($(cells::CellSet::<$name>::deferred(&self.$index),)+)
             }
             #[inline]
             fn offered(&self) -> ($($name::Flags,)+) {
