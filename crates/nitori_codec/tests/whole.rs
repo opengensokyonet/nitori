@@ -1,10 +1,12 @@
-//! `Whole` values: a value that stops midway after it moved bytes poisons
-//! the resource, through the access it borrowed, in a call or between
-//! polls; one that moved nothing leaves it as it was.
+//! `Whole` values: a value that moved bytes marks the resource until it
+//! completes, and the resource refuses everyone else meanwhile (`Midway`);
+//! one that fails after it moved bytes interrupts the resource for good
+//! (`Interrupted`); one that moved nothing leaves it as it was. On a
+//! resource as a receiver, as an access, and behind two kinds of lock.
 #![feature(impl_trait_in_assoc_type)]
-use bytes::BufMut;
+use bytes::{Buf, BufMut};
 use core::{
-    future::Future,
+    future::{Future, poll_fn},
     marker::PhantomData,
     num::NonZeroUsize,
     pin::{Pin, pin},
@@ -15,25 +17,54 @@ use nitori_call::{
     call, project_access,
 };
 use nitori_codec::{
-    DecodeFrom, DecodeOn, Poison, PoisonAccess, Whole, prelude::*, whole::TrackedAccess,
+    DecodeFrom, DecodeOn, Poison, PoisonError, PoisonState, Whole, prelude::*, whole::TrackedAccess,
 };
 use nitori_io::{
-    Min, Read, ReadResult, ReadSegment, Skip, SkipExt, Write, WriteResult, WriteSegment,
+    AtEnd, AtEndExt, Min, Read, ReadResult, ReadSegment, Skip, SkipExt, Write, WriteResult,
+    WriteSegment,
     adapters::ReadLimit,
     calls::{ReadArrayError, WriteArrayError},
 };
+use std::{ops::DerefMut, panic::AssertUnwindSafe};
 
-/// Whether a payload was poisoned.
-#[derive(Debug, Default, PartialEq)]
-struct PayloadState {
-    poisoned: bool,
-}
+// ---------------------------------------------------------------------------
+// The resource
 
-/// Like the payload of a frame: IO and a state of its own. An access when
-/// `R` is one, a receiver when `R` is one.
+/// Like the payload of a frame: IO and the record of the `Whole` values on
+/// it. A receiver when `R` is one, an access when `R` is one.
 struct Payload<R> {
     io: R,
-    state: PayloadState,
+    state: PoisonState,
+}
+
+impl<R> Payload<R> {
+    fn new(io: R) -> Self {
+        Self {
+            io,
+            state: PoisonState::new(),
+        }
+    }
+
+    /// What the resource would answer a call from outside any value.
+    fn seen(&self) -> Seen {
+        seen(self.state.check())
+    }
+}
+
+/// What [`PoisonState::check`] answers, comparable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Seen {
+    InLine,
+    Midway,
+    Interrupted,
+}
+
+fn seen(check: Result<(), PoisonError>) -> Seen {
+    match check {
+        Ok(()) => Seen::InLine,
+        Err(PoisonError::Midway) => Seen::Midway,
+        Err(PoisonError::Interrupted) => Seen::Interrupted,
+    }
 }
 
 struct PayloadFamily<F>(PhantomData<fn(F) -> F>);
@@ -41,7 +72,7 @@ pin_project_lite::pin_project! {
     struct PayloadView<'v, F> where F: ReceiverFamily, F: 'v {
         #[pin]
         inner: F::ReceiverView<'v>,
-        state: &'v mut PayloadState,
+        state: &'v mut PoisonState,
     }
 }
 impl<F: ReceiverFamily> ReceiverFamily for PayloadFamily<F> {
@@ -52,9 +83,9 @@ impl<F: ReceiverFamily> ReceiverFamily for PayloadFamily<F> {
 }
 struct PayloadProjection;
 impl<F: ReceiverFamily> ViewProjection<F> for PayloadProjection {
-    type State = PayloadState;
+    type State = PoisonState;
     type Family = PayloadFamily<F>;
-    fn project<'v>(view: F::ReceiverView<'v>, state: &'v mut PayloadState) -> PayloadView<'v, F>
+    fn project<'v>(view: F::ReceiverView<'v>, state: &'v mut PoisonState) -> PayloadView<'v, F>
     where
         F: 'v,
         Self::Family: 'v,
@@ -84,27 +115,44 @@ impl<A: ReceiverAccess> ProvideAccess for Payload<A> {
         project_access::<_, PayloadProjection>(&mut self.io, &mut self.state)
     }
 }
-/// As an access, the payload takes the verdict into its state.
-impl<A: ReceiverAccess> PoisonAccess for Payload<A> {
-    fn poison(&mut self) {
-        self.state.poisoned = true;
-    }
-}
-/// Through a view, as for a call on the payload.
+/// The resource gives its own state, as a receiver and as an access.
 impl<F: ReceiverFamily> Poison for PayloadFamily<F> {
-    fn poison<'v>(view: Pin<&mut PayloadView<'v, F>>)
+    fn visit_poison_state<'v, R>(
+        view: Pin<&mut PayloadView<'v, F>>,
+        visit: impl FnOnce(&mut PoisonState) -> R,
+    ) -> R
     where
         Self: 'v,
     {
-        view.project().state.poisoned = true;
+        visit(view.project().state)
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 enum PayloadError<E> {
-    Poisoned,
+    Refused(PoisonError),
     Inner(E),
 }
+
+/// The refusal a call ended with before it moved a byte, if any.
+fn refusal<T, E>(poll: Poll<Result<T, ReadArrayError<PayloadError<E>>>>) -> Option<Seen> {
+    match poll {
+        Poll::Ready(Err(ReadArrayError::Receiver {
+            source: PayloadError::Refused(refusal),
+            completed: 0,
+        })) => Some(seen(Err(refusal))),
+        _ => None,
+    }
+}
+
+/// What the call gave, if it completed.
+fn ok<T, E>(poll: Poll<Result<T, E>>) -> Option<T> {
+    match poll {
+        Poll::Ready(Ok(value)) => Some(value),
+        _ => None,
+    }
+}
+
 impl<F: Read> Read for PayloadFamily<F> {
     type Error = PayloadError<F::Error>;
     type Metadata = F::Metadata;
@@ -117,8 +165,8 @@ impl<F: Read> Read for PayloadFamily<F> {
         Self: 'v,
     {
         let this = host.project();
-        if this.state.poisoned {
-            return Poll::Ready(Err(PayloadError::Poisoned));
+        if let Err(refusal) = this.state.check() {
+            return Poll::Ready(Err(PayloadError::Refused(refusal)));
         }
         F::poll_read(this.inner, cx, out).map_err(PayloadError::Inner)
     }
@@ -126,7 +174,7 @@ impl<F: Read> Read for PayloadFamily<F> {
 impl<F: Write<()>> Write<()> for PayloadFamily<F> {
     type Error = PayloadError<F::Error>;
     type Report = F::Report;
-    fn poll_write<'v, I: bytes::Buf + ?Sized>(
+    fn poll_write<'v, I: Buf + ?Sized>(
         host: Pin<&mut PayloadView<'v, F>>,
         cx: &mut Context<'_>,
         input: &mut I,
@@ -136,13 +184,12 @@ impl<F: Write<()>> Write<()> for PayloadFamily<F> {
         Self: 'v,
     {
         let this = host.project();
-        if this.state.poisoned {
-            return Poll::Ready(Err(PayloadError::Poisoned));
+        if let Err(refusal) = this.state.check() {
+            return Poll::Ready(Err(PayloadError::Refused(refusal)));
         }
         F::poll_write(this.inner, cx, input, options).map_err(PayloadError::Inner)
     }
 }
-
 impl<F: Skip> Skip for PayloadFamily<F> {
     type Count = F::Count;
     fn poll_skip<'v, M>(
@@ -155,19 +202,40 @@ impl<F: Skip> Skip for PayloadFamily<F> {
         M: Min<F::Count, Output = F::Count> + Clone,
     {
         let this = host.project();
-        if this.state.poisoned {
-            return Poll::Ready(Err(PayloadError::Poisoned));
+        if let Err(refusal) = this.state.check() {
+            return Poll::Ready(Err(PayloadError::Refused(refusal)));
         }
         F::poll_skip(this.inner, cx, maximum).map_err(PayloadError::Inner)
     }
 }
+impl<F: AtEnd> AtEnd for PayloadFamily<F> {
+    type RemainderError = PayloadError<F::RemainderError>;
+    fn poll_at_end<'v>(
+        host: Pin<&mut PayloadView<'v, F>>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<bool, Self::RemainderError>>
+    where
+        Self: 'v,
+    {
+        let this = host.project();
+        if let Err(refusal) = this.state.check() {
+            return Poll::Ready(Err(PayloadError::Refused(refusal)));
+        }
+        F::poll_at_end(this.inner, cx).map_err(PayloadError::Inner)
+    }
+}
 
-/// Gives one byte per read while its budget lasts, then waits; fails at
-/// the end of its data. Skips without a budget, up to what is left of its
+// ---------------------------------------------------------------------------
+// The IO under it
+
+/// Gives one byte per read while its budget lasts, then waits once and
+/// takes `refill` as its new budget; fails at the end of its data, and
+/// panics on reading `!`. Skips without a budget, up to what is left of its
 /// data: a zero maximum gives `Some(0)`.
 struct Dribble {
     data: &'static [u8],
     budget: usize,
+    refill: usize,
 }
 nitori_call::family_receiver!(impl [] for Dribble);
 impl Read for Dribble {
@@ -189,8 +257,10 @@ impl Read for Dribble {
             return Poll::Ready(Err(()));
         };
         if this.budget == 0 {
+            this.budget = this.refill;
             return Poll::Pending;
         }
+        assert_ne!(byte, b'!', "the source panics");
         this.budget -= 1;
         out.put_u8(byte);
         this.data = rest;
@@ -200,7 +270,6 @@ impl Read for Dribble {
         })))
     }
 }
-
 impl Skip for Dribble {
     type Count = usize;
     fn poll_skip<'v, M: Min<usize, Output = usize> + Clone>(
@@ -217,6 +286,18 @@ impl Skip for Dribble {
         Poll::Ready(Ok(Some(count)))
     }
 }
+impl AtEnd for Dribble {
+    type RemainderError = !;
+    fn poll_at_end<'v>(
+        host: Pin<&mut Self::ReceiverView<'v>>,
+        _: &mut Context<'_>,
+    ) -> Poll<Result<bool, !>>
+    where
+        Self: 'v,
+    {
+        Poll::Ready(Ok(host.get_pin_mut().data.is_empty()))
+    }
+}
 
 /// Accepts one byte per write while its budget lasts, then fails.
 #[derive(Default)]
@@ -228,7 +309,7 @@ nitori_call::family_receiver!(impl [] for Faulty);
 impl Write<()> for Faulty {
     type Error = ();
     type Report = ();
-    fn poll_write<'v, I: bytes::Buf + ?Sized>(
+    fn poll_write<'v, I: Buf + ?Sized>(
         host: Pin<&mut Self::ReceiverView<'v>>,
         _: &mut Context<'_>,
         input: &mut I,
@@ -263,7 +344,7 @@ nitori_call::family_receiver!(impl [] for Trickle);
 impl Write<()> for Trickle {
     type Error = !;
     type Report = ();
-    fn poll_write<'v, I: bytes::Buf + ?Sized>(
+    fn poll_write<'v, I: Buf + ?Sized>(
         host: Pin<&mut Self::ReceiverView<'v>>,
         _: &mut Context<'_>,
         input: &mut I,
@@ -288,18 +369,38 @@ impl Write<()> for Trickle {
     }
 }
 
+type Probe = Payload<Dribble>;
+fn probe(data: &'static [u8], budget: usize) -> Probe {
+    probe_refilled(data, budget, 0)
+}
+fn probe_refilled(data: &'static [u8], budget: usize, refill: usize) -> Probe {
+    Payload::new(Dribble {
+        data,
+        budget,
+        refill,
+    })
+}
+
+fn poll_once<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
+    future.poll(&mut Context::from_waker(Waker::noop()))
+}
+
+// ---------------------------------------------------------------------------
+// Values
+
+type ArrayError<S> = ReadArrayError<<<S as ReceiverAccess>::Family as Read>::Error>;
+
 /// Two whole fields: what lies between them is the structure's own.
 #[derive(Debug, PartialEq)]
 struct Pair {
     a: Whole<[u8; 2]>,
     b: Whole<[u8; 2]>,
 }
-type PairError<S> = ReadArrayError<<<S as ReceiverAccess>::Family as Read>::Error>;
-impl<S: ReceiverAccess<Family: Read<Metadata = ()>> + PoisonAccess> DecodeOn<S> for Pair
+impl<S: ReceiverAccess<Family: Read<Metadata = ()> + Poison>> DecodeOn<S> for Pair
 where
-    for<'t> Whole<[u8; 2]>: DecodeFrom<&'t mut S, Error = PairError<S>>,
+    for<'t> Whole<[u8; 2]>: DecodeFrom<&'t mut S, Error = ArrayError<S>>,
 {
-    type Error = PairError<S>;
+    type Error = ArrayError<S>;
     async fn decode_on(io: &mut S) -> Result<Self, Self::Error> {
         let a = io.decode::<Whole<[u8; 2]>>().await?;
         let b = io.decode::<Whole<[u8; 2]>>().await?;
@@ -307,279 +408,30 @@ where
     }
 }
 
-fn poll_once<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
-    future.poll(&mut Context::from_waker(Waker::noop()))
-}
-
-/// Decodes a pair, in a `Whole` if `outer`, on a payload over the call's
-/// access; tells whether it decoded and whether the payload was poisoned.
-#[call]
-async fn pair_on_payload<F: Read<Metadata = (), Error = ()>>(
-    io: &mut impl ReceiverAccess<Family = F>,
-    outer: bool,
-) -> (bool, bool) {
-    let mut payload = Payload {
-        io: &mut *io,
-        state: PayloadState::default(),
-    };
-    let decoded = if outer {
-        Whole::<Pair>::decode_from(&mut payload).await.is_ok()
-    } else {
-        Pair::decode_from(&mut payload).await.is_ok()
-    };
-    (decoded, payload.state.poisoned)
-}
-
-#[test]
-fn on_an_access_a_value_that_fails_after_moving_bytes_poisons() {
-    let mut source = Dribble {
-        data: b"abcd",
-        budget: 9,
-    };
-    assert_eq!(
-        poll_once(pin!(source.pair_on_payload_unpin(false)).as_mut()),
-        Poll::Ready((true, false))
-    );
-    // The source ends inside `b`, after one of its bytes.
-    let mut source = Dribble {
-        data: b"abc",
-        budget: 9,
-    };
-    assert_eq!(
-        poll_once(pin!(source.pair_on_payload_unpin(false)).as_mut()),
-        Poll::Ready((false, true))
-    );
-    // It ends before `b`'s first byte: between two values.
-    let mut source = Dribble {
-        data: b"ab",
-        budget: 9,
-    };
-    assert_eq!(
-        poll_once(pin!(source.pair_on_payload_unpin(false)).as_mut()),
-        Poll::Ready((false, false))
-    );
-    // The same inside an outer `Whole`, which had moved bytes.
-    let mut source = Dribble {
-        data: b"ab",
-        budget: 9,
-    };
-    assert_eq!(
-        poll_once(pin!(source.pair_on_payload_unpin(true)).as_mut()),
-        Poll::Ready((false, true))
-    );
-}
-
-/// Decodes a pair, in a `Whole` if `outer`, on a poisonable access.
-#[call]
-async fn read_pair<F: Read<Metadata = ()>>(
-    io: &mut (impl ReceiverAccess<Family = F> + PoisonAccess),
-    outer: bool,
-) -> bool {
-    match outer {
-        true => Whole::<Pair>::decode_from(&mut *io).await.is_ok(),
-        false => Pair::decode_from(&mut *io).await.is_ok(),
-    }
-}
-
-#[call]
-async fn read_byte<F: Read<Metadata = ()>>(
-    io: &mut impl ReceiverAccess<Family = F>,
-) -> Result<[u8; 1], ReadArrayError<F::Error>> {
-    io.decode::<[u8; 1]>().await
-}
-
-/// Starts a call on a payload reading a pair, with `budget` bytes, drops
-/// it after one poll, and tells whether the payload was poisoned. A
-/// poisoned payload fails the next read.
-fn dropped_after(budget: usize, outer: bool) -> bool {
-    let mut payload = Payload {
-        io: Dribble {
-            data: b"abcdef",
-            budget,
-        },
-        state: PayloadState::default(),
-    };
-    {
-        let mut call = pin!(payload.read_pair_unpin(outer));
-        assert!(poll_once(call.as_mut()).is_pending());
-    }
-    let poisoned = payload.state.poisoned;
-    if poisoned {
-        payload.io.budget = 9;
-        assert!(matches!(
-            poll_once(pin!(payload.read_byte_unpin()).as_mut()),
-            Poll::Ready(Err(ReadArrayError::Receiver {
-                source: PayloadError::Poisoned,
-                completed: 0
-            }))
-        ));
-    }
-    poisoned
-}
-
-#[test]
-fn a_call_dropped_between_polls_poisons_through_a_view() {
-    assert!(!dropped_after(0, false), "nothing read");
-    assert!(dropped_after(1, false), "one byte of `a`");
-    assert!(!dropped_after(2, false), "`a` whole, nothing of `b`");
-    assert!(dropped_after(2, true), "the same in an outer value");
-    assert!(dropped_after(3, false), "one byte of `b`");
-}
-
-#[test]
-fn a_call_that_fails_in_a_poll_poisons_through_its_view() {
-    let mut payload = Payload {
-        io: Dribble {
-            data: b"abc",
-            budget: 9,
-        },
-        state: PayloadState::default(),
-    };
-    assert_eq!(
-        poll_once(pin!(payload.read_pair_unpin(false)).as_mut()),
-        Poll::Ready(false)
-    );
-    assert!(payload.state.poisoned);
-}
-
-#[test]
-fn a_budget_over_a_call_passes_the_verdict_on() {
-    // The payload is reached through the budget's family.
-    let mut limited = ReadLimit::new(
-        Payload {
-            io: Dribble {
-                data: b"abcdef",
-                budget: 1,
-            },
-            state: PayloadState::default(),
-        },
-        9usize,
-    );
-    {
-        let mut call = pin!(limited.read_pair_unpin(false));
-        assert!(poll_once(call.as_mut()).is_pending());
-    }
-    assert!(limited.get_ref().state.poisoned);
-}
-
-/// A `Whole` value dropped after its first byte, then the same access used
-/// again, in one call.
-#[call]
-async fn reuse_after_drop<F: Read<Metadata = (), Error = ()>>(
-    io: &mut impl ReceiverAccess<Family = F>,
-) -> bool {
-    let mut payload = Payload {
-        io: &mut *io,
-        state: PayloadState::default(),
-    };
-    {
-        // Through a budget on the payload as an access.
-        let mut limited = ReadLimit::new(&mut payload, 9usize);
-        let mut value = pin!(Whole::<[u8; 2]>::decode_from(&mut limited));
-        assert!(poll_once(value.as_mut()).is_pending());
-    }
-    matches!(
-        payload.decode::<[u8; 1]>().await,
-        Err(ReadArrayError::Receiver {
-            source: PayloadError::Poisoned,
-            ..
-        })
-    )
-}
-
-#[test]
-fn an_access_used_after_a_dropped_value_fails() {
-    let mut source = Dribble {
-        data: b"abcd",
-        budget: 1,
-    };
-    assert_eq!(
-        poll_once(pin!(source.reuse_after_drop_unpin()).as_mut()),
-        Poll::Ready(true)
-    );
-}
-
-/// Encodes a whole value of two bytes on a poisonable access.
-#[call]
-async fn write_whole<F: Write<(), Report = ()>>(
-    io: &mut (impl ReceiverAccess<Family = F> + PoisonAccess),
-) -> Result<(), WriteArrayError<<F as Write<()>>::Error>> {
-    io.encode(Whole(*b"ab")).await
-}
-
-#[test]
-fn an_encoding_dropped_after_moving_bytes_poisons() {
-    for (budget, poisoned) in [(0, false), (1, true)] {
-        let mut payload = Payload {
-            io: Trickle {
-                budget,
-                ..Trickle::default()
-            },
-            state: PayloadState::default(),
-        };
-        {
-            let mut call = pin!(payload.write_whole_unpin());
-            assert!(poll_once(call.as_mut()).is_pending());
-        }
-        assert_eq!(payload.state.poisoned, poisoned, "budget {budget}");
-    }
-    let mut payload = Payload {
-        io: Trickle {
-            budget: 9,
-            ..Trickle::default()
-        },
-        state: PayloadState::default(),
-    };
-    assert!(matches!(
-        poll_once(pin!(payload.write_whole_unpin()).as_mut()),
-        Poll::Ready(Ok(()))
-    ));
-    assert_eq!(
-        (payload.io.written.as_slice(), payload.state.poisoned),
-        (&b"ab"[..], false)
-    );
-}
-
-#[test]
-fn a_call_on_a_generic_payload_is_send() {
-    fn check<R: Receiver<Family: Read<Metadata = (), Error: Send>> + Unpin + Send>(
-        payload: &mut Payload<R>,
-    ) {
-        fn is_send<T: Send>(_: &T) {}
-        is_send(&payload.read_pair_unpin(true));
-    }
-    let mut payload = Payload {
-        io: Dribble {
-            data: b"",
-            budget: 0,
-        },
-        state: PayloadState::default(),
-    };
-    check(&mut payload);
-}
-
-/// Decodes a whole value in a call generic over the access.
-#[call]
-async fn whole_in_a_generic_call<F: Read<Metadata = (), Error = ()>>(
-    io: &mut (impl ReceiverAccess<Family = F> + PoisonAccess),
-) -> Result<Whole<[u8; 2]>, ReadArrayError<()>> {
-    Whole::<[u8; 2]>::decode_from(&mut *io).await
-}
-
-/// Checked for every access, without running.
-#[allow(dead_code)]
-fn a_whole_value_in_a_generic_call_is_send<A>(io: &mut A)
+/// Starts a whole value inside, polls it once (it stops after one byte),
+/// drops it, and reads one byte of its own.
+#[derive(Debug, PartialEq)]
+struct Interleaved([u8; 1]);
+impl<S: ReceiverAccess<Family: Read<Metadata = ()> + Poison>> DecodeOn<S> for Interleaved
 where
-    A: ReceiverAccess<Family: Read<Metadata = (), Error = ()>> + PoisonAccess + Send,
+    for<'t> Whole<[u8; 2]>: DecodeFrom<&'t mut S, Error = ArrayError<S>>,
 {
-    fn is_send<T: Send>(_: &T) {}
-    is_send(&io.whole_in_a_generic_call());
-    is_send(&Whole::<Pair>::decode_from(&mut *io));
+    type Error = ArrayError<S>;
+    async fn decode_on(io: &mut S) -> Result<Self, Self::Error> {
+        // Acquire the view first, so that the one poll below reaches the
+        // source instead of asking for a view.
+        poll_fn(|cx| io.poll_access(cx, |_, _| Poll::Ready(()))).await;
+        {
+            let mut inner = pin!(Whole::<[u8; 2]>::decode_from(&mut *io));
+            poll_fn(|cx| {
+                assert!(inner.as_mut().poll(cx).is_pending(), "stops after a byte");
+                Poll::Ready(())
+            })
+            .await;
+        }
+        io.decode::<[u8; 1]>().await.map(Interleaved)
+    }
 }
-
-// The tracked access is named in bounds of generic values.
-#[allow(dead_code)]
-fn tracked_access_is_nameable<S: ReceiverAccess + PoisonAccess>(_: &mut TrackedAccess<'_, S>) {}
 
 /// Skips `N` bytes, then reads one: a value that moves bytes only by
 /// skipping them first.
@@ -596,10 +448,93 @@ where
     }
 }
 
+/// Reads one byte, then asks whether the source ended.
+#[derive(Debug, PartialEq)]
+struct ByteThenEnd {
+    byte: [u8; 1],
+    ended: bool,
+}
+impl<S> DecodeOn<S> for ByteThenEnd
+where
+    S: ReceiverAccess<Family: Read<Metadata = ()> + AtEnd>,
+{
+    type Error = ();
+    async fn decode_on(io: &mut S) -> Result<Self, ()> {
+        let byte = io.decode::<[u8; 1]>().await.map_err(|_| ())?;
+        let ended = io.at_end().await.map_err(|_| ())?;
+        Ok(Self { byte, ended })
+    }
+}
+
+/// Reads one byte, then has the state visited by a visitor that panics,
+/// and waits for ever.
+struct VisitorPanics;
+impl<S: ReceiverAccess<Family: Read<Metadata = ()> + Poison>> DecodeOn<S> for VisitorPanics {
+    type Error = ArrayError<S>;
+    async fn decode_on(io: &mut S) -> Result<Self, Self::Error> {
+        io.decode::<[u8; 1]>().await?;
+        poll_fn(|cx| {
+            io.poll_access(cx, |access, _| {
+                let view = access.into_pin();
+                let caught = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                    S::Family::visit_poison_state(view, |_| panic!("the visitor panics"))
+                }));
+                assert!(caught.is_err());
+                Poll::Ready(())
+            })
+        })
+        .await;
+        core::future::pending().await
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Calls: only the family's bounds beside the access.
+
+#[call]
+async fn read_whole<F: Read<Metadata = ()> + Poison>(
+    io: &mut impl ReceiverAccess<Family = F>,
+) -> Result<Whole<[u8; 2]>, ReadArrayError<F::Error>> {
+    Whole::<[u8; 2]>::decode_from(&mut *io).await
+}
+
+#[call]
+async fn read_whole_byte<F: Read<Metadata = ()> + Poison>(
+    io: &mut impl ReceiverAccess<Family = F>,
+) -> Result<Whole<[u8; 1]>, ReadArrayError<F::Error>> {
+    Whole::<[u8; 1]>::decode_from(&mut *io).await
+}
+
+#[call]
+async fn read_byte<F: Read<Metadata = ()>>(
+    io: &mut impl ReceiverAccess<Family = F>,
+) -> Result<[u8; 1], ReadArrayError<F::Error>> {
+    io.decode::<[u8; 1]>().await
+}
+
+/// Decodes a pair, in a `Whole` if `outer`.
+#[call]
+async fn read_pair<F: Read<Metadata = ()> + Poison>(
+    io: &mut impl ReceiverAccess<Family = F>,
+    outer: bool,
+) -> bool {
+    match outer {
+        true => Whole::<Pair>::decode_from(&mut *io).await.is_ok(),
+        false => Pair::decode_from(&mut *io).await.is_ok(),
+    }
+}
+
+#[call]
+async fn read_interleaved<F: Read<Metadata = ()> + Poison>(
+    io: &mut impl ReceiverAccess<Family = F>,
+) -> Result<Whole<Interleaved>, ReadArrayError<F::Error>> {
+    Whole::<Interleaved>::decode_from(&mut *io).await
+}
+
 /// Decodes a whole value that skips two bytes, or none, then reads one.
 #[call]
-async fn decode_skip_then_read<F: Skip<Count = usize> + Read<Metadata = ()>>(
-    io: &mut (impl ReceiverAccess<Family = F> + PoisonAccess),
+async fn decode_skip_then_read<F: Skip<Count = usize> + Read<Metadata = ()> + Poison>(
+    io: &mut impl ReceiverAccess<Family = F>,
     skipping: bool,
 ) -> bool {
     match skipping {
@@ -612,155 +547,683 @@ async fn decode_skip_then_read<F: Skip<Count = usize> + Read<Metadata = ()>>(
     }
 }
 
-/// Decodes the skipping value on a payload over `data` that gives its first
-/// byte after the skip only while `budget` lasts; it ends at the end of the
-/// data. Tells whether it decoded and whether the payload was poisoned.
-fn skip_decoded(data: &'static [u8], budget: usize, skipping: bool) -> (bool, bool) {
-    let mut payload = Payload {
-        io: Dribble { data, budget },
-        state: PayloadState::default(),
+#[call]
+async fn read_byte_then_end<F: Read<Metadata = ()> + AtEnd + Poison>(
+    io: &mut impl ReceiverAccess<Family = F>,
+) -> Result<Whole<ByteThenEnd>, ()> {
+    Whole::<ByteThenEnd>::decode_from(&mut *io).await
+}
+
+#[call]
+async fn ask_at_end<F: AtEnd>(
+    io: &mut impl ReceiverAccess<Family = F>,
+) -> Result<bool, F::RemainderError> {
+    io.at_end().await
+}
+
+#[call]
+async fn visit_with_a_panic<F: Read<Metadata = ()> + Poison>(
+    io: &mut impl ReceiverAccess<Family = F>,
+) -> Result<Whole<VisitorPanics>, ReadArrayError<F::Error>> {
+    Whole::<VisitorPanics>::decode_from(&mut *io).await
+}
+
+/// Encodes a whole value of two bytes.
+#[call]
+async fn write_whole<F: Write<(), Report = ()> + Poison>(
+    io: &mut impl ReceiverAccess<Family = F>,
+) -> Result<(), WriteArrayError<<F as Write<()>>::Error>> {
+    io.encode(Whole(*b"ab")).await
+}
+
+#[call]
+async fn write_byte<F: Write<(), Report = ()>>(
+    io: &mut impl ReceiverAccess<Family = F>,
+) -> Result<(), WriteArrayError<<F as Write<()>>::Error>> {
+    io.encode(*b"c").await
+}
+
+// ---------------------------------------------------------------------------
+// A payload as an access over a call's access whose family is not `Poison`
+
+/// Decodes a pair, in a `Whole` if `outer`, on a payload over the call's
+/// access; tells whether it decoded and what the payload answers after.
+#[call]
+async fn pair_on_payload<F: Read<Metadata = (), Error = ()>>(
+    io: &mut impl ReceiverAccess<Family = F>,
+    outer: bool,
+) -> (bool, Seen) {
+    let mut payload = Payload::new(&mut *io);
+    let decoded = if outer {
+        Whole::<Pair>::decode_from(&mut payload).await.is_ok()
+    } else {
+        Pair::decode_from(&mut payload).await.is_ok()
     };
+    (decoded, payload.seen())
+}
+
+#[test]
+fn on_an_access_a_value_that_fails_after_moving_bytes_interrupts() {
+    let mut source = Dribble {
+        data: b"abcd",
+        budget: 9,
+        refill: 0,
+    };
+    assert_eq!(
+        poll_once(pin!(source.pair_on_payload_unpin(false)).as_mut()),
+        Poll::Ready((true, Seen::InLine))
+    );
+    // The source ends inside `b`, after one of its bytes.
+    let mut source = Dribble {
+        data: b"abc",
+        budget: 9,
+        refill: 0,
+    };
+    assert_eq!(
+        poll_once(pin!(source.pair_on_payload_unpin(false)).as_mut()),
+        Poll::Ready((false, Seen::Interrupted))
+    );
+    // It ends before `b`'s first byte: between two values.
+    let mut source = Dribble {
+        data: b"ab",
+        budget: 9,
+        refill: 0,
+    };
+    assert_eq!(
+        poll_once(pin!(source.pair_on_payload_unpin(false)).as_mut()),
+        Poll::Ready((false, Seen::InLine))
+    );
+    // The same inside an outer `Whole`, which had moved bytes.
+    let mut source = Dribble {
+        data: b"ab",
+        budget: 9,
+        refill: 0,
+    };
+    assert_eq!(
+        poll_once(pin!(source.pair_on_payload_unpin(true)).as_mut()),
+        Poll::Ready((false, Seen::Interrupted))
+    );
+}
+
+/// A `Whole` value dropped after its first byte, through a budget on the
+/// payload as an access, then the payload used again, in one call.
+#[call]
+async fn reuse_after_drop<F: Read<Metadata = (), Error = ()>>(
+    io: &mut impl ReceiverAccess<Family = F>,
+) -> Option<Seen> {
+    let mut payload = Payload::new(&mut *io);
+    {
+        let mut limited = ReadLimit::new(&mut payload, 9usize);
+        let mut value = pin!(Whole::<[u8; 2]>::decode_from(&mut limited));
+        assert!(poll_once(value.as_mut()).is_pending());
+    }
+    refusal(Poll::Ready(payload.decode::<[u8; 1]>().await))
+}
+
+#[test]
+fn an_access_used_after_a_dropped_value_is_refused() {
+    let mut source = Dribble {
+        data: b"abcd",
+        budget: 1,
+        refill: 0,
+    };
+    assert_eq!(
+        poll_once(pin!(source.reuse_after_drop_unpin()).as_mut()),
+        Poll::Ready(Some(Seen::Midway))
+    );
+    assert_eq!(source.data, b"bcd");
+}
+
+/// A payload as the access of a whole value. Drops the value after one
+/// byte, then reads on the payload; gives the read and what the payload
+/// answers.
+#[call]
+async fn dropped_on_payload<F: Read<Metadata = (), Error = ()>>(
+    io: &mut impl ReceiverAccess<Family = F>,
+) -> (Option<Seen>, Seen) {
+    let mut payload = Payload::new(&mut *io);
+    {
+        let mut value = pin!(Whole::<[u8; 2]>::decode_from(&mut payload));
+        poll_fn(|cx| {
+            assert!(value.as_mut().poll(cx).is_pending(), "stops after a byte");
+            Poll::Ready(())
+        })
+        .await;
+    }
+    let read = payload.decode::<[u8; 1]>().await;
+    (refusal(Poll::Ready(read)), payload.seen())
+}
+
+/// The same payload completing a whole value, then reading on.
+#[call]
+async fn completed_on_payload<F: Read<Metadata = (), Error = ()>>(
+    io: &mut impl ReceiverAccess<Family = F>,
+) -> (Option<Whole<[u8; 2]>>, Option<[u8; 1]>, Seen) {
+    let mut payload = Payload::new(&mut *io);
+    let value = Whole::<[u8; 2]>::decode_from(&mut payload).await;
+    let read = payload.decode::<[u8; 1]>().await;
+    (
+        ok(Poll::Ready(value)),
+        ok(Poll::Ready(read)),
+        payload.seen(),
+    )
+}
+
+/// The payload as an access gives its own state: the value marks only it,
+/// and the holder's own calls go through it.
+#[test]
+fn a_payload_as_the_access() {
+    let mut source = Dribble {
+        data: b"abcd",
+        budget: 1,
+        refill: 9,
+    };
+    assert_eq!(
+        poll_once(pin!(source.dropped_on_payload_unpin()).as_mut()),
+        Poll::Ready((Some(Seen::Midway), Seen::Midway))
+    );
+    assert_eq!(source.data, b"bcd");
+    let mut source = Dribble {
+        data: b"abc",
+        budget: 9,
+        refill: 0,
+    };
+    assert_eq!(
+        poll_once(pin!(source.completed_on_payload_unpin()).as_mut()),
+        Poll::Ready((Some(Whole(*b"ab")), Some(*b"c"), Seen::InLine))
+    );
+}
+
+// ---------------------------------------------------------------------------
+// A payload as the receiver of a call
+
+/// Starts a call on a payload reading a pair, with `budget` bytes, drops
+/// it after one poll, and tells what the payload answers after. A payload
+/// with a value midway refuses the next read.
+fn dropped_after(budget: usize, outer: bool) -> Seen {
+    let mut payload = probe(b"abcdef", budget);
+    {
+        let mut call = pin!(payload.read_pair_unpin(outer));
+        assert!(poll_once(call.as_mut()).is_pending());
+    }
+    let seen = payload.seen();
+    if seen != Seen::InLine {
+        payload.io.budget = 9;
+        assert_eq!(
+            refusal(poll_once(pin!(payload.read_byte_unpin()).as_mut())),
+            Some(seen)
+        );
+    }
+    seen
+}
+
+#[test]
+fn a_call_dropped_between_polls_leaves_its_value_midway() {
+    assert_eq!(dropped_after(0, false), Seen::InLine, "nothing read");
+    assert_eq!(dropped_after(1, false), Seen::Midway, "one byte of `a`");
+    assert_eq!(
+        dropped_after(2, false),
+        Seen::InLine,
+        "`a` whole, nothing of `b`"
+    );
+    assert_eq!(
+        dropped_after(2, true),
+        Seen::Midway,
+        "the same in an outer value"
+    );
+    assert_eq!(dropped_after(3, false), Seen::Midway, "one byte of `b`");
+}
+
+#[test]
+fn a_call_that_fails_in_a_poll_interrupts() {
+    let mut payload = probe(b"abc", 9);
+    assert_eq!(
+        poll_once(pin!(payload.read_pair_unpin(false)).as_mut()),
+        Poll::Ready(false)
+    );
+    assert_eq!(payload.seen(), Seen::Interrupted);
+}
+
+#[test]
+fn a_budget_over_a_call_passes_the_visit_on() {
+    // The payload is reached through the budget's family.
+    let mut limited = ReadLimit::new(probe(b"abcdef", 1), 9usize);
+    {
+        let mut call = pin!(limited.read_pair_unpin(false));
+        assert!(poll_once(call.as_mut()).is_pending());
+    }
+    assert_eq!(limited.get_ref().seen(), Seen::Midway);
+}
+
+/// A whole value through a read limit, polled once and dropped, then a
+/// plain read through the same limit.
+#[call]
+async fn read_whole_limited<F: Read<Metadata = ()> + Poison>(
+    io: &mut impl ReceiverAccess<Family = F>,
+) -> Result<[u8; 1], ReadArrayError<F::Error>> {
+    let mut limited = ReadLimit::new(&mut *io, 9usize);
+    {
+        let mut value = pin!(Whole::<[u8; 2]>::decode_from(&mut limited));
+        poll_fn(|cx| {
+            assert!(value.as_mut().poll(cx).is_pending(), "stops after a byte");
+            Poll::Ready(())
+        })
+        .await;
+    }
+    limited.decode::<[u8; 1]>().await
+}
+
+#[test]
+fn through_a_read_limit_on_the_access() {
+    let mut payload = probe_refilled(b"abcd", 1, 9);
+    assert_eq!(
+        refusal(poll_once(pin!(payload.read_whole_limited_unpin()).as_mut())),
+        Some(Seen::Midway)
+    );
+    assert_eq!(payload.seen(), Seen::Midway);
+    assert_eq!(payload.io.data, b"bcd");
+}
+
+#[test]
+fn an_encoding_dropped_after_moving_bytes_stays_midway() {
+    for (budget, seen) in [(0, Seen::InLine), (1, Seen::Midway)] {
+        let mut payload = Payload::new(Trickle {
+            budget,
+            ..Trickle::default()
+        });
+        {
+            let mut call = pin!(payload.write_whole_unpin());
+            assert!(poll_once(call.as_mut()).is_pending());
+        }
+        assert_eq!(payload.seen(), seen, "budget {budget}");
+        if seen == Seen::Midway {
+            payload.io.budget = 9;
+            assert!(matches!(
+                poll_once(pin!(payload.write_byte_unpin()).as_mut()),
+                Poll::Ready(Err(WriteArrayError::Receiver {
+                    source: PayloadError::Refused(PoisonError::Midway),
+                    ..
+                }))
+            ));
+            assert_eq!(payload.io.written, b"a");
+        }
+    }
+    let mut payload = Payload::new(Trickle {
+        budget: 9,
+        ..Trickle::default()
+    });
+    assert!(matches!(
+        poll_once(pin!(payload.write_whole_unpin()).as_mut()),
+        Poll::Ready(Ok(()))
+    ));
+    assert_eq!(payload.seen(), Seen::InLine);
+    assert_eq!(payload.io.written, b"ab");
+}
+
+/// Encodes a whole value of two bytes on a payload over a sink that takes
+/// `budget` bytes and then fails; tells whether the call failed, what the
+/// payload answers after and what was written.
+fn encoded_with(budget: usize) -> (bool, Seen, Vec<u8>) {
+    let mut payload = Payload::new(Faulty {
+        budget,
+        ..Faulty::default()
+    });
+    let Poll::Ready(result) = poll_once(pin!(payload.write_whole_unpin()).as_mut()) else {
+        panic!("the sink never waits");
+    };
+    (result.is_err(), payload.seen(), payload.io.written)
+}
+
+#[test]
+fn an_encoding_that_fails_after_moving_bytes_interrupts() {
+    assert_eq!(
+        encoded_with(0),
+        (true, Seen::InLine, b"".to_vec()),
+        "no byte moved"
+    );
+    assert_eq!(
+        encoded_with(1),
+        (true, Seen::Interrupted, b"a".to_vec()),
+        "one byte moved"
+    );
+    assert_eq!(
+        encoded_with(2),
+        (false, Seen::InLine, b"ab".to_vec()),
+        "all moved"
+    );
+}
+
+#[test]
+fn a_call_on_a_generic_payload_is_send() {
+    fn check<R: Receiver<Family: Read<Metadata = (), Error: Send>> + Unpin + Send>(
+        payload: &mut Payload<R>,
+    ) {
+        fn is_send<T: Send>(_: &T) {}
+        is_send(&payload.read_pair_unpin(true));
+    }
+    check(&mut probe(b"", 0));
+}
+
+/// Decodes a whole value in a call generic over the access.
+#[call]
+async fn whole_in_a_generic_call<F: Read<Metadata = (), Error = ()> + Poison>(
+    io: &mut impl ReceiverAccess<Family = F>,
+) -> Result<Whole<[u8; 2]>, ReadArrayError<()>> {
+    Whole::<[u8; 2]>::decode_from(&mut *io).await
+}
+
+/// Checked for every access, without running.
+#[allow(dead_code)]
+fn a_whole_value_in_a_generic_call_is_send<A>(io: &mut A)
+where
+    A: ReceiverAccess<Family: Read<Metadata = (), Error = ()> + Poison> + Send,
+{
+    fn is_send<T: Send>(_: &T) {}
+    is_send(&io.whole_in_a_generic_call());
+    is_send(&Whole::<Pair>::decode_from(&mut *io));
+}
+
+// The tracked access is named in bounds of generic values.
+#[allow(dead_code)]
+fn tracked_access_is_nameable<S: ReceiverAccess>(_: &mut TrackedAccess<'_, S>) {}
+
+/// Decodes the skipping value on a payload over `data`; it ends at the end
+/// of the data. Tells whether it decoded and what the payload answers.
+fn skip_decoded(data: &'static [u8], skipping: bool) -> (bool, Seen) {
+    let mut payload = probe(data, 9);
     let decoded = poll_once(pin!(payload.decode_skip_then_read_unpin(skipping)).as_mut());
     let Poll::Ready(decoded) = decoded else {
         panic!("the value neither waits nor ends")
     };
-    (decoded, payload.state.poisoned)
+    (decoded, payload.seen())
 }
 
 #[test]
 fn a_zero_skip_does_not_count_as_moving_bytes() {
     // Skipped zero bytes, then the source ends: nothing moved.
-    assert_eq!(skip_decoded(b"", 9, false), (false, false));
+    assert_eq!(skip_decoded(b"", false), (false, Seen::InLine));
     // Skipped two bytes, then the source ends: they moved.
-    assert_eq!(skip_decoded(b"ab", 9, true), (false, true));
-    // A zero skip then a byte: the value decodes and nothing is poisoned.
-    assert_eq!(skip_decoded(b"a", 9, false), (true, false));
-    assert_eq!(skip_decoded(b"abc", 9, true), (true, false));
+    assert_eq!(skip_decoded(b"ab", true), (false, Seen::Interrupted));
+    // A zero skip then a byte: the value decodes and completes.
+    assert_eq!(skip_decoded(b"a", false), (true, Seen::InLine));
+    assert_eq!(skip_decoded(b"abc", true), (true, Seen::InLine));
 }
 
-/// Starts the skipping value on a payload, drops the call after one poll,
-/// and tells whether the payload was poisoned.
-fn skip_dropped(skipping: bool) -> bool {
-    let mut payload = Payload {
-        io: Dribble {
-            data: b"abc",
-            budget: 0,
-        },
-        state: PayloadState::default(),
-    };
+/// Starts the skipping value on a payload whose reads wait, drops the
+/// call after one poll, and tells what the payload answers.
+fn skip_dropped(skipping: bool) -> Seen {
+    let mut payload = probe(b"abc", 0);
     {
         let mut call = pin!(payload.decode_skip_then_read_unpin(skipping));
         assert!(poll_once(call.as_mut()).is_pending());
     }
-    payload.state.poisoned
+    payload.seen()
 }
 
 #[test]
 fn a_value_dropped_after_a_zero_skip_leaves_the_resource_as_it_was() {
-    assert!(!skip_dropped(false), "skipped zero bytes");
-    assert!(skip_dropped(true), "skipped two bytes");
+    assert_eq!(skip_dropped(false), Seen::InLine, "skipped zero bytes");
+    assert_eq!(skip_dropped(true), Seen::Midway, "skipped two bytes");
 }
 
-/// Encodes a whole value of two bytes on a payload over a sink that takes
-/// `budget` bytes and then fails; tells whether the call failed and whether
-/// the payload was poisoned.
-fn encoded_with(budget: usize) -> (bool, bool, Vec<u8>) {
-    let mut payload = Payload {
-        io: Faulty {
-            budget,
-            ..Faulty::default()
-        },
-        state: PayloadState::default(),
-    };
-    let Poll::Ready(result) = poll_once(pin!(payload.write_whole_unpin()).as_mut()) else {
-        panic!("the sink never waits");
-    };
-    (result.is_err(), payload.state.poisoned, payload.io.written)
-}
-
+/// A query of the value's own goes through `track`: the resource serves
+/// the holder, and refuses the same query from outside the value.
 #[test]
-fn an_encoding_that_fails_after_moving_bytes_poisons() {
-    assert_eq!(
-        encoded_with(0),
-        (true, false, b"".to_vec()),
-        "no byte moved"
-    );
-    assert_eq!(
-        encoded_with(1),
-        (true, true, b"a".to_vec()),
-        "one byte moved"
-    );
-    assert_eq!(encoded_with(2), (false, false, b"ab".to_vec()), "all moved");
-}
-
-/// Decodes a pair in a `Whole` on a lock holding a payload, dropping the
-/// call after one poll; tells whether the payload was poisoned.
-fn dropped_on_a_lock(budget: usize, outer: bool) -> bool {
-    let lock = std::sync::Mutex::new(Payload {
-        io: Dribble {
-            data: b"abcdef",
-            budget,
-        },
-        state: PayloadState::default(),
-    });
+fn the_holder_asks_whether_the_source_ended() {
+    let mut payload = probe(b"a", 9);
+    assert!(matches!(
+        poll_once(pin!(payload.read_byte_then_end_unpin()).as_mut()),
+        Poll::Ready(Ok(Whole(ByteThenEnd {
+            byte: [b'a'],
+            ended: true
+        })))
+    ));
+    assert_eq!(payload.seen(), Seen::InLine);
+    // Another value midway: the same query from outside it is refused.
+    let mut payload = probe(b"ab", 1);
     {
-        let mut call = pin!((&lock).read_pair_unpin(outer));
+        let mut call = pin!(payload.read_whole_unpin());
         assert!(poll_once(call.as_mut()).is_pending());
     }
-    let mut payload = lock.lock().unwrap();
-    let poisoned = payload.state.poisoned;
-    if poisoned {
-        payload.io.budget = 9;
-        assert!(matches!(
-            poll_once(pin!(payload.read_byte_unpin()).as_mut()),
-            Poll::Ready(Err(ReadArrayError::Receiver {
-                source: PayloadError::Poisoned,
-                completed: 0
-            }))
-        ));
+    assert!(matches!(
+        poll_once(pin!(payload.ask_at_end_unpin()).as_mut()),
+        Poll::Ready(Err(PayloadError::Refused(PoisonError::Midway)))
+    ));
+}
+
+/// A visitor that panics inside a `Tracked` layer does not leave that
+/// layer's identity in the scope for the next value to take.
+#[test]
+fn the_scope_is_restored_after_a_visitor_panics() {
+    let mut payload = probe(b"abcd", 9);
+    {
+        let mut call = pin!(payload.visit_with_a_panic_unpin());
+        assert!(poll_once(call.as_mut()).is_pending());
     }
-    poisoned
+    assert_eq!(payload.seen(), Seen::Midway);
+    assert_eq!(
+        refusal(poll_once(pin!(payload.read_whole_byte_unpin()).as_mut())),
+        Some(Seen::Midway),
+        "a new whole value has an identity of its own"
+    );
+    assert_eq!(payload.io.data, b"bcd");
 }
 
+/// A capability that panics inside a value's call does not leave the call
+/// entered as the value's.
 #[test]
-fn a_call_on_a_lock_dropped_between_polls_poisons_when_the_lock_is_acquired_again() {
-    assert!(!dropped_on_a_lock(0, false), "nothing read");
-    assert!(dropped_on_a_lock(1, false), "one byte of `a`");
-    assert!(!dropped_on_a_lock(2, false), "`a` whole, nothing of `b`");
-    assert!(dropped_on_a_lock(2, true), "the same in an outer value");
-    assert!(dropped_on_a_lock(3, false), "one byte of `b`");
+fn a_call_that_unwinds_exits() {
+    let mut payload = probe(b"a!cd", 9);
+    {
+        let mut call = pin!(payload.read_whole_unpin());
+        let unwound = std::panic::catch_unwind(AssertUnwindSafe(|| poll_once(call.as_mut())));
+        assert!(unwound.is_err());
+    }
+    assert_eq!(payload.seen(), Seen::Midway);
+    payload.io.data = b"cd";
+    assert_eq!(
+        refusal(poll_once(pin!(payload.read_byte_unpin()).as_mut())),
+        Some(Seen::Midway),
+        "a plain call is not the value's"
+    );
 }
 
-#[test]
-fn a_call_on_a_lock_that_fails_in_a_poll_poisons_through_its_view() {
-    for (data, poisoned) in [(&b"abc"[..], true), (b"ab", false), (b"", false)] {
-        let lock = std::sync::Mutex::new(Payload {
-            io: Dribble { data, budget: 9 },
-            state: PayloadState::default(),
-        });
-        assert_eq!(
-            poll_once(pin!((&lock).read_pair_unpin(false)).as_mut()),
-            Poll::Ready(false)
-        );
-        assert_eq!(lock.lock().unwrap().state.poisoned, poisoned, "{data:?}");
+// ---------------------------------------------------------------------------
+// Behind a lock
+
+/// A lock the tests hold from outside a call.
+trait Hold {
+    type Guard<'a>: DerefMut<Target = Probe>
+    where
+        Self: 'a;
+    fn new_lock(value: Probe) -> Self;
+    /// Take it now; it must be free.
+    fn hold(&self) -> Self::Guard<'_>;
+}
+impl Hold for std::sync::Mutex<Probe> {
+    type Guard<'a> = std::sync::MutexGuard<'a, Probe>;
+    fn new_lock(value: Probe) -> Self {
+        Self::new(value)
+    }
+    fn hold(&self) -> Self::Guard<'_> {
+        self.try_lock().expect("the lock is free")
+    }
+}
+impl Hold for futures_util::lock::Mutex<Probe> {
+    type Guard<'a> = futures_util::lock::MutexGuard<'a, Probe>;
+    fn new_lock(value: Probe) -> Self {
+        Self::new(value)
+    }
+    fn hold(&self) -> Self::Guard<'_> {
+        self.try_lock().expect("the lock is free")
     }
 }
 
-/// Dropped after one poll on a lock: what a skip moved.
-#[test]
-fn a_value_on_a_lock_dropped_after_a_zero_skip_leaves_the_resource_as_it_was() {
-    for (skipping, poisoned) in [(false, false), (true, true)] {
-        let lock = std::sync::Mutex::new(Payload {
-            io: Dribble {
-                data: b"abc",
-                budget: 0,
-            },
-            state: PayloadState::default(),
-        });
-        {
-            let mut call = pin!((&lock).decode_skip_then_read_unpin(skipping));
-            assert!(poll_once(call.as_mut()).is_pending());
+/// The same on each kind of lock.
+macro_rules! lock_tests {
+    ($module:ident, $lock:ty) => {
+        mod $module {
+            use super::*;
+            type L = $lock;
+
+            /// Dropped while another holder has the lock: the mark, made
+            /// when the byte moved, stays, and both a new whole value and a
+            /// plain read are refused.
+            #[test]
+            fn dropped_while_the_lock_is_held_elsewhere() {
+                let lock = L::new_lock(probe(b"abcd", 1));
+                let mut a = Box::pin((&lock).read_whole_unpin());
+                assert!(poll_once(a.as_mut()).is_pending());
+                assert_eq!(lock.hold().seen(), Seen::Midway);
+                let holder = lock.hold();
+                drop(a);
+                drop(holder);
+                let mut payload = lock.hold();
+                assert_eq!(payload.seen(), Seen::Midway, "the mark stays");
+                payload.io.budget = 9;
+                drop(payload);
+                assert_eq!(
+                    refusal(poll_once(pin!((&lock).read_whole_byte_unpin()).as_mut())),
+                    Some(Seen::Midway)
+                );
+                assert_eq!(
+                    refusal(poll_once(pin!((&lock).read_byte_unpin()).as_mut())),
+                    Some(Seen::Midway)
+                );
+                assert_eq!(lock.hold().io.data, b"bcd", "nothing more was read");
+            }
+
+            /// The holder goes on after others were refused, and completes.
+            #[test]
+            fn the_holder_goes_on() {
+                let lock = L::new_lock(probe(b"abcd", 1));
+                let mut a = pin!((&lock).read_whole_unpin());
+                assert!(poll_once(a.as_mut()).is_pending());
+                lock.hold().io.budget = 9;
+                assert_eq!(
+                    refusal(poll_once(pin!((&lock).read_byte_unpin()).as_mut())),
+                    Some(Seen::Midway),
+                    "another call cuts in"
+                );
+                assert_eq!(
+                    refusal(poll_once(pin!((&lock).read_whole_byte_unpin()).as_mut())),
+                    Some(Seen::Midway),
+                    "another whole value cuts in"
+                );
+                assert_eq!(ok(poll_once(a.as_mut())), Some(Whole(*b"ab")));
+                assert_eq!(lock.hold().seen(), Seen::InLine, "cleared");
+                assert_eq!(
+                    ok(poll_once(pin!((&lock).read_byte_unpin()).as_mut())),
+                    Some(*b"c")
+                );
+            }
+
+            /// Between two whole fields, in an outer whole value or not.
+            #[test]
+            fn dropped_between_two_whole_fields() {
+                for (outer, seen) in [(true, Seen::Midway), (false, Seen::InLine)] {
+                    let lock = L::new_lock(probe(b"abcdef", 2));
+                    {
+                        let mut call = pin!((&lock).read_pair_unpin(outer));
+                        assert!(poll_once(call.as_mut()).is_pending());
+                    }
+                    let mut payload = lock.hold();
+                    assert_eq!(payload.io.data, b"cdef", "`a` whole, nothing of `b`");
+                    assert_eq!(payload.seen(), seen, "outer {outer}");
+                    payload.io.budget = 9;
+                    drop(payload);
+                    let read = poll_once(pin!((&lock).read_byte_unpin()).as_mut());
+                    match outer {
+                        true => assert_eq!(refusal(read), Some(Seen::Midway)),
+                        false => assert_eq!(ok(read), Some(*b"c")),
+                    }
+                }
+                // Completed in full, the outer value clears its mark.
+                let lock = L::new_lock(probe(b"abcdef", 9));
+                assert_eq!(
+                    poll_once(pin!((&lock).read_pair_unpin(true)).as_mut()),
+                    Poll::Ready(true)
+                );
+                assert_eq!(lock.hold().seen(), Seen::InLine);
+            }
+
+            #[test]
+            fn dropped_before_moving_a_byte() {
+                let lock = L::new_lock(probe(b"abcd", 0));
+                {
+                    let mut call = pin!((&lock).read_whole_unpin());
+                    assert!(poll_once(call.as_mut()).is_pending());
+                }
+                assert_eq!(lock.hold().seen(), Seen::InLine);
+                lock.hold().io.budget = 9;
+                assert_eq!(
+                    ok(poll_once(pin!((&lock).read_byte_unpin()).as_mut())),
+                    Some(*b"a")
+                );
+            }
+
+            /// The source ends inside the value, in a poll.
+            #[test]
+            fn failing_in_a_poll_after_moving_bytes() {
+                let lock = L::new_lock(probe(b"a", 9));
+                assert!(matches!(
+                    poll_once(pin!((&lock).read_whole_unpin()).as_mut()),
+                    Poll::Ready(Err(ReadArrayError::Receiver {
+                        source: PayloadError::Inner(()),
+                        completed: 1
+                    }))
+                ));
+                assert_eq!(lock.hold().seen(), Seen::Interrupted);
+                assert_eq!(
+                    refusal(poll_once(pin!((&lock).read_byte_unpin()).as_mut())),
+                    Some(Seen::Interrupted)
+                );
+                // Ending before its first byte leaves it as it was.
+                let lock = L::new_lock(probe(b"", 9));
+                assert!(matches!(
+                    poll_once(pin!((&lock).read_whole_unpin()).as_mut()),
+                    Poll::Ready(Err(ReadArrayError::Receiver {
+                        source: PayloadError::Inner(()),
+                        completed: 0
+                    }))
+                ));
+                assert_eq!(lock.hold().seen(), Seen::InLine);
+            }
+
+            /// A whole value inside is dropped midway, the outer one goes
+            /// on and completes; it finds the inner layer unsettled.
+            #[test]
+            fn an_inner_value_dropped_and_the_outer_completes() {
+                let lock = L::new_lock(probe_refilled(b"abcd", 1, 9));
+                assert_eq!(
+                    ok(poll_once(pin!((&lock).read_interleaved_unpin()).as_mut())),
+                    Some(Whole(Interleaved(*b"b")))
+                );
+                let payload = lock.hold();
+                assert_eq!(payload.io.data, b"cd");
+                assert_eq!(payload.seen(), Seen::Interrupted);
+                drop(payload);
+                assert_eq!(
+                    refusal(poll_once(pin!((&lock).read_byte_unpin()).as_mut())),
+                    Some(Seen::Interrupted)
+                );
+            }
+
+            /// Dropped after one poll: what a skip moved.
+            #[test]
+            fn dropped_after_a_zero_skip() {
+                for (skipping, seen) in [(false, Seen::InLine), (true, Seen::Midway)] {
+                    let lock = L::new_lock(probe(b"abc", 0));
+                    {
+                        let mut call = pin!((&lock).decode_skip_then_read_unpin(skipping));
+                        assert!(poll_once(call.as_mut()).is_pending());
+                    }
+                    assert_eq!(lock.hold().seen(), seen, "skipping {skipping}");
+                }
+            }
         }
-        assert_eq!(lock.lock().unwrap().state.poisoned, poisoned);
-    }
+    };
 }
+
+lock_tests!(std_mutex, std::sync::Mutex<Probe>);
+lock_tests!(futures_mutex, futures_util::lock::Mutex<Probe>);

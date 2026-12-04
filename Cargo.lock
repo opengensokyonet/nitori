@@ -260,6 +260,7 @@ name = "nitori_codec"
 version = "0.0.0"
 dependencies = [
  "bytes",
+ "futures-util",
  "nitori_call",
  "nitori_call_macros",
  "nitori_io",

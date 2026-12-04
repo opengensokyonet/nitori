@@ -256,10 +256,9 @@ access only through its family. Crates that define operations enable
 `impl_trait_in_assoc_type`.
 
 The access may have other trait bounds besides its family's, as in
-`A: ReceiverAccess<Family = F> + PoisonAccess` or
-`&mut (impl ReceiverAccess<Family = F> + PoisonAccess)`, for a trait a crate
-built on accesses gives some of them, such as `PoisonAccess` of
-`nitori_codec`. The methods on accesses run the operation on `&mut Self`, so
+`A: ReceiverAccess<Family = F> + Tagged` or
+`&mut (impl ReceiverAccess<Family = F> + Tagged)`, for a trait `Tagged` that
+a crate built on accesses gives some of them. The methods on accesses run the operation on `&mut Self`, so
 such a trait is implemented for `&mut A` whenever it is for `A`. Such a trait is not a subtrait of `ReceiverAccess`: the
 compiler would prefer the bound it implies over the framework's
 implementation for a call's slot, and lose the slot's family. These bounds

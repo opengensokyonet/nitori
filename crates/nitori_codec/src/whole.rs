@@ -1,125 +1,316 @@
 //! Values that must not stop midway once they moved bytes: [`Whole`], and
-//! the poisoning of the resource when one does.
+//! the resources that refuse other uses while one has.
 //!
 //! A [`Whole<T>`] decodes or encodes its `T` on a [`TrackedAccess`] over the
-//! access it borrowed. The capabilities of that access tell it whether they
-//! moved bytes ([`TrackedView::progressed`]). When the value fails or is
-//! dropped after bytes moved, the resource no longer lines up with values:
-//! the value poisons it through the access ([`PoisonAccess`]), which passes
-//! the verdict to the resource ([`Poison`]), so that later uses fail. A value
-//! that moved nothing leaves the resource as it was.
+//! access it borrowed. Each capability call on that access tells the
+//! resource which value it belongs to, and the resource records the value
+//! that moved bytes and has not completed: the value is midway. Until it
+//! completes, the resource refuses every call that is not the value's own
+//! ([`PoisonError::Midway`]): the next value would start inside this one. A
+//! value that fails after it moved bytes leaves the resource out of line for
+//! good, and it refuses every call from then on
+//! ([`PoisonError::Interrupted`]). A value that moved nothing leaves the
+//! resource as it was.
 //!
-//! The record belongs to the one decoding or encoding of the value. Between
-//! two `Whole` values the resource is in line, so a structure whose fields
-//! are each `Whole` can stop between them; one that must not is itself
-//! `Whole`.
+//! # The resource
+//!
+//! A resource that keeps the record, such as the payload of a frame, does
+//! three things:
+//!
+//! - it holds a [`PoisonState`], which its views reach mutably;
+//! - its family implements [`Poison`], giving that state to the visitor;
+//! - each of its capabilities calls [`PoisonState::check`] before it does
+//!   anything and fails with the refusal. That includes queries such as
+//!   `AtEnd` and `ExactLen`: while a value is midway, whether the resource
+//!   ended and how much remains do not line up with values either.
+//!
+//! A family whose views wrap another family's views passes the visit on;
+//! this crate does so for [`Lent`] and the adapters of `nitori_io`. A
+//! resource that is itself an access over another one, such as a reader of
+//! a frame's payload over a connection, gives its own state and does not
+//! pass the visit on: the value marks only it.
+//!
+//! # Who a value is
+//!
+//! The resource hands out the identities: the outermost `Whole` value takes
+//! a new one from the resource's state the first time one of its calls
+//! reaches it, and a `Whole` value inside takes the one of the value around
+//! it, through that value's [`Tracked`] family. An identity is compared only
+//! within the resource that handed it out, so a `Whole` value is decoded or
+//! encoded on one resource. A call that does not go through a `Whole` value
+//! belongs to none and is refused while a value is midway.
+//!
+//! # How a value ends
+//!
+//! A value that completes waits for a view of the resource and takes its
+//! layer off the record; the resource is in line again once the outermost
+//! layer completes. A value that fails after it moved bytes waits for a
+//! view in the same way and interrupts the resource. A value that is
+//! dropped, at any point, including while it waits for that view, does
+//! nothing: it stays midway, and the resource refuses everyone else from
+//! then on. When a value completes while a `Whole` value inside it was
+//! dropped midway, the layers do not match, and the resource is
+//! interrupted as well.
+//!
+//! The record belongs to the one decoding or encoding of the value.
+//! Between two `Whole` values the resource is in line, so a structure whose
+//! fields are each `Whole` can stop between them; one that must not is
+//! itself `Whole`.
 use crate::{DecodeFrom, DecodeOn, EncodeInto, EncodeOn, EncodedLen, KnownLen};
 use core::{
-    future::Future,
+    future::{Future, poll_fn},
     marker::PhantomData,
     pin::{Pin, pin},
     task::{Context, Poll},
 };
 use nitori_call::{
-    AccessPlan, Direct, Lent, LentSlot, ProvideAccess, Receiver, ReceiverAccess, ReceiverFamily,
-    ReceiverSlot, ViewOperation, ViewProjection, project_access,
+    AccessPlan, Direct, Lent, ProvideAccess, Receiver, ReceiverAccess, ReceiverFamily,
+    ViewOperation, ViewProjection, project_access,
 };
 use nitori_io::{
     LentOutcome, Min, Skip,
     adapters::{
-        Chunked, Limited, MappedOptions, MergedMetadata, Merging, OptionsMapping, ReadChunkSkip,
-        ReadLimit, ReadSkip, Skippable, WriteLimit, WriteLimited,
+        Chunked, Limited, Merging, OptionsMapping, ReadChunkSkip, ReadSkip, Skippable, WriteLimited,
     },
 };
+use snafu::Snafu;
 
-/// A family whose views reach a resource that can be poisoned: told that a
-/// value on it stopped midway after it moved bytes, so that its bytes no
-/// longer line up with values and later uses should fail.
+/// A family whose views reach a resource that keeps a [`PoisonState`]: the
+/// record of the [`Whole`] values on it.
 ///
-/// A resource that keeps such a state implements it, usually as a flag its
-/// capabilities check. A family whose views wrap another family's views
-/// passes it on; this crate does so for the adapters of `nitori_io`.
+/// The resource gives its state to the visitor; a family whose views wrap
+/// another family's views passes the visitor on to the inner view. This
+/// crate passes it on for [`Lent`], [`Tracked`] and the adapters of
+/// `nitori_io`.
 pub trait Poison: ReceiverFamily {
-    /// Poison the resource `view` reaches.
-    fn poison<'v>(view: Pin<&mut Self::ReceiverView<'v>>)
+    /// Give `visit` the state of the resource `view` reaches.
+    fn visit_poison_state<'v, R>(
+        view: Pin<&mut Self::ReceiverView<'v>>,
+        visit: impl FnOnce(&mut PoisonState) -> R,
+    ) -> R
     where
         Self: 'v;
 }
 
-/// An access that can poison the resource behind it: what [`Whole`] values
-/// are decoded and encoded on.
-///
-/// A call's slot passes the verdict to its view at once, or, without one,
-/// as when the value is dropped between polls, puts it off until the call is
-/// next lent a view ([`ReceiverSlot::run_or_defer`]); the executors of
-/// `nitori_call` deliver it when they are dropped. An access that holds a
-/// state of its own, such as a reader of a frame's payload, may take the
-/// verdict into that state instead; one that only wraps another access
-/// passes it on.
-///
-/// It is not a subtrait of [`ReceiverAccess`], so that it can bound the
-/// access of a `#[call]` operation beside the access trait: a bound that
-/// implied `ReceiverAccess` would hide the family the framework gives a
-/// call's slot.
-pub trait PoisonAccess {
-    /// Poison the resource behind this access.
-    fn poison(&mut self);
+/// Who a [`Whole`] value belongs to: handed out by a resource's state and
+/// compared only within it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Owner(u64);
+
+/// A value and a count of its layers.
+#[derive(Clone, Copy, Debug)]
+struct Layers {
+    owner: Owner,
+    depth: u32,
 }
 
-impl<A: PoisonAccess + ?Sized> PoisonAccess for &mut A {
-    fn poison(&mut self) {
-        (**self).poison();
+/// Whether a resource lines up with values.
+#[derive(Clone, Copy, Debug, Default)]
+enum Standing {
+    /// No value is midway.
+    #[default]
+    InLine,
+    /// A value moved bytes and has not completed: its owner, and how many
+    /// of its layers moved bytes and have not completed.
+    Midway(Layers),
+    /// A value failed after it moved bytes: out of line for good.
+    Interrupted,
+}
+
+/// What a resource keeps for the [`Whole`] values on it: which value is
+/// midway, and in how many layers; whether it is interrupted for good;
+/// which value the capability call in progress belongs to; and the last
+/// identity it handed out.
+///
+/// The resource calls [`check`](Self::check) before each of its
+/// capabilities; this crate makes every change.
+#[derive(Debug, Default)]
+pub struct PoisonState {
+    standing: Standing,
+    /// The owner of the capability call in progress, and how deep it nests.
+    entered: Option<Layers>,
+    /// The owner of the [`Tracked`] layers below the visitor now running,
+    /// set by each of them around the visitor above it, so that a `Whole`
+    /// value inside takes the identity of the one around it.
+    scope: Option<Owner>,
+    /// The last identity handed out.
+    next: u64,
+}
+
+impl PoisonState {
+    /// A resource in line, which has handed out no identity.
+    pub const fn new() -> Self {
+        Self {
+            standing: Standing::InLine,
+            entered: None,
+            scope: None,
+            next: 0,
+        }
+    }
+
+    /// Whether the resource can serve the capability call about to run.
+    /// The resource calls it before each of its capabilities.
+    ///
+    /// # Errors
+    ///
+    /// [`PoisonError::Interrupted`] once a value failed after it moved
+    /// bytes; [`PoisonError::Midway`] while a value is midway and the call
+    /// is not that value's.
+    pub fn check(&self) -> Result<(), PoisonError> {
+        match self.standing {
+            Standing::InLine => Ok(()),
+            Standing::Interrupted => InterruptedSnafu.fail(),
+            Standing::Midway(holder) => match self.entered {
+                Some(entered) if entered.owner == holder.owner => Ok(()),
+                _ => MidwaySnafu.fail(),
+            },
+        }
+    }
+
+    /// A new identity, unique within this resource.
+    fn allocate(&mut self) -> Owner {
+        // One per outermost `Whole` value: it does not reach `u64::MAX`.
+        self.next += 1;
+        Owner(self.next)
+    }
+
+    /// A capability call of `owner` begins; calls through nested layers
+    /// count.
+    fn enter(&mut self, owner: Owner) {
+        self.entered = Some(match self.entered {
+            None => Layers { owner, depth: 1 },
+            Some(entered) => {
+                // Nested `Tracked` layers take the identity of the outermost
+                // one through `scope`, and `track` exits even when the call
+                // unwinds, so nested calls have one owner.
+                debug_assert_eq!(entered.owner, owner, "nested calls have one owner");
+                Layers {
+                    owner: entered.owner,
+                    depth: entered.depth + 1,
+                }
+            }
+        });
+    }
+
+    /// The capability call that entered last ended.
+    fn exit(&mut self) {
+        // `track` pairs each exit with an enter.
+        debug_assert!(self.entered.is_some(), "exit without enter");
+        self.entered = match self.entered {
+            Some(Layers { owner, depth }) if depth > 1 => Some(Layers {
+                owner,
+                depth: depth - 1,
+            }),
+            _ => None,
+        };
+    }
+
+    /// A layer of `owner` moved its first bytes: its level in the count of
+    /// the value's layers.
+    fn progressed(&mut self, owner: Owner) -> u32 {
+        match self.standing {
+            Standing::InLine => {
+                self.standing = Standing::Midway(Layers { owner, depth: 1 });
+                1
+            }
+            Standing::Midway(holder) if holder.owner == owner => {
+                let depth = holder.depth + 1;
+                self.standing = Standing::Midway(Layers { owner, depth });
+                depth
+            }
+            // `check` refuses the calls of other owners while one is midway,
+            // so a call of another owner moved no bytes. Should it, the
+            // resource is out of line for good: level 0 matches no layer.
+            Standing::Midway(_) => {
+                debug_assert!(false, "a call refused by `check` moved bytes");
+                self.standing = Standing::Interrupted;
+                0
+            }
+            Standing::Interrupted => 0,
+        }
+    }
+
+    /// The layer of `owner` at `level` completed. A layer inside that did
+    /// not complete leaves the levels unmatched: out of line for good.
+    fn completed(&mut self, owner: Owner, level: u32) {
+        self.standing = match self.standing {
+            Standing::Midway(holder) if holder.owner == owner && holder.depth == level => {
+                match holder.depth {
+                    1 => Standing::InLine,
+                    depth => Standing::Midway(Layers {
+                        owner,
+                        depth: depth - 1,
+                    }),
+                }
+            }
+            _ => Standing::Interrupted,
+        };
+    }
+
+    /// A value failed after it moved bytes.
+    fn failed(&mut self) {
+        self.standing = Standing::Interrupted;
     }
 }
 
-/// Poisons the resource of the view it runs on.
-#[derive(Default)]
-struct PoisonView;
-impl<F: Poison> ViewOperation<F> for PoisonView {
-    type Output = ();
-    fn run<'v>(self, view: Pin<&mut F::ReceiverView<'v>>)
+/// Why a resource refused a capability call for the [`Whole`] values on it.
+#[derive(Debug, Snafu)]
+pub enum PoisonError {
+    /// A `Whole` value failed after it moved bytes: the resource no longer
+    /// lines up with values, for good.
+    #[snafu(display("a whole value failed midway, the resource is out of line"))]
+    Interrupted,
+    /// Another `Whole` value stopped midway: it may still go on, or it may
+    /// have been dropped.
+    #[snafu(display("another whole value is midway"))]
+    Midway,
+}
+
+/// A visit carried through a view loan.
+struct VisitState<V>(V);
+impl<F: Poison, V, R> ViewOperation<F> for VisitState<V>
+where
+    V: FnOnce(&mut PoisonState) -> R,
+{
+    type Output = R;
+    fn run<'v>(self, view: Pin<&mut F::ReceiverView<'v>>) -> R
     where
         F: 'v,
     {
-        F::poison(view);
-    }
-}
-
-impl<F: Poison> PoisonAccess for ReceiverSlot<'_, F> {
-    fn poison(&mut self) {
-        self.run_or_defer::<PoisonView>();
-    }
-}
-impl<F: Poison> PoisonAccess for LentSlot<'_, F> {
-    fn poison(&mut self) {
-        self.run_or_defer::<PoisonView>();
+        F::visit_poison_state(view, self.0)
     }
 }
 
 /// A view loan reaches the resource of the view it borrows.
 impl<F: Poison> Poison for Lent<F> {
-    fn poison<'v>(view: Pin<&mut Self::ReceiverView<'v>>)
+    fn visit_poison_state<'v, R>(
+        view: Pin<&mut Self::ReceiverView<'v>>,
+        visit: impl FnOnce(&mut PoisonState) -> R,
+    ) -> R
     where
         Self: 'v,
     {
-        view.get_mut().apply(PoisonView);
+        view.get_mut().apply(VisitState(visit))
     }
 }
 
 /// Families whose views give the wrapped view through `get_pin_mut`.
-macro_rules! poison_through {
+macro_rules! visit_through {
     ($([$($generics:tt)*] $family:ty;)+) => {$(
         impl<$($generics)*> Poison for $family {
-            fn poison<'v>(view: Pin<&mut Self::ReceiverView<'v>>)
+            fn visit_poison_state<'v, R>(
+                view: Pin<&mut Self::ReceiverView<'v>>,
+                visit: impl FnOnce(&mut PoisonState) -> R,
+            ) -> R
             where
                 Self: 'v,
             {
-                F::poison(view.get_pin_mut());
+                F::visit_poison_state(view.get_pin_mut(), visit)
             }
         }
     )+};
 }
-poison_through! {
+visit_through! {
     [F: Poison, L] Limited<F, L>;
     [F: Poison] WriteLimited<F>;
     [F: Poison, M] Merging<F, M>;
@@ -130,84 +321,69 @@ poison_through! {
 
 /// A chunking adapter reaches the resource of the receiver it wraps.
 impl<T: Receiver<Family: Poison>> Poison for Direct<Chunked<T>> {
-    fn poison<'v>(view: Pin<&mut Self::ReceiverView<'v>>)
+    fn visit_poison_state<'v, R>(
+        view: Pin<&mut Self::ReceiverView<'v>>,
+        visit: impl FnOnce(&mut PoisonState) -> R,
+    ) -> R
     where
         Self: 'v,
     {
         let inner = view.get_mut().0.as_mut().get_pin_mut();
-        T::Family::poison(pin!(inner.view()).as_mut());
+        T::Family::visit_poison_state(pin!(inner.view()).as_mut(), visit)
     }
 }
 
-/// Accesses that wrap another access, reached through `get_mut`.
-macro_rules! poison_access_through {
-    ($([$($generics:tt)*] $access:ty;)+) => {$(
-        impl<$($generics)*> PoisonAccess for $access {
-            fn poison(&mut self) {
-                self.get_mut().poison();
-            }
-        }
-    )+};
-}
-poison_access_through! {
-    [A: PoisonAccess, L, B: core::borrow::BorrowMut<L>] ReadLimit<A, L, B>;
-    [A: PoisonAccess, B: core::borrow::BorrowMut<usize>] WriteLimit<A, B>;
-    [A: PoisonAccess, M, B: core::borrow::BorrowMut<M>] MergedMetadata<A, M, B>;
-    [A: PoisonAccess, P] MappedOptions<A, P>;
-    [A: PoisonAccess] ReadSkip<A>;
-    [A: PoisonAccess] ReadChunkSkip<A>;
+/// What one `Whole` layer knows of itself.
+#[derive(Clone, Copy, Debug, Default)]
+enum Record {
+    /// No call reached the resource yet.
+    #[default]
+    Unknown,
+    /// Its owner, taken from the layer around it or handed out.
+    Known(Owner),
+    /// It moved bytes: its owner, and its level in the count of the
+    /// owner's layers.
+    Progressed { owner: Owner, level: u32 },
 }
 
-/// What the decoding or encoding of one [`Whole`] value knows.
-#[derive(Debug, Default)]
-struct Record {
-    /// A capability moved bytes.
-    progressed: bool,
-    /// A `Whole` value inside this one was poisoned.
-    poisoned: bool,
+impl Record {
+    /// This layer's owner: the one recorded; else the one of the layer
+    /// around it, which its `Tracked` view put in `scope`; else a new one.
+    fn identify(&mut self, state: &mut PoisonState) -> Owner {
+        match *self {
+            Record::Known(owner) | Record::Progressed { owner, .. } => owner,
+            Record::Unknown => {
+                let owner = match state.scope {
+                    Some(owner) => owner,
+                    None => state.allocate(),
+                };
+                *self = Record::Known(owner);
+                owner
+            }
+        }
+    }
 }
 
 /// The access a [`Whole`] value is decoded or encoded on: the access it
-/// borrowed, whose capabilities record whether they moved bytes.
+/// borrowed, whose capability calls carry the value's identity to the
+/// resource.
 ///
-/// Dropped before its value ended, as when the value's future is dropped,
-/// it poisons the borrowed access if bytes moved. A `Whole` value inside
-/// poisons this one, which makes the enclosing value poison its own access
-/// when it ends.
-pub struct TrackedAccess<'a, A: ReceiverAccess + PoisonAccess> {
+/// Dropping it does nothing: a value dropped midway stays midway.
+pub struct TrackedAccess<'a, A: ReceiverAccess> {
     io: &'a mut A,
     record: Record,
-    ended: bool,
 }
 
-impl<'a, A: ReceiverAccess + PoisonAccess> TrackedAccess<'a, A> {
+impl<'a, A: ReceiverAccess> TrackedAccess<'a, A> {
     fn new(io: &'a mut A) -> Self {
         Self {
             io,
-            record: Record::default(),
-            ended: false,
-        }
-    }
-
-    /// End the value: poison the borrowed access if a value inside was
-    /// poisoned, or if this one did not finish after bytes moved.
-    fn end(mut self, finished: bool) {
-        self.ended = true;
-        if self.record.poisoned || (!finished && self.record.progressed) {
-            self.io.poison();
+            record: Record::Unknown,
         }
     }
 }
 
-impl<A: ReceiverAccess + PoisonAccess> Drop for TrackedAccess<'_, A> {
-    fn drop(&mut self) {
-        if !self.ended && (self.record.progressed || self.record.poisoned) {
-            self.io.poison();
-        }
-    }
-}
-
-impl<A: ReceiverAccess + PoisonAccess> ProvideAccess for TrackedAccess<'_, A> {
+impl<A: ReceiverAccess> ProvideAccess for TrackedAccess<'_, A> {
     type AccessFamily = Tracked<Lent<A::Family>>;
     type Lentness = A::Lentness;
 
@@ -218,22 +394,16 @@ impl<A: ReceiverAccess + PoisonAccess> ProvideAccess for TrackedAccess<'_, A> {
     }
 }
 
-/// A `Whole` value inside poisons the enclosing one.
-impl<A: ReceiverAccess + PoisonAccess> PoisonAccess for TrackedAccess<'_, A> {
-    fn poison(&mut self) {
-        self.record.poisoned = true;
-    }
-}
-
-/// The family of a [`TrackedAccess`]: the capabilities of `F`, each
-/// recording whether a call moved bytes.
+/// The family of a [`TrackedAccess`]: the capabilities of `F`, each called
+/// as the value's own and recording whether it moved bytes.
 ///
-/// This crate implements the capabilities of `nitori_io` for it; [`Skip`]
-/// when `F`'s count compares with `usize`, as the integer counts do, so that
-/// the `Some(0)` a zero maximum gets is not taken for moved bytes. A crate
-/// that defines another capability implements it for `Tracked<F>` as well:
-/// it calls the capability of `F` on [`TrackedView::get_pin_mut`] and, when
-/// the call moved bytes, calls [`TrackedView::progressed`].
+/// This crate implements the capabilities of `nitori_io` for it: a read, a
+/// read of a chunk or a write that gives something moved bytes, as does a
+/// skip that gives a nonzero count and a loan whose bytes the sink kept;
+/// `AtEnd` and `ExactLen` move none. [`Skip`] needs `F`'s count to compare
+/// with `usize`, as the integer counts do, so that the `Some(0)` a zero
+/// maximum gets is not taken for moved bytes. A crate that defines another
+/// capability implements it for `Tracked<F>` with [`TrackedView::track`].
 pub struct Tracked<F>(PhantomData<fn(F) -> F>);
 
 impl<F: ReceiverFamily> ReceiverFamily for Tracked<F> {
@@ -244,8 +414,8 @@ impl<F: ReceiverFamily> ReceiverFamily for Tracked<F> {
 }
 
 pin_project_lite::pin_project! {
-    /// The view of [`Tracked<F>`]: the view of `F`, and where the value
-    /// records that bytes moved.
+    /// The view of [`Tracked<F>`]: the view of `F`, and the record of the
+    /// value.
     pub struct TrackedView<'v, F>
     where
         F: ReceiverFamily,
@@ -257,22 +427,75 @@ pin_project_lite::pin_project! {
     }
 }
 
-impl<'v, F: ReceiverFamily> TrackedView<'v, F> {
-    /// The view of `F`.
-    pub fn get_pin_mut(self: Pin<&mut Self>) -> Pin<&mut F::ReceiverView<'v>> {
-        self.project().inner
-    }
+/// Exits the capability call it was made for when dropped before `track`
+/// finished it, as when the call unwinds.
+struct Entered<'a, 'v, F: Poison + 'v> {
+    inner: Pin<&'a mut F::ReceiverView<'v>>,
+    exited: bool,
+}
 
-    /// Record that a call moved bytes: from now on the value cannot stop
-    /// without poisoning the resource.
-    pub fn progressed(self: Pin<&mut Self>) {
-        self.project().record.progressed = true;
+impl<'v, F: Poison + 'v> Drop for Entered<'_, 'v, F> {
+    fn drop(&mut self) {
+        if !self.exited {
+            F::visit_poison_state(self.inner.as_mut(), PoisonState::exit);
+        }
+    }
+}
+
+/// Restores the scope a [`Tracked`] layer replaced when dropped, as when
+/// the visitor unwinds.
+struct Scoped<'s> {
+    state: &'s mut PoisonState,
+    below: Option<Owner>,
+}
+
+impl Drop for Scoped<'_> {
+    fn drop(&mut self) {
+        self.state.scope = self.below;
+    }
+}
+
+impl<'v, F: Poison> TrackedView<'v, F> {
+    /// Make `call` on the view of `F` as a call of the value, and record
+    /// that the value moved bytes when `moved` says the call's result did.
+    ///
+    /// A crate that defines a capability implements it for [`Tracked<F>`]
+    /// through this, with the result that means bytes moved.
+    pub fn track<P>(
+        self: Pin<&mut Self>,
+        call: impl FnOnce(Pin<&mut F::ReceiverView<'v>>) -> P,
+        moved: impl FnOnce(&P) -> bool,
+    ) -> P {
+        let this = self.project();
+        let record = &mut **this.record;
+        let mut inner = this.inner;
+        F::visit_poison_state(inner.as_mut(), |state| {
+            let owner = record.identify(state);
+            state.enter(owner);
+        });
+        let mut entered = Entered::<F> {
+            inner,
+            exited: false,
+        };
+        let output = call(entered.inner.as_mut());
+        let moved = moved(&output);
+        F::visit_poison_state(entered.inner.as_mut(), |state| {
+            if moved && let Record::Known(owner) = *record {
+                *record = Record::Progressed {
+                    owner,
+                    level: state.progressed(owner),
+                };
+            }
+            state.exit();
+        });
+        entered.exited = true;
+        output
     }
 
     /// Make a call on the view of `F`, recording that it moved bytes when
     /// it gave something.
     fn track_with<A, T, E>(
-        mut self: Pin<&mut Self>,
+        self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         argument: A,
         call: impl FnOnce(
@@ -281,17 +504,16 @@ impl<'v, F: ReceiverFamily> TrackedView<'v, F> {
             A,
         ) -> Poll<Result<Option<T>, E>>,
     ) -> Poll<Result<Option<T>, E>> {
-        let poll = call(self.as_mut().get_pin_mut(), cx, argument);
-        if let Poll::Ready(Ok(Some(_))) = &poll {
-            self.progressed();
-        }
-        poll
+        self.track(
+            |inner| call(inner, cx, argument),
+            |poll| matches!(poll, Poll::Ready(Ok(Some(_)))),
+        )
     }
 
     /// [`track_with`](Self::track_with) for a skip, where `Some(0)` (the
     /// answer to a zero maximum) moved nothing.
     fn track_skip_with<M, E>(
-        mut self: Pin<&mut Self>,
+        self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         maximum: M,
         call: impl FnOnce(
@@ -303,18 +525,15 @@ impl<'v, F: ReceiverFamily> TrackedView<'v, F> {
     where
         F: Skip<Count: Clone + Min<usize, Output = usize>>,
     {
-        let poll = call(self.as_mut().get_pin_mut(), cx, maximum);
-        if let Poll::Ready(Ok(Some(count))) = &poll
-            && count.clone().min(1) != 0
-        {
-            self.progressed();
-        }
-        poll
+        self.track(
+            |inner| call(inner, cx, maximum),
+            |poll| matches!(poll, Poll::Ready(Ok(Some(count))) if count.clone().min(1) != 0),
+        )
     }
 
     /// [`track_with`](Self::track_with) for a call with two arguments.
     fn track_write_with<I, O, T, E>(
-        mut self: Pin<&mut Self>,
+        self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         input: I,
         options: O,
@@ -325,30 +544,37 @@ impl<'v, F: ReceiverFamily> TrackedView<'v, F> {
             O,
         ) -> Poll<Result<Option<T>, E>>,
     ) -> Poll<Result<Option<T>, E>> {
-        let poll = call(self.as_mut().get_pin_mut(), cx, input, options);
-        if let Poll::Ready(Ok(Some(_))) = &poll {
-            self.progressed();
-        }
-        poll
+        self.track(
+            |inner| call(inner, cx, input, options),
+            |poll| matches!(poll, Poll::Ready(Ok(Some(_)))),
+        )
     }
 
     /// Make a loan on the view of `F`, recording that it moved bytes when
     /// the sink kept some.
     fn track_lent_with<W, R, T, A, E>(
-        mut self: Pin<&mut Self>,
+        self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         wanted: W,
         call: impl FnOnce(Pin<&mut F::ReceiverView<'v>>, &mut Context<'_>, W) -> LentPoll<R, T, A, E>,
     ) -> LentPoll<R, T, A, E> {
-        let poll = call(self.as_mut().get_pin_mut(), cx, wanted);
-        if let Poll::Ready(Ok(Some(LentOutcome::Kept(_)))) = &poll {
-            self.progressed();
-        }
-        poll
+        self.track(
+            |inner| call(inner, cx, wanted),
+            |poll| matches!(poll, Poll::Ready(Ok(Some(LentOutcome::Kept(_))))),
+        )
+    }
+
+    /// Make a query on the view of `F`, which moves no bytes.
+    fn track_query_with<T>(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        call: impl FnOnce(Pin<&mut F::ReceiverView<'v>>, &mut Context<'_>) -> T,
+    ) -> T {
+        self.track(|inner| call(inner, cx), |_| false)
     }
 }
 
-/// What a loan of [`WriteLent`] came to.
+/// What a loan of [`WriteLent`](nitori_io::WriteLent) came to.
 type LentPoll<R, T, A, E> = Poll<Result<Option<LentOutcome<R, T, A>>, E>>;
 
 /// Builds the view of [`Tracked<F>`] from the view of `F`.
@@ -368,40 +594,72 @@ impl<F: ReceiverFamily> ViewProjection<F> for TrackedProjection {
     }
 }
 
-nitori_io::declare_capabilities!(for [F] Tracked<F>, inner F {
+nitori_io::declare_capabilities!(for [F: Poison] Tracked<F>, inner F {
     Read: with(track_with),
     ReadChunk: with(track_with),
     Skip: with(track_skip_with) where [F: Skip<Count: Clone + Min<usize, Output = usize>>],
-    AtEnd: pass,
-    ExactLen: pass,
+    AtEnd: with(track_query_with),
+    ExactLen: with(track_query_with),
     Write: with(track_write_with),
     WriteLent: with(track_lent_with),
 });
 
-/// A view of a tracked access poisons the value being decoded or encoded,
-/// as the access does.
-impl<F: ReceiverFamily> Poison for Tracked<F> {
-    fn poison<'v>(view: Pin<&mut Self::ReceiverView<'v>>)
+/// A tracked view passes the visit on; around the visitor, `scope` holds
+/// this layer's owner, so that a `Whole` value inside takes it. The scope
+/// is restored even when the visitor unwinds.
+impl<F: Poison> Poison for Tracked<F> {
+    fn visit_poison_state<'v, R>(
+        view: Pin<&mut Self::ReceiverView<'v>>,
+        visit: impl FnOnce(&mut PoisonState) -> R,
+    ) -> R
     where
         Self: 'v,
     {
-        view.project().record.poisoned = true;
+        let this = view.project();
+        let record = &mut **this.record;
+        F::visit_poison_state(this.inner, |state| {
+            let owner = record.identify(state);
+            let below = state.scope.replace(owner);
+            let scoped = Scoped { state, below };
+            visit(&mut *scoped.state)
+        })
     }
+}
+
+/// End a value that moved bytes: wait for a view of the resource, then
+/// take the value's layer off its record if it finished, or interrupt the
+/// resource if it failed. Dropped while it waits, it does nothing.
+async fn settle<S: ReceiverAccess<Family: Poison>>(io: &mut S, record: Record, finished: bool) {
+    let Record::Progressed { owner, level } = record else {
+        return;
+    };
+    poll_fn(|cx| {
+        io.poll_access(cx, |access, _| {
+            S::Family::visit_poison_state(access.into_pin(), |state| match finished {
+                true => state.completed(owner, level),
+                false => state.failed(),
+            });
+            Poll::Ready(())
+        })
+    })
+    .await;
 }
 
 /// A value that must not stop midway once it moved bytes.
 ///
-/// It decodes or encodes `T` on a [`TrackedAccess`] over its access. If the
-/// value fails, or its future is dropped, after a capability moved bytes,
-/// or if a `Whole` value inside was poisoned, the access is poisoned
-/// ([`PoisonAccess`]). A value that fails before moving a byte, such as at
-/// the end of the source, leaves the access as it was.
+/// It decodes or encodes `T` on a [`TrackedAccess`] over its access, whose
+/// resource refuses other calls while the value is midway (see the
+/// [module](self)). When it ends after a capability moved bytes, it waits
+/// for a view of the resource: if it finished, it takes its layer off the
+/// resource's record, and if it failed, it interrupts the resource. A value
+/// that fails before moving a byte, such as at the end of the source,
+/// leaves the resource as it was; one that is dropped stays midway.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Whole<T>(pub T);
 
 impl<S, T, E> DecodeOn<S> for Whole<T>
 where
-    S: ReceiverAccess + PoisonAccess,
+    S: ReceiverAccess<Family: Poison>,
     for<'t, 'a> T: DecodeFrom<&'t mut TrackedAccess<'a, S>, Error = E>,
 {
     type Error = E;
@@ -409,14 +667,14 @@ where
     async fn decode_on(io: &mut S) -> Result<Self, E> {
         let mut tracked = TrackedAccess::new(io);
         let value = T::decode_from(&mut tracked).await;
-        tracked.end(value.is_ok());
+        settle(tracked.io, tracked.record, value.is_ok()).await;
         value.map(Whole)
     }
 }
 
 impl<S, T, O, E> EncodeOn<S> for Whole<T>
 where
-    S: ReceiverAccess + PoisonAccess,
+    S: ReceiverAccess<Family: Poison>,
     for<'t, 'a> T: EncodeInto<&'t mut TrackedAccess<'a, S>, Output = O, Error = E>,
 {
     type Output = O;
@@ -425,7 +683,7 @@ where
     async fn encode_on(self, io: &mut S) -> Result<O, E> {
         let mut tracked = TrackedAccess::new(io);
         let output = self.0.encode_into(&mut tracked).await;
-        tracked.end(output.is_ok());
+        settle(tracked.io, tracked.record, output.is_ok()).await;
         output
     }
 }

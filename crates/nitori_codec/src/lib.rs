@@ -16,7 +16,7 @@ pub mod prelude;
 pub mod staged;
 mod value;
 pub mod whole;
-pub use whole::{Poison, PoisonAccess, Whole};
+pub use whole::{Poison, PoisonError, PoisonState, Whole};
 
 /// Decode a value on an access borrowed for the decoding: what a value
 /// implements to be decoded.
