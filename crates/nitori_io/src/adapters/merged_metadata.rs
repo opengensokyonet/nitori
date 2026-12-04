@@ -1,5 +1,5 @@
 //! Combine the metadata of successful reads.
-use crate::{AtEnd, ChunkSegment, Combine, ExactLen, Read, ReadChunk, ReadSegment, Skip};
+use crate::{ChunkSegment, Combine, Read, ReadChunk, ReadSegment, Skip};
 use core::{
     borrow::BorrowMut,
     fmt,
@@ -195,11 +195,12 @@ impl<A: ReceiverAccess, M, B: BorrowMut<M>> ProvideAccess for MergedMetadata<A, 
     }
 }
 
-forward!(Read for [F: Read<Metadata = M>, M: Combine] Merging<F, M>, inner F, Metadata = (), with poll_read_with);
-forward!(ReadChunk for [F: ReadChunk<Metadata = M>, M: Combine] Merging<F, M>, inner F, with poll_read_chunk_with);
-forward!(Skip for [F: Skip<Metadata = M>, M: Combine] Merging<F, M>, inner F, pass);
-forward!(AtEnd for [F: AtEnd, M] Merging<F, M>, inner F, pass);
-forward!(ExactLen for [F: ExactLen, M] Merging<F, M>, inner F, pass);
-// Only reads carry metadata; writes pass through.
-forward!(Write<O> for [F: crate::Write<O>, O, M] Merging<F, M>, inner F, options O, pass);
-forward!(WriteLent<O> for [F: crate::WriteLent<O>, O, M] Merging<F, M>, inner F, pass);
+crate::declare_capabilities!(for [F, M] Merging<F, M>, inner F {
+    Read: with(poll_read_with) Metadata = () where [F: Read<Metadata = M>, M: Combine],
+    ReadChunk: with(poll_read_chunk_with) where [F: ReadChunk<Metadata = M>, M: Combine],
+    Skip: pass where [F: Skip<Metadata = M>, M: Combine],
+    AtEnd: pass,
+    ExactLen: pass,
+    Write: pass,
+    WriteLent: pass,
+});

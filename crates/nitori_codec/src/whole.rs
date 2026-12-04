@@ -25,7 +25,7 @@ use nitori_call::{
     ReceiverSlot, ViewOperation, ViewProjection, project_access,
 };
 use nitori_io::{
-    AtEnd, ExactLen, LentOutcome, Min, Read, ReadChunk, Skip, Write, WriteLent,
+    LentOutcome, Min, Skip,
     adapters::{
         Chunked, Limited, MappedOptions, MergedMetadata, Merging, OptionsMapping, ReadChunkSkip,
         ReadLimit, ReadSkip, Skippable, WriteLimit, WriteLimited,
@@ -368,13 +368,15 @@ impl<F: ReceiverFamily> ViewProjection<F> for TrackedProjection {
     }
 }
 
-nitori_io::forward!(Read for [F: Read] Tracked<F>, inner F, Metadata = <F as Read>::Metadata, with track_with);
-nitori_io::forward!(ReadChunk for [F: ReadChunk] Tracked<F>, inner F, with track_with);
-nitori_io::forward!(Skip for [F: Skip<Count: Clone + Min<usize, Output = usize>>] Tracked<F>, inner F, with track_skip_with);
-nitori_io::forward!(AtEnd for [F: AtEnd] Tracked<F>, inner F, pass);
-nitori_io::forward!(ExactLen for [F: ExactLen] Tracked<F>, inner F, pass);
-nitori_io::forward!(Write<O> for [F: Write<O>, O] Tracked<F>, inner F, options O, with track_write_with);
-nitori_io::forward!(WriteLent<O> for [F: WriteLent<O>, O] Tracked<F>, inner F, with track_lent_with);
+nitori_io::declare_capabilities!(for [F] Tracked<F>, inner F {
+    Read: with(track_with),
+    ReadChunk: with(track_with),
+    Skip: with(track_skip_with) where [F: Skip<Count: Clone + Min<usize, Output = usize>>],
+    AtEnd: pass,
+    ExactLen: pass,
+    Write: with(track_write_with),
+    WriteLent: with(track_lent_with),
+});
 
 /// A view of a tracked access poisons the value being decoded or encoded,
 /// as the access does.

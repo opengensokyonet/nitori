@@ -1,5 +1,5 @@
 //! A shared byte budget for ordinary and lent writes.
-use crate::{LentOutcome, Write, WriteLent, WriteSegment};
+use crate::{LentOutcome, WriteSegment};
 use bytes::{Buf, buf::Take};
 use core::{
     borrow::BorrowMut,
@@ -198,11 +198,13 @@ impl<A: ReceiverAccess, B: BorrowMut<usize>> ProvideAccess for WriteLimit<A, B> 
     }
 }
 
-forward!(Write<O> for [F: Write<O>, O] WriteLimited<F>, inner F, options O, with poll_write_with);
-forward!(WriteLent<O> for [F: WriteLent<O>, O] WriteLimited<F>, inner F, with poll_write_lent_with);
+crate::declare_capabilities!(for [F] WriteLimited<F>, inner F {
+    Write: with(poll_write_with),
+    WriteLent: with(poll_write_lent_with),
+    Read: pass,
+    ReadChunk: pass,
+    Skip: pass,
+    AtEnd: pass,
+    ExactLen: pass,
+});
 // The limit counts what is written; reads pass through.
-forward!(Read for [F: crate::Read] WriteLimited<F>, inner F, Metadata = <F as crate::Read>::Metadata, pass);
-forward!(ReadChunk for [F: crate::ReadChunk] WriteLimited<F>, inner F, pass);
-forward!(Skip for [F: crate::Skip] WriteLimited<F>, inner F, pass);
-forward!(AtEnd for [F: crate::AtEnd] WriteLimited<F>, inner F, pass);
-forward!(ExactLen for [F: crate::ExactLen] WriteLimited<F>, inner F, pass);

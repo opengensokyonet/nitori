@@ -180,11 +180,16 @@ impl<A: ReceiverAccess, P> ProvideAccess for MappedOptions<A, P> {
 forward!(Write<M> for [F, P, M] OptionsMapping<F, P>, inner F, options <P as MapOptions<M>>::Options, with poll_write_with,
     where [P: MapOptions<M>, F: Write<<P as MapOptions<M>>::Options>]);
 // Only writes take options; reads pass through.
-forward!(Read for [F: crate::Read, P] OptionsMapping<F, P>, inner F, Metadata = <F as crate::Read>::Metadata, pass);
-forward!(ReadChunk for [F: crate::ReadChunk, P] OptionsMapping<F, P>, inner F, pass);
-forward!(Skip for [F: crate::Skip, P] OptionsMapping<F, P>, inner F, pass);
-forward!(AtEnd for [F: crate::AtEnd, P] OptionsMapping<F, P>, inner F, pass);
-forward!(ExactLen for [F: crate::ExactLen, P] OptionsMapping<F, P>, inner F, pass);
+crate::declare_capabilities!(for [F, P] OptionsMapping<F, P>, inner F {
+    // Writes map their options: below and above.
+    Write: own,
+    WriteLent: own,
+    Read: pass,
+    ReadChunk: pass,
+    Skip: pass,
+    AtEnd: pass,
+    ExactLen: pass,
+});
 
 impl<F, P, M> WriteLent<M> for OptionsMapping<F, P>
 where

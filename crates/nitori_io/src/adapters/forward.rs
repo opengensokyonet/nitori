@@ -4,8 +4,9 @@
 /// the call's arguments and a closure that makes the call on the inner view,
 /// so that the wrapper can adjust or observe it.
 ///
-/// Every combinator forwards each capability it does not change, and the
-/// crate that defines a new capability forwards it through the combinators.
+/// A family declares all capabilities of this crate at once with
+/// [`declare_capabilities!`], which uses this macro for `pass` and `with`;
+/// a capability the family implements itself (`own`) can use it directly.
 /// For crates that build on this one; not a stable interface.
 #[doc(hidden)]
 #[macro_export]
@@ -135,4 +136,113 @@ macro_rules! forward {
             }
         }
     };
+}
+
+/// Declare, for every capability of this crate, how a family whose view
+/// wraps a view of the family `inner` offers it:
+///
+/// - `pass` forwards it to the inner view, and `with(helper)` through the
+///   view's method `helper`, as [`forward!`] does; the inner family gets the
+///   capability as a bound, and `where [...]` adds others; `Read` takes
+///   `Metadata = ...` when it is not the inner family's;
+/// - `own`: the family implements it itself, by hand or with [`forward!`];
+/// - `none`: the family does not offer it.
+///
+/// Leaving a capability out does not compile, so a capability added to this
+/// crate makes every such family decide how it offers it, instead of being
+/// forwarded unseen past what the family changes. Capabilities of other
+/// crates are not declared here: the crate that defines one implements it
+/// for the families it knows.
+///
+/// ```
+/// # use core::marker::PhantomData;
+/// # use nitori_call::ReceiverFamily;
+/// struct Wrapper<F>(PhantomData<F>);
+/// impl<F: ReceiverFamily> ReceiverFamily for Wrapper<F> {
+///     type ReceiverView<'v> = F::ReceiverView<'v> where Self: 'v;
+/// }
+/// nitori_io::declare_capabilities!(for [F: ReceiverFamily] Wrapper<F>, inner F {
+///     Read: own,
+///     ReadChunk: own,
+///     Skip: own,
+///     AtEnd: own,
+///     ExactLen: own,
+///     Write: none,
+///     WriteLent: none,
+/// });
+/// ```
+///
+/// Without `WriteLent`:
+///
+/// ```compile_fail,E0277
+/// # use core::marker::PhantomData;
+/// # use nitori_call::ReceiverFamily;
+/// struct Wrapper<F>(PhantomData<F>);
+/// impl<F: ReceiverFamily> ReceiverFamily for Wrapper<F> {
+///     type ReceiverView<'v> = F::ReceiverView<'v> where Self: 'v;
+/// }
+/// nitori_io::declare_capabilities!(for [F: ReceiverFamily] Wrapper<F>, inner F {
+///     Read: own,
+///     ReadChunk: own,
+///     Skip: own,
+///     AtEnd: own,
+///     ExactLen: own,
+///     Write: none,
+/// });
+/// ```
+///
+/// For crates that build on this one; not a stable interface.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! declare_capabilities {
+    (for [$($g:tt)*] $fam:ty, inner $F:ty { $($body:tt)* }) => {
+        $crate::declare_capabilities!(@each [$($g)*] $fam, $F; $($body)*);
+        const _: () = {
+            #[allow(dead_code)]
+            fn __check<$($g)*>() {
+                $crate::__private::declared::all_declared::<$fam>();
+            }
+        };
+    };
+    (@each [$($g:tt)*] $fam:ty, $F:ty;) => {};
+    // `own` and `none`: declared, nothing generated.
+    (@each [$($g:tt)*] $fam:ty, $F:ty; $cap:ident: own$(, $($rest:tt)*)?) => {
+        $crate::declare_capabilities!(@declare [$($g)*] $fam, $cap);
+        $crate::declare_capabilities!(@each [$($g)*] $fam, $F; $($($rest)*)?);
+    };
+    (@each [$($g:tt)*] $fam:ty, $F:ty; $cap:ident: none$(, $($rest:tt)*)?) => {
+        $crate::declare_capabilities!(@declare [$($g)*] $fam, $cap);
+        $crate::declare_capabilities!(@each [$($g)*] $fam, $F; $($($rest)*)?);
+    };
+    (@each [$($g:tt)*] $fam:ty, $F:ty; Read: $how:ident $(($h:ident))? $(Metadata = $meta:ty)? $(where [$($w:tt)*])?$(, $($rest:tt)*)?) => {
+        $crate::declare_capabilities!(@declare [$($g)*] $fam, Read);
+        $crate::forward!(Read for [$($g)*] $fam, inner $F,
+            Metadata = $crate::declare_capabilities!(@or [$($meta)?] <$F as $crate::Read>::Metadata),
+            $how $($h)?, where [$F: $crate::Read, $($($w)*)?]);
+        $crate::declare_capabilities!(@each [$($g)*] $fam, $F; $($($rest)*)?);
+    };
+    (@each [$($g:tt)*] $fam:ty, $F:ty; Write: $how:ident $(($h:ident))? $(where [$($w:tt)*])?$(, $($rest:tt)*)?) => {
+        $crate::declare_capabilities!(@declare [$($g)*] $fam, Write);
+        $crate::forward!(Write<__O> for [__O, $($g)*] $fam, inner $F, options __O,
+            $how $($h)?, where [$F: $crate::Write<__O>, $($($w)*)?]);
+        $crate::declare_capabilities!(@each [$($g)*] $fam, $F; $($($rest)*)?);
+    };
+    (@each [$($g:tt)*] $fam:ty, $F:ty; WriteLent: $how:ident $(($h:ident))? $(where [$($w:tt)*])?$(, $($rest:tt)*)?) => {
+        $crate::declare_capabilities!(@declare [$($g)*] $fam, WriteLent);
+        $crate::forward!(WriteLent<__O> for [__O, $($g)*] $fam, inner $F,
+            $how $($h)?, where [$F: $crate::WriteLent<__O>, $($($w)*)?]);
+        $crate::declare_capabilities!(@each [$($g)*] $fam, $F; $($($rest)*)?);
+    };
+    // The capabilities without parameters.
+    (@each [$($g:tt)*] $fam:ty, $F:ty; $cap:ident: $how:ident $(($h:ident))? $(where [$($w:tt)*])?$(, $($rest:tt)*)?) => {
+        $crate::declare_capabilities!(@declare [$($g)*] $fam, $cap);
+        $crate::forward!($cap for [$($g)*] $fam, inner $F,
+            $how $($h)?, where [$F: $crate::$cap, $($($w)*)?]);
+        $crate::declare_capabilities!(@each [$($g)*] $fam, $F; $($($rest)*)?);
+    };
+    (@declare [$($g:tt)*] $fam:ty, $cap:ident) => {
+        impl<$($g)*> $crate::__private::declared::Declared<$crate::__private::declared::$cap> for $fam {}
+    };
+    (@or [$t:ty] $($default:tt)*) => { $t };
+    (@or [] $($default:tt)*) => { $($default)* };
 }

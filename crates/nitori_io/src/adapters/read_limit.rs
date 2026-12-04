@@ -1,5 +1,5 @@
 //! Byte budgets shared by reads, chunk reads, skips, and remainder queries.
-use crate::{AtEnd, ChunkSegment, ExactLen, Min, Read, ReadChunk, ReadSegment, Skip};
+use crate::{AtEnd, ChunkSegment, ExactLen, Min, ReadSegment, Skip};
 use bytes::{Buf, BufMut, buf::Limit};
 use core::{
     borrow::BorrowMut,
@@ -210,13 +210,18 @@ where
     }
 }
 
-forward!(Read for [F: Read, L] Limited<F, L>, inner F, Metadata = F::Metadata, with poll_read_with,
-    where [L: Clone + Min<usize, Output = usize> + SubAssign<<usize as Min<L>>::Output>, usize: Min<L>]);
-forward!(ReadChunk for [F: ReadChunk, L] Limited<F, L>, inner F, with poll_read_chunk_with,
-    where [L: Clone + Min<usize, Output = usize> + SubAssign<<usize as Min<L>>::Output>, usize: Min<L>]);
 // The limit counts what is read; writes pass through.
-forward!(Write<O> for [F: crate::Write<O>, O, L] Limited<F, L>, inner F, options O, pass);
-forward!(WriteLent<O> for [F: crate::WriteLent<O>, O, L] Limited<F, L>, inner F, pass);
+crate::declare_capabilities!(for [F, L] Limited<F, L>, inner F {
+    Read: with(poll_read_with)
+        where [L: Clone + Min<usize, Output = usize> + SubAssign<<usize as Min<L>>::Output>, usize: Min<L>],
+    ReadChunk: with(poll_read_chunk_with)
+        where [L: Clone + Min<usize, Output = usize> + SubAssign<<usize as Min<L>>::Output>, usize: Min<L>],
+    Skip: own,
+    AtEnd: own,
+    ExactLen: own,
+    Write: pass,
+    WriteLent: pass,
+});
 
 impl<F: AtEnd, L: Clone + Min<usize, Output = usize>> AtEnd for Limited<F, L> {
     type RemainderError = F::RemainderError;

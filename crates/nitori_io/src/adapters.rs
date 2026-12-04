@@ -213,7 +213,28 @@ where
 
 nitori_call::direct_receiver!(impl [T] for Chunked<T>);
 
-// A loan forwards the capabilities of the view it lends.
+// Implemented above, each through the inner receiver.
+crate::declare_capabilities!(for [T: Receiver] Direct<Chunked<T>>, inner T::Family {
+    Read: own,
+    ReadChunk: own,
+    Skip: own,
+    AtEnd: own,
+    ExactLen: own,
+    Write: own,
+    WriteLent: own,
+});
+
+// A loan forwards the capabilities of the view it lends, through the loan
+// (below).
+crate::declare_capabilities!(for [F] Lent<F>, inner F {
+    Read: own,
+    ReadChunk: own,
+    Skip: own,
+    AtEnd: own,
+    ExactLen: own,
+    Write: own,
+    WriteLent: own,
+});
 
 /// Reads from the lent view.
 impl<F: Read> Read for Lent<F> {

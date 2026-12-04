@@ -25,6 +25,30 @@ pub mod adapters;
 pub mod __private {
     //! What the exported macros name.
     pub use bytes;
+    pub mod declared {
+        //! What `declare_capabilities!` checks: a family declares how it
+        //! offers each capability of this crate.
+        macro_rules! capabilities {
+            ($($cap:ident),+) => {
+                $(
+                    #[doc = concat!("Stands for [`", stringify!($cap), "`](crate::", stringify!($cap), ").")]
+                    pub enum $cap {}
+                )+
+                /// The family declared how it offers the capability `C`.
+                #[diagnostic::on_unimplemented(
+                    message = "`{Self}` does not declare how it offers the capability `{C}`",
+                    label = "missing from `declare_capabilities!`",
+                    note = "declare every capability of `nitori_io` in `declare_capabilities!`: `pass`, `with(helper)`, `own` or `none`"
+                )]
+                pub trait Declared<C> {}
+                /// Compiles when `T` declared every capability.
+                pub fn all_declared<T: ?Sized $(+ Declared<$cap>)+>() {}
+            };
+        }
+        // Every capability of this crate. A new one goes here, and gets a
+        // rule in `declare_capabilities!` if it takes parameters.
+        capabilities!(Read, ReadChunk, Skip, AtEnd, ExactLen, Write, WriteLent);
+    }
 }
 #[cfg(feature = "std")]
 pub mod bridge;
