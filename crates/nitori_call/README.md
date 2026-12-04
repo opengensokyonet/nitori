@@ -256,14 +256,14 @@ access only through its family. Crates that define operations enable
 `impl_trait_in_assoc_type`.
 
 The access may have other trait bounds besides its family's, as in
-`A: ReceiverAccess<Family = F> + Tagged` or
-`&mut (impl ReceiverAccess<Family = F> + Tagged)`, for a trait `Tagged` that
-a crate built on accesses gives some of them. The methods on accesses run the operation on `&mut Self`, so
-such a trait is implemented for `&mut A` whenever it is for `A`. Such a trait is not a subtrait of `ReceiverAccess`: the
-compiler would prefer the bound it implies over the framework's
+`A: ReceiverAccess<Family = F> + Labelled` or
+`&mut (impl ReceiverAccess<Family = F> + Labelled)`, for a trait `Labelled`
+that a crate built on accesses gives some of them. The methods on accesses
+run the operation on `&mut Self`, so such a trait is implemented for `&mut A`
+whenever it is for `A`. Such a trait is not a subtrait of `ReceiverAccess`:
+the compiler would prefer the bound it implies over the framework's
 implementation for a call's slot, and lose the slot's family. These bounds
-mention neither the access
-nor the family. The operation then runs on the accesses and the executors
+mention neither the access nor the family. The operation then runs on the accesses and the executors
 whose slots satisfy them. An operation on several accesses bounds each only
 by its family.
 
@@ -914,9 +914,14 @@ fn main() {
 }
 ```
 
-With the `std` feature, `&std::sync::Mutex<T>` is an executor whenever `T` is an `Unpin` receiver;
-it blocks the polling thread while another thread holds the lock and panics
-when the lock is poisoned. The `tokio-sync` feature adds
+With the `std` feature, `&std::sync::Mutex<T>` is an executor whenever `T` is
+an `Unpin` receiver; it blocks the polling thread while another thread holds
+the lock and panics when the lock is poisoned. A thread that polls a call on
+such an executor must not hold the lock already: holding its own guard,
+taking the same lock twice in one acquisition of `drive_composed`, or
+advancing an executor on a lock inside a call that holds it deadlocks, as
+locking a `std::sync::Mutex` twice on one thread does. The `tokio-sync`
+feature adds
 `&tokio::sync::Mutex<T>`, which needs nightly for its lock future, and the
 `futures-lock` feature adds `&futures::lock::Mutex<T>`. Other lock types
 implement `Lock` and use `drive_composed` in an executor of their own. A projection

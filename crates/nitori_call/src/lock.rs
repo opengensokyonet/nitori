@@ -23,8 +23,9 @@ use core::{
 ///
 /// Implemented for `std::sync::Mutex` with the `std` feature, for
 /// `tokio::sync::Mutex` with the `tokio-sync` feature and for
-/// `futures::lock::Mutex` with the `futures-lock` feature. `std::sync::Mutex` blocks the polling thread while
-/// another thread holds it, and a poisoned one panics.
+/// `futures::lock::Mutex` with the `futures-lock` feature. `std::sync::Mutex`
+/// blocks the polling thread while another thread holds it, deadlocks when
+/// the polling thread already holds it, and a poisoned one panics.
 pub trait Lock {
     type Value: ?Sized;
     type Guard<'a>: DerefMut<Target = Self::Value> + Unpin

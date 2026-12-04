@@ -138,8 +138,9 @@ and refuses every call that is not the value's own
 (`PoisonError::Midway`), until the value completes. A value that fails
 after it moved bytes interrupts the resource for good
 (`PoisonError::Interrupted`). A value that fails before moving a byte,
-such as at the end of the source, leaves the resource as it was. Values
-that are not `Whole` record nothing, and their calls belong to no value.
+such as at the end of the source, leaves the resource as it was. A call that
+does not go through a `Whole` value belongs to no value; the calls of a
+non-`Whole` field inside a `Whole` value belong to the value around it.
 
 The resource, such as the payload of a frame, does three things: it holds
 a `PoisonState`; its family implements `Poison`, whose one method gives
@@ -147,10 +148,15 @@ that state to a visitor; and each of its capabilities calls
 `PoisonState::check` first and fails with the refusal, queries such as
 `AtEnd` and `ExactLen` included. The state hands out the identities: the
 outermost `Whole` value takes a new one, and a `Whole` value inside takes
-the one of the value around it, so a value is decoded or encoded on one
-resource. A resource that is an access over another one gives its own
-state, so a value on it marks only it. `Lent` and the adapters of
-`nitori_io` pass the visit on to what they wrap.
+the one of the value around it. While a `Whole` value is midway, its access
+must keep reaching the same resource, and the resource must keep its state:
+a state replaced, or another resource, can hand out the value's identity
+again, and two values then interleave without a refusal. To start over, as
+for the next frame, replace the state only while `PoisonState::check`
+succeeds outside a capability call, when no value is midway. A resource that
+is an access over another one gives its own state, so a value on it marks
+only it. `Lent` and the adapters of `nitori_io` pass the visit on to what
+they wrap.
 
 A value that completes, or fails after it moved bytes, waits for a view of
 the resource to say so. A value that is dropped, at any point, does
@@ -163,11 +169,11 @@ only the family, as in `F: Read + Poison` with
 `io: &mut impl ReceiverAccess<Family = F>`.
 
 `whole::Tracked<F>` implements the capabilities of `nitori_io`: a read, a
-skip or a write that gives something moved bytes, as does a loan whose
-bytes the sink kept; `AtEnd` and `ExactLen` move none. A crate that
-defines another capability implements it for `Tracked<F>` with
-`TrackedView::track`, which makes the call as the value's and records
-whether it moved bytes.
+skip or a write that gives something moved bytes (a skip that gives
+`Some(0)` does not), as does a loan whose bytes the sink kept; `AtEnd` and
+`ExactLen` move none. A crate that defines another capability implements it
+for `Tracked<F>` with `TrackedView::track`, which makes the call as the
+value's and records whether it moved bytes.
 
 ## Metadata
 

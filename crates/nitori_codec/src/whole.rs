@@ -36,19 +36,22 @@
 //! a new one from the resource's state the first time one of its calls
 //! reaches it, and a `Whole` value inside takes the one of the value around
 //! it, through that value's [`Tracked`] family. An identity is compared only
-//! within the resource that handed it out, so a `Whole` value is decoded or
-//! encoded on one resource. A call that does not go through a `Whole` value
-//! belongs to none and is refused while a value is midway.
+//! within the resource that handed it out. While a `Whole` value is midway,
+//! its access must keep reaching the same resource, and the resource must
+//! keep its state: a state replaced, or another resource, can hand out the
+//! value's identity again, and two values then interleave without a refusal.
+//! A call that does not go through a `Whole` value belongs to none and is
+//! refused while a value is midway.
 //!
 //! # How a value ends
 //!
-//! A value that completes waits for a view of the resource and takes its
-//! layer off the record; the resource is in line again once the outermost
-//! layer completes. A value that fails after it moved bytes waits for a
-//! view in the same way and interrupts the resource. A value that is
-//! dropped, at any point, including while it waits for that view, does
-//! nothing: it stays midway, and the resource refuses everyone else from
-//! then on. When a value completes while a `Whole` value inside it was
+//! A value that moved bytes and completes waits for a view of the resource
+//! and takes its layer off the record; the resource is in line again once
+//! the outermost layer completes. A value that fails after it moved bytes
+//! waits for a view in the same way and interrupts the resource. A value
+//! that is dropped, at any point, including while it waits for that view,
+//! does nothing: it stays midway, and the resource refuses everyone else
+//! from then on. When a value completes while a `Whole` value inside it was
 //! dropped midway, the layers do not match, and the resource is
 //! interrupted as well.
 //!
@@ -124,6 +127,10 @@ enum Standing {
 ///
 /// The resource calls [`check`](Self::check) before each of its
 /// capabilities; this crate makes every change.
+///
+/// A resource keeps one state while values may be midway on it. To start
+/// over, as for the next frame, replace it only while [`check`](Self::check)
+/// succeeds outside a capability call, when no value is midway.
 #[derive(Debug, Default)]
 pub struct PoisonState {
     standing: Standing,
