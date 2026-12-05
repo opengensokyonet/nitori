@@ -1,6 +1,7 @@
 //! Resolve a tree projection and generate the borrows of its selected rows.
 
 mod branches;
+pub(super) use branches::FireRunners;
 mod contribution;
 mod emit;
 pub(super) use emit::{children, edge_storage, member_route};

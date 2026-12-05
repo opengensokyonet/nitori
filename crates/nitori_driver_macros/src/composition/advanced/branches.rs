@@ -2,9 +2,11 @@
 
 use crate::composition::driver_crate::DriverCrate;
 
-use proc_macro2::TokenStream;
-use quote::quote;
-use syn::{Error, Result, Type};
+use std::collections::{BTreeMap, BTreeSet};
+
+use proc_macro2::{Span, TokenStream};
+use quote::{format_ident, quote};
+use syn::{Error, Ident, Result, Type};
 
 use super::{Answers, ExpansionKey, Model, Projection, project_needs, require_sole_branch};
 use crate::composition::{
@@ -132,6 +134,40 @@ fn branches(
     Ok(Projection { position, body })
 }
 
+struct FireRunner {
+    name: Ident,
+    definition: TokenStream,
+    reachable: BTreeSet<String>,
+}
+
+#[derive(Default)]
+pub(in crate::composition) struct FireRunners {
+    runners: BTreeMap<(usize, String), FireRunner>,
+    active: Vec<BTreeSet<String>>,
+}
+
+impl FireRunners {
+    pub(in crate::composition) fn definitions(&self) -> TokenStream {
+        self.runners
+            .values()
+            .map(|runner| runner.definition.clone())
+            .collect()
+    }
+
+    fn reuse(&mut self, key: &(usize, String), firing: &[String]) -> Option<Ident> {
+        let runner = self.runners.get(key)?;
+        // Walk the original expansion again when needed to report the cycle
+        // at the nested Fire, including cycles that cross an At relocation.
+        if firing.iter().any(|point| runner.reachable.contains(point)) {
+            return None;
+        }
+        if let Some(parent) = self.active.last_mut() {
+            parent.extend(runner.reachable.iter().cloned());
+        }
+        Some(runner.name.clone())
+    }
+}
+
 fn fire(
     model: &Model<'_>,
     answers: &Answers,
@@ -146,14 +182,90 @@ fn fire(
             format!("reaction cycle fires `{spelling}` again"),
         ));
     }
-    let mut firing = firing.to_vec();
-    firing.push(spelling);
-
     let q = &model.composition.name;
     let kind = &model.nodes[origin].view.kind;
     let position =
         quote!(#DriverCrate::need::BranchPosition<#q, #kind, #DriverCrate::need::EmptyPos>);
-    let reactions = model.reactions(origin, point);
+    let key = (origin, spelling);
+    let cached = answers.fire_runners.borrow_mut().reuse(&key, firing);
+    let name = if let Some(name) = cached {
+        name
+    } else {
+        let reactions = model.reactions(origin, point);
+        if reactions.is_empty() {
+            // There is no registered point type to identify these tokens.
+            // Keep empty firings local, with their own Rust type and order check.
+            if let Some(parent) = answers.fire_runners.borrow_mut().active.last_mut() {
+                parent.insert(key.1);
+            }
+            let body = quote! {
+                #DriverCrate::need::Firing::<#point, #position>::new(state, |_, _| {
+                    #DriverCrate::driver::check_reactions::<
+                        #q, #kind, #point, #DriverCrate::nitori_hetero::list::List0
+                    >();
+                })
+            };
+            return Ok(Projection { position, body });
+        }
+
+        let mut nested = firing.to_vec();
+        nested.push(key.1.clone());
+        answers
+            .fire_runners
+            .borrow_mut()
+            .active
+            .push(BTreeSet::new());
+        let run = fire_body(model, answers, origin, point, &reactions, &nested);
+        let mut runners = answers.fire_runners.borrow_mut();
+        let mut reachable = runners.active.pop().expect("the active firing");
+        let run = run?;
+        reachable.insert(key.1.clone());
+        if let Some(parent) = runners.active.last_mut() {
+            parent.extend(reachable.iter().cloned());
+        }
+        let name = format_ident!(
+            "__nitori_{q}_fire_{}",
+            runners.runners.len(),
+            span = Span::from(proc_macro::Span::def_site()),
+        );
+        let definition = quote! {
+            #[allow(non_snake_case)]
+            #[inline]
+            fn #name<'t>(
+                state: #DriverCrate::need::ScopeState<'t, #q, #kind>,
+            ) -> #DriverCrate::need::Firing<'t, #point, #position> {
+                #DriverCrate::need::Firing::<#point, #position>::new(
+                    state, |_state, _payload| { #run },
+                )
+            }
+        };
+        runners.runners.insert(
+            key,
+            FireRunner {
+                name: name.clone(),
+                definition,
+                reachable,
+            },
+        );
+        name
+    };
+    let body = quote!({
+        let firing: #DriverCrate::need::Firing<'_, #point, #position> = #name(state);
+        firing
+    });
+    Ok(Projection { position, body })
+}
+
+fn fire_body(
+    model: &Model<'_>,
+    answers: &Answers,
+    origin: usize,
+    point: &Type,
+    reactions: &[&Type],
+    firing: &[String],
+) -> Result<TokenStream> {
+    let q = &model.composition.name;
+    let kind = &model.nodes[origin].view.kind;
     let reborrow = quote! {
         let root = _state.root.reborrow();
         let at = &_state.anchor;
@@ -161,7 +273,7 @@ fn fire(
     };
     let mut run = Vec::new();
     let mut batch = answers.batch();
-    for reaction in &reactions {
+    for reaction in reactions {
         let Some(Projection { position, body }) = batch.expand(|| {
             let needs = answer(
                 model,
@@ -171,7 +283,7 @@ fn fire(
             )?;
             // A reaction starts its own need expansion. The firing path detects
             // cycles that pass through a reaction.
-            project_needs(model, answers, origin, &needs, &firing, &[])
+            project_needs(model, answers, origin, &needs, firing, &[])
         })?
         else {
             continue;
@@ -187,13 +299,10 @@ fn fire(
         }});
     }
     batch.complete()?;
-    let body = quote! {
-        #DriverCrate::need::Firing::<#point, #position>::new(state, |_state, _payload| {
-            #DriverCrate::driver::check_reactions::<
-                #q, #kind, #point, #DriverCrate::nitori_hetero::List![#(#reactions),*]
-            >();
-            #(#run)*
-        })
-    };
-    Ok(Projection { position, body })
+    Ok(quote! {
+        #DriverCrate::driver::check_reactions::<
+            #q, #kind, #point, #DriverCrate::nitori_hetero::List![#(#reactions),*]
+        >();
+        #(#run)*
+    })
 }

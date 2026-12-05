@@ -313,9 +313,11 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
         >::CHECK;
     };
     let external_facts = super::external::facts(model);
+    let fire_runners = answers.fire_runners.borrow().definitions();
     Ok(quote! {
         #check_view_order
         #external_facts
+        #fire_runners
         #(#callbacks)*
         #DriverCrate::__compose_registered! {
             impl for #q: #root, #DriverCrate::nitori_hetero::List![#(#parts),*], #clock, #priority #contributions;

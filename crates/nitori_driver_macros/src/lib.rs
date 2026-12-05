@@ -19,7 +19,7 @@
 //! Two types of one crate given the same number are refused where the
 //! second is derived. Across crates nothing is checked: two numbers are
 //! the same by chance about once in 2⁶⁴.
-#![feature(proc_macro_span)]
+#![feature(proc_macro_def_site, proc_macro_span)]
 use std::{
     collections::HashMap,
     fmt::Write as _,

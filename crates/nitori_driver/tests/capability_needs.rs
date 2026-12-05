@@ -27,6 +27,13 @@ impl NodeKind for Root {
     type Handler = AddLeaf;
 }
 
+#[allow(
+    non_snake_case,
+    reason = "exercise the generated runner's hygienic name"
+)]
+fn __nitori_Q_fire_0() {}
+const _: fn() = __nitori_Q_fire_0;
+
 #[derive(Numbered)]
 struct Leaf;
 impl NodeKind for Leaf {

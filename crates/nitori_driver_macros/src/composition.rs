@@ -618,6 +618,7 @@ enum NeedsFor<'a> {
 struct Answers {
     declarations: HashMap<String, Exported<NeedDeclaration>>,
     needs_checks: RefCell<BTreeMap<(String, String), TokenStream>>,
+    fire_runners: RefCell<advanced::FireRunners>,
     // Capabilities and contributions are discovered in the instantiated needs.
     requested: RefCell<Vec<Path>>,
 }
