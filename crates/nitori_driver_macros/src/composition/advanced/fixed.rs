@@ -1,5 +1,7 @@
 //! Borrow projections whose member paths cannot visit a second instance of a kind.
 
+use crate::composition::driver_crate::DriverCrate;
+
 use std::collections::BTreeSet;
 
 use proc_macro2::{Ident, TokenStream};
@@ -34,8 +36,7 @@ pub(super) fn projection(
             _ => None,
         })
         .collect::<Vec<_>>();
-    let initial =
-        quote!(let address = ::nitori_driver::structure::resolve_node(&root, at.route())?;);
+    let initial = quote!(let address = #DriverCrate::structure::resolve_node(&root, at.route())?;);
     let (path_origin, locate) = if locators.iter().all(|(target, _)| *target == 0) {
         // A root selector cannot introduce a second instance of a kind.
         let check = locators
@@ -64,7 +65,7 @@ pub(super) fn projection(
         (
             *target,
             quote! {
-                ::nitori_driver::structure::resolve_node(&root, at.route())?;
+                #DriverCrate::structure::resolve_node(&root, at.route())?;
                 let (selected, address) = { #check };
                 let at = &selected;
             },
@@ -91,7 +92,7 @@ pub(super) fn projection(
     }
     let keyed = routes.into_iter().map(|(anchor, member)| {
         let route = member_route(model, anchor, member);
-        quote!(<#route as ::nitori_driver::need::MemberRoute>::HAS_KEYS)
+        quote!(<#route as #DriverCrate::need::MemberRoute>::HAS_KEYS)
     });
     let steps = model.chain(path_origin).collect::<Vec<_>>();
     let read_keys = steps.iter().any(|kind| keys.contains(kind));
@@ -103,12 +104,12 @@ pub(super) fn projection(
         let child_kind = &model.nodes[child].view.kind;
         let key = key_binding(child);
         let read_key = read_keys.then(|| quote! {
-            let step = ::nitori_driver::driver::child_key_step::<#parent_kind, #child_kind, _>(_route)?;
+            let step = #DriverCrate::driver::child_key_step::<#parent_kind, #child_kind, _>(_route)?;
             let #key = Some(step.key);
             let _route = step.below;
         });
         quote! {
-            let (#handle, address) = ::nitori_driver::driver::child_address::<#parent_kind, #child_kind, _>(&address)?;
+            let (#handle, address) = #DriverCrate::driver::child_address::<#parent_kind, #child_kind, _>(&address)?;
             #read_key
         }
     });
@@ -117,11 +118,11 @@ pub(super) fn projection(
     let contexts = model.nodes.iter().enumerate().map(|(i, node)| {
         let kind = &node.view.kind;
         let var = kind_context(i);
-        quote!(let #var = ::nitori_driver::driver::kind_operation_context::<#q, #kind, _>(&_contexts);)
+        quote!(let #var = #DriverCrate::driver::kind_operation_context::<#q, #kind, _>(&_contexts);)
     });
     let values = plan.needs.iter().map(|need| materialize(model, need));
     let values = list_value(values);
-    let values = quote!(::nitori_driver::need::LoanValues::into_view(#values));
+    let values = quote!(#DriverCrate::need::LoanValues::into_view(#values));
     let body = quote! {
         #locate
         #read_route
@@ -129,7 +130,7 @@ pub(super) fn projection(
         let _ = address;
         let _node_0 = Some(root.into_parts());
         #row
-        let _contexts = ::nitori_driver::driver::operation_context::<#q>(context);
+        let _contexts = #DriverCrate::driver::operation_context::<#q>(context);
         #(#contexts)*
         Some(#values)
     };
@@ -142,8 +143,8 @@ fn locator_address(model: &Model<'_>, target: usize, locator: &super::Locator) -
     let kind = &model.nodes[target].view.kind;
     quote! {
         let selected = #selector(&root, at.route());
-        let selected_address = ::nitori_driver::driver::expect_live_plan::<#kind, __NitoriPlan, _>(
-            ::nitori_driver::structure::resolve_node(&root, selected.route()), #label
+        let selected_address = #DriverCrate::driver::expect_live_plan::<#kind, __NitoriPlan, _>(
+            #DriverCrate::structure::resolve_node(&root, selected.route()), #label
         );
         (selected, selected_address)
     }
@@ -257,7 +258,7 @@ fn rows(
     let types = descendants.iter().map(|&child| {
         let ty = &model.nodes[child].view.kind;
         let storage = edge_storage(model, kind, child);
-        quote!(::nitori_driver::structure::ChildMut<'_, #storage, #ty, ::nitori_driver::call::PartsOf<#q>>)
+        quote!(#DriverCrate::structure::ChildMut<'_, #storage, #ty, #DriverCrate::call::PartsOf<#q>>)
     });
     for (&child, store) in descendants.iter().zip(&stores) {
         let next = node(child);
@@ -287,9 +288,9 @@ fn rows(
         TokenStream::new()
     } else {
         quote! {
-            let stores: ::nitori_driver::nitori_hetero::List![#(#types),*] =
-                ::nitori_driver::nitori_hetero::list::Sculpt::sculpt(_row.children.into_mut()).selected;
-            let ::nitori_driver::nitori_hetero::list_pat![#(#stores),*] = stores;
+            let stores: #DriverCrate::nitori_hetero::List![#(#types),*] =
+                #DriverCrate::nitori_hetero::list::Sculpt::sculpt(_row.children.into_mut()).selected;
+            let #DriverCrate::nitori_hetero::list_pat![#(#stores),*] = stores;
         }
     };
     let (values, empty): (Vec<_>, Vec<_>) = values.into_iter().unzip();
@@ -366,7 +367,7 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>) -> TokenStream {
             let value = materialize(model, need);
             quote!({
                 let value = if #exists { Some(#value) } else { None };
-                <#route as ::nitori_driver::need::MemberRoute>::from_single(value)
+                <#route as #DriverCrate::need::MemberRoute>::from_single(value)
             })
         }
     }

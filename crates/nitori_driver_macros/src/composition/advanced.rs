@@ -9,6 +9,8 @@ mod resolve;
 mod sequence;
 mod wrapped;
 
+use crate::composition::driver_crate::DriverCrate;
+
 use std::collections::HashSet;
 
 use proc_macro2::TokenStream;
@@ -117,11 +119,11 @@ pub(super) fn locator_helpers(model: &Model<'_>) -> Vec<TokenStream> {
         quote! {
             #[allow(non_snake_case)]
             fn #name(
-                root: &::nitori_driver::call::RootMut<'_, #q>,
-                from: &::nitori_driver::structure::KeyRoute<#root>,
-            ) -> ::nitori_driver::structure::KeyAddress<#root, #kind> {
-                let select: fn(&::nitori_driver::call::RootMut<'_, #q>, &::nitori_driver::structure::KeyRoute<#root>)
-                    -> ::nitori_driver::structure::KeyAddress<#root, #kind> = #select;
+                root: &#DriverCrate::call::RootMut<'_, #q>,
+                from: &#DriverCrate::structure::KeyRoute<#root>,
+            ) -> #DriverCrate::structure::KeyAddress<#root, #kind> {
+                let select: fn(&#DriverCrate::call::RootMut<'_, #q>, &#DriverCrate::structure::KeyRoute<#root>)
+                    -> #DriverCrate::structure::KeyAddress<#root, #kind> = #select;
                 select(root, from)
             }
         }
@@ -279,15 +281,15 @@ fn flat_projection(model: &Model<'_>, origin: usize, needs: &Needs) -> Result<Pr
     let bindings = (0..fields.len()).map(|index| format_ident!("need_{index}"));
     let values = list_value(bindings.map(|binding| quote!(_fields.#binding)));
     Ok(Projection {
-        position: quote!(::nitori_driver::need::EmptyPos),
+        position: quote!(#DriverCrate::need::EmptyPos),
         body: quote! {
             #(#checks)*
-            ::nitori_driver::driver::compile_loans!(
+            #DriverCrate::driver::compile_loans!(
                 NeedsLoan [@project #view<'a>] { lend NeedsFields { #(#fields),* } }
             );
-            let view = <#q as ::nitori_driver::driver::OperationView<#kind>>::view(root, at, context)?;
+            let view = <#q as #DriverCrate::driver::OperationView<#kind>>::view(root, at, context)?;
             let _fields = NeedsFields::__project_view(view);
-            Some(::nitori_driver::need::LoanValues::into_view(#values))
+            Some(#DriverCrate::need::LoanValues::into_view(#values))
         },
     })
 }
@@ -304,13 +306,13 @@ pub(super) fn binding(
     let q = &model.composition.name;
     let kind = &model.nodes[origin].view.kind;
     Ok(quote! {
-        impl ::nitori_driver::call::BindLoan<#q, #kind, #base> for #marker {
+        impl #DriverCrate::call::BindLoan<#q, #kind, #base> for #marker {
             type Position = #position;
             fn bind<R>(
-                root: ::nitori_driver::call::RootMut<'_, #q>,
-                at: &::nitori_driver::structure::KeyAddress<::nitori_driver::call::RootOf<#q>, #kind>,
-                context: &mut ::nitori_driver::call::ContextOf<#q>,
-                f: impl for<'a> FnOnce(::nitori_driver::need::View<'a, #base, Self::Position>) -> R,
+                root: #DriverCrate::call::RootMut<'_, #q>,
+                at: &#DriverCrate::structure::KeyAddress<#DriverCrate::call::RootOf<#q>, #kind>,
+                context: &mut #DriverCrate::call::ContextOf<#q>,
+                f: impl for<'a> FnOnce(#DriverCrate::need::View<'a, #base, Self::Position>) -> R,
             ) -> Option<R> {
                 let projected = { #body }?;
                 Some(f(projected))

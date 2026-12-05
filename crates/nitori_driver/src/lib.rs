@@ -1,5 +1,9 @@
 #![no_std]
-#![feature(associated_type_defaults)]
+#![feature(allow_internal_unstable, associated_type_defaults)]
+#![allow(
+    internal_features,
+    reason = "composition macros define opaque associated types"
+)]
 #![cfg_attr(test, feature(impl_trait_in_assoc_type), recursion_limit = "256")]
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
@@ -33,11 +37,32 @@ pub use nitori_driver_macros::composition;
 pub use nitori_driver_macros::{export_needs, part};
 
 #[doc(hidden)]
-pub use nitori_driver_macros::{__composition_finish, __composition_parts};
+pub use nitori_driver_macros::{
+    __composition_finish, __composition_parts, __composition_with_driver,
+};
 
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __collect_declarations {
+    (@run [collect $step:ident [[$($callback:tt)+] $($remaining:tt)*]] [$($answers:tt)*]) => {
+        $($callback)+! {
+            [$crate::__collect_declarations]
+            [@continue $step [$($remaining)*] [$($answers)*]]
+        }
+    };
+    (@continue $step:ident [] [$($answers:tt)*] $answer:tt) => {
+        macro_rules! $step {
+            ($request:tt) => {
+                $crate::__collect_declarations! { @run $request [$($answers)* $answer] }
+            };
+        }
+    };
+    (@continue $step:ident $remaining:tt [$($answers:tt)*] $answer:tt) => {
+        $crate::__collect_declarations! { @run [collect $step $remaining] [$($answers)* $answer] }
+    };
+    (@run [finish [$($finish:tt)+] [$($input:tt)*]] [$($answers:tt)*]) => {
+        $($finish)+! { $($input)* [$($answers)*] }
+    };
     (
         [$($finish:tt)+] [$($input:tt)*] [$($answers:tt)*];
         [$($callback:tt)+] $($remaining:tt)*

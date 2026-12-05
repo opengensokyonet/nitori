@@ -1,5 +1,7 @@
 //! Generate a scope that reborrows the tree for each child.
 
+use crate::composition::driver_crate::DriverCrate;
+
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 use syn::{Error, Result, Type};
@@ -93,9 +95,9 @@ fn build(
         position: inner_position,
         body: inner_body,
     } = super::project_needs(model, answers, child, inputs, firing, expanding)?;
-    let scope_position = quote!(::nitori_driver::need::ChildScopePosition<#q, #anchor_kind, #child_kind, #inner_position>);
+    let scope_position = quote!(#DriverCrate::need::ChildScopePosition<#q, #anchor_kind, #child_kind, #inner_position>);
     let position = if list {
-        quote!(::nitori_driver::nitori_hetero::List![#scope_position])
+        quote!(#DriverCrate::nitori_hetero::List![#scope_position])
     } else {
         scope_position.clone()
     };
@@ -107,7 +109,7 @@ fn build(
         let _route = state.anchor.route();
         let _node = &state.root;
         #read_anchor
-        ::nitori_driver::driver::child_storage_ref::<#anchor_kind, #child_kind, _, _>(_node)
+        #DriverCrate::driver::child_storage_ref::<#anchor_kind, #child_kind, _, _>(_node)
     }};
     let child_key = format_ident!("key_{}", anchor_keys.len());
     let mut keys = anchor_keys;
@@ -117,16 +119,16 @@ fn build(
     let (declarations, child_needs) = inputs.ty().project();
     let values = list_value([quote!(scope)]);
     let body = quote! {
-        let _: &::nitori_driver::structure::KeyAddress<_, #origin_kind> = at;
-        ::nitori_driver::structure::resolve_node(&root, at.route())?;
+        let _: &#DriverCrate::structure::KeyAddress<_, #origin_kind> = at;
+        #DriverCrate::structure::resolve_node(&root, at.route())?;
         let anchor = {
             let _route = at.route();
             #extract_anchor
             #anchor_address
         };
         #declarations
-        let scope = ::nitori_driver::need::Scope::<#child_needs, #scope_position>::new(
-            ::nitori_driver::need::ScopeState { root, context, anchor },
+        let scope = #DriverCrate::need::Scope::<#child_needs, #scope_position>::new(
+            #DriverCrate::need::ScopeState { root, context, anchor },
             |state, slot| #child_store.next_key(slot),
             |state, key| {
                 let children = #child_store;
@@ -139,19 +141,19 @@ fn build(
                     let #child_key = key;
                     Some(#child_address)
                 };
-                let at = ::nitori_driver::driver::expect_live_plan::<#anchor_kind, __NitoriPlan, _>(
+                let at = #DriverCrate::driver::expect_live_plan::<#anchor_kind, __NitoriPlan, _>(
                     address(), "child scope anchor"
                 );
                 let at = &at;
                 let root = state.root.reborrow();
                 let context = &mut *state.context;
                 let project = || { #inner_body };
-                ::nitori_driver::driver::expect_live_plan::<#child_kind, __NitoriPlan, _>(
+                #DriverCrate::driver::expect_live_plan::<#child_kind, __NitoriPlan, _>(
                     project(), "child scope member"
                 )
             },
         );
-        Some(::nitori_driver::need::LoanValues::into_view(#values))
+        Some(#DriverCrate::need::LoanValues::into_view(#values))
     };
     Ok(Projection { position, body })
 }
@@ -172,11 +174,11 @@ fn steps(model: &Model<'_>, kind: usize, read: bool) -> (TokenStream, Vec<Ident>
             let key = format_ident!("key_{depth}");
             keys.push(key.clone());
             let locate = read.then(|| quote! {
-            let store = ::nitori_driver::driver::child_storage_ref::<#parent, #child, _, _>(_node);
+            let store = #DriverCrate::driver::child_storage_ref::<#parent, #child, _, _>(_node);
             let _node = store.get(store.find(#key)?)?;
         });
             quote! {
-                let step = ::nitori_driver::driver::child_key_step::<#parent, #child, _>(_route)?;
+                let step = #DriverCrate::driver::child_key_step::<#parent, #child, _>(_route)?;
                 let #key = step.key;
                 let _route = step.below;
                 #locate
@@ -189,11 +191,11 @@ fn steps(model: &Model<'_>, kind: usize, read: bool) -> (TokenStream, Vec<Ident>
 pub(super) fn address(model: &Model<'_>, kind: usize, keys: &[Ident]) -> TokenStream {
     let path = route(model, kind);
     let target = &model.nodes[kind].view.kind;
-    let mut address = quote!(::nitori_driver::structure::KeyAddress::<#target, #target>::here());
+    let mut address = quote!(#DriverCrate::structure::KeyAddress::<#target, #target>::here());
     for (edge, key) in path.windows(2).zip(keys).rev() {
         let parent = &model.nodes[edge[0]].view.kind;
         let child = &model.nodes[edge[1]].view.kind;
-        address = quote!(::nitori_driver::structure::KeyAddress::<#parent, #parent>::below::<#child, _, #target>(
+        address = quote!(#DriverCrate::structure::KeyAddress::<#parent, #parent>::below::<#child, _, #target>(
             ::core::clone::Clone::clone(#key), #address,
         ));
     }

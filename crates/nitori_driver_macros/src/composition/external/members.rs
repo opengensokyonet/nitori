@@ -1,5 +1,7 @@
 //! Emit membership facts and the concrete loans through child stores.
 
+use crate::composition::driver_crate::DriverCrate;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use proc_macro2::TokenStream;
@@ -91,9 +93,9 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
 fn mask(count: usize, contains: impl Fn(usize) -> bool) -> TokenStream {
     (0..count)
         .rev()
-        .fold(quote!(::nitori_driver::id::BNil), |tail, i| {
+        .fold(quote!(#DriverCrate::id::BNil), |tail, i| {
             let bit = if contains(i) { quote!(B1) } else { quote!(B0) };
-            quote!(::nitori_driver::id::BCons<::nitori_driver::id::#bit, #tail>)
+            quote!(#DriverCrate::id::BCons<#DriverCrate::id::#bit, #tail>)
         })
 }
 
@@ -249,7 +251,7 @@ fn route(model: &Model<'_>, anchor: usize, member: usize) -> TokenStream {
             })
             .collect();
         let keys = edges.iter().fold(
-            quote!(::nitori_driver::nitori_hetero::list::List0),
+            quote!(#DriverCrate::nitori_hetero::list::List0),
             |tail, &(parent, child)| {
                 let storage = edge_storage(model, parent, child);
                 let below = member_route(model, child, member);

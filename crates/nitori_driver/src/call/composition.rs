@@ -169,6 +169,7 @@ pub(crate) fn set_now<Q: Composition>(
 /// Expands the registered rows and plans of a composition.
 #[doc(hidden)]
 #[macro_export]
+#[allow_internal_unstable(impl_trait_in_assoc_type)]
 macro_rules! __compose_registered {
     (
         impl for $q:ty: $root:ty, $parts:ty, $clock:ty, $priority:ty $(, $contributions:ty)?;
@@ -182,6 +183,7 @@ macro_rules! __compose_registered {
         component_rows $layout_vis:vis $row_layout:ident { $($storages:tt)* }
         kind_tables $table_vis:vis $named_pack:ident, $named_tables:ident { $($table_fields:tt)* }
         root_build [$root_plan:ty]
+        $(view_scope [$scope:ident = $scope_ty:ty])?
         $(budget [$budget:ty])?
     ) => {
         $crate::__compose_kind_tables!(
@@ -193,14 +195,14 @@ macro_rules! __compose_registered {
             [$named_pack] [$root_plan] [$($budget)?]
         );
         $crate::__compose_root_view!(
-            @collect [$q; $root; $vis $view; $wakers; $root_storage] [];
+            @collect [$q; $root; $vis $view; $wakers; $root_storage; [$($scope = $scope_ty)?]] [];
             $([$($share)::+]($($args)*)),*
         );
         $crate::__collect_operations!(
             @collect [$q; $ops_vis $ops] [];
             $([$($ops_share)::+]($($ops_args)*)),*
         );
-        $crate::__compose_registered!(@node_views [$q] $($views)*);
+        $crate::__compose_registered!(@node_views [$q] [$($scope = $scope_ty)?] $($views)*);
         /// Layout of this composition's component rows.
         $layout_vis struct $row_layout;
         $crate::__compose_registered!(@component_rows [$parts; $row_layout] $($storages)*);
@@ -217,14 +219,14 @@ macro_rules! __compose_registered {
             $([$($share)::+]($($args)*)),*
         );
     )*};
-    (@node_views [$q:ty] $(
+    (@node_views [$q:ty] $scope:tt $(
         $vis:vis $view:ident, $wakers:ident for [$kind:ty] from $storage:ident $(key [$key:ty])?
         via [$([$anchor:ty => $child_kind:ty; $ancestor:ident])+] {
             $([$($share:ident)::+]($($args:tt)*)),* $(,)?
         }
     )*) => {$(
         $crate::__compose_root_view!(
-            @collect [child [$q; $vis $view, $wakers; $kind; $storage; [$($key)?]; [$([$anchor => $child_kind; $ancestor])+]]] [];
+            @collect [child [$q; $vis $view, $wakers; $kind; $storage; [$($key)?]; $scope; [$([$anchor => $child_kind; $ancestor])+]]] [];
             $([$($share)::+]($($args)*)),*
         );
     )*};

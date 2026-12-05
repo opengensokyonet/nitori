@@ -87,11 +87,12 @@ macro_rules! __compose_root_view {
         $crate::__compose_child_view!(@bind $definition $rows);
     };
     (
-        @collect [$q:ty; $root:ty; $vis:vis $view:ident; $wakers:ident; $storage:ident]
+        @collect [$q:ty; $root:ty; $vis:vis $view:ident; $wakers:ident; $storage:ident; [$($scope:ident = $scope_ty:ty)?]]
         [$([$($name:ident: $ty:ty),*])*];
     ) => {
         /// An external operation's view of the root.
-        $vis struct $view<'a> {
+        $vis struct $view<'a $(, $scope = $scope_ty)?> {
+            $(__nitori_scope: ::core::marker::PhantomData<fn() -> $scope>,)?
             $($(#[doc = concat!("Borrows the `", stringify!($name), "` component.")]
                 $name: &'a mut $ty,)*)*
             /// The time read for this operation.
@@ -148,6 +149,7 @@ macro_rules! __compose_root_view {
                 };
                 let $crate::driver::RootContext { clock, wakes, requests } = context;
                 Self {
+                    $(__nitori_scope: ::core::marker::PhantomData::<fn() -> $scope_ty>,)?
                     $($($name,)*)*
                     clock, wakes, requests, wakers,
                 }

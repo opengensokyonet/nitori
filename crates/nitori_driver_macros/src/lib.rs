@@ -186,6 +186,14 @@ pub fn composition(input: TokenStream) -> TokenStream {
 
 #[doc(hidden)]
 #[proc_macro]
+pub fn __composition_with_driver(input: TokenStream) -> TokenStream {
+    composition::collect_parts_with_driver(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+#[doc(hidden)]
+#[proc_macro]
 pub fn __composition_parts(input: TokenStream) -> TokenStream {
     composition::collect_needs(input.into())
         .unwrap_or_else(syn::Error::into_compile_error)
@@ -311,18 +319,18 @@ fn mix(mut z: u64) -> u64 {
 
 /// The number as a list of bits, the highest first.
 fn bits(h: u64) -> proc_macro2::TokenStream {
-    bits_with_width(h, u64::BITS)
+    bits_with_width(h, u64::BITS, &quote!(::nitori_driver))
 }
 
-fn bits_with_width(h: u64, width: u32) -> proc_macro2::TokenStream {
-    let mut out = quote!(::nitori_driver::id::BNil);
+fn bits_with_width(h: u64, width: u32, driver: &impl quote::ToTokens) -> proc_macro2::TokenStream {
+    let mut out = quote!(#driver::id::BNil);
     for i in 0..width {
         let bit = if (h >> i) & 1 == 1 {
-            quote!(::nitori_driver::id::B1)
+            quote!(#driver::id::B1)
         } else {
-            quote!(::nitori_driver::id::B0)
+            quote!(#driver::id::B0)
         };
-        out = quote!(::nitori_driver::id::BCons<#bit, #out>);
+        out = quote!(#driver::id::BCons<#bit, #out>);
     }
     out
 }

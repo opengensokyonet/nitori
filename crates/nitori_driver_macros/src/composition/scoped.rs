@@ -1,5 +1,7 @@
 //! Scoped loans whose fields are selected from the same needs as a call.
 
+use crate::composition::driver_crate::DriverCrate;
+
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{
@@ -69,17 +71,17 @@ pub(super) fn generate(model: &Model<'_>, answers: &Answers) -> Result<Plans> {
         else {
             continue;
         };
-        let view = quote!(::nitori_driver::need::View<'a, #needs, #position>);
+        let view = quote!(#DriverCrate::need::View<'a, #needs, #position>);
         helpers.push(quote! {
-            impl ::nitori_driver::call::BindLoan<#composition, #kind, #needs> for #name {
+            impl #DriverCrate::call::BindLoan<#composition, #kind, #needs> for #name {
                 type Position = #position;
                 fn bind<R>(
-                    root: ::nitori_driver::call::RootMut<'_, #composition>,
-                    at: &::nitori_driver::structure::KeyAddress<::nitori_driver::call::RootOf<#composition>, #kind>,
-                    context: &mut ::nitori_driver::call::ContextOf<#composition>,
+                    root: #DriverCrate::call::RootMut<'_, #composition>,
+                    at: &#DriverCrate::structure::KeyAddress<#DriverCrate::call::RootOf<#composition>, #kind>,
+                    context: &mut #DriverCrate::call::ContextOf<#composition>,
                     f: impl for<'a> FnOnce(#view) -> R,
                 ) -> Option<R> {
-                    <Self as ::nitori_driver::driver::ScopedOperation<#composition, #kind>>::lend(root, at, context, f)
+                    <Self as #DriverCrate::driver::ScopedOperation<#composition, #kind>>::lend(root, at, context, f)
                 }
             }
         });

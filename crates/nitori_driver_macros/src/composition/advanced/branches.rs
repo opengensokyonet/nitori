@@ -1,5 +1,7 @@
 //! Generate the short loans of a branch list and of a reaction firing.
 
+use crate::composition::driver_crate::DriverCrate;
+
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Error, Result, Type};
@@ -50,7 +52,7 @@ pub(super) fn project(
 /// Shapes a single holding item in the same way as a scalar need or a one-item list.
 fn wrap(Projection { position, body }: Projection, list: bool) -> Projection {
     let position = if list {
-        quote!(::nitori_driver::nitori_hetero::List![#position])
+        quote!(#DriverCrate::nitori_hetero::List![#position])
     } else {
         position
     };
@@ -58,10 +60,10 @@ fn wrap(Projection { position, body }: Projection, list: bool) -> Projection {
     Projection {
         position,
         body: quote! {
-            ::nitori_driver::structure::resolve_node(&root, at.route())?;
-            let state = ::nitori_driver::need::ScopeState { root, context, anchor: at.clone() };
+            #DriverCrate::structure::resolve_node(&root, at.route())?;
+            let state = #DriverCrate::need::ScopeState { root, context, anchor: at.clone() };
             let loan = #body;
-            Some(::nitori_driver::need::LoanValues::into_view(#values))
+            Some(#DriverCrate::need::LoanValues::into_view(#values))
         },
     }
 }
@@ -112,7 +114,7 @@ fn branches(
             |state| {
                 #reborrow
                 let project = move || { let context = context; #body };
-                ::nitori_driver::driver::expect_live_plan::<#kind, __NitoriPlan, _>(
+                #DriverCrate::driver::expect_live_plan::<#kind, __NitoriPlan, _>(
                     project(), ::core::concat!("short loan branch ", ::core::stringify!(#index))
                 )
             },
@@ -120,12 +122,12 @@ fn branches(
         ));
     }
     positions.reverse();
-    let positions = quote!(::nitori_driver::nitori_hetero::List![#(#positions),*]);
-    let position = quote!(::nitori_driver::need::BranchPosition<#q, #kind, #positions>);
+    let positions = quote!(#DriverCrate::nitori_hetero::List![#(#positions),*]);
+    let position = quote!(#DriverCrate::need::BranchPosition<#q, #kind, #positions>);
     let (declarations, list_type) = expected.project();
     let body = quote!({
         #declarations
-        ::nitori_driver::need::Sequential::<#list_type, #positions, #position>::new(state, #table)
+        #DriverCrate::need::Sequential::<#list_type, #positions, #position>::new(state, #table)
     });
     Ok(Projection { position, body })
 }
@@ -150,7 +152,7 @@ fn fire(
     let q = &model.composition.name;
     let kind = &model.nodes[origin].view.kind;
     let position =
-        quote!(::nitori_driver::need::BranchPosition<#q, #kind, ::nitori_driver::need::EmptyPos>);
+        quote!(#DriverCrate::need::BranchPosition<#q, #kind, #DriverCrate::need::EmptyPos>);
     let reactions = model.reactions(origin, point);
     let reborrow = quote! {
         let root = _state.root.reborrow();
@@ -178,17 +180,17 @@ fn fire(
             type __NitoriPlan = #reaction;
             #reborrow
             let project = move || { let context = context; #body };
-            let view = ::nitori_driver::driver::expect_live_plan::<#kind, __NitoriPlan, _>(
+            let view = #DriverCrate::driver::expect_live_plan::<#kind, __NitoriPlan, _>(
                 project(), ::core::concat!("reaction to `", ::core::stringify!(#point), "`")
             );
-            <#reaction as ::nitori_driver::react::Reaction<#point>>::run::<#position>(view, _payload);
+            <#reaction as #DriverCrate::react::Reaction<#point>>::run::<#position>(view, _payload);
         }});
     }
     batch.complete()?;
     let body = quote! {
-        ::nitori_driver::need::Firing::<#point, #position>::new(state, |_state, _payload| {
-            ::nitori_driver::driver::check_reactions::<
-                #q, #kind, #point, ::nitori_driver::nitori_hetero::List![#(#reactions),*]
+        #DriverCrate::need::Firing::<#point, #position>::new(state, |_state, _payload| {
+            #DriverCrate::driver::check_reactions::<
+                #q, #kind, #point, #DriverCrate::nitori_hetero::List![#(#reactions),*]
             >();
             #(#run)*
         })

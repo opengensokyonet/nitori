@@ -1,6 +1,8 @@
 //! Register columns and emit the disjoint row slots for each live path.
 
 use proc_macro2::TokenStream;
+
+use crate::composition::driver_crate::DriverCrate;
 use quote::{format_ident, quote};
 
 use super::{Model, kind, spelling, unique};
@@ -13,7 +15,8 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
         .map(|node| node.components.len())
         .sum::<usize>();
     let width = usize::BITS - column_count.leading_zeros();
-    let mut indices = (0..column_count as u64).map(|i| crate::bits_with_width(i, width));
+    let mut indices =
+        (0..column_count as u64).map(|i| crate::bits_with_width(i, width, &DriverCrate));
     let columns: Vec<Vec<_>> = model
         .nodes
         .iter()

@@ -161,12 +161,14 @@ macro_rules! __compose_child_view {
     (
         @bind [
             $q:ty; $vis:vis $view:ident, $wakers:ident; $kind:ty; $storage:ident; [$($key:ty)?];
+            [$($scope:ident = $scope_ty:ty)?];
             [$([$anchor:ty => $child_kind:ty; $ancestor:ident])+]
         ]
         [$([$($name:ident: $ty:ty),*])*]
     ) => {
         /// An external operation's view of this node and its ancestors.
-        $vis struct $view<'a> {
+        $vis struct $view<'a $(, $scope = $scope_ty)?> {
+            $(__nitori_scope: ::core::marker::PhantomData<fn() -> $scope>,)?
             $($(#[doc = concat!("Borrows the `", stringify!($name), "` component.")]
                 $name: &'a mut $ty,)*)*
             $(/// This node's own key.
@@ -253,6 +255,7 @@ macro_rules! __compose_child_view {
                 let $crate::driver::RootContext { clock, wakes, requests } = context;
                 $crate::__compose_child_view!(@consume_key key [$($key)?]);
                 Self {
+                    $(__nitori_scope: ::core::marker::PhantomData::<fn() -> $scope_ty>,)?
                     $($($name,)*)*
                     $(key: $crate::__compose_child_view!(@key_value key [$key]),)?
                     parent, clock, wakes, requests, wakers,

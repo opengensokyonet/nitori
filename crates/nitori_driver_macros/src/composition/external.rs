@@ -4,6 +4,8 @@ mod fields;
 mod members;
 mod reactions;
 
+use crate::composition::driver_crate::DriverCrate;
+
 use std::collections::BTreeMap;
 
 use proc_macro2::TokenStream;
@@ -19,7 +21,7 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
     let context = context_facts(model);
     quote! {
         const _: () = {
-            use ::nitori_driver::{
+            use #DriverCrate::{
                 __private::lending as __nitori_lending,
                 call as __nitori_call, driver as __nitori_driver,
                 need as __nitori_need, structure as __nitori_structure,
@@ -50,7 +52,7 @@ fn context_facts(model: &Model<'_>) -> TokenStream {
     let root = &model.composition.root;
     let requests = model.nodes.iter().map(|node| {
         let kind = &node.view.kind;
-        let request = quote!(::nitori_driver::request::NodeRequest<#root, #kind>);
+        let request = quote!(#DriverCrate::request::NodeRequest<#root, #kind>);
         quote! {
             impl __nitori_lending::RequestFor<#request> for #q {
                 fn requests<'a>(

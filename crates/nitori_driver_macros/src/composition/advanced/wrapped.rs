@@ -1,5 +1,7 @@
 //! Project wrappers around a loan that retains the tree between short borrows.
 
+use crate::composition::driver_crate::DriverCrate;
+
 use quote::quote;
 use syn::{Result, Type};
 
@@ -167,7 +169,7 @@ fn wrap_list(Projection { position, body }: Projection, list: bool) -> Projectio
     }
     let values = list_value([quote!(view)]);
     Projection {
-        position: quote!(::nitori_driver::nitori_hetero::List![#position]),
+        position: quote!(#DriverCrate::nitori_hetero::List![#position]),
         body: quote! {
             let view = { #body }?;
             Some(#values)
@@ -177,10 +179,10 @@ fn wrap_list(Projection { position, body }: Projection, list: bool) -> Projectio
 
 fn assemble(capability: &Type, Projection { position, body }: Projection) -> Projection {
     Projection {
-        position: quote!(::nitori_driver::need::TreePosition<::nitori_driver::need::Single, #position>),
+        position: quote!(#DriverCrate::need::TreePosition<#DriverCrate::need::Single, #position>),
         body: quote! {
             let view = { #body }?;
-            Some(<#capability as ::nitori_driver::capability::Capability>::assemble::<#position>(view))
+            Some(<#capability as #DriverCrate::capability::Capability>::assemble::<#position>(view))
         },
     }
 }
@@ -200,13 +202,13 @@ fn relocate(
     let Projection { position, body } =
         project_needs(model, answers, target, inputs, firing, expanding)?;
     Ok(Projection {
-        position: quote!(::nitori_driver::need::TreePosition<::nitori_driver::need::Single, #position>),
+        position: quote!(#DriverCrate::need::TreePosition<#DriverCrate::need::Single, #position>),
         body: quote! {
-            ::nitori_driver::structure::resolve_node(&root, at.route())?;
+            #DriverCrate::structure::resolve_node(&root, at.route())?;
             let selected = #name(&root, at.route());
             let at = &selected;
             let view = (move || { let context = context; #body })();
-            Some(::nitori_driver::driver::expect_live_plan::<#kind, __NitoriPlan, _>(view, #label))
+            Some(#DriverCrate::driver::expect_live_plan::<#kind, __NitoriPlan, _>(view, #label))
         },
     })
 }

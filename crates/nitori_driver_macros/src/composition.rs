@@ -2,7 +2,9 @@
 
 mod advanced;
 mod callback_batch;
+mod collect;
 mod declarations;
+mod driver_crate;
 mod external;
 mod generate;
 mod needs;
@@ -15,19 +17,22 @@ use std::{
 };
 
 use callback_batch::CallbackBatch;
+use collect::{group, parse_answers};
 use declarations::{
     Constructor, ReactsTo, Shares, at, bracket_list, callback_path, display_spelling, kw,
     registration_spelling, spelling,
 };
+use driver_crate::DriverCrate;
 use generate::list_value;
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
 use syn::{
-    Error, GenericParam, Ident, Path, Result, Token, Type, Visibility, braced, bracketed,
-    parse::{Parse, ParseStream, Parser},
+    Error, GenericParam, Ident, Path, Result, Token, Type, Visibility, braced,
+    parse::{Parse, ParseStream},
     punctuated::Punctuated,
 };
 
+pub(crate) use collect::{collect_needs, collect_parts, collect_parts_with_driver, finish};
 pub(crate) use declarations::{export_needs, part};
 use substitution::{Substitution, parameters};
 
@@ -183,91 +188,6 @@ impl Parse for Handler {
             ty: input.parse()?,
         })
     }
-}
-
-pub(crate) fn collect_parts(input: TokenStream) -> Result<TokenStream> {
-    let composition: Composition = syn::parse2(input.clone())?;
-    let paths = composition
-        .parts
-        .iter()
-        .map(|part| callback_path(part, "part"))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(quote! {
-        ::nitori_driver::__collect_declarations! {
-            [::nitori_driver::__composition_parts] [[#input]] [];
-            #([#paths])*
-        }
-    })
-}
-
-fn group(input: ParseStream<'_>) -> Result<TokenStream> {
-    let content;
-    bracketed!(content in input);
-    content.parse()
-}
-
-pub(crate) fn collect_needs(input: TokenStream) -> Result<TokenStream> {
-    fn parse(input: ParseStream<'_>) -> Result<TokenStream> {
-        let header = group(input)?;
-        let part_tokens = group(input)?;
-        let composition = syn::parse2(header.clone())?;
-        let (parts, _) = parts(&composition, part_tokens.clone())?;
-        let model = Model::new(&composition, &parts)?;
-        let paths = model.callbacks()?;
-        Ok(quote! {
-            ::nitori_driver::__collect_declarations! {
-                [::nitori_driver::__composition_finish] [[#header] [#part_tokens] [#(#paths),*]] [];
-                #([#paths])*
-            }
-        })
-    }
-    parse.parse2(input)
-}
-
-pub(crate) fn finish(input: TokenStream) -> Result<TokenStream> {
-    fn parse(input: ParseStream<'_>) -> Result<TokenStream> {
-        let header = group(input)?;
-        let part_tokens = group(input)?;
-        let paths: Vec<Path> = bracket_list(input)?;
-        let tokens = group(input)?;
-        let composition: Composition = syn::parse2(header.clone())?;
-        let (parts, part_checks) = parts(&composition, part_tokens.clone())?;
-        let model = Model::new(&composition, &parts)?;
-        let answers = parse_answers::<Exported<NeedDeclaration>>(tokens.clone())?;
-        if paths.len() != answers.len() {
-            return Err(input.error("callback returned the wrong number of needs declarations"));
-        }
-        let answers = Answers::from_declarations(&paths, answers);
-        let generated = generate::composition(&model, &answers);
-        let mut requested = answers.requested.into_inner();
-        if !requested.is_empty() {
-            let mut seen = HashSet::new();
-            requested.retain(|path| seen.insert(path_spelling(path)));
-            return Ok(quote! {
-                ::nitori_driver::__collect_declarations! {
-                    [::nitori_driver::__composition_finish]
-                    [[#header] [#part_tokens] [#(#paths,)* #(#requested),*]] [#tokens];
-                    #([#requested])*
-                }
-            });
-        }
-        let generated = generated?;
-        let checks = answers.needs_checks.into_inner().into_values();
-        let registrations = model.check_registration_types();
-        Ok(quote! { #part_checks #registrations #(#checks)* #generated })
-    }
-    parse.parse2(input)
-}
-
-fn parse_answers<T: Parse>(tokens: TokenStream) -> Result<Vec<T>> {
-    fn parse<T: Parse>(input: ParseStream<'_>) -> Result<Vec<T>> {
-        let mut values = Vec::new();
-        while !input.is_empty() {
-            values.push(syn::parse2(group(input)?)?);
-        }
-        Ok(values)
-    }
-    parse.parse2(tokens)
 }
 
 struct Exported<T> {
@@ -733,7 +653,7 @@ fn answer(
                 "component",
                 vec![
                     owner.clone(),
-                    syn::parse_quote!(::nitori_driver::call::PartsOf<#q>),
+                    syn::parse_quote!(#DriverCrate::call::PartsOf<#q>),
                     kind.clone(),
                 ],
             )
@@ -820,7 +740,7 @@ fn answer(
         declared.clone()
     } else {
         let args = (!arguments.is_empty()).then(|| quote!(<#(#arguments),*>));
-        needs::NeedType::root(quote!(<#ty as ::nitori_driver::#module::#name #args>::#member))
+        needs::NeedType::root(quote!(<#ty as #DriverCrate::#module::#name #args>::#member))
     };
     let binding_checks = substitute.check_type_bindings(ty);
     if instantiated.is_some() || !binding_checks.is_empty() {

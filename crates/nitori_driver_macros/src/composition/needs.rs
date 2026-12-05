@@ -1,5 +1,7 @@
 //! Match each need to a field on the visible chain.
 
+use crate::composition::driver_crate::DriverCrate;
+
 use std::collections::HashMap;
 
 use proc_macro2::{Span, TokenStream};
@@ -60,9 +62,9 @@ impl NeedType {
             match *step {
                 NeedStep::List(index) => {
                     for _ in 0..index {
-                        ty = quote!(<#ty as ::nitori_driver::nitori_hetero::list::NonEmpty>::Tail);
+                        ty = quote!(<#ty as #DriverCrate::nitori_hetero::list::NonEmpty>::Tail);
                     }
-                    ty = quote!(<#ty as ::nitori_driver::nitori_hetero::list::NonEmpty>::Head);
+                    ty = quote!(<#ty as #DriverCrate::nitori_hetero::list::NonEmpty>::Head);
                 }
                 NeedStep::Arg { word, index, len } => {
                     let name =
@@ -72,7 +74,7 @@ impl NeedType {
                     let output = &params[index];
                     declarations.extend(quote! {
                         trait #name { type Output; }
-                        impl<#(#params),*> #name for ::nitori_driver::need::#word<#(#params),*> {
+                        impl<#(#params),*> #name for #DriverCrate::need::#word<#(#params),*> {
                             type Output = #output;
                         }
                     });
@@ -121,6 +123,7 @@ impl NeedType {
         .replace('{', "{{")
         .replace('}', "}}");
         let span = diagnostic_span(need);
+        let driver = super::driver_crate::DriverPath::at(span);
         quote_spanned! {span=>
             {
                 #declarations
@@ -134,7 +137,7 @@ impl NeedType {
                     fn empty() -> Self::Value;
                 }
                 #[diagnostic::do_not_recommend]
-                impl EmptyContributionNeeds for ::nitori_driver::nitori_hetero::list::List0 {
+                impl EmptyContributionNeeds for #driver::nitori_hetero::list::List0 {
                     type Value = Self;
                     fn empty() -> Self { Self }
                 }
@@ -625,7 +628,7 @@ fn field(
                 _ => (
                     quote!(copy),
                     quote!(#prefix wakers.#name),
-                    quote!(::nitori_driver::need::ComponentWaker),
+                    quote!(#DriverCrate::need::ComponentWaker),
                 ),
             }
         }
@@ -643,12 +646,12 @@ fn field(
         ("Wakes", [priority]) if owner.is_none() => (
             quote!(copy),
             quote!(wakes),
-            quote!(::nitori_driver::need::WakeBox<'a, #priority>),
+            quote!(#DriverCrate::need::WakeBox<'a, #priority>),
         ),
         ("Clock", [clock]) if owner.is_none() => (
             quote!(ref),
             quote!(clock),
-            quote!(::nitori_driver::need::LentClock<#clock>),
+            quote!(#DriverCrate::need::LentClock<#clock>),
         ),
         ("Requests", [target]) if owner.is_none() => {
             let (word, args) = type_word(target)?;
@@ -673,7 +676,7 @@ fn field(
             (
                 quote!(copy),
                 quote!(#prefix requests),
-                quote!(::nitori_driver::need::RequestBox<'a, ::nitori_driver::request::NodeRequest<#root, #kind>>),
+                quote!(#DriverCrate::need::RequestBox<'a, #DriverCrate::request::NodeRequest<#root, #kind>>),
             )
         }
         _ => {

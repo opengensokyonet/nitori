@@ -1,5 +1,7 @@
 //! Generate a selection pass followed by disjoint row borrows.
 
+use crate::composition::driver_crate::DriverCrate;
+
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::Ident;
@@ -20,7 +22,7 @@ pub(super) fn top_position(
         .iter()
         .map(|selection| position(model, selection));
     if list {
-        quote!(::nitori_driver::nitori_hetero::List![#(#positions),*])
+        quote!(#DriverCrate::nitori_hetero::List![#(#positions),*])
     } else {
         quote!(#(#positions)*)
     }
@@ -38,26 +40,26 @@ fn position(model: &Model<'_>, selection: &Selection<'_>) -> TokenStream {
         } => {
             let route = member_route(model, *anchor, *member);
             let inside = position(model, need);
-            quote!(::nitori_driver::need::TreePosition<
-                <#route as ::nitori_driver::need::MemberRoute>::Shape, #inside
+            quote!(#DriverCrate::need::TreePosition<
+                <#route as #DriverCrate::need::MemberRoute>::Shape, #inside
             >)
         }
         Selection::At { need, .. } | Selection::Capability { need, .. } => {
             let inside = position(model, need);
-            quote!(::nitori_driver::need::TreePosition<::nitori_driver::need::Single, #inside>)
+            quote!(#DriverCrate::need::TreePosition<#DriverCrate::need::Single, #inside>)
         }
         Selection::Address(kind) => {
             let address = address_type(model, *kind);
-            quote!(::nitori_driver::need::AddressPosition<#address>)
+            quote!(#DriverCrate::need::AddressPosition<#address>)
         }
-        _ => quote!(::nitori_driver::need::EmptyPos),
+        _ => quote!(#DriverCrate::need::EmptyPos),
     }
 }
 
 fn address_type(model: &Model<'_>, kind: usize) -> TokenStream {
     let root = &model.composition.root;
     let kind = &model.nodes[kind].view.kind;
-    quote!(::nitori_driver::structure::KeyAddress<#root, #kind>)
+    quote!(#DriverCrate::structure::KeyAddress<#root, #kind>)
 }
 
 pub(in crate::composition) fn children<'a>(
@@ -78,7 +80,7 @@ pub(in crate::composition) fn edge_storage(
 ) -> TokenStream {
     let parent = &model.nodes[parent].view.kind;
     let child = &model.nodes[child].view.kind;
-    quote!(<#parent as ::nitori_driver::need::MemberStorage<#child>>::Storage)
+    quote!(<#parent as #DriverCrate::need::MemberStorage<#child>>::Storage)
 }
 
 pub(in crate::composition) fn member_route(
@@ -90,13 +92,13 @@ pub(in crate::composition) fn member_route(
         .chain(member)
         .take_while(|&index| index != anchor)
         .collect::<Vec<_>>();
-    let mut path = quote!(::nitori_driver::need::Here);
+    let mut path = quote!(#DriverCrate::need::Here);
     for child in route {
         let parent = model.nodes[child]
             .parent
             .expect("each route edge has a parent");
         let storage = edge_storage(model, parent, child);
-        path = quote!(::nitori_driver::need::Below<#storage, #path>);
+        path = quote!(#DriverCrate::need::Below<#storage, #path>);
     }
     path
 }
@@ -131,7 +133,7 @@ pub(super) fn projection(model: &Model<'_>, origin: usize, plan: &Plan<'_>) -> T
     let contexts = model.nodes.iter().enumerate().map(|(i, node)| {
         let kind = &node.view.kind;
         let var = kind_context(i);
-        quote!(let #var = ::nitori_driver::driver::kind_operation_context::<#composition, #kind, _>(&_contexts);)
+        quote!(let #var = #DriverCrate::driver::kind_operation_context::<#composition, #kind, _>(&_contexts);)
     });
     let context_only = plan.needs.iter().all(|need| {
         matches!(
@@ -140,11 +142,11 @@ pub(super) fn projection(model: &Model<'_>, origin: usize, plan: &Plan<'_>) -> T
         )
     });
     let values = list_value(values);
-    let values = quote!(::nitori_driver::need::LoanValues::into_view(#values));
+    let values = quote!(#DriverCrate::need::LoanValues::into_view(#values));
     if context_only {
         return quote! {
-            ::nitori_driver::structure::resolve_node(&root, at.route())?;
-            let _contexts = ::nitori_driver::driver::operation_context::<#composition>(context);
+            #DriverCrate::structure::resolve_node(&root, at.route())?;
+            let _contexts = #DriverCrate::driver::operation_context::<#composition>(context);
             #(#contexts)*
             Some(#values)
         };
@@ -171,8 +173,9 @@ pub(super) fn projection(model: &Model<'_>, origin: usize, plan: &Plan<'_>) -> T
             }
         }
     };
+    let driver = DriverCrate;
     quote! {
-        #(let mut #point_names = ::nitori_driver::driver::ProjectionVec::new();)*
+        #(let mut #point_names = #driver::driver::ProjectionVec::new();)*
         {
             let _node = &root;
             let _ancestors = [usize::MAX; #point_count];
@@ -180,10 +183,10 @@ pub(super) fn projection(model: &Model<'_>, origin: usize, plan: &Plan<'_>) -> T
         }
         let #origin_index = #origin_points.iter().position(|point| &point.0 == at)?;
         #(let #slots = #selections;)*
-        #(let mut #field_names = ::nitori_driver::driver::ProjectionVec::new();)*
-        #(let mut #waker_names = ::nitori_driver::driver::ProjectionVec::new();)*
+        #(let mut #field_names = #driver::driver::ProjectionVec::new();)*
+        #(let mut #waker_names = #driver::driver::ProjectionVec::new();)*
         #tree
-        let _contexts = ::nitori_driver::driver::operation_context::<#composition>(context);
+        let _contexts = #DriverCrate::driver::operation_context::<#composition>(context);
         #(#contexts)*
         Some(#values)
     }
@@ -191,13 +194,13 @@ pub(super) fn projection(model: &Model<'_>, origin: usize, plan: &Plan<'_>) -> T
 
 fn topology(model: &Model<'_>, kind: usize) -> TokenStream {
     let kind_ty = &model.nodes[kind].view.kind;
-    let mut address = quote!(::nitori_driver::structure::KeyAddress::<#kind_ty, #kind_ty>::here());
+    let mut address = quote!(#DriverCrate::structure::KeyAddress::<#kind_ty, #kind_ty>::here());
     let mut child = kind;
     while let Some(parent) = model.nodes[child].parent {
         let key = key_name(child);
         let parent_ty = &model.nodes[parent].view.kind;
         let child_ty = &model.nodes[child].view.kind;
-        address = quote!(::nitori_driver::structure::KeyAddress::<#parent_ty, #parent_ty>::below::<#child_ty, _, #kind_ty>(
+        address = quote!(#DriverCrate::structure::KeyAddress::<#parent_ty, #parent_ty>::below::<#child_ty, _, #kind_ty>(
             ::core::clone::Clone::clone(#key), #address
         ));
         child = parent;
@@ -214,7 +217,7 @@ fn topology(model: &Model<'_>, kind: usize) -> TokenStream {
         let visit = topology(model, child);
         let key = key_name(child);
         quote! {
-            for (#key, _node) in ::nitori_driver::driver::child_storage_ref::<#kind_ty, #child_ty, _, _>(&_node).iter() {
+            for (#key, _node) in #DriverCrate::driver::child_storage_ref::<#kind_ty, #child_ty, _, _>(&_node).iter() {
                 #visit
             }
         }
@@ -268,16 +271,16 @@ fn borrowed_rows(model: &Model<'_>, plan: &Plan<'_>, kind: usize) -> TokenStream
         let types = descendants.iter().map(|&child| {
             let ty = &model.nodes[child].view.kind;
             let storage = edge_storage(model, kind, child);
-            quote!(::nitori_driver::structure::ChildMut<'_, #storage, #ty, ::nitori_driver::call::PartsOf<#q>>)
+            quote!(#DriverCrate::structure::ChildMut<'_, #storage, #ty, #DriverCrate::call::PartsOf<#q>>)
         });
         let loops = descendants.iter().zip(&stores).map(|(&child, store)| {
             let visit = borrowed_rows(model, plan, child);
             quote!(for (_, _node) in #store.iter_mut() { #visit })
         });
         quote! {
-            let stores: ::nitori_driver::nitori_hetero::List![#(#types),*] =
-                ::nitori_driver::nitori_hetero::list::Sculpt::sculpt(_node.children.into_mut()).selected;
-            let ::nitori_driver::nitori_hetero::list_pat![#(#stores),*] = stores;
+            let stores: #DriverCrate::nitori_hetero::List![#(#types),*] =
+                #DriverCrate::nitori_hetero::list::Sculpt::sculpt(_node.children.into_mut()).selected;
+            let #DriverCrate::nitori_hetero::list_pat![#(#stores),*] = stores;
             #(#loops)*
         }
     };
@@ -338,7 +341,7 @@ fn select(
             };
             quote! {{
                 let address = #selector(&root, #current[#index].0.route());
-                let #at = ::nitori_driver::driver::expect_live_plan::<#target_kind, __NitoriPlan, _>(
+                let #at = #DriverCrate::driver::expect_live_plan::<#target_kind, __NitoriPlan, _>(
                     #targets.iter().position(|point| point.0 == address), #locator
                 );
                 #(#guards)*
@@ -356,12 +359,12 @@ fn select(
             let mut nested = members.to_vec();
             nested.push((*member, selected.clone()));
             let inside = select(model, need, *member, &selected, &nested);
-            let mut keys = quote!(::nitori_driver::nitori_hetero::list::List0);
-            let mut path = quote!(::nitori_driver::need::Here);
+            let mut keys = quote!(#DriverCrate::nitori_hetero::list::List0);
+            let mut path = quote!(#DriverCrate::need::Here);
             for child in model.chain(*member).take_while(|index| index != anchor) {
                 let parent = model.nodes[child].parent.expect("route has an edge");
                 let storage = edge_storage(model, parent, child);
-                path = quote!(::nitori_driver::need::Below<#storage, #path>);
+                path = quote!(#DriverCrate::need::Below<#storage, #path>);
                 let rows = points(child);
                 keys = quote!(<#path>::prepend_key(&#rows[point.1[#child]].2, #keys));
             }
@@ -374,7 +377,7 @@ fn select(
             };
             quote! {{
                 let anchor = #current[#index].1[#anchor];
-                let mut result = ::nitori_driver::driver::ProjectionVec::new();
+                let mut result = #DriverCrate::driver::ProjectionVec::new();
                 for (#selected, point) in #members_rows.iter().enumerate() {
                     if point.1[#anchor] == anchor {
                         result.push((#keys, #inside, #own));
@@ -395,7 +398,7 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>, index: &Ident) -> TokenS
                 Borrow::Exclusive => {
                     let kind = &model.nodes[column.kind].view.kind;
                     let component = model.nodes[column.kind].components[column.slot].ty;
-                    quote!(::nitori_driver::driver::expect_live_plan::<#kind, __NitoriPlan, _>(
+                    quote!(#DriverCrate::driver::expect_live_plan::<#kind, __NitoriPlan, _>(
                         #name[#index].take(), ::core::concat!("exclusive projection of `", ::core::stringify!(#component), "`")
                     ))
                 }
@@ -450,7 +453,7 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>, index: &Ident) -> TokenS
             let path = member_route(model, *anchor, *member);
             let selected = format_ident!("_member");
             let output = materialize(model, need, &selected);
-            quote!(<#path as ::nitori_driver::need::MemberRoute>::collect(
+            quote!(<#path as #DriverCrate::need::MemberRoute>::collect(
                 #index.into_iter().map(|(keys, #selected, own)| (keys, #output, own))
             ))
         }
@@ -459,14 +462,14 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>, index: &Ident) -> TokenS
 
 pub(super) fn lent_clock(clock: &TokenStream) -> TokenStream {
     quote!({
-        let clock: &::nitori_driver::need::LentClock<#clock> = _context_0.clock;
+        let clock: &#DriverCrate::need::LentClock<#clock> = _context_0.clock;
         clock
     })
 }
 
 pub(super) fn wake_box(priority: &TokenStream) -> TokenStream {
     quote!({
-        let wakes: ::nitori_driver::need::WakeBox<'_, #priority> = _context_0.wakes;
+        let wakes: #DriverCrate::need::WakeBox<'_, #priority> = _context_0.wakes;
         wakes
     })
 }
@@ -487,9 +490,9 @@ pub(super) fn assemble(
     value: TokenStream,
 ) -> TokenStream {
     let position = position(model, selection);
-    quote!(<#ty as ::nitori_driver::capability::Capability>::assemble::<#position>(#value))
+    quote!(<#ty as #DriverCrate::capability::Capability>::assemble::<#position>(#value))
 }
 
 pub(super) fn waker(slot: usize, node: &Ident) -> TokenStream {
-    quote!(::nitori_driver::driver::waker_source(&#node).component_at(#slot))
+    quote!(#DriverCrate::driver::waker_source(&#node).component_at(#slot))
 }

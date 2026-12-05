@@ -1,5 +1,7 @@
 //! Emit the current named-plan DSL, with field names assigned by the composition.
 
+use crate::composition::driver_crate::DriverCrate;
+
 use std::collections::{HashMap, HashSet};
 
 use proc_macro2::TokenStream;
@@ -18,10 +20,10 @@ pub(super) fn list_value(values: impl IntoIterator<Item = TokenStream>) -> Token
     let values: Vec<_> = values.into_iter().collect();
     // The leading segment holds the remainder; every following segment holds seven.
     values.rchunks(7).fold(
-        quote!(::nitori_driver::nitori_hetero::list::List0),
+        quote!(#DriverCrate::nitori_hetero::list::List0),
         |tail, items| {
             let shape = format_ident!("List{}", items.len());
-            quote!(::nitori_driver::nitori_hetero::list::#shape(#(#items,)* #tail))
+            quote!(#DriverCrate::nitori_hetero::list::#shape(#(#items,)* #tail))
         },
     )
 }
@@ -81,6 +83,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
         .map(|budget| quote!(budget [#budget]));
     let pack = format_ident!("{q}Pack");
     let tables = format_ident!("{q}Tables");
+    let view_scope = DriverCrate::is_overridden().then(|| quote!(view_scope [__NitoriScope = #q]));
 
     let mut callbacks = advanced::locator_helpers(model);
     let mut view_fields = Vec::new();
@@ -173,7 +176,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
         let table = format_ident!("kind_{index}");
         let plans = node.components.iter().map(|component| &component.plan);
         let handler = node.handler.map_or_else(
-            || quote!(::nitori_driver::call::NoNeeds),
+            || quote!(#DriverCrate::call::NoNeeds),
             |handler| quote!(#handler),
         );
         let build = node.parent.map(|_| {
@@ -216,12 +219,12 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
                 }
                 slot_components.push((ty, head));
                 view_fields.push(quote! {
-                    impl<'a> ::nitori_driver::driver::ViewField<#ty> for #view<'a> {
+                    impl<'a> #DriverCrate::driver::ViewField<#ty> for #view<'a> {
                         type Field = &'a mut #ty;
                         fn into_field(self) -> Self::Field { self.#path #field }
                         fn field(&self) -> &#ty { self.#path #field }
                         fn field_mut(&mut self) -> &mut #ty { self.#path #field }
-                        fn waker(&self) -> ::nitori_driver::need::ComponentWaker {
+                        fn waker(&self) -> #DriverCrate::need::ComponentWaker {
                             self.#path wakers.#field
                         }
                     }
@@ -229,7 +232,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
             }
         }
         for (index, (ty, head)) in slot_components.into_iter().enumerate() {
-            let slot_number = crate::bits_with_width(index as u64, slot_width);
+            let slot_number = crate::bits_with_width(index as u64, slot_width, &DriverCrate);
             let slot_type = &slot_types[index];
             let select = if head.is_some_and(|head| head_counts[head] > 1) {
                 // Different spellings may resolve to the same type. Select
@@ -241,14 +244,14 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
                         quote!(_)
                     }
                 });
-                quote!(let ::nitori_driver::nitori_hetero::list_pat![#(#patterns),*] = slots;)
+                quote!(let #DriverCrate::nitori_hetero::list_pat![#(#patterns),*] = slots;)
             } else {
                 quote!(let slot: &mut #slot_type =
-                    ::nitori_driver::nitori_hetero::list::Lookup::get_mut(slots);)
+                    #DriverCrate::nitori_hetero::list::Lookup::get_mut(slots);)
             };
             view_fields.push(quote! {
-                impl<'a> ::nitori_driver::driver::ViewFieldSlot<#ty> for #view<'a> {
-                    type Index = ::nitori_driver::driver::ViewFieldIndex<#slot_number>;
+                impl<'a> #DriverCrate::driver::ViewFieldSlot<#ty> for #view<'a> {
+                    type Index = #DriverCrate::driver::ViewFieldIndex<#slot_number>;
                     fn take_field(slots: &mut Self::Slots) -> Self::Field {
                         #select
                         slot.take().expect("the requested view field occurs once in the selection")
@@ -258,8 +261,8 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
         }
         let slot_values = list_value(slot_values);
         view_fields.push(quote! {
-            impl<'a> ::nitori_driver::driver::ViewFieldSlots for #view<'a> {
-                type Slots = ::nitori_driver::nitori_hetero::List![#(#slot_types),*];
+            impl<'a> #DriverCrate::driver::ViewFieldSlots for #view<'a> {
+                type Slots = #DriverCrate::nitori_hetero::List![#(#slot_types),*];
                 fn into_field_slots(self) -> Self::Slots {
                     #slot_values
                 }
@@ -269,12 +272,12 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
                 ///
                 /// List distinct component types in the desired order. Each type follows the
                 /// same nearest-node and ambiguity rules as `ViewField`.
-                #view_visibility fn into_fields<L: ::nitori_driver::driver::SelectViewFields<Self>>(
+                #view_visibility fn into_fields<L: #DriverCrate::driver::SelectViewFields<Self>>(
                     self,
                 ) -> L::Fields
-                where L::Indices: ::nitori_driver::driver::DistinctViewFields
+                where L::Indices: #DriverCrate::driver::DistinctViewFields
                 {
-                    L::select(&mut ::nitori_driver::driver::ViewFieldSlots::into_field_slots(self))
+                    L::select(&mut #DriverCrate::driver::ViewFieldSlots::into_field_slots(self))
                 }
             }
         });
@@ -300,11 +303,12 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
     let root_view = child_views.remove(0);
     let kinds = model.nodes.iter().map(|node| &node.view.kind);
     let views_span = model.composition.views_span;
+    let driver = super::driver_crate::DriverPath::at(views_span);
     let check_view_order = quote_spanned! { views_span =>
         const _: () = <
-            ::nitori_driver::nitori_hetero::List![#(#kinds),*]
-            as ::nitori_driver::call::__pack::ViewsInPreorder<
-                <#root as ::nitori_driver::call::__pack::AllKinds>::Kinds
+            #driver::nitori_hetero::List![#(#kinds),*]
+            as #driver::call::__pack::ViewsInPreorder<
+                <#root as #driver::call::__pack::AllKinds>::Kinds
             >
         >::CHECK;
     };
@@ -313,14 +317,15 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
         #check_view_order
         #external_facts
         #(#callbacks)*
-        ::nitori_driver::__compose_registered! {
-            impl for #q: #root, ::nitori_driver::nitori_hetero::List![#(#parts),*], #clock, #priority #contributions;
+        #DriverCrate::__compose_registered! {
+            impl for #q: #root, #DriverCrate::nitori_hetero::List![#(#parts),*], #clock, #priority #contributions;
             #root_view
             #visibility operations #operation_set { #(#operation_refs,)* }
             node_views { #(#child_views)* }
             component_rows #visibility #layout { #(#rows)* }
             kind_tables #visibility #pack, #tables { #(#kind_tables),* }
             root_build [#root_build]
+            #view_scope
             #budget
         }
         #(#view_fields)*
@@ -349,8 +354,8 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
         let plan = &component.plan;
         let marker: Type = syn::parse_quote!(#plan);
         let needs = answer(model, answers, ty, NeedsFor::Component { owner, kind })?;
-        let base = quote!(<#ty as ::nitori_driver::component::Component<
-            #owner, ::nitori_driver::call::PartsOf<#q>, #kind
+        let base = quote!(<#ty as #DriverCrate::component::Component<
+            #owner, #DriverCrate::call::PartsOf<#q>, #kind
         >>::Needs);
         let vis = &model.nodes[0].view.visibility;
         helpers.push(quote! {
@@ -376,7 +381,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
     for (slot, call) in node.calls.iter().enumerate() {
         let prefix = format_ident!("{view}Call{slot}");
         let needs = answer(model, answers, call, NeedsFor::Call(kind))?;
-        let base = quote!(<#call as ::nitori_driver::call::CallKind<#q, #kind>>::Needs);
+        let base = quote!(<#call as #DriverCrate::call::CallKind<#q, #kind>>::Needs);
         if advanced::uses_tree(model, index, &needs) {
             helpers.extend(batch.expand(|| {
                 advanced::binding(model, answers, index, &needs, &base, &quote!(#call))
@@ -398,7 +403,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
         let needs = answer(model, answers, handler, NeedsFor::Handler(kind))?;
         let priority = &model.composition.priority;
         let base =
-            quote!(<#handler as ::nitori_driver::request::HandleRequest<#kind, #priority>>::Needs);
+            quote!(<#handler as #DriverCrate::request::HandleRequest<#kind, #priority>>::Needs);
         if advanced::uses_tree(model, index, &needs) {
             helpers.extend(batch.expand(|| {
                 advanced::binding(model, answers, index, &needs, &base, &quote!(#handler))
@@ -430,7 +435,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
         } else {
             format_ident!("NodeEnding")
         };
-        let point_type = syn::parse_quote!(::nitori_driver::react::#point<#kind>);
+        let point_type = syn::parse_quote!(#DriverCrate::react::#point<#kind>);
         let inputs = reactions
             .iter()
             .map(|reaction| answer(model, answers, reaction, NeedsFor::Reaction(&point_type)))
@@ -442,8 +447,8 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
             let mut branches = Vec::new();
             for (slot, (reaction, needs)) in reactions.iter().zip(inputs).enumerate() {
                 let marker = format_ident!("{runner}Binding{slot}");
-                let base = quote!(<#reaction as ::nitori_driver::react::Reaction<
-                    ::nitori_driver::react::#point<#kind>
+                let base = quote!(<#reaction as #DriverCrate::react::Reaction<
+                    #DriverCrate::react::#point<#kind>
                 >>::Needs);
                 if let Some(binding) = batch.expand(|| {
                     advanced::binding(model, answers, index, &needs, &base, &quote!(#marker))
@@ -542,11 +547,11 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
         borrows_parent |= parent;
         let values = list_value(values);
         let constructor = quote! {
-            <#ty as ::nitori_driver::component::Build<
-                #owner, ::nitori_driver::call::PartsOf<#q>, #kind
-            >>::build::<::nitori_driver::need::EmptyPos>(
+            <#ty as #DriverCrate::component::Build<
+                #owner, #DriverCrate::call::PartsOf<#q>, #kind
+            >>::build::<#DriverCrate::need::EmptyPos>(
                 _start, #own, args,
-                ::nitori_driver::need::LoanValues::into_view(#values),
+                #DriverCrate::need::LoanValues::into_view(#values),
             )
         };
         let construction = match &step.fields {
@@ -559,8 +564,8 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
                 let fields = outputs.iter().map(|component| &component.field);
                 let types = outputs.iter().map(|component| component.ty);
                 quote! {
-                    let ::nitori_driver::nitori_hetero::list_pat![#(#fields),*]:
-                        ::nitori_driver::nitori_hetero::List![#(#types),*] = #constructor;
+                    let #DriverCrate::nitori_hetero::list_pat![#(#fields),*]:
+                        #DriverCrate::nitori_hetero::List![#(#types),*] = #constructor;
                 }
             }
         };
@@ -569,7 +574,7 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
     }
     let fields = node.components.iter().map(|component| &component.field);
     let row = quote! {
-        let ::nitori_driver::nitori_hetero::list_pat![#(#own_args),*] = args;
+        let #DriverCrate::nitori_hetero::list_pat![#(#own_args),*] = args;
         #(#constructors)*
         #storage::from_fields(#(#fields),*)
     };
@@ -578,9 +583,10 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
     }
     let mut ancestors = Vec::new();
     let path = route(model, index);
-    let lookup = (uses_key || borrows_parent).then(|| {
-        let needed = if uses_key { path.len() } else { path.len() - 1 };
-        let steps = path.iter().take(needed).enumerate().map(|(depth, &(parent, child))| {
+    let lookup =
+        (uses_key || borrows_parent).then(|| {
+            let needed = if uses_key { path.len() } else { path.len() - 1 };
+            let steps = path.iter().take(needed).enumerate().map(|(depth, &(parent, child))| {
             let parent = &model.nodes[parent].view.kind;
             let child = &model.nodes[child].view.kind;
             let final_step = depth == path.len() - 1;
@@ -594,29 +600,29 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
                 TokenStream::new()
             };
             quote! {
-                let step = ::nitori_driver::driver::child_key_step::<#parent, #child, _>(route)?;
+                let step = #DriverCrate::driver::child_key_step::<#parent, #child, _>(route)?;
                 let route = step.below;
                 #bind_key
             }
         }).collect::<Vec<_>>();
-        quote! {
-            let route = _at.route();
-            #(#steps)*
-            let _ = route;
-        }
-    });
+            quote! {
+                let route = _at.route();
+                #(#steps)*
+                let _ = route;
+            }
+        });
     let parent_view = if borrows_parent && let Some(parent) = node.parent {
         let parent = &model.nodes[parent].view.kind;
         let ancestor = ancestors.iter().rev().fold(
-            quote!(::nitori_driver::structure::KeyAddress::<#parent, #parent>::here()),
+            quote!(#DriverCrate::structure::KeyAddress::<#parent, #parent>::here()),
             |address, (kind, child, key)| quote! {
-                ::nitori_driver::structure::KeyAddress::<#kind, #kind>::below::<#child, _, #parent>(
+                #DriverCrate::structure::KeyAddress::<#kind, #kind>::below::<#child, _, #parent>(
                     ::core::clone::Clone::clone(#key), #address,
                 )
             },
         );
         quote! {
-            let build_view = <#q as ::nitori_driver::driver::OperationView<#parent>>::view(_root, &#ancestor, _context)?;
+            let build_view = <#q as #DriverCrate::driver::OperationView<#parent>>::view(_root, &#ancestor, _context)?;
         }
     } else {
         TokenStream::new()
