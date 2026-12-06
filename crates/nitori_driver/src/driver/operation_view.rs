@@ -75,11 +75,11 @@ macro_rules! __compose_root_view {
             $($remaining)*
         );
     };
-    (@collect [stored [$parts:ty; $layout:ident; $vis:vis $storage:ident; $kind:ty]]
+    (@collect [stored [$gen:tt; $parts:ty; $layout:ty; $vis:vis $storage:ident; $kind:ty]]
         [$([$($name:ident: $ty:ty),*])*];
     ) => {
         $crate::__compose_component_row!(
-            $parts; $layout; $vis $storage; $kind;
+            $gen; $parts; $layout; $vis $storage; $kind;
             $([$($name: $ty),*]),*
         );
     };
@@ -87,11 +87,17 @@ macro_rules! __compose_root_view {
         $crate::__compose_child_view!(@bind $definition $rows);
     };
     (
-        @collect [$q:ty; $root:ty; $vis:vis $view:ident; $wakers:ident; $storage:ident; [$($scope:ident = $scope_ty:ty)?]]
+        @collect [
+            [[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_args_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]];
+            $q:ty; $root:ty; $vis:vis $view:ident; $wakers:ident; $storage:ident; [$($scope:ident = $scope_ty:ty)?]
+        ]
         [$([$($name:ident: $ty:ty),*])*];
     ) => {
         /// An external operation's view of the root.
-        $vis struct $view<'a $(, $scope = $scope_ty)?> {
+        $vis struct $view<'a $($g_decl_lead)* $(, $scope = $scope_ty)?>
+        where $($g_where)*
+        {
+            __nitori_gen: ::core::marker::PhantomData<fn() -> $g_end>,
             $(__nitori_scope: ::core::marker::PhantomData<fn() -> $scope>,)?
             $($(#[doc = concat!("Borrows the `", stringify!($name), "` component.")]
                 $name: &'a mut $ty,)*)*
@@ -111,8 +117,10 @@ macro_rules! __compose_root_view {
                 $name: $crate::need::ComponentWaker,)*)*
         }
 
-        impl $crate::driver::OperationView<$root> for $q {
-            type View<'a> = $view<'a>;
+        impl<$($g_decl_trail)*> $crate::driver::OperationView<$root> for $q
+        where $($g_where)*
+        {
+            type View<'a> = $view<'a $($g_args_lead)*>;
 
             fn view<'a>(
                 root: $crate::call::RootMut<'a, Self>,
@@ -127,7 +135,9 @@ macro_rules! __compose_root_view {
             }
         }
 
-        impl<'a> $view<'a> {
+        impl<'a $($g_decl_lead)*> $view<'a $($g_args_lead)*>
+        where $($g_where)*
+        {
             const __WANTS_KEY: bool = false;
 
             #[doc(hidden)]
@@ -149,6 +159,7 @@ macro_rules! __compose_root_view {
                 };
                 let $crate::driver::RootContext { clock, wakes, requests } = context;
                 Self {
+                    __nitori_gen: ::core::marker::PhantomData,
                     $(__nitori_scope: ::core::marker::PhantomData::<fn() -> $scope_ty>,)?
                     $($($name,)*)*
                     clock, wakes, requests, wakers,

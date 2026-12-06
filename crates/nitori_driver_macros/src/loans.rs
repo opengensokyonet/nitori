@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{
-    Error, Ident, Result, Token, Type, Visibility, braced, bracketed,
+    Error, GenericParam, Generics, Ident, Result, Token, Type, Visibility, WhereClause, braced,
+    bracketed,
     ext::IdentExt,
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
@@ -14,6 +15,7 @@ use syn::{
 struct Input {
     visibility: Visibility,
     union: Ident,
+    generics: Generics,
     source: Source,
     branches: Vec<Branch>,
 }
@@ -60,6 +62,7 @@ impl Parse for Input {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         let visibility = input.parse()?;
         let union = input.parse()?;
+        let mut generics: Generics = input.parse()?;
         let source;
         bracketed!(source in input);
         let ty = if source.peek(Token![@]) {
@@ -69,6 +72,9 @@ impl Parse for Input {
         } else {
             Source::View(source.parse()?)
         };
+        if input.peek(Token![where]) {
+            generics.where_clause = Some(input.parse::<WhereClause>()?);
+        }
         let branches;
         braced!(branches in input);
         let mut parsed = Vec::new();
@@ -78,6 +84,7 @@ impl Parse for Input {
         Ok(Self {
             visibility,
             union,
+            generics,
             source: ty,
             branches: parsed,
         })
@@ -281,10 +288,47 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
     let Input {
         visibility,
         union,
+        generics,
         source: source_ty,
         branches,
     } = syn::parse2(input)?;
     let (columns, positions) = columns_of(&branches)?;
+    let decl_params: Vec<_> = generics.params.iter().collect();
+    let type_args: Vec<_> = generics
+        .params
+        .iter()
+        .map(|param| match param {
+            GenericParam::Type(ty) => {
+                let ident = &ty.ident;
+                quote!(#ident)
+            }
+            GenericParam::Const(konst) => {
+                let ident = &konst.ident;
+                quote!(#ident)
+            }
+            GenericParam::Lifetime(lt) => {
+                let lt = &lt.lifetime;
+                quote!(#lt)
+            }
+        })
+        .collect();
+    let phantom_types: Vec<_> = generics
+        .params
+        .iter()
+        .filter_map(|param| match param {
+            GenericParam::Type(ty) => {
+                let ident = &ty.ident;
+                Some(quote!(#ident))
+            }
+            _ => None,
+        })
+        .collect();
+    let phantom_ty = if phantom_types.is_empty() {
+        quote!(&'a ())
+    } else {
+        quote!((&'a (), fn() -> (#(#phantom_types,)*)))
+    };
+    let where_clause = &generics.where_clause;
     let compatibility_type = matches!(source_ty, Source::Project(_)).then(
         || quote!(#[allow(dead_code, reason = "the direct projection can bypass this loan type")]),
     );
@@ -346,7 +390,7 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
                 quote!(#binding: #value)
             });
             Some(quote! {
-                impl<'a> #view<'a> {
+                impl<'a #(, #decl_params)*> #view<'a #(, #type_args)*> #where_clause {
                     #[doc(hidden)]
                     pub fn __project_view(#source: #source_type) -> Self {
                         Self { #(#initializers,)* #lifetime: ::core::marker::PhantomData }
@@ -359,12 +403,12 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
         quote! {
             /// Fields borrowed by one declared branch.
             #compatibility_type
-            #visibility struct #view<'a> {
+            #visibility struct #view<'a #(, #decl_params)*> #where_clause {
                 #(
                     #[doc = concat!("Borrows `", stringify!(#names), "`.")]
                     pub #names: #types,
                 )*
-                #lifetime: ::core::marker::PhantomData<&'a ()>,
+                #lifetime: ::core::marker::PhantomData<#phantom_ty>,
             }
             #projection
         }
@@ -396,7 +440,7 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
         });
         quote! {
             #[doc = concat!("Borrows the fields of `", stringify!(#method), "`.")]
-            pub fn #method(&mut self) -> #view<'_> {
+            pub fn #method(&mut self) -> #view<'_ #(, #type_args)*> {
                 #view { #(#split,)* #lifetime: ::core::marker::PhantomData }
             }
         }
@@ -404,12 +448,12 @@ pub(crate) fn expand(input: TokenStream) -> Result<TokenStream> {
     Ok(quote! {
         /// The fields shared by the declared branches of an operation.
         #compatibility_type
-        #visibility struct #union<'a> {
+        #visibility struct #union<'a #(, #decl_params)*> #where_clause {
             #(#names: #types,)*
-            #union_lifetime: ::core::marker::PhantomData<&'a ()>,
+            #union_lifetime: ::core::marker::PhantomData<#phantom_ty>,
         }
 
-        impl<'a> #union<'a> {
+        impl<'a #(, #decl_params)*> #union<'a #(, #type_args)*> #where_clause {
             #from_source
 
             /// Borrows exactly the fields used by this plan.

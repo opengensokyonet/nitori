@@ -64,6 +64,7 @@ pub fn handle_named_request<Q, D, O>(
 #[macro_export]
 macro_rules! __compose_kind_tables {
     (
+        gen [[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_args_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]];
         $q:ty; root [$root_plan:ty]; $vis:vis $pack:ident, $tables:ident {
             $first:ident: $head:ty
                 [$head_start:ty, $head_end:ty]
@@ -85,14 +86,18 @@ macro_rules! __compose_kind_tables {
             end: End,
         }
 
-        $crate::__compose_kind_tables!(@request_storage [$tables $head]; [$first: $head] $([$field: $kind])*);
+        $crate::__compose_kind_tables!(
+            @request_storage [[$($g_decl_trail)*] [$($g_decl_lead)*] [$($g_where)*] [$g_end]] [$tables $head];
+            [$first: $head] $([$field: $kind])*
+        );
 
         /// Positions proved for the kinds of this composition.
         $vis struct $pack<P>(::core::marker::PhantomData<fn() -> P>);
 
         impl $pack<()> {
             #[allow(non_camel_case_types, clippy::too_many_arguments)]
-            fn __from_kinds<$first, $($field),*>(
+            fn __from_kinds<$($g_decl_trail)* $first, $($field),*>(
+                _: ::core::marker::PhantomData<$q>,
                 _: ::core::marker::PhantomData<$first>,
                 $(_: ::core::marker::PhantomData<$field>,)*
             ) -> ::core::marker::PhantomData<(
@@ -100,6 +105,7 @@ macro_rules! __compose_kind_tables {
                 $crate::__compose_kind_tables!(@table_type [$q; $tables]; [$first: $head] $([$field: $kind])*),
             )>
             where
+                $($g_where)*
                 $first: $crate::call::__pack::KindOps<$q, $crate::call::__pack::Desc<$head>>,
                 $($field: $crate::call::__pack::KindOps<$q, $crate::call::__pack::Desc<$kind>>,)*
             {
@@ -109,11 +115,12 @@ macro_rules! __compose_kind_tables {
 
         macro_rules! $pack {
             (@requests) => {
-                $crate::__compose_kind_tables!(@request_type [$tables $head]; [$first: $head] $([$field: $kind])*)
+                $crate::__compose_kind_tables!(@request_type [$tables $head, $g_end]; [$first: $head] $([$field: $kind])*)
             };
             () => {{
                 $crate::call::__pack::check_composition::<$q>();
                 $pack::__from_kinds(
+                    ::core::marker::PhantomData::<$q>,
                     $crate::__compose_kind_tables!(@proof $q; [$head] [$head_start, $head_end]
                         [$head_handler] [$($head_component),*] [$root_plan]),
                     $($crate::__compose_kind_tables!(@proof $q; [$kind] [$start, $end]
@@ -123,10 +130,11 @@ macro_rules! __compose_kind_tables {
         }
 
         #[allow(non_camel_case_types)]
-        impl<$first, $($field),*> $crate::call::__pack::PackList<
+        impl<$($g_decl_trail)* $first, $($field),*> $crate::call::__pack::PackList<
             $q, $crate::nitori_hetero::List![$head $(, $kind)*]
         > for $pack<$crate::nitori_hetero::List![$first $(, $field)*]>
         where
+            $($g_where)*
             $first: $crate::call::__pack::KindOps<$q, $crate::call::__pack::Desc<$head>>,
             $($field: $crate::call::__pack::KindOps<$q, $crate::call::__pack::Desc<$kind>>,)*
         {
@@ -168,10 +176,11 @@ macro_rules! __compose_kind_tables {
         }
 
         #[allow(non_camel_case_types)]
-        impl<$first, $($field),*> $crate::call::__pack::HandleRequests<
+        impl<$($g_decl_trail)* $first, $($field),*> $crate::call::__pack::HandleRequests<
             $q, $crate::nitori_hetero::List![$head $(, $kind)*]
         > for $pack<$crate::nitori_hetero::List![$first $(, $field)*]>
         where
+            $($g_where)*
             $first: $crate::call::__pack::KindOps<$q, $crate::call::__pack::Desc<$head>>,
             $($field: $crate::call::__pack::KindOps<$q, $crate::call::__pack::Desc<$kind>>,)*
         {
@@ -222,40 +231,46 @@ macro_rules! __compose_kind_tables {
             _ => {},
         }
     }};
-    (@request_type [$tables:ident $root:ty]; $([$field:ident: $kind:ty])+) => {
+    (@request_type [$tables:ident $root:ty, $g_end:ty]; $([$field:ident: $kind:ty])+) => {
         $tables<
             $($crate::call::__pack::RequestList<$crate::request::NodeRequest<$root, $kind>>,)*
-            (),
+            $g_end,
         >
     };
-    (@request_storage [$tables:ident $root:ty]; [$first:ident: $first_kind:ty] $([$field:ident: $kind:ty])*) => {
-        impl $crate::call::__pack::RootRequestStorage<$root> for
-            $crate::__compose_kind_tables!(@request_type [$tables $root]; [$first: $first_kind] $([$field: $kind])*)
+    (@request_storage [[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]] [$tables:ident $root:ty]; [$first:ident: $first_kind:ty] $([$field:ident: $kind:ty])*) => {
+        impl<$($g_decl_trail)*> $crate::call::__pack::RootRequestStorage<$root> for
+            $crate::__compose_kind_tables!(@request_type [$tables $root, $g_end]; [$first: $first_kind] $([$field: $kind])*)
+        where $($g_where)*
         {
             fn root_box(&mut self) -> &mut $crate::call::__pack::RequestList<$crate::request::NodeRequest<$root, $root>> {
                 &mut self.$first
             }
         }
 
-        $crate::__compose_kind_tables!(@request_body [$tables $root]; [$first: $first_kind] $([$field: $kind])*);
+        $crate::__compose_kind_tables!(
+            @request_body [[$($g_decl_trail)*] [$($g_decl_lead)*] [$($g_where)*] [$g_end]] [$tables $root];
+            [$first: $first_kind] $([$field: $kind])*
+        );
     };
-    (@request_body [$tables:ident $root:ty]; $([$field:ident: $kind:ty])+) => {
-        impl $crate::call::__pack::RequestStorage<$root> for
-            $crate::__compose_kind_tables!(@request_type [$tables $root]; $([$field: $kind])+)
+    (@request_body [[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]] [$tables:ident $root:ty]; $([$field:ident: $kind:ty])+) => {
+        impl<$($g_decl_trail)*> $crate::call::__pack::RequestStorage<$root> for
+            $crate::__compose_kind_tables!(@request_type [$tables $root, $g_end]; $([$field: $kind])+)
+        where $($g_where)*
         {
-            type Loans<'a> = $crate::__compose_kind_tables!(@loans ['a $tables $root]; $([$field: $kind])+);
+            type Loans<'a> = $crate::__compose_kind_tables!(@loans ['a $tables $root, $g_end]; $([$field: $kind])+);
 
             fn empty() -> Self {
-                Self { $($field: ::core::default::Default::default(),)* end: () }
+                Self { $($field: ::core::default::Default::default(),)* end: ::core::default::Default::default() }
             }
 
             fn borrow_requests<'a>(&'a mut self, order: &'a ::core::cell::Cell<u64>) -> Self::Loans<'a> {
-                $tables { $($field: self.$field.lend(order),)* end: () }
+                $tables { $($field: self.$field.lend(order),)* end: ::core::default::Default::default() }
             }
         }
 
-        impl $crate::call::__pack::RequestQueues<$root> for
-            $crate::__compose_kind_tables!(@request_type [$tables $root]; $([$field: $kind])+)
+        impl<$($g_decl_trail)*> $crate::call::__pack::RequestQueues<$root> for
+            $crate::__compose_kind_tables!(@request_type [$tables $root, $g_end]; $([$field: $kind])+)
+        where $($g_where)*
         {
             fn enqueue_all(&mut self, kind: usize, out: &mut $crate::call::__pack::QueueOrder) {
                 #[allow(non_camel_case_types)]
@@ -275,27 +290,34 @@ macro_rules! __compose_kind_tables {
 
         }
 
-        $crate::__compose_kind_tables!(@request_access [$tables $root] [$([$field: $kind])+]; $([$field: $kind])+);
+        $crate::__compose_kind_tables!(
+            @request_access [[$($g_decl_lead)*] [$($g_where)*] [$g_end]] [$tables $root] [$([$field: $kind])+];
+            $([$field: $kind])+
+        );
     };
-    (@loans [$loan:lifetime $tables:ident $root:ty]; $([$field:ident: $kind:ty])+) => {
+    (@loans [$loan:lifetime $tables:ident $root:ty, $g_end:ty]; $([$field:ident: $kind:ty])+) => {
         $tables<
             $($crate::need::RequestBox<$loan, $crate::request::NodeRequest<$root, $kind>>,)*
-            (),
+            $g_end,
         >
     };
-    (@loans [$loan:lifetime $tables:ident $root:ty]; [$([$field:ident: $kind:ty])+]) => {
-        $crate::__compose_kind_tables!(@loans [$loan $tables $root]; $([$field: $kind])+)
+    (@loans [$loan:lifetime $tables:ident $root:ty, $g_end:ty]; [$([$field:ident: $kind:ty])+]) => {
+        $crate::__compose_kind_tables!(@loans [$loan $tables $root, $g_end]; $([$field: $kind])+)
     };
-    (@request_access [$tables:ident $root:ty] $all:tt; $([$field:ident: $kind:ty])+) => {
+    (@request_access $gen:tt [$tables:ident $root:ty] $all:tt; $([$field:ident: $kind:ty])+) => {
         $(
-            impl<'a> $crate::call::__pack::RequestAt<'a, $root, $kind, ()> for
-                $crate::__compose_kind_tables!(@loans ['a $tables $root]; $all)
-            {
-                fn request_at(&self) -> $crate::need::RequestBox<'a, $crate::request::NodeRequest<$root, $kind>> {
-                    self.$field
-                }
-            }
+            $crate::__compose_kind_tables!(@request_access_one $gen [$tables $root] $all [$field: $kind]);
         )+
+    };
+    (@request_access_one [[$($g_decl_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]] [$tables:ident $root:ty] $all:tt [$field:ident: $kind:ty]) => {
+        impl<'a $($g_decl_lead)*> $crate::call::__pack::RequestAt<'a, $root, $kind, ()> for
+            $crate::__compose_kind_tables!(@loans ['a $tables $root, $g_end]; $all)
+        where $($g_where)*
+        {
+            fn request_at(&self) -> $crate::need::RequestBox<'a, $crate::request::NodeRequest<$root, $kind>> {
+                self.$field
+            }
+        }
     };
 
 }

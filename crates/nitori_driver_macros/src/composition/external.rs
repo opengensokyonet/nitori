@@ -48,13 +48,15 @@ fn unique<V>(entries: impl IntoIterator<Item = (String, V)>) -> impl Iterator<It
 }
 
 fn context_facts(model: &Model<'_>) -> TokenStream {
-    let q = &model.composition.name;
+    let q = &model.composition.target;
+    let decl_trail = model.composition.impl_decl_trail();
+    let where_clause = model.composition.where_clause();
     let root = &model.composition.root;
     let requests = model.nodes.iter().map(|node| {
         let kind = &node.view.kind;
         let request = quote!(#DriverCrate::request::NodeRequest<#root, #kind>);
         quote! {
-            impl __nitori_lending::RequestFor<#request> for #q {
+            impl<#decl_trail> __nitori_lending::RequestFor<#request> for #q #where_clause {
                 fn requests<'a>(
                     context: &__nitori_driver::OperationContext<'a, Self>,
                 ) -> __nitori_need::RequestBox<'a, #request> {
@@ -66,7 +68,7 @@ fn context_facts(model: &Model<'_>) -> TokenStream {
     let selectors = model.composition.locators.iter().map(|locator| {
         let (component, kind, selector) = locator.external_registration(model);
         quote! {
-            impl __nitori_lending::SelectAt<#component> for #q {
+            impl<#decl_trail> __nitori_lending::SelectAt<#component> for #q #where_clause {
                 type Target = #kind;
 
                 fn select(

@@ -196,7 +196,7 @@ impl<'a> Plan<'a> {
                     _ => "WakerOf",
                 };
                 self.checks
-                    .extend(matched.check(&expected.arg(need, 0, 1), component_type));
+                    .extend(matched.check(model, &expected.arg(need, 0, 1), component_type));
                 if word == "WakerOf" {
                     self.wakers.insert(column);
                     return Ok(Selection::Waker(column));
@@ -242,7 +242,7 @@ impl<'a> Plan<'a> {
                 let matched = component(model, at, anchor_type, None)?;
                 let anchor = matched.node;
                 self.checks
-                    .extend(matched.check(&expected.arg("Under", 0, 2), anchor_type));
+                    .extend(matched.check(model, &expected.arg("Under", 0, 2), anchor_type));
                 let mut direct = Vec::new();
                 let mut nested = Vec::new();
                 subjects(model, inner, None, &mut direct, &mut nested)?;

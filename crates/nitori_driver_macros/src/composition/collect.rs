@@ -70,46 +70,60 @@ fn parse_header(header: TokenStream) -> Result<(Option<TokenStream>, Composition
     parse.parse2(header)
 }
 
-/// A bounded group of callbacks defines the macro used by the next sibling.
+/// Collects declarations in balanced chunks so sibling answers are not repeatedly
+/// forwarded through unrelated callbacks.
 fn collect_declarations(
     composition: &Ident,
-    bounded: bool,
+    _bounded: bool,
     round: &str,
     paths: &[Path],
     finish: TokenStream,
     input: TokenStream,
     answers: TokenStream,
 ) -> TokenStream {
-    if !bounded {
+    const CHUNK_SIZE: usize = 8;
+    if paths.len() <= CHUNK_SIZE {
         return quote! {
-            ::nitori_driver::__collect_declarations! {
+            #DriverCrate::__collect_declarations! {
                 [#finish] [#input] [#answers]; #([#paths])*
             }
         };
     }
 
-    // A linear continuation within each group keeps macro lookup work bounded
-    // while making nesting independent of the number of registered declarations.
-    const CALLBACKS_PER_STEP: usize = 12;
     let place = crate::mix(crate::fnv1a(&crate::place("", composition)));
     let mut output = TokenStream::new();
-    let mut previous = None;
-    let requests = paths
-        .chunks(CALLBACKS_PER_STEP)
-        .enumerate()
-        .map(|(i, callbacks)| {
-            let step = format_ident!("__nitori_{composition}_{place:016x}_{round}_{i}");
-            (quote!([collect #step [#([#callbacks])*]]), Some(step))
+    let mut level = Vec::new();
+    for (i, callbacks) in paths.chunks(CHUNK_SIZE).enumerate() {
+        let step = format_ident!("__nitori_{composition}_{place:016x}_{round}_c0_{i}");
+        output.extend(quote! {
+            #DriverCrate::__collect_declarations! {
+                @chunk #step [#([#callbacks])*] []
+            }
         });
-    for (request, next) in requests.chain([(quote!([finish [#finish] [#input]]), None)]) {
-        let invocation = if let Some(previous) = previous {
-            quote!(#previous! { #request })
-        } else {
-            quote!(#DriverCrate::__collect_declarations! { @run #request [#answers] })
-        };
-        output.extend(invocation);
-        previous = next;
+        level.push(step);
     }
+
+    let mut depth = 1usize;
+    while level.len() > CHUNK_SIZE {
+        let mut next_level = Vec::new();
+        for (i, children) in level.chunks(CHUNK_SIZE).enumerate() {
+            let step = format_ident!("__nitori_{composition}_{place:016x}_{round}_c{depth}_{i}");
+            output.extend(quote! {
+                #DriverCrate::__collect_declarations! {
+                    @join #step [#(#children)*] []
+                }
+            });
+            next_level.push(step);
+        }
+        level = next_level;
+        depth += 1;
+    }
+
+    output.extend(quote! {
+        #DriverCrate::__collect_declarations! {
+            @finish [#finish] [#input] [#(#level)*] [#answers]
+        }
+    });
     output
 }
 

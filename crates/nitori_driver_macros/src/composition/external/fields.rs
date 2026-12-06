@@ -8,7 +8,9 @@ use quote::{format_ident, quote};
 use super::{Model, kind, spelling, unique};
 
 pub(super) fn facts(model: &Model<'_>) -> TokenStream {
-    let q = &model.composition.name;
+    let q = &model.composition.target;
+    let decl_trail = model.composition.impl_decl_trail();
+    let where_clause = model.composition.where_clause();
     let column_count = model
         .nodes
         .iter()
@@ -37,7 +39,7 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
             )
             .map(|(ty, column)| {
                 quote! {
-                    impl __nitori_lending::LocalField<#lend_kind, #ty> for #q {
+                    impl<#decl_trail> __nitori_lending::LocalField<#lend_kind, #ty> for #q #where_clause {
                         type Column = #column;
                     }
                 }
@@ -52,7 +54,7 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
             }))
             .map(|(ty, owner, column)| {
                 quote! {
-                    impl __nitori_lending::VisibleField<#lend_kind, #ty> for #q {
+                    impl<#decl_trail> __nitori_lending::VisibleField<#lend_kind, #ty> for #q #where_clause {
                         type Owner = #owner;
                         type Column = #column;
                     }
@@ -64,7 +66,12 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
 }
 
 fn row_slots(model: &Model<'_>, index: usize, columns: &[TokenStream]) -> TokenStream {
-    let q = &model.composition.name;
+    let q = &model.composition.target;
+    let decl_trail = model.composition.impl_decl_trail();
+    let decl_lead = model.composition.impl_decl_lead();
+    let args_lead = model.composition.type_args_lead();
+    let where_clause = model.composition.where_clause();
+    let gen_end = model.composition.gen_end();
     let kind = kind(model, index);
     let visibility = &model.nodes[0].view.visibility;
     let row = format_ident!("__NitoriExternalRow{index}");
@@ -84,7 +91,7 @@ fn row_slots(model: &Model<'_>, index: usize, columns: &[TokenStream]) -> TokenS
             .zip(columns)
             .map(|((field, ty), column)| {
                 quote! {
-                    impl __nitori_lending::SlotAt<#kind, #column, #ty> for #q {
+                    impl<#decl_trail> __nitori_lending::SlotAt<#kind, #column, #ty> for #q #where_clause {
                         #[inline]
                         fn slot<'s, 'a>(
                             row: &'s mut Self::Row<'a>,
@@ -96,13 +103,13 @@ fn row_slots(model: &Model<'_>, index: usize, columns: &[TokenStream]) -> TokenS
             });
     quote! {
         #[doc(hidden)]
-        #visibility struct #row<'a> {
+        #visibility struct #row<'a #decl_lead> #where_clause {
             #(#fields: __nitori_lending::Slot<'a, #types>,)*
-            _lifetime: ::core::marker::PhantomData<&'a ()>,
+            _lifetime: ::core::marker::PhantomData<(&'a (), fn() -> #gen_end)>,
         }
 
-        impl __nitori_lending::RowSlots<#kind> for #q {
-            type Row<'a> = #row<'a>;
+        impl<#decl_trail> __nitori_lending::RowSlots<#kind> for #q #where_clause {
+            type Row<'a> = #row<'a #args_lead>;
 
             #[inline]
             fn split(
@@ -120,7 +127,11 @@ fn row_slots(model: &Model<'_>, index: usize, columns: &[TokenStream]) -> TokenS
 }
 
 fn path_slots(model: &Model<'_>, index: usize) -> TokenStream {
-    let q = &model.composition.name;
+    let q = &model.composition.target;
+    let decl_trail = model.composition.impl_decl_trail();
+    let decl_lead = model.composition.impl_decl_lead();
+    let args_lead = model.composition.type_args_lead();
+    let where_clause = model.composition.where_clause();
     let root = &model.composition.root;
     let lend_kind = kind(model, index);
     let visibility = &model.nodes[0].view.visibility;
@@ -138,7 +149,7 @@ fn path_slots(model: &Model<'_>, index: usize) -> TokenStream {
     });
     let projections = rows.iter().map(|(field, owner)| {
         quote! {
-            impl __nitori_lending::PathRow<#lend_kind, #owner> for #q {
+            impl<#decl_trail> __nitori_lending::PathRow<#lend_kind, #owner> for #q #where_clause {
                 #[inline]
                 fn row<'s, 'a>(path: &'s mut Self::Path<'a>) -> &'s mut Self::Row<'a> {
                     &mut path.#field
@@ -161,12 +172,12 @@ fn path_slots(model: &Model<'_>, index: usize) -> TokenStream {
     let (last, _) = rows.last().expect("the path includes the lend point");
     quote! {
         #[doc(hidden)]
-        #visibility struct #path<'a> {
+        #visibility struct #path<'a #decl_lead> #where_clause {
             #(#declarations)*
         }
 
-        impl __nitori_lending::PathSlots<#lend_kind> for #q {
-            type Path<'a> = #path<'a>;
+        impl<#decl_trail> __nitori_lending::PathSlots<#lend_kind> for #q #where_clause {
+            type Path<'a> = #path<'a #args_lead>;
 
             #[inline]
             fn split_path(

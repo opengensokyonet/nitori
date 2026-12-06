@@ -12,7 +12,9 @@ use super::{Model, kind, spelling, unique};
 use crate::composition::advanced::{children, edge_storage, member_route};
 
 pub(super) fn facts(model: &Model<'_>) -> TokenStream {
-    let q = &model.composition.name;
+    let q = &model.composition.target;
+    let decl_trail = model.composition.impl_decl_trail();
+    let where_clause = model.composition.where_clause();
     let locals: Vec<Vec<_>> = model
         .nodes
         .iter()
@@ -43,7 +45,7 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
             let candidates = candidates.into_values().map(|(ty, kinds)| {
                 let mask = mask(count, |i| kinds.contains(&i));
                 quote! {
-                    impl __nitori_lending::MemberCandidates<#anchor_kind, #ty> for #q {
+                    impl<#decl_trail> __nitori_lending::MemberCandidates<#anchor_kind, #ty> for #q #where_clause {
                         type Mask = #mask;
                     }
                 }
@@ -64,7 +66,7 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
             });
             let direct_children = unique(child_components).map(|(ty, child_kind)| {
                 quote! {
-                    impl __nitori_lending::DirectChild<#anchor_kind, #ty> for #q {
+                    impl<#decl_trail> __nitori_lending::DirectChild<#anchor_kind, #ty> for #q #where_clause {
                         type Kind = #child_kind;
                     }
                 }
@@ -73,11 +75,11 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
             quote! {
                 #node_at
 
-                impl __nitori_lending::Descendants<#anchor_kind> for #q {
+                impl<#decl_trail> __nitori_lending::Descendants<#anchor_kind> for #q #where_clause {
                     type Mask = #descendant_mask;
                 }
 
-                impl __nitori_lending::UniqueMember<#single> for #q {
+                impl<#decl_trail> __nitori_lending::UniqueMember<#single> for #q #where_clause {
                     type Kind = #anchor_kind;
                 }
 
@@ -100,7 +102,9 @@ fn mask(count: usize, contains: impl Fn(usize) -> bool) -> TokenStream {
 }
 
 fn node_at(model: &Model<'_>, index: usize) -> TokenStream {
-    let q = &model.composition.name;
+    let q = &model.composition.target;
+    let decl_trail = model.composition.impl_decl_trail();
+    let where_clause = model.composition.where_clause();
     let root = &model.composition.root;
     let anchor = kind(model, index);
     let kinds: Vec<_> = model.chain(index).rev().map(|i| kind(model, i)).collect();
@@ -139,7 +143,7 @@ fn node_at(model: &Model<'_>, index: usize) -> TokenStream {
     });
 
     quote! {
-        impl __nitori_lending::NodeAt<#anchor> for #q {
+        impl<#decl_trail> __nitori_lending::NodeAt<#anchor> for #q #where_clause {
             #[inline]
             fn node_at(
                 root: __nitori_call::RootMut<'_, Self>,
@@ -172,7 +176,9 @@ fn node_at(model: &Model<'_>, index: usize) -> TokenStream {
 }
 
 fn child_path(model: &Model<'_>, anchor: usize, child: usize) -> TokenStream {
-    let q = &model.composition.name;
+    let q = &model.composition.target;
+    let decl_trail = model.composition.impl_decl_trail();
+    let where_clause = model.composition.where_clause();
     let root = &model.composition.root;
     let anchor_kind = kind(model, anchor);
     let child_kind = kind(model, child);
@@ -206,7 +212,7 @@ fn child_path(model: &Model<'_>, anchor: usize, child: usize) -> TokenStream {
     });
 
     quote! {
-        impl __nitori_lending::ChildPath<#anchor_kind, #child_kind> for #q {
+        impl<#decl_trail> __nitori_lending::ChildPath<#anchor_kind, #child_kind> for #q #where_clause {
             type Storage = #storage;
 
             fn store<'s>(
@@ -229,7 +235,9 @@ fn child_path(model: &Model<'_>, anchor: usize, child: usize) -> TokenStream {
 }
 
 fn route(model: &Model<'_>, anchor: usize, member: usize) -> TokenStream {
-    let q = &model.composition.name;
+    let q = &model.composition.target;
+    let decl_trail = model.composition.impl_decl_trail();
+    let where_clause = model.composition.where_clause();
     let anchor_kind = kind(model, anchor);
     let member_kind = kind(model, member);
     let path = member_route(model, anchor, member);
@@ -278,7 +286,7 @@ fn route(model: &Model<'_>, anchor: usize, member: usize) -> TokenStream {
         quote!(<Self::Route as __nitori_need::MemberRoute>::collect(#values))
     };
     quote! {
-        impl __nitori_lending::MemberPath<#anchor_kind, #member_kind> for #q {
+        impl<#decl_trail> __nitori_lending::MemberPath<#anchor_kind, #member_kind> for #q #where_clause {
             type Route = #path;
 
             #[inline]

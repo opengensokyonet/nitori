@@ -160,6 +160,7 @@ where
 macro_rules! __compose_child_view {
     (
         @bind [
+            [[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_args_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]];
             $q:ty; $vis:vis $view:ident, $wakers:ident; $kind:ty; $storage:ident; [$($key:ty)?];
             [$($scope:ident = $scope_ty:ty)?];
             [$([$anchor:ty => $child_kind:ty; $ancestor:ident])+]
@@ -167,14 +168,17 @@ macro_rules! __compose_child_view {
         [$([$($name:ident: $ty:ty),*])*]
     ) => {
         /// An external operation's view of this node and its ancestors.
-        $vis struct $view<'a $(, $scope = $scope_ty)?> {
+        $vis struct $view<'a $($g_decl_lead)* $(, $scope = $scope_ty)?>
+        where $($g_where)*
+        {
+            __nitori_gen: ::core::marker::PhantomData<fn() -> $g_end>,
             $(__nitori_scope: ::core::marker::PhantomData<fn() -> $scope>,)?
             $($(#[doc = concat!("Borrows the `", stringify!($name), "` component.")]
                 $name: &'a mut $ty,)*)*
             $(/// This node's own key.
             pub key: $key,)?
             /// The view of this node's parent.
-            pub parent: $crate::__compose_child_view!(@parent 'a; $($ancestor),+),
+            pub parent: $crate::__compose_child_view!(@parent 'a [$($g_args_lead)*]; $($ancestor),+),
             /// The time read for this operation.
             pub clock: &'a $crate::need::LentClock<$crate::call::ClockOf<$q>>,
             /// Wakes to deliver after this operation.
@@ -193,8 +197,10 @@ macro_rules! __compose_child_view {
                 $name: $crate::need::ComponentWaker,)*)*
         }
 
-        impl $crate::driver::OperationView<$kind> for $q {
-            type View<'a> = $view<'a>;
+        impl<$($g_decl_trail)*> $crate::driver::OperationView<$kind> for $q
+        where $($g_where)*
+        {
+            type View<'a> = $view<'a $($g_args_lead)*>;
 
             fn view<'a>(
                 root: $crate::call::RootMut<'a, Self>,
@@ -207,24 +213,16 @@ macro_rules! __compose_child_view {
                 let node = root.into_parts();
                 let parent = ();
                 let key = None;
-                let want_key = $view::__WANTS_KEY $(|| $ancestor::__WANTS_KEY)+;
-                $(
-                    let $crate::driver::OperationStep { data, source, child, below, key: child_key } =
-                        $crate::driver::operation_step::<$anchor, $child_kind, _, _>(node, address, want_key)?;
-                    let parent = $ancestor::__bind_operation_row(
-                        data, source,
-                        $crate::driver::kind_operation_context::<Self, $anchor, _>(&op_context),
-                        parent, key,
-                    );
-                    let node = child;
-                    let key = child_key;
-                    let address = below;
-                )+
+                let want_key = $crate::__compose_child_view!(@wants_any [$($g_args_lead)*]; $view, $($ancestor),+);
+                $crate::__compose_child_view!(
+                    @steps [$($g_args_lead)*] [node address op_context parent key want_key];
+                    $([$anchor => $child_kind; $ancestor])+
+                );
                 if address.below_here().is_some() {
                     return None;
                 }
                 let source = $crate::driver::waker_source(&node);
-                Some($view::__bind_operation_row(
+                Some($view::<'_ $($g_args_lead)*>::__bind_operation_row(
                     node.data, source,
                     $crate::driver::kind_operation_context::<Self, $kind, _>(&op_context),
                     parent, key,
@@ -232,7 +230,9 @@ macro_rules! __compose_child_view {
             }
         }
 
-        impl<'a> $view<'a> {
+        impl<'a $($g_decl_lead)*> $view<'a $($g_args_lead)*>
+        where $($g_where)*
+        {
             const __WANTS_KEY: bool = $crate::__compose_child_view!(@wants_key [$($key)?]);
 
             #[doc(hidden)]
@@ -243,7 +243,7 @@ macro_rules! __compose_child_view {
                     'a, $crate::call::ClockOf<$q>, $crate::call::PriorityOf<$q>,
                     $crate::request::NodeRequest<$crate::call::RootOf<$q>, $kind>,
                 >,
-                parent: $crate::__compose_child_view!(@parent 'a; $($ancestor),+),
+                parent: $crate::__compose_child_view!(@parent 'a [$($g_args_lead)*]; $($ancestor),+),
                 key: Option<$crate::__compose_child_view!(@key_type [$($key)?])>,
             ) -> Self {
                 let $storage { $($($name,)*)* .. } = data;
@@ -255,6 +255,7 @@ macro_rules! __compose_child_view {
                 let $crate::driver::RootContext { clock, wakes, requests } = context;
                 $crate::__compose_child_view!(@consume_key key [$($key)?]);
                 Self {
+                    __nitori_gen: ::core::marker::PhantomData,
                     $(__nitori_scope: ::core::marker::PhantomData::<fn() -> $scope_ty>,)?
                     $($($name,)*)*
                     $(key: $crate::__compose_child_view!(@key_value key [$key]),)?
@@ -271,8 +272,35 @@ macro_rules! __compose_child_view {
     (@wants_key [$ty:ty]) => { true };
     (@consume_key $key:ident []) => { let _ = $key; };
     (@consume_key $key:ident [$ty:ty]) => {};
-    (@parent $lt:lifetime; $ancestor:ident) => { $ancestor<$lt> };
-    (@parent $lt:lifetime; $ancestor:ident, $($rest:ident),+) => {
-        $crate::__compose_child_view!(@parent $lt; $($rest),+)
+    (@wants_any [$($g_args_lead:tt)*]; $view:ident) => {
+        $view::<'_ $($g_args_lead)*>::__WANTS_KEY
+    };
+    (@wants_any [$($g_args_lead:tt)*]; $view:ident, $($rest:ident),+) => {
+        $view::<'_ $($g_args_lead)*>::__WANTS_KEY
+            || $crate::__compose_child_view!(@wants_any [$($g_args_lead)*]; $($rest),+)
+    };
+    (@steps $args:tt $vars:tt;) => {};
+    (
+        @steps [$($g_args_lead:tt)*] [$node:ident $address:ident $op_context:ident $parent:ident $key:ident $want_key:ident];
+        [$anchor:ty => $child_kind:ty; $ancestor:ident] $($rest:tt)*
+    ) => {
+        let $crate::driver::OperationStep { data, source, child, below, key: child_key } =
+            $crate::driver::operation_step::<$anchor, $child_kind, _, _>($node, $address, $want_key)?;
+        let $parent = $ancestor::<'_ $($g_args_lead)*>::__bind_operation_row(
+            data, source,
+            $crate::driver::kind_operation_context::<Self, $anchor, _>(&$op_context),
+            $parent, $key,
+        );
+        let $node = child;
+        let $key = child_key;
+        let $address = below;
+        $crate::__compose_child_view!(
+            @steps [$($g_args_lead)*] [$node $address $op_context $parent $key $want_key];
+            $($rest)*
+        );
+    };
+    (@parent $lt:lifetime [$($g_args_lead:tt)*]; $ancestor:ident) => { $ancestor<$lt $($g_args_lead)*> };
+    (@parent $lt:lifetime $args:tt; $ancestor:ident, $($rest:ident),+) => {
+        $crate::__compose_child_view!(@parent $lt $args; $($rest),+)
     };
 }

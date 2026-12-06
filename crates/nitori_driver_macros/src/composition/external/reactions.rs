@@ -9,7 +9,9 @@ use super::{Model, spelling};
 use crate::composition::{at, needs};
 
 pub(super) fn facts(model: &Model<'_>) -> TokenStream {
-    let q = &model.composition.name;
+    let q = &model.composition.target;
+    let decl_trail = model.composition.impl_decl_trail();
+    let where_clause = model.composition.where_clause();
     let mut points = BTreeMap::new();
     for part in model.parts {
         for node in &model.nodes {
@@ -40,16 +42,16 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
             };
             let first = index_or_end(0);
             facts.extend(quote! {
-                impl __nitori_lending::ReactionsAt<#kind, #point> for #q {
+                impl<#decl_trail> __nitori_lending::ReactionsAt<#kind, #point> for #q #where_clause {
                     type First = #first;
                 }
             });
             for (index, reaction) in reactions.into_iter().enumerate() {
                 let next = index_or_end(index + 1);
                 facts.extend(quote! {
-                    impl __nitori_lending::ReactionAt<
+                    impl<#decl_trail> __nitori_lending::ReactionAt<
                         #kind, #point, __nitori_lending::ReactionIndex<#index>
-                    > for #q {
+                    > for #q #where_clause {
                         type Reaction = #reaction;
                         type Next = #next;
                     }

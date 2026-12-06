@@ -54,7 +54,7 @@
 #[macro_export]
 macro_rules! __compose_scoped_plan {
     (
-        [$composition:ty; $visibility:vis]
+        [[[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_args_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]]; $composition:ty; $visibility:vis]
         [$plan:ident] [$loan:ty] on [$kind:ty] {
             |$root:ident, $at:ident, $context:ident| $projection:block
         }
@@ -65,14 +65,18 @@ macro_rules! __compose_scoped_plan {
         impl $crate::driver::GeneratedProjection for $plan {}
 
         impl $plan {
-            fn project<'a>(
+            fn project<'a $($g_decl_lead)*>(
                 #[allow(unused_mut)] mut $root: $crate::call::RootMut<'a, $composition>,
                 $at: &$crate::structure::KeyAddress<$crate::call::RootOf<$composition>, $kind>,
                 $context: &'a mut $crate::call::ContextOf<$composition>,
-            ) -> ::core::option::Option<$loan> $projection
+            ) -> ::core::option::Option<$loan>
+            where $($g_where)*
+            $projection
         }
 
-        impl $crate::driver::ScopedProjection<$kind, $plan> for $composition {
+        impl<$($g_decl_trail)*> $crate::driver::ScopedProjection<$kind, $plan> for $composition
+        where $($g_where)*
+        {
             type Loan<'a> = $loan;
 
             fn project<'a>(
@@ -91,7 +95,8 @@ macro_rules! __compose_scoped_plan {
 #[macro_export]
 macro_rules! __compose_scoped_reactions {
     (
-        [$q:ty; $vis:vis] [$runner:ident] [$loan:ident] on [$kind:ty]
+        [[[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_args_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]]; $q:ty; $vis:vis]
+        [$runner:ident] [$loan:ident] on [$kind:ty]
         point [$point:ty] scope [$scope:ty] {
             $([$reaction:ty] with [$binding:ty])*
         }
@@ -100,13 +105,17 @@ macro_rules! __compose_scoped_reactions {
         $vis struct $runner;
 
         /// A firing at the selected node during one driver operation.
-        $vis struct $loan<'a> {
+        $vis struct $loan<'a $($g_decl_lead)*>
+        where $($g_where)*
+        {
             root: $crate::call::RootMut<'a, $q>,
             at: $crate::structure::KeyAddress<$crate::call::RootOf<$q>, $kind>,
             context: &'a mut $crate::call::ContextOf<$q>,
         }
 
-        impl $loan<'_> {
+        impl<$($g_decl_trail)*> $loan<'_ $($g_args_lead)*>
+        where $($g_where)*
+        {
             /// Runs every declared reaction in order.
             ///
             /// The containing loan has already selected a live anchor. A
@@ -140,8 +149,10 @@ macro_rules! __compose_scoped_reactions {
 
         impl $crate::driver::GeneratedProjection for $runner {}
 
-        impl $crate::driver::ScopedProjection<$kind, $runner> for $q {
-            type Loan<'a> = $loan<'a>;
+        impl<$($g_decl_trail)*> $crate::driver::ScopedProjection<$kind, $runner> for $q
+        where $($g_where)*
+        {
+            type Loan<'a> = $loan<'a $($g_args_lead)*>;
 
             fn project<'a>(
                 $crate::driver::Projection { root, at, context }: $crate::driver::Projection<'a, '_, $q, $kind>,

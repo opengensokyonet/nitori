@@ -20,6 +20,7 @@ pub(super) fn project(
     inputs: &Needs,
     firing: &[String],
     expanding: &[ExpansionKey],
+    marker: &TokenStream,
 ) -> Result<Option<Projection>> {
     for (index, need) in inputs.items.iter().enumerate() {
         let Ok((word, args)) = type_word(&need.resolved) else {
@@ -34,7 +35,7 @@ pub(super) fn project(
             let matched = component(model, origin, anchor, None)?;
             let inner =
                 Needs::parse(inner, Type::clone)?.with_type(expected.arg("EachChild", 2, 3));
-            let check = matched.check(&expected.arg("EachChild", 0, 3), anchor);
+            let check = matched.check(model, &expected.arg("EachChild", 0, 3), anchor);
             let anchor = matched.node;
             let candidates = model
                 .nodes
@@ -67,6 +68,7 @@ pub(super) fn project(
                 inputs.list,
                 firing,
                 expanding,
+                marker,
             )?;
             Ok(Projection {
                 position,
@@ -79,6 +81,7 @@ pub(super) fn project(
     Ok(None)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build(
     model: &Model<'_>,
     answers: &Answers,
@@ -87,14 +90,15 @@ fn build(
     list: bool,
     firing: &[String],
     expanding: &[ExpansionKey],
+    marker: &TokenStream,
 ) -> Result<Projection> {
-    let q = &model.composition.name;
+    let q = &model.composition.target;
     let anchor_kind = &model.nodes[anchor].view.kind;
     let child_kind = &model.nodes[child].view.kind;
     let Projection {
         position: inner_position,
         body: inner_body,
-    } = super::project_needs(model, answers, child, inputs, firing, expanding)?;
+    } = super::project_needs(model, answers, child, inputs, firing, expanding, marker)?;
     let scope_position = quote!(#DriverCrate::need::ChildScopePosition<#q, #anchor_kind, #child_kind, #inner_position>);
     let position = if list {
         quote!(#DriverCrate::nitori_hetero::List![#scope_position])
@@ -141,14 +145,14 @@ fn build(
                     let #child_key = key;
                     Some(#child_address)
                 };
-                let at = #DriverCrate::driver::expect_live_plan::<#anchor_kind, __NitoriPlan, _>(
+                let at = #DriverCrate::driver::expect_live_plan::<#anchor_kind, #marker, _>(
                     address(), "child scope anchor"
                 );
                 let at = &at;
                 let root = state.root.reborrow();
                 let context = &mut *state.context;
                 let project = || { #inner_body };
-                #DriverCrate::driver::expect_live_plan::<#child_kind, __NitoriPlan, _>(
+                #DriverCrate::driver::expect_live_plan::<#child_kind, #marker, _>(
                     project(), "child scope member"
                 )
             },

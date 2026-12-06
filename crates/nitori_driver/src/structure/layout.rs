@@ -43,7 +43,8 @@ pub trait RowLayout<K, Raw> {
 #[doc(hidden)]
 macro_rules! __compose_component_row {
     (
-        $parts:ty; $layout:ident; $vis:vis $storage:ident; $kind:ty;
+        [[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_args_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]];
+        $parts:ty; $layout:ty; $vis:vis $storage:ident; $kind:ty;
         $([$($field:ident: $ty:ty),* $(,)?]),* $(,)?
     ) => {
         /// The components of this kind stored in their named fields.
@@ -66,16 +67,25 @@ macro_rules! __compose_component_row {
             }
         }
 
-        impl $crate::structure::StoredRow<$kind, $parts> for $layout {
+        impl<$($g_decl_trail)*> $crate::structure::StoredRow<$kind, $parts> for $layout
+        where $($g_where)*
+        {
             type Stored = $storage<$($($ty,)*)*>;
         }
 
-        const _: fn() = $crate::structure::check_stored_row::<$kind, $parts, $layout>;
+        const _: () = {
+            #[allow(dead_code)]
+            fn __nitori_check_stored_row<$($g_decl_trail)*>() where $($g_where)* {
+                $crate::structure::check_stored_row::<$kind, $parts, $layout>();
+            }
+        };
 
         #[allow(non_camel_case_types)]
-        impl<$($($field: 'static,)*)*> $crate::structure::RowLayout<
+        impl<$($g_decl_trail)* $($($field: 'static,)*)*> $crate::structure::RowLayout<
             $kind, $crate::nitori_hetero::List![$($crate::nitori_hetero::List![$($field),*]),*]
-        > for $layout {
+        > for $layout
+        where $($g_where)*
+        {
             type Stored = $storage<$($($field,)*)*>;
 
             fn store(

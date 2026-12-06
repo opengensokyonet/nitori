@@ -10,8 +10,8 @@ use quote::{format_ident, quote};
 use super::{
     Model,
     emit::{
-        assemble, children, column_name, edge_storage, kind_context, lent_clock, locator_label,
-        member_route, wake_box, waker,
+        assemble, children, column_name, edge_storage, emit_contexts, kind_context, lent_clock,
+        locator_label, member_route, needed_contexts, wake_box, waker,
     },
     resolve::{Borrow, Plan, Selection},
     selector_name, sequence,
@@ -22,7 +22,8 @@ pub(super) fn projection(
     model: &Model<'_>,
     origin: usize,
     plan: &Plan<'_>,
-) -> Option<(TokenStream, TokenStream)> {
+    marker: &TokenStream,
+) -> Option<(Option<TokenStream>, TokenStream)> {
     let mut leaves = Vec::new();
     for selection in &plan.needs {
         leaves_at_lend_point(selection, &mut leaves);
@@ -41,7 +42,7 @@ pub(super) fn projection(
         // A root selector cannot introduce a second instance of a kind.
         let check = locators
             .iter()
-            .map(|&(target, locator)| locator_address(model, target, locator));
+            .map(|&(target, locator)| locator_address(model, target, locator, marker));
         (
             origin,
             quote! {
@@ -61,7 +62,7 @@ pub(super) fn projection(
         })
     {
         // All fields are borrowed relative to the one selected path.
-        let check = locator_address(model, *target, locator);
+        let check = locator_address(model, *target, locator, marker);
         (
             *target,
             quote! {
@@ -95,18 +96,23 @@ pub(super) fn projection(
         quote!(<#route as #DriverCrate::need::MemberRoute>::HAS_KEYS)
     });
     let singleton = locators.is_empty() && !routes.is_empty();
-    let guard = if singleton {
+    let (always_fits, guard) = if routes.is_empty() {
+        (true, quote!(true))
+    } else if singleton {
         for &(anchor, member) in &routes {
             keys.extend(model.chain(member).take_while(|&kind| kind != anchor));
         }
         let check = single_rows(model, 0, &kinds);
         if check.is_empty() {
-            quote!(true)
+            (true, quote!(true))
         } else {
-            quote!('nitori_single_rows: { let _node = &root; #check true })
+            (
+                false,
+                quote!('nitori_single_rows: { let _node = &root; #check true }),
+            )
         }
     } else {
-        quote!(false)
+        (false, quote!(false))
     };
     // Along a single known path the route's keys suffice to borrow the rows.
     // Other plans still use the resolved handles when selecting their origin.
@@ -138,12 +144,7 @@ pub(super) fn projection(
         quote!(let _ = address;)
     };
     let row = rows(model, plan, 0, path_origin, &kinds, &keys, by_key);
-    let q = &model.composition.name;
-    let contexts = model.nodes.iter().enumerate().map(|(i, node)| {
-        let kind = &node.view.kind;
-        let var = kind_context(i);
-        quote!(let #var = #DriverCrate::driver::kind_operation_context::<#q, #kind, _>(&_contexts);)
-    });
+    let contexts = emit_contexts(model, &needed_contexts(&plan.needs));
     let values = plan
         .needs
         .iter()
@@ -157,11 +158,11 @@ pub(super) fn projection(
         let _node_0 = Some(root.into_parts());
         #row
         #check_address
-        let _contexts = #DriverCrate::driver::operation_context::<#q>(context);
-        #(#contexts)*
+        #contexts
         Some(#values)
     };
-    Some((quote!(!(false #(|| #keyed)*) || #guard), body))
+    let fits = (!always_fits).then(|| quote!(!(false #(|| #keyed)*) || #guard));
+    Some((fits, body))
 }
 
 fn single_rows(model: &Model<'_>, kind: usize, kinds: &BTreeSet<usize>) -> TokenStream {
@@ -182,13 +183,18 @@ fn single_rows(model: &Model<'_>, kind: usize, kinds: &BTreeSet<usize>) -> Token
     quote!(#(#guards)*)
 }
 
-fn locator_address(model: &Model<'_>, target: usize, locator: &super::Locator) -> TokenStream {
+fn locator_address(
+    model: &Model<'_>,
+    target: usize,
+    locator: &super::Locator,
+    marker: &TokenStream,
+) -> TokenStream {
     let label = locator_label(locator);
     let selector = selector_name(model, locator);
     let kind = &model.nodes[target].view.kind;
     quote! {
         let selected = #selector(&root, at.route());
-        let selected_address = #DriverCrate::driver::expect_live_plan::<#kind, __NitoriPlan, _>(
+        let selected_address = #DriverCrate::driver::expect_live_plan::<#kind, #marker, _>(
             #DriverCrate::structure::resolve_node(&root, selected.route()), #label
         );
         (selected, selected_address)
@@ -304,7 +310,7 @@ fn rows(
         .iter()
         .map(|index| format_ident!("_store_{index}"))
         .collect::<Vec<_>>();
-    let q = &model.composition.name;
+    let q = &model.composition.target;
     let types = descendants.iter().map(|&child| {
         let ty = &model.nodes[child].view.kind;
         let storage = edge_storage(model, kind, child);

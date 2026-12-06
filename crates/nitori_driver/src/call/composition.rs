@@ -172,6 +172,7 @@ pub(crate) fn set_now<Q: Composition>(
 #[allow_internal_unstable(impl_trait_in_assoc_type)]
 macro_rules! __compose_registered {
     (
+        gen $gen:tt
         impl for $q:ty: $root:ty, $parts:ty, $clock:ty, $priority:ty $(, $contributions:ty)?;
         $vis:vis root_view $view:ident, $wakers:ident from $root_storage:ident {
             $([$($share:ident)::+]($($args:tt)*)),* $(,)?
@@ -187,46 +188,48 @@ macro_rules! __compose_registered {
         $(budget [$budget:ty])?
     ) => {
         $crate::__compose_kind_tables!(
+            gen $gen;
             $q; root [$root_plan]; $table_vis $named_pack, $named_tables { $($table_fields)* }
         );
         $crate::__compose_registered!(@base
-            [$q; $root; $crate::structure::PartsWithRows<$parts, $row_layout>;
+            $gen
+            [$q; $root; $crate::structure::PartsWithRows<$parts, $row_layout<$q>>;
              $clock; $priority; $crate::__compose_registered!(@contributions [$($contributions)?])]
             [$named_pack] [$root_plan] [$($budget)?]
         );
         $crate::__compose_root_view!(
-            @collect [$q; $root; $vis $view; $wakers; $root_storage; [$($scope = $scope_ty)?]] [];
+            @collect [$gen; $q; $root; $vis $view; $wakers; $root_storage; [$($scope = $scope_ty)?]] [];
             $([$($share)::+]($($args)*)),*
         );
         $crate::__collect_operations!(
-            @collect [$q; $ops_vis $ops] [];
+            @collect [$gen; $q; $ops_vis $ops] [];
             $([$($ops_share)::+]($($ops_args)*)),*
         );
-        $crate::__compose_registered!(@node_views [$q] [$($scope = $scope_ty)?] $($views)*);
+        $crate::__compose_registered!(@node_views $gen [$q] [$($scope = $scope_ty)?] $($views)*);
         /// Layout of this composition's component rows.
-        $layout_vis struct $row_layout;
-        $crate::__compose_registered!(@component_rows [$parts; $row_layout] $($storages)*);
+        $layout_vis struct $row_layout<Q>(::core::marker::PhantomData<fn() -> Q>);
+        $crate::__compose_registered!(@component_rows $gen [$parts; $row_layout<$q>] $($storages)*);
     };
     (@contributions []) => { $crate::nitori_hetero::list::List0 };
     (@contributions [$contributions:ty]) => { $contributions };
-    (@component_rows [$parts:ty; $layout:ident] $(
+    (@component_rows $gen:tt [$parts:ty; $layout:ty] $(
         $vis:vis $storage:ident for [$kind:ty] {
             $([$($share:ident)::+]($($args:tt)*)),* $(,)?
         }
     )*) => {$(
         $crate::__compose_root_view!(
-            @collect [stored [$parts; $layout; $vis $storage; $kind]] [];
+            @collect [stored [$gen; $parts; $layout; $vis $storage; $kind]] [];
             $([$($share)::+]($($args)*)),*
         );
     )*};
-    (@node_views [$q:ty] $scope:tt $(
+    (@node_views $gen:tt [$q:ty] $scope:tt $(
         $vis:vis $view:ident, $wakers:ident for [$kind:ty] from $storage:ident $(key [$key:ty])?
         via [$([$anchor:ty => $child_kind:ty; $ancestor:ident])+] {
             $([$($share:ident)::+]($($args:tt)*)),* $(,)?
         }
     )*) => {$(
         $crate::__compose_root_view!(
-            @collect [child [$q; $vis $view, $wakers; $kind; $storage; [$($key)?]; $scope; [$([$anchor => $child_kind; $ancestor])+]]] [];
+            @collect [child [$gen; $q; $vis $view, $wakers; $kind; $storage; [$($key)?]; $scope; [$([$anchor => $child_kind; $ancestor])+]]] [];
             $([$($share)::+]($($args)*)),*
         );
     )*};
@@ -239,8 +242,10 @@ macro_rules! __compose_registered {
     (@request_boxes [$pack:ident]) => {
         type RequestBoxes = $pack!(@requests);
     };
-    (@base [$q:ty; $root:ty; $parts:ty; $clock:ty; $priority:ty; $contributions:ty] $pack:tt [$root_plan:ty] [$($budget:ty)?]) => {
-        impl $crate::call::Composition for $q {
+    (@base [[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_args_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]] [$q:ty; $root:ty; $parts:ty; $clock:ty; $priority:ty; $contributions:ty] $pack:tt [$root_plan:ty] [$($budget:ty)?]) => {
+        impl<$($g_decl_trail)*> $crate::call::Composition for $q
+        where $($g_where)*
+        {
             type Root = $root;
             type Parts = $parts;
             type Clock = $clock;

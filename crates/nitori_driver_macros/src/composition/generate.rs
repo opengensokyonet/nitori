@@ -2,15 +2,14 @@
 
 use crate::composition::driver_crate::DriverCrate;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
-use syn::{Ident, Result, Type};
+use syn::{Ident, Index, Result, Type};
 
 use super::{
     Answers, BuiltFields, Model, NeedsFor, advanced, answer,
-    declarations::{spelling, type_path},
     needs::{BuildNeeds, Fields, Needs, prefix},
     scoped,
 };
@@ -26,6 +25,24 @@ pub(super) fn list_value(values: impl IntoIterator<Item = TokenStream>) -> Token
             quote!(#DriverCrate::nitori_hetero::list::#shape(#(#items,)* #tail))
         },
     )
+}
+
+/// Emit direct tuple-field access to element `index` of a `len`-element `List!`.
+fn list_slot_access(receiver: TokenStream, index: usize, len: usize) -> TokenStream {
+    debug_assert!(index < len);
+    let head_len = if len.is_multiple_of(7) { 7 } else { len % 7 };
+    if index < head_len {
+        let field = Index::from(index);
+        return quote!(#receiver.#field);
+    }
+    let head_tail = Index::from(head_len);
+    let mut access = quote!(#receiver.#head_tail);
+    let rem = index - head_len;
+    for _ in 0..(rem / 7) {
+        access = quote!(#access.7);
+    }
+    let field = Index::from(rem % 7);
+    quote!(#access.#field)
 }
 
 #[cfg(test)]
@@ -50,6 +67,27 @@ fn generated_list_values_match_list_macro_for_zero_through_sixteen_items() {
     check_prefixes!([]; 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
 }
 
+#[cfg(test)]
+#[test]
+fn list_slot_access_matches_segmented_layout() {
+    assert_eq!(list_slot_access(quote!(s), 0, 1).to_string(), "s . 0");
+    assert_eq!(list_slot_access(quote!(s), 6, 7).to_string(), "s . 6");
+    assert_eq!(list_slot_access(quote!(s), 0, 8).to_string(), "s . 0");
+    assert_eq!(list_slot_access(quote!(s), 1, 8).to_string(), "s . 1 . 0");
+    assert_eq!(list_slot_access(quote!(s), 7, 8).to_string(), "s . 1 . 6");
+    assert_eq!(list_slot_access(quote!(s), 0, 15).to_string(), "s . 0");
+    assert_eq!(list_slot_access(quote!(s), 1, 15).to_string(), "s . 1 . 0");
+    assert_eq!(
+        list_slot_access(quote!(s), 8, 15).to_string(),
+        "s . 1 . 7 . 0"
+    );
+    assert_eq!(
+        list_slot_access(quote!(s), 14, 15).to_string(),
+        "s . 1 . 7 . 6"
+    );
+    assert_eq!(list_slot_access(quote!(s), 13, 14).to_string(), "s . 7 . 6");
+}
+
 pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenStream> {
     let mut batch = answers.batch();
     let mut node_operations = Vec::new();
@@ -64,6 +102,11 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
     batch.complete()?;
 
     let q = &model.composition.name;
+    let q_ty = &model.composition.target;
+    let decl_lead = model.composition.impl_decl_lead();
+    let args_lead = model.composition.type_args_lead();
+    let where_clause = model.composition.where_clause();
+    let gen_group = model.composition.gen_group();
     let root = &model.composition.root;
     let clock = &model.composition.clock;
     let priority = &model.composition.priority;
@@ -83,7 +126,8 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
         .map(|budget| quote!(budget [#budget]));
     let pack = format_ident!("{q}Pack");
     let tables = format_ident!("{q}Tables");
-    let view_scope = DriverCrate::is_overridden().then(|| quote!(view_scope [__NitoriScope = #q]));
+    let view_scope =
+        DriverCrate::is_overridden().then(|| quote!(view_scope [__NitoriScope = #q_ty]));
 
     let mut callbacks = advanced::locator_helpers(model);
     let mut view_fields = Vec::new();
@@ -94,8 +138,8 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
             let mut seen = HashSet::new();
             node.components
                 .iter()
-                .map(|component| spelling(component.ty))
-                .filter(|ty| !seen.insert(ty.clone()))
+                .map(|component| component.spelling.as_str())
+                .filter(|ty| !seen.insert(*ty))
                 .collect::<HashSet<_>>()
         })
         .collect::<Vec<_>>();
@@ -191,7 +235,6 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
         let mut slot_types = Vec::new();
         let mut slot_values = Vec::new();
         let mut slot_components = Vec::new();
-        let mut head_counts = HashMap::new();
         let max_slots: usize = model
             .chain(index)
             .map(|node| model.nodes[node].components.len())
@@ -201,8 +244,8 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
             let path = prefix(model, index, node);
             for component in &model.nodes[node].components {
                 let ty = component.ty;
-                let name = spelling(ty);
-                let is_ambiguous = ambiguous[node].contains(&name);
+                let name = component.spelling.as_str();
+                let is_ambiguous = ambiguous[node].contains(name);
                 if !seen.insert(name) || is_ambiguous {
                     continue;
                 }
@@ -210,16 +253,9 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
                 let slot_type = quote!(::core::option::Option<&'a mut #ty>);
                 slot_types.push(slot_type);
                 slot_values.push(quote!(::core::option::Option::Some(self.#path #field)));
-                let head = type_path(ty)
-                    .ok()
-                    .and_then(|path| path.segments.last())
-                    .map(|segment| &segment.ident);
-                if let Some(head) = head {
-                    *head_counts.entry(head).or_insert(0) += 1;
-                }
-                slot_components.push((ty, head));
+                slot_components.push(ty);
                 view_fields.push(quote! {
-                    impl<'a> #DriverCrate::driver::ViewField<#ty> for #view<'a> {
+                    impl<'a #decl_lead> #DriverCrate::driver::ViewField<#ty> for #view<'a #args_lead> #where_clause {
                         type Field = &'a mut #ty;
                         fn into_field(self) -> Self::Field { self.#path #field }
                         fn field(&self) -> &#ty { self.#path #field }
@@ -231,43 +267,28 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
                 });
             }
         }
-        for (index, (ty, head)) in slot_components.into_iter().enumerate() {
-            let slot_number = crate::bits_with_width(index as u64, slot_width, &DriverCrate);
-            let slot_type = &slot_types[index];
-            let select = if head.is_some_and(|head| head_counts[head] > 1) {
-                // Different spellings may resolve to the same type. Select
-                // by position so the coherence error needs no Lookup error.
-                let patterns = (0..slot_types.len()).map(|slot| {
-                    if slot == index {
-                        quote!(slot)
-                    } else {
-                        quote!(_)
-                    }
-                });
-                quote!(let #DriverCrate::nitori_hetero::list_pat![#(#patterns),*] = slots;)
-            } else {
-                quote!(let slot: &mut #slot_type =
-                    #DriverCrate::nitori_hetero::list::Lookup::get_mut(slots);)
-            };
+        let total_slots = slot_types.len();
+        for (slot_index, ty) in slot_components.into_iter().enumerate() {
+            let slot_number = crate::bits_with_width(slot_index as u64, slot_width, &DriverCrate);
+            let access = list_slot_access(quote!(slots), slot_index, total_slots);
             view_fields.push(quote! {
-                impl<'a> #DriverCrate::driver::ViewFieldSlot<#ty> for #view<'a> {
+                impl<'a #decl_lead> #DriverCrate::driver::ViewFieldSlot<#ty> for #view<'a #args_lead> #where_clause {
                     type Index = #DriverCrate::driver::ViewFieldIndex<#slot_number>;
                     fn take_field(slots: &mut Self::Slots) -> Self::Field {
-                        #select
-                        slot.take().expect("the requested view field occurs once in the selection")
+                        #access.take().expect("the requested view field occurs once in the selection")
                     }
                 }
             });
         }
         let slot_values = list_value(slot_values);
         view_fields.push(quote! {
-            impl<'a> #DriverCrate::driver::ViewFieldSlots for #view<'a> {
+            impl<'a #decl_lead> #DriverCrate::driver::ViewFieldSlots for #view<'a #args_lead> #where_clause {
                 type Slots = #DriverCrate::nitori_hetero::List![#(#slot_types),*];
                 fn into_field_slots(self) -> Self::Slots {
                     #slot_values
                 }
             }
-            impl<'a> #view<'a> {
+            impl<'a #decl_lead> #view<'a #args_lead> #where_clause {
                 /// Takes several components as mutable references with the original loan lifetime.
                 ///
                 /// List distinct component types in the desired order. Each type follows the
@@ -304,14 +325,18 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
     let kinds = model.nodes.iter().map(|node| &node.view.kind);
     let views_span = model.composition.views_span;
     let driver = super::driver_crate::DriverPath::at(views_span);
-    let check_view_order = quote_spanned! { views_span =>
-        const _: () = <
-            #driver::nitori_hetero::List![#(#kinds),*]
-            as #driver::call::__pack::ViewsInPreorder<
-                <#root as #driver::call::__pack::AllKinds>::Kinds
-            >
-        >::CHECK;
-    };
+    let check_view_order = model.composition.wrap_check(
+        views_span,
+        quote_spanned! { views_span =>
+            #[allow(clippy::no_effect)]
+            let _: () = <
+                #driver::nitori_hetero::List![#(#kinds),*]
+                as #driver::call::__pack::ViewsInPreorder<
+                    <#root as #driver::call::__pack::AllKinds>::Kinds
+                >
+            >::CHECK;
+        },
+    );
     let external_facts = super::external::facts(model);
     let fire_runners = answers.fire_runners.borrow().definitions();
     Ok(quote! {
@@ -320,7 +345,8 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
         #fire_runners
         #(#callbacks)*
         #DriverCrate::__compose_registered! {
-            impl for #q: #root, #DriverCrate::nitori_hetero::List![#(#parts),*], #clock, #priority #contributions;
+            gen #gen_group
+            impl for #q_ty: #root, #DriverCrate::nitori_hetero::List![#(#parts),*], #clock, #priority #contributions;
             #root_view
             #visibility operations #operation_set { #(#operation_refs,)* }
             node_views { #(#child_views)* }
@@ -345,7 +371,8 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
     let node = &model.nodes[index];
     let view = &node.view.name;
     let kind = &node.view.kind;
-    let q = &model.composition.name;
+    let q = &model.composition.target;
+    let args_lead = model.composition.type_args_lead();
     let mut declarations = Vec::new();
     let mut helpers = Vec::new();
     let mut batch = answers.batch();
@@ -364,7 +391,9 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
             /// The loan of the component's declared needs.
             #vis struct #plan;
         });
-        if advanced::uses_tree(model, index, &needs) {
+        if needs.is_empty_list() {
+            helpers.push(empty_binding(model, index, &marker, &base));
+        } else if advanced::uses_tree(model, index, &needs) {
             helpers.extend(batch.expand(|| {
                 advanced::binding(model, answers, index, &needs, &base, &quote!(#marker))
             })?);
@@ -384,7 +413,9 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
         let prefix = format_ident!("{view}Call{slot}");
         let needs = answer(model, answers, call, NeedsFor::Call(kind))?;
         let base = quote!(<#call as #DriverCrate::call::CallKind<#q, #kind>>::Needs);
-        if advanced::uses_tree(model, index, &needs) {
+        if needs.is_empty_list() {
+            helpers.push(empty_binding(model, index, call, &base));
+        } else if advanced::uses_tree(model, index, &needs) {
             helpers.extend(batch.expand(|| {
                 advanced::binding(model, answers, index, &needs, &base, &quote!(#call))
             })?);
@@ -406,7 +437,9 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
         let priority = &model.composition.priority;
         let base =
             quote!(<#handler as #DriverCrate::request::HandleRequest<#kind, #priority>>::Needs);
-        if advanced::uses_tree(model, index, &needs) {
+        if needs.is_empty_list() {
+            helpers.push(empty_binding(model, index, handler, &base));
+        } else if advanced::uses_tree(model, index, &needs) {
             helpers.extend(batch.expand(|| {
                 advanced::binding(model, answers, index, &needs, &base, &quote!(#handler))
             })?);
@@ -475,7 +508,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
             branches.push(quote!([#reaction] #method #name { #(#fields),* }));
         }
         declarations.push(quote! {
-            lifecycle #when [#runner] [#union] on [#kind] from [#view<'a>] {
+            lifecycle #when [#runner] [#union] on [#kind] from [#view<'a #args_lead>] {
                 #(#branches)*
             }
         });
@@ -493,6 +526,30 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
     })
 }
 
+fn empty_binding(
+    model: &Model<'_>,
+    index: usize,
+    marker: &Type,
+    base: &TokenStream,
+) -> TokenStream {
+    let q = &model.composition.target;
+    let decl_trail = model.composition.impl_decl_trail();
+    let where_clause = model.composition.where_clause();
+    let kind = &model.nodes[index].view.kind;
+    quote! {
+        impl<#decl_trail> #DriverCrate::call::BindLoan<#q, #kind, #base> for #marker #where_clause {
+            fn bind<R>(
+                root: #DriverCrate::call::RootMut<'_, #q>,
+                at: &#DriverCrate::structure::KeyAddress<#DriverCrate::call::RootOf<#q>, #kind>,
+                _: &mut #DriverCrate::call::ContextOf<#q>,
+                f: impl for<'a> FnOnce(#DriverCrate::need::View<'a, #base, #DriverCrate::need::EmptyPos>) -> R,
+            ) -> ::core::option::Option<R> {
+                #DriverCrate::call::bind_empty_loan::<#q, #kind, #base, R>(root, at, f)
+            }
+        }
+    }
+}
+
 fn binding(
     model: &Model<'_>,
     index: usize,
@@ -505,13 +562,14 @@ fn binding(
     let node = &model.nodes[index];
     let kind = &node.view.kind;
     let view = &node.view.name;
+    let args_lead = model.composition.type_args_lead();
     let union = format_ident!("{prefix}Loan");
     let branch = format_ident!("{prefix}Fields");
     let Fields { fields, checks } = needs.fields(model, index)?;
     helpers.extend(checks);
     Ok(quote! {
         call [#marker] [#union] needs [#base]
-            on [#kind] from [#view<'a>] {
+            on [#kind] from [#view<'a #args_lead>] {
                 lend #branch { #(#fields),* }
             }
     })
@@ -524,10 +582,11 @@ fn route(model: &Model<'_>, index: usize) -> Vec<(usize, usize)> {
 
 fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStream> {
     let node = &model.nodes[index];
-    let q = &model.composition.name;
+    let q_name = &model.composition.name;
+    let q = &model.composition.target;
     let kind = &node.view.kind;
     let storage = format_ident!("{}Storage", node.view.name);
-    let plan = format_ident!("{q}Build{index}");
+    let plan = format_ident!("{q_name}Build{index}");
     let parts = &model.composition.parts;
     let own_args: Vec<_> = (0..parts.len())
         .map(|owner| format_ident!("_part_{owner}"))

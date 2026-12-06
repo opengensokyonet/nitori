@@ -20,7 +20,7 @@ pub(super) fn find(
     composition: &Type,
     part: &Type,
 ) -> Result<Match> {
-    if model.composition.name != spelling(composition) {
+    if spelling(&model.composition.target) != spelling(composition) {
         return Err(Error::new_spanned(
             composition,
             "PartNeeds must name this composition",

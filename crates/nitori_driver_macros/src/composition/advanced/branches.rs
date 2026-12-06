@@ -23,6 +23,7 @@ pub(super) fn project(
     needs: &Needs,
     firing: &[String],
     expanding: &[ExpansionKey],
+    marker: &TokenStream,
 ) -> Result<Option<Projection>> {
     for (index, need) in needs.items.iter().enumerate() {
         let Ok((word, arguments)) = type_word(&need.resolved) else {
@@ -43,6 +44,7 @@ pub(super) fn project(
                 firing,
                 expanding,
                 &needs.item_type(index).arg("SequentialNeeds", 0, 1),
+                marker,
             )?,
             _ => fire(model, answers, origin, argument, firing)?,
         };
@@ -78,6 +80,7 @@ fn reborrow() -> TokenStream {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn branches(
     model: &Model<'_>,
     answers: &Answers,
@@ -86,6 +89,7 @@ fn branches(
     firing: &[String],
     expanding: &[ExpansionKey],
     expected: &NeedType,
+    marker: &TokenStream,
 ) -> Result<Projection> {
     if !matches!(list, Type::Macro(mac) if mac.mac.path.segments.last().is_some_and(|name| name.ident == "List"))
     {
@@ -94,7 +98,7 @@ fn branches(
             "SequentialNeeds expects List![...] of branch needs",
         ));
     }
-    let q = &model.composition.name;
+    let q = &model.composition.target;
     let kind = &model.nodes[origin].view.kind;
     let mut positions = Vec::new();
     let mut table = quote!(());
@@ -105,7 +109,8 @@ fn branches(
     for (index, branch) in inputs.iter().enumerate().rev() {
         projections.extend(batch.expand(|| {
             let needs = Needs::parse(branch, Type::clone)?.with_type(expected.list(index));
-            let projected = project_needs(model, answers, origin, &needs, firing, expanding)?;
+            let projected =
+                project_needs(model, answers, origin, &needs, firing, expanding, marker)?;
             Ok((index, projected))
         })?);
     }
@@ -116,7 +121,7 @@ fn branches(
             |state| {
                 #reborrow
                 let project = move || { let context = context; #body };
-                #DriverCrate::driver::expect_live_plan::<#kind, __NitoriPlan, _>(
+                #DriverCrate::driver::expect_live_plan::<#kind, #marker, _>(
                     project(), ::core::concat!("short loan branch ", ::core::stringify!(#index))
                 )
             },
@@ -182,7 +187,7 @@ fn fire(
             format!("reaction cycle fires `{spelling}` again"),
         ));
     }
-    let q = &model.composition.name;
+    let q = &model.composition.target;
     let kind = &model.nodes[origin].view.kind;
     let position =
         quote!(#DriverCrate::need::BranchPosition<#q, #kind, #DriverCrate::need::EmptyPos>);
@@ -223,17 +228,20 @@ fn fire(
         if let Some(parent) = runners.active.last_mut() {
             parent.extend(reachable.iter().cloned());
         }
+        let q_name = &model.composition.name;
+        let decl_lead = model.composition.impl_decl_lead();
+        let where_clause = model.composition.where_clause();
         let name = format_ident!(
-            "__nitori_{q}_fire_{}",
+            "__nitori_{q_name}_fire_{}",
             runners.runners.len(),
             span = Span::from(proc_macro::Span::def_site()),
         );
         let definition = quote! {
             #[allow(non_snake_case)]
             #[inline]
-            fn #name<'t>(
+            fn #name<'t #decl_lead>(
                 state: #DriverCrate::need::ScopeState<'t, #q, #kind>,
-            ) -> #DriverCrate::need::Firing<'t, #point, #position> {
+            ) -> #DriverCrate::need::Firing<'t, #point, #position> #where_clause {
                 #DriverCrate::need::Firing::<#point, #position>::new(
                     state, |_state, _payload| { #run },
                 )
@@ -264,7 +272,7 @@ fn fire_body(
     reactions: &[&Type],
     firing: &[String],
 ) -> Result<TokenStream> {
-    let q = &model.composition.name;
+    let q = &model.composition.target;
     let kind = &model.nodes[origin].view.kind;
     let reborrow = quote! {
         let root = _state.root.reborrow();
@@ -274,6 +282,7 @@ fn fire_body(
     let mut run = Vec::new();
     let mut batch = answers.batch();
     for reaction in reactions {
+        let reaction_marker = quote!(#reaction);
         let Some(Projection { position, body }) = batch.expand(|| {
             let needs = answer(
                 model,
@@ -283,16 +292,23 @@ fn fire_body(
             )?;
             // A reaction starts its own need expansion. The firing path detects
             // cycles that pass through a reaction.
-            project_needs(model, answers, origin, &needs, firing, &[])
+            project_needs(
+                model,
+                answers,
+                origin,
+                &needs,
+                firing,
+                &[],
+                &reaction_marker,
+            )
         })?
         else {
             continue;
         };
         run.push(quote! {{
-            type __NitoriPlan = #reaction;
             #reborrow
             let project = move || { let context = context; #body };
-            let view = #DriverCrate::driver::expect_live_plan::<#kind, __NitoriPlan, _>(
+            let view = #DriverCrate::driver::expect_live_plan::<#kind, #reaction, _>(
                 project(), ::core::concat!("reaction to `", ::core::stringify!(#point), "`")
             );
             <#reaction as #DriverCrate::react::Reaction<#point>>::run::<#position>(view, _payload);

@@ -111,7 +111,9 @@ fn selector_name(model: &Model<'_>, locator: &Locator) -> syn::Ident {
 }
 
 pub(super) fn locator_helpers(model: &Model<'_>) -> Vec<TokenStream> {
-    let q = &model.composition.name;
+    let q = &model.composition.target;
+    let decl_trail = model.composition.impl_decl_trail();
+    let where_clause = model.composition.where_clause();
     let root = &model.composition.root;
     model.composition.locators.iter().map(|locator| {
         let name = selector_name(model, locator);
@@ -119,10 +121,10 @@ pub(super) fn locator_helpers(model: &Model<'_>) -> Vec<TokenStream> {
         let select = &locator.select;
         quote! {
             #[allow(non_snake_case)]
-            fn #name(
+            fn #name<#decl_trail>(
                 root: &#DriverCrate::call::RootMut<'_, #q>,
                 from: &#DriverCrate::structure::KeyRoute<#root>,
-            ) -> #DriverCrate::structure::KeyAddress<#root, #kind> {
+            ) -> #DriverCrate::structure::KeyAddress<#root, #kind> #where_clause {
                 let select: fn(&#DriverCrate::call::RootMut<'_, #q>, &#DriverCrate::structure::KeyRoute<#root>)
                     -> #DriverCrate::structure::KeyAddress<#root, #kind> = #select;
                 select(root, from)
@@ -185,7 +187,7 @@ pub(super) fn project(
     needs: &Needs,
     marker: &TokenStream,
 ) -> Result<Projection> {
-    let projected = project_needs(model, answers, origin, needs, &[], &[])?;
+    let projected = project_needs(model, answers, origin, needs, &[], &[], marker)?;
     Ok(with_marker(projected, marker))
 }
 
@@ -193,8 +195,7 @@ fn with_marker(Projection { position, body }: Projection, marker: &TokenStream) 
     Projection {
         position,
         body: quote! {
-            type __NitoriPlan = #marker;
-            let _ = ::core::marker::PhantomData::<__NitoriPlan>;
+            let _ = ::core::marker::PhantomData::<#marker>;
             #body
         },
     }
@@ -247,21 +248,28 @@ fn project_needs(
     needs: &Needs,
     firing: &[String],
     expanding: &[ExpansionKey],
+    marker: &TokenStream,
 ) -> Result<Projection> {
-    if let Some(projected) = wrapped::project(model, answers, origin, needs, firing, expanding)? {
+    if let Some(projected) =
+        wrapped::project(model, answers, origin, needs, firing, expanding, marker)?
+    {
         return Ok(projected);
     }
-    if let Some(projected) = branches::project(model, answers, origin, needs, firing, expanding)? {
+    if let Some(projected) =
+        branches::project(model, answers, origin, needs, firing, expanding, marker)?
+    {
         return Ok(projected);
     }
-    if let Some(projected) = sequence::project(model, answers, origin, needs, firing, expanding)? {
+    if let Some(projected) =
+        sequence::project(model, answers, origin, needs, firing, expanding, marker)?
+    {
         return Ok(projected);
     }
     let resolved = resolve::Plan::new(model, answers, origin, needs)?;
     if !uses_tree(model, origin, needs) {
         // Flat needs lend only the selected fields along this node's path.
         // The complete OperationView is still available to explicit operations.
-        if let Some((_, direct)) = fixed::projection(model, origin, &resolved) {
+        if let Some((_, direct)) = fixed::projection(model, origin, &resolved, marker) {
             let checks = &resolved.checks;
             return Ok(Projection {
                 position: quote!(#DriverCrate::need::EmptyPos),
@@ -271,11 +279,13 @@ fn project_needs(
         return flat_projection(model, origin, needs);
     }
     let position = emit::top_position(model, &resolved.needs, needs.list);
-    let body = emit::projection(model, origin, &resolved);
-    let body = if let Some((fits, direct)) = fixed::projection(model, origin, &resolved) {
-        quote!(if #fits { #direct } else { #body })
-    } else {
-        body
+    let body = match fixed::projection(model, origin, &resolved, marker) {
+        Some((None, direct)) => direct,
+        Some((Some(fits), direct)) => {
+            let fallback = emit::projection(model, origin, &resolved, marker);
+            quote!(if #fits { #direct } else { #fallback })
+        }
+        None => emit::projection(model, origin, &resolved, marker),
     };
     let checks = &resolved.checks;
     let body = quote!(#(#checks)* #body);
@@ -284,7 +294,10 @@ fn project_needs(
 
 // This helper is used after the needs have been checked for overlap.
 fn flat_projection(model: &Model<'_>, origin: usize, needs: &Needs) -> Result<Projection> {
-    let q = &model.composition.name;
+    let q = &model.composition.target;
+    let decl_trail = model.composition.impl_decl_trail();
+    let args_lead = model.composition.type_args_lead();
+    let where_clause = model.composition.where_clause();
     let view = &model.nodes[origin].view.name;
     let kind = &model.nodes[origin].view.kind;
     let Fields { fields, checks } = needs.fields(model, origin)?;
@@ -295,7 +308,7 @@ fn flat_projection(model: &Model<'_>, origin: usize, needs: &Needs) -> Result<Pr
         body: quote! {
             #(#checks)*
             #DriverCrate::driver::compile_loans!(
-                NeedsLoan [@project #view<'a>] { lend NeedsFields { #(#fields),* } }
+                NeedsLoan<#decl_trail> [@project #view<'a #args_lead>] #where_clause { lend NeedsFields { #(#fields),* } }
             );
             let view = <#q as #DriverCrate::driver::OperationView<#kind>>::view(root, at, context)?;
             let _fields = NeedsFields::__project_view(view);
@@ -313,10 +326,12 @@ pub(super) fn binding(
     marker: &TokenStream,
 ) -> Result<TokenStream> {
     let Projection { position, body } = project(model, answers, origin, needs, marker)?;
-    let q = &model.composition.name;
+    let q = &model.composition.target;
+    let decl_trail = model.composition.impl_decl_trail();
+    let where_clause = model.composition.where_clause();
     let kind = &model.nodes[origin].view.kind;
     Ok(quote! {
-        impl #DriverCrate::call::BindLoan<#q, #kind, #base> for #marker {
+        impl<#decl_trail> #DriverCrate::call::BindLoan<#q, #kind, #base> for #marker #where_clause {
             type Position = #position;
             fn bind<R>(
                 root: #DriverCrate::call::RootMut<'_, #q>,

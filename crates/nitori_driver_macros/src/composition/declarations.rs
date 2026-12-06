@@ -83,6 +83,7 @@ pub(super) fn registration_spelling(ty: &Type) -> String {
 pub(super) fn type_path(ty: &Type) -> Result<&Path> {
     match ty {
         Type::Path(path) if path.qself.is_none() => Ok(&path.path),
+        Type::Group(group) => type_path(&group.elem),
         _ => Err(Error::new_spanned(ty, "expected a named type")),
     }
 }

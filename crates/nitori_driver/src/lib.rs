@@ -44,23 +44,47 @@ pub use nitori_driver_macros::{
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __collect_declarations {
-    (@run [collect $step:ident [[$($callback:tt)+] $($remaining:tt)*]] [$($answers:tt)*]) => {
+    (@chunk $step:ident [[$($callback:tt)+] $($remaining:tt)*] [$($answers:tt)*]) => {
         $($callback)+! {
             [$crate::__collect_declarations]
-            [@continue $step [$($remaining)*] [$($answers)*]]
+            [@chunk_next $step [$($remaining)*] [$($answers)*]]
         }
     };
-    (@continue $step:ident [] [$($answers:tt)*] $answer:tt) => {
+    (@chunk_next $step:ident [] [$($answers:tt)*] $answer:tt) => {
         macro_rules! $step {
-            ($request:tt) => {
-                $crate::__collect_declarations! { @run $request [$($answers)* $answer] }
+            ($next:tt $state:tt $before:tt) => {
+                $crate::__collect_declarations! { @concat $next $state $before [$($answers)* $answer] }
             };
         }
     };
-    (@continue $step:ident $remaining:tt [$($answers:tt)*] $answer:tt) => {
-        $crate::__collect_declarations! { @run [collect $step $remaining] [$($answers)* $answer] }
+    (@chunk_next $step:ident $remaining:tt [$($answers:tt)*] $answer:tt) => {
+        $crate::__collect_declarations! { @chunk $step $remaining [$($answers)* $answer] }
     };
-    (@run [finish [$($finish:tt)+] [$($input:tt)*]] [$($answers:tt)*]) => {
+    (@join $step:ident [$child:ident $($remaining:tt)*] [$($answers:tt)*]) => {
+        $child! {
+            [$crate::__collect_declarations]
+            [@join $step [$($remaining)*]]
+            [$($answers)*]
+        }
+    };
+    (@join $step:ident [] [$($answers:tt)*]) => {
+        macro_rules! $step {
+            ($next:tt $state:tt $before:tt) => {
+                $crate::__collect_declarations! { @concat $next $state $before [$($answers)*] }
+            };
+        }
+    };
+    (@concat [$($next:tt)+] [$($state:tt)*] [$($before:tt)*] [$($added:tt)*]) => {
+        $($next)+! { $($state)* [$($before)* $($added)*] }
+    };
+    (@finish [$($finish:tt)+] [$($input:tt)*] [$child:ident $($remaining:tt)*] [$($answers:tt)*]) => {
+        $child! {
+            [$crate::__collect_declarations]
+            [@finish [$($finish)+] [$($input)*] [$($remaining)*]]
+            [$($answers)*]
+        }
+    };
+    (@finish [$($finish:tt)+] [$($input:tt)*] [] [$($answers:tt)*]) => {
         $($finish)+! { $($input)* [$($answers)*] }
     };
     (

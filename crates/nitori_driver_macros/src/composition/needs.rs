@@ -85,16 +85,17 @@ impl NeedType {
         (declarations, ty)
     }
 
-    fn check(&self, required: &Type, registered: &Type) -> TokenStream {
+    fn check(&self, model: &Model<'_>, required: &Type, registered: &Type) -> TokenStream {
         let (declarations, expected) = self.project();
         let span = diagnostic_span(required);
-        quote_spanned! {span=>
-            const _: () = {
+        model.composition.wrap_check(
+            span,
+            quote_spanned! {span=>
                 #declarations
                 let _: ::core::marker::PhantomData<fn(#expected) -> #expected> =
                     ::core::marker::PhantomData::<fn(#registered) -> #registered>;
-            };
-        }
+            },
+        )
     }
 
     pub fn empty_contribution(
@@ -180,6 +181,10 @@ impl Needs {
 
     pub fn ty(&self) -> &NeedType {
         &self.ty
+    }
+
+    pub fn is_empty_list(&self) -> bool {
+        self.list && self.items.is_empty()
     }
 
     pub fn item_type(&self, index: usize) -> NeedType {
@@ -371,20 +376,14 @@ pub(super) fn lifecycle_point(point: &Type) -> Result<Option<(usize, String)>> {
 
 pub(super) fn part_spelling(model: &Model<'_>, part: &Type) -> Result<String> {
     let requested = spelling(part);
-    let registered = model
-        .composition
-        .parts
-        .iter()
-        .map(spelling)
-        .collect::<Vec<_>>();
-    if registered.contains(&requested) {
+    if model.part_spellings.contains(&requested) {
         Ok(requested)
     } else {
         Err(Error::new_spanned(
             part,
             format!(
                 "FromPart names an unregistered part `{requested}`; registered part spellings: `{}`",
-                registered.join("`, `"),
+                model.part_spellings.join("`, `"),
             ),
         ))
     }
@@ -404,9 +403,14 @@ fn type_head(ty: &Type) -> Option<&Ident> {
 }
 
 impl ComponentMatch<'_> {
-    pub fn check(&self, expected: &NeedType, required: &Type) -> Option<TokenStream> {
+    pub fn check(
+        &self,
+        model: &Model<'_>,
+        expected: &NeedType,
+        required: &Type,
+    ) -> Option<TokenStream> {
         self.by_name
-            .then(|| expected.check(required, self.component.ty))
+            .then(|| expected.check(model, required, self.component.ty))
     }
 
     pub fn fallback_note(&self, required: &Type) -> Option<String> {
@@ -439,13 +443,13 @@ pub(super) fn component<'a>(
         .filter(|(_, component)| {
             requested_owner
                 .as_ref()
-                .is_none_or(|owner| spelling(&model.composition.parts[component.owner]) == *owner)
+                .is_none_or(|owner| model.part_spellings[component.owner] == *owner)
         })
         .collect::<Vec<_>>();
     let candidates = visible
         .iter()
         .copied()
-        .filter(|(_, component)| spelling(component.ty) == key)
+        .filter(|(_, component)| component.spelling == key)
         .collect::<Vec<_>>();
     match candidates.as_slice() {
         [(node, component)] => Ok(ComponentMatch {
@@ -458,7 +462,7 @@ pub(super) fn component<'a>(
                 visible
                     .iter()
                     .copied()
-                    .filter(|(_, component)| type_head(component.ty) == Some(head))
+                    .filter(|(_, component)| component.head.as_ref() == Some(head))
                     .collect()
             });
             if let [(node, component)] = same_name.as_slice() {
@@ -475,7 +479,7 @@ pub(super) fn component<'a>(
             };
             let mut registered = registered
                 .iter()
-                .map(|(_, component)| spelling(component.ty))
+                .map(|(_, component)| component.spelling.clone())
                 .collect::<Vec<_>>();
             registered.sort();
             registered.dedup();
@@ -503,8 +507,8 @@ pub(super) fn component<'a>(
             let origins = candidates
                 .iter()
                 .map(|(node, component)| {
-                    let part = spelling(&model.composition.parts[component.owner]);
-                    let kind = spelling(&model.nodes[*node].view.kind);
+                    let part = &model.part_spellings[component.owner];
+                    let kind = &model.node_kind_spellings[*node];
                     format!("`{part}` on `{kind}`")
                 })
                 .collect::<Vec<_>>();
@@ -609,7 +613,7 @@ fn field(
                 "Ref" => "Ref",
                 _ => "WakerOf",
             };
-            check = matched.check(&expected.arg(kind, 0, 1), ty);
+            check = matched.check(model, &expected.arg(kind, 0, 1), ty);
             if kind != "WakerOf" {
                 borrow = Some(FieldBorrow {
                     exclusive: kind == "Mut",
@@ -657,10 +661,10 @@ fn field(
             let (word, args) = type_word(target)?;
             let node = match (word.as_str(), args.as_slice()) {
                 ("NodeRequest", [root, kind]) if model.composition.is_root(root) => {
-                    model.chain(at).find(|&node| {
-                        spelling(&model.composition.share_kind((*kind).clone()))
-                            == spelling(&model.nodes[node].view.kind)
-                    })
+                    let requested = spelling(&model.composition.share_kind((*kind).clone()));
+                    model
+                        .chain(at)
+                        .find(|&node| requested == model.node_kind_spellings[node])
                 }
                 _ => None,
             }

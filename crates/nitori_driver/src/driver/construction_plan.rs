@@ -37,14 +37,17 @@ pub trait BuildChild<Q: Composition, K: KindFor<PartsOf<Q>>> {
 #[macro_export]
 macro_rules! __compose_construction_plan {
     (
-        [$q:ty; $vis:vis] root [$plan:ident] on [$kind:ty] {
+        [[[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_args_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]]; $q:ty; $vis:vis]
+        root [$plan:ident] on [$kind:ty] {
             |$start:ident, $args:ident| $body:block
         }
     ) => {
         /// Constructs the declared root row.
         $vis struct $plan;
 
-        impl $crate::driver::BuildRoot<$q> for $plan {
+        impl<$($g_decl_trail)*> $crate::driver::BuildRoot<$q> for $plan
+        where $($g_where)*
+        {
             fn construct(
                 $start: &mut <$kind as $crate::structure::NodeKind>::Start,
                 $args: &$crate::component::ArgsOf<$crate::call::PartsOf<$q>>,
@@ -52,14 +55,17 @@ macro_rules! __compose_construction_plan {
         }
     };
     (
-        [$q:ty; $vis:vis] child [$plan:ident] on [$kind:ty] {
+        [[[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_args_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]]; $q:ty; $vis:vis]
+        child [$plan:ident] on [$kind:ty] {
             |$root:ident, $at:ident, $start:ident, $args:ident, $context:ident| $body:block
         }
     ) => {
         /// Constructs the declared child row.
         $vis struct $plan;
 
-        impl $crate::driver::BuildChild<$q, $kind> for $plan {
+        impl<$($g_decl_trail)*> $crate::driver::BuildChild<$q, $kind> for $plan
+        where $($g_where)*
+        {
             fn construct(
                 #[allow(unused_mut)] mut $root: $crate::call::RootMut<'_, $q>,
                 $at: &$crate::structure::KeyAddress<$crate::call::RootOf<$q>, $kind>,

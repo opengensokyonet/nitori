@@ -12,5 +12,5 @@ error[E0277]: no contribution of part `Owner` to family `alias::Family` matched 
 51 | | }
    | |_- this error originates in the macro `__nitori_Q_scoped_operations` which comes from the expansion of the macro `::nitori_driver::__composition_finish`
    |
-   = help: the trait `Bad::project::EmptyContributionNeeds` is not implemented for `Clock<nitori_driver::__private::calls::StillClock>`
+   = help: the trait `EmptyContributionNeeds` is not implemented for `Clock<nitori_driver::__private::calls::StillClock>`
    = note: declared families: `Family`; use the declaration's family spelling in PartNeeds

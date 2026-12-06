@@ -2,6 +2,7 @@
 
 use crate::composition::driver_crate::DriverCrate;
 
+use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Result, Type};
 
@@ -21,6 +22,7 @@ pub(super) fn project(
     needs: &Needs,
     firing: &[String],
     expanding: &[ExpansionKey],
+    marker: &TokenStream,
 ) -> Result<Option<Projection>> {
     for (index, need) in needs.items.iter().enumerate() {
         let ty = &need.resolved;
@@ -34,7 +36,8 @@ pub(super) fn project(
                 holding_input(model, answers, &inner, expanding, true).map_err(at_need)?
             {
                 require_sole_branch(needs, &holding)?;
-                let projected = project_needs(model, answers, origin, &inner, firing, expanding)?;
+                let projected =
+                    project_needs(model, answers, origin, &inner, firing, expanding, marker)?;
                 return Ok(Some(wrap_list(projected, needs.list)));
             }
             continue;
@@ -54,7 +57,8 @@ pub(super) fn project(
                     continue;
                 }
                 require_sole_branch(needs, &need.declared)?;
-                relocate(model, answers, target, &inputs, firing, expanding).map_err(at_need)?
+                relocate(model, answers, target, &inputs, firing, expanding, marker)
+                    .map_err(at_need)?
             }
             ("Cap" | "PartNeeds", _) => {
                 let expected = needs.item_type(index);
@@ -71,8 +75,9 @@ pub(super) fn project(
                     continue;
                 }
                 require_sole_branch(needs, &need.declared)?;
-                let projected = project_needs(model, answers, origin, &inputs, firing, &expanding)
-                    .map_err(at_need)?;
+                let projected =
+                    project_needs(model, answers, origin, &inputs, firing, &expanding, marker)
+                        .map_err(at_need)?;
                 if let ("Cap", [capability]) = (word.as_str(), args.as_slice()) {
                     assemble(capability, projected)
                 } else {
@@ -194,13 +199,14 @@ fn relocate(
     inputs: &Needs,
     firing: &[String],
     expanding: &[ExpansionKey],
+    marker: &TokenStream,
 ) -> Result<Projection> {
     let (target, selector) = locator(model, target)?;
     let name = selector_name(model, selector);
     let label = emit::locator_label(selector);
     let kind = &model.nodes[target].view.kind;
     let Projection { position, body } =
-        project_needs(model, answers, target, inputs, firing, expanding)?;
+        project_needs(model, answers, target, inputs, firing, expanding, marker)?;
     Ok(Projection {
         position: quote!(#DriverCrate::need::TreePosition<#DriverCrate::need::Single, #position>),
         body: quote! {
@@ -208,7 +214,7 @@ fn relocate(
             let selected = #name(&root, at.route());
             let at = &selected;
             let view = (move || { let context = context; #body })();
-            Some(#DriverCrate::driver::expect_live_plan::<#kind, __NitoriPlan, _>(view, #label))
+            Some(#DriverCrate::driver::expect_live_plan::<#kind, #marker, _>(view, #label))
         },
     })
 }

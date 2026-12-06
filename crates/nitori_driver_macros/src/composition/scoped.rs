@@ -47,7 +47,9 @@ pub(super) struct Plans {
 }
 
 pub(super) fn generate(model: &Model<'_>, answers: &Answers) -> Result<Plans> {
-    let composition = &model.composition.name;
+    let composition = &model.composition.target;
+    let decl_trail = model.composition.impl_decl_trail();
+    let where_clause = model.composition.where_clause();
     let mut helpers = Vec::new();
     let mut declarations = Vec::new();
     let mut batch = answers.batch();
@@ -73,7 +75,7 @@ pub(super) fn generate(model: &Model<'_>, answers: &Answers) -> Result<Plans> {
         };
         let view = quote!(#DriverCrate::need::View<'a, #needs, #position>);
         helpers.push(quote! {
-            impl #DriverCrate::call::BindLoan<#composition, #kind, #needs> for #name {
+            impl<#decl_trail> #DriverCrate::call::BindLoan<#composition, #kind, #needs> for #name #where_clause {
                 type Position = #position;
                 fn bind<R>(
                     root: #DriverCrate::call::RootMut<'_, #composition>,

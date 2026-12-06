@@ -2,6 +2,8 @@
 
 use crate::composition::driver_crate::DriverCrate;
 
+use std::collections::BTreeSet;
+
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::Ident;
@@ -119,8 +121,59 @@ fn key_name(kind: usize) -> Ident {
     format_ident!("_key_{kind}")
 }
 
-pub(super) fn projection(model: &Model<'_>, origin: usize, plan: &Plan<'_>) -> TokenStream {
-    let composition = &model.composition.name;
+pub(super) fn needed_contexts(selections: &[Selection<'_>]) -> BTreeSet<usize> {
+    fn collect(selection: &Selection<'_>, needed: &mut BTreeSet<usize>) {
+        match selection {
+            Selection::Requests(kind) => {
+                needed.insert(*kind);
+            }
+            Selection::Clock(_) | Selection::Wakes(_) => {
+                needed.insert(0);
+            }
+            Selection::List(items) => {
+                for item in items {
+                    collect(item, needed);
+                }
+            }
+            Selection::At { need, .. }
+            | Selection::Under { need, .. }
+            | Selection::Capability { need, .. } => collect(need, needed),
+            Selection::Component(..)
+            | Selection::Waker(_)
+            | Selection::Key(..)
+            | Selection::Address(_)
+            | Selection::EmptyContribution(_) => {}
+        }
+    }
+    let mut needed = BTreeSet::new();
+    for selection in selections {
+        collect(selection, &mut needed);
+    }
+    needed
+}
+
+pub(super) fn emit_contexts(model: &Model<'_>, needed: &BTreeSet<usize>) -> TokenStream {
+    if needed.is_empty() {
+        return quote!(let _ = context;);
+    }
+    let composition = &model.composition.target;
+    let contexts = needed.iter().map(|&i| {
+        let kind = &model.nodes[i].view.kind;
+        let var = kind_context(i);
+        quote!(let #var = #DriverCrate::driver::kind_operation_context::<#composition, #kind, _>(&_contexts);)
+    });
+    quote! {
+        let _contexts = #DriverCrate::driver::operation_context::<#composition>(context);
+        #(#contexts)*
+    }
+}
+
+pub(super) fn projection(
+    model: &Model<'_>,
+    origin: usize,
+    plan: &Plan<'_>,
+    marker: &TokenStream,
+) -> TokenStream {
     let origin_index = format_ident!("_origin");
     let slots = (0..plan.needs.len())
         .map(|i| format_ident!("_selection_{i}"))
@@ -129,12 +182,8 @@ pub(super) fn projection(model: &Model<'_>, origin: usize, plan: &Plan<'_>) -> T
         .needs
         .iter()
         .zip(&slots)
-        .map(|(need, slot)| materialize(model, need, slot));
-    let contexts = model.nodes.iter().enumerate().map(|(i, node)| {
-        let kind = &node.view.kind;
-        let var = kind_context(i);
-        quote!(let #var = #DriverCrate::driver::kind_operation_context::<#composition, #kind, _>(&_contexts);)
-    });
+        .map(|(need, slot)| materialize(model, need, slot, marker));
+    let contexts = emit_contexts(model, &needed_contexts(&plan.needs));
     let context_only = plan.needs.iter().all(|need| {
         matches!(
             need,
@@ -146,8 +195,7 @@ pub(super) fn projection(model: &Model<'_>, origin: usize, plan: &Plan<'_>) -> T
     if context_only {
         return quote! {
             #DriverCrate::structure::resolve_node(&root, at.route())?;
-            let _contexts = #DriverCrate::driver::operation_context::<#composition>(context);
-            #(#contexts)*
+            #contexts
             Some(#values)
         };
     }
@@ -161,7 +209,7 @@ pub(super) fn projection(model: &Model<'_>, origin: usize, plan: &Plan<'_>) -> T
     let selections = plan
         .needs
         .iter()
-        .map(|need| select(model, need, origin, &origin_index, &[]));
+        .map(|need| select(model, need, origin, &origin_index, &[], marker));
     let tree = if plan.fields.is_empty() && plan.wakers.is_empty() {
         TokenStream::new()
     } else {
@@ -186,8 +234,7 @@ pub(super) fn projection(model: &Model<'_>, origin: usize, plan: &Plan<'_>) -> T
         #(let mut #field_names = #driver::driver::ProjectionVec::new();)*
         #(let mut #waker_names = #driver::driver::ProjectionVec::new();)*
         #tree
-        let _contexts = #DriverCrate::driver::operation_context::<#composition>(context);
-        #(#contexts)*
+        #contexts
         Some(#values)
     }
 }
@@ -263,7 +310,7 @@ fn borrowed_rows(model: &Model<'_>, plan: &Plan<'_>, kind: usize) -> TokenStream
     let visit = if descendants.is_empty() {
         TokenStream::new()
     } else {
-        let q = &model.composition.name;
+        let q = &model.composition.target;
         let stores = descendants
             .iter()
             .map(|index| format_ident!("_store_{index}"))
@@ -297,6 +344,7 @@ fn select(
     origin: usize,
     index: &Ident,
     members: &[(usize, Ident)],
+    marker: &TokenStream,
 ) -> TokenStream {
     let current = points(origin);
     match need {
@@ -312,10 +360,10 @@ fn select(
         Selection::List(items) => {
             let values = items
                 .iter()
-                .map(|item| select(model, item, origin, index, members));
+                .map(|item| select(model, item, origin, index, members, marker));
             quote!((#(#values,)*))
         }
-        Selection::Capability { need, .. } => select(model, need, origin, index, members),
+        Selection::Capability { need, .. } => select(model, need, origin, index, members, marker),
         Selection::At {
             from,
             target,
@@ -328,12 +376,12 @@ fn select(
             let target_kind = &model.nodes[*target].view.kind;
             let locator = locator_label(selector);
             let selector = selector_name(model, selector);
-            let inside = select(model, need, *target, &at, members);
+            let inside = select(model, need, *target, &at, members, marker);
             let guards = if need.is_exclusive() {
                 members.iter().map(|(kind, member)| quote! {
                     assert_eq!(#targets[#at].1[#kind], #member,
                         "{} in plan `{}` for kind `{}` left an Under member's subtree",
-                        #locator, ::core::any::type_name::<__NitoriPlan>(), ::core::any::type_name::<#target_kind>(),
+                        #locator, ::core::any::type_name::<#marker>(), ::core::any::type_name::<#target_kind>(),
                     );
                 }).collect::<Vec<_>>()
             } else {
@@ -341,7 +389,7 @@ fn select(
             };
             quote! {{
                 let address = #selector(&root, #current[#index].0.route());
-                let #at = #DriverCrate::driver::expect_live_plan::<#target_kind, __NitoriPlan, _>(
+                let #at = #DriverCrate::driver::expect_live_plan::<#target_kind, #marker, _>(
                     #targets.iter().position(|point| point.0 == address), #locator
                 );
                 #(#guards)*
@@ -358,7 +406,7 @@ fn select(
             let selected = format_ident!("_member_{}", members.len());
             let mut nested = members.to_vec();
             nested.push((*member, selected.clone()));
-            let inside = select(model, need, *member, &selected, &nested);
+            let inside = select(model, need, *member, &selected, &nested, marker);
             let mut keys = quote!(#DriverCrate::nitori_hetero::list::List0);
             let mut path = quote!(#DriverCrate::need::Here);
             for child in model.chain(*member).take_while(|index| index != anchor) {
@@ -389,7 +437,12 @@ fn select(
     }
 }
 
-fn materialize(model: &Model<'_>, need: &Selection<'_>, index: &Ident) -> TokenStream {
+fn materialize(
+    model: &Model<'_>,
+    need: &Selection<'_>,
+    index: &Ident,
+    marker: &TokenStream,
+) -> TokenStream {
     match need {
         Selection::Component(column, mode) => {
             let name = column_name(*column, "field");
@@ -398,7 +451,7 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>, index: &Ident) -> TokenS
                 Borrow::Exclusive => {
                     let kind = &model.nodes[column.kind].view.kind;
                     let component = model.nodes[column.kind].components[column.slot].ty;
-                    quote!(#DriverCrate::driver::expect_live_plan::<#kind, __NitoriPlan, _>(
+                    quote!(#DriverCrate::driver::expect_live_plan::<#kind, #marker, _>(
                         #name[#index].take(), ::core::concat!("exclusive projection of `", ::core::stringify!(#component), "`")
                     ))
                 }
@@ -433,16 +486,16 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>, index: &Ident) -> TokenS
             let values = items
                 .iter()
                 .zip(&fields)
-                .map(|(item, field)| materialize(model, item, field));
+                .map(|(item, field)| materialize(model, item, field, marker));
             let values = list_value(values);
             quote!({
                 let (#(#fields,)*) = #index;
                 #values
             })
         }
-        Selection::At { need, .. } => materialize(model, need, index),
+        Selection::At { need, .. } => materialize(model, need, index, marker),
         Selection::Capability { ty, need } => {
-            assemble(model, ty, need, materialize(model, need, index))
+            assemble(model, ty, need, materialize(model, need, index, marker))
         }
         Selection::Under {
             anchor,
@@ -452,7 +505,7 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>, index: &Ident) -> TokenS
         } => {
             let path = member_route(model, *anchor, *member);
             let selected = format_ident!("_member");
-            let output = materialize(model, need, &selected);
+            let output = materialize(model, need, &selected, marker);
             quote!(<#path as #DriverCrate::need::MemberRoute>::collect(
                 #index.into_iter().map(|(keys, #selected, own)| (keys, #output, own))
             ))

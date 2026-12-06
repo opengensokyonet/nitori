@@ -27,7 +27,8 @@ use generate::list_value;
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
 use syn::{
-    Error, GenericParam, Ident, Path, Result, Token, Type, Visibility, braced,
+    Error, GenericParam, Generics, Ident, Path, Result, Token, Type, Visibility, WhereClause,
+    braced,
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
 };
@@ -37,7 +38,9 @@ pub(crate) use declarations::{export_needs, part};
 use substitution::{Substitution, parameters};
 
 struct Composition {
+    generics: Generics,
     name: Ident,
+    target: Type,
     root: Type,
     clock: Type,
     priority: Type,
@@ -53,8 +56,18 @@ struct Composition {
 impl Parse for Composition {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         input.parse::<Token![impl]>()?;
+        let mut generics: Generics = input.parse()?;
         input.parse::<Token![for]>()?;
-        let name = input.parse()?;
+        let mut target: Type = input.parse()?;
+        while let Type::Group(group) = target {
+            target = *group.elem;
+        }
+        let name = declarations::type_path(&target)?
+            .segments
+            .last()
+            .expect("a type path has a name")
+            .ident
+            .clone();
         input.parse::<Token![:]>()?;
         let root = input.parse()?;
         input.parse::<Token![,]>()?;
@@ -67,6 +80,9 @@ impl Parse for Composition {
         } else {
             None
         };
+        if input.peek(Token![where]) {
+            generics.where_clause = Some(input.parse::<WhereClause>()?);
+        }
         input.parse::<Token![;]>()?;
         input.parse::<kw::parts>()?;
         let parts = bracket_list(input)?;
@@ -120,7 +136,9 @@ impl Parse for Composition {
             None
         };
         Ok(Self {
+            generics,
             name,
+            target,
             root,
             clock,
             priority,
@@ -223,7 +241,7 @@ fn parts(composition: &Composition, tokens: TokenStream) -> Result<(Vec<Shares>,
                 Substitution::for_receiver(&exported.parameters, &exported.receiver, actual)?;
             let bindings = substitute.check_type_bindings(actual);
             if !bindings.is_empty() {
-                checks.extend(quote! { const _: () = { #bindings }; });
+                checks.extend(composition.wrap_check(Span::call_site(), bindings));
             }
             let mut shares = exported.declaration;
             shares.contributions = shares
@@ -264,6 +282,112 @@ fn parts(composition: &Composition, tokens: TokenStream) -> Result<(Vec<Shares>,
 }
 
 impl Composition {
+    fn impl_decl_trail(&self) -> TokenStream {
+        if self.generics.params.is_empty() {
+            TokenStream::new()
+        } else {
+            let params = self.generics.params.iter();
+            quote!(#(#params,)*)
+        }
+    }
+
+    fn impl_decl_lead(&self) -> TokenStream {
+        if self.generics.params.is_empty() {
+            TokenStream::new()
+        } else {
+            let params = self.generics.params.iter();
+            quote!(#(, #params)*)
+        }
+    }
+
+    fn type_args_lead(&self) -> TokenStream {
+        if self.generics.params.is_empty() {
+            TokenStream::new()
+        } else {
+            let args = self.generics.params.iter().map(|param| match param {
+                GenericParam::Type(ty) => {
+                    let ident = &ty.ident;
+                    quote!(#ident)
+                }
+                GenericParam::Const(konst) => {
+                    let ident = &konst.ident;
+                    quote!(#ident)
+                }
+                GenericParam::Lifetime(lt) => {
+                    let lt = &lt.lifetime;
+                    quote!(#lt)
+                }
+            });
+            quote!(#(, #args)*)
+        }
+    }
+
+    fn where_preds(&self) -> TokenStream {
+        let Some(where_clause) = &self.generics.where_clause else {
+            return TokenStream::new();
+        };
+        let preds = where_clause.predicates.iter();
+        quote!(#(#preds,)*)
+    }
+
+    fn where_clause(&self) -> TokenStream {
+        let preds = self.where_preds();
+        if preds.is_empty() {
+            TokenStream::new()
+        } else {
+            quote!(where #preds)
+        }
+    }
+
+    fn gen_end(&self) -> TokenStream {
+        let types: Vec<_> = self
+            .generics
+            .params
+            .iter()
+            .filter_map(|param| match param {
+                GenericParam::Type(ty) => {
+                    let ident = &ty.ident;
+                    Some(quote!(#ident))
+                }
+                _ => None,
+            })
+            .collect();
+        if types.is_empty() {
+            quote!(())
+        } else {
+            quote!(::core::marker::PhantomData<fn() -> (#(#types,)*)>)
+        }
+    }
+
+    fn gen_group(&self) -> TokenStream {
+        let decl_trail = self.impl_decl_trail();
+        let decl_lead = self.impl_decl_lead();
+        let args_lead = self.type_args_lead();
+        let where_preds = self.where_preds();
+        let end = self.gen_end();
+        quote!([[#decl_trail] [#decl_lead] [#args_lead] [#where_preds] [#end]])
+    }
+
+    fn wrap_check(&self, span: Span, body: TokenStream) -> TokenStream {
+        if self.generics.params.is_empty() && self.generics.where_clause.is_none() {
+            return quote_spanned! {span=>
+                const _: fn() = || {
+                    #body
+                };
+            };
+        }
+        let decl_trail = self.impl_decl_trail();
+        let where_clause = self.where_clause();
+        quote_spanned! {span=>
+            const _: () = {
+                #[allow(dead_code)]
+                fn __nitori_check<#decl_trail>() #where_clause {
+                    #body
+                }
+            };
+        }
+    }
+
     fn share_kind(&self, kind: Type) -> Type {
         if self.is_root(&kind) {
             self.root.clone()
@@ -275,8 +399,8 @@ impl Composition {
     fn is_root(&self, kind: &Type) -> bool {
         spelling(kind) == spelling(&self.root)
             || needs::type_word(kind).is_ok_and(|(word, arguments)| {
-                let name = &self.name;
-                matches!(arguments.as_slice(), [q] if word == "RootOf" && spelling(q) == quote!(#name).to_string())
+                let target = spelling(&self.target);
+                matches!(arguments.as_slice(), [q] if word == "RootOf" && spelling(q) == target)
             })
     }
 }
@@ -287,6 +411,8 @@ fn path_spelling(path: &Path) -> String {
 
 struct Component<'a> {
     ty: &'a Type,
+    spelling: String,
+    head: Option<Ident>,
     owner: usize,
     field: Ident,
     plan: Ident,
@@ -315,6 +441,8 @@ struct Node<'a> {
 
 struct Model<'a> {
     parts: &'a [Shares],
+    part_spellings: Vec<String>,
+    node_kind_spellings: Vec<String>,
     composition: &'a Composition,
     nodes: Vec<Node<'a>>,
 }
@@ -387,7 +515,7 @@ impl<'a> Model<'a> {
                         ));
                         return Err(error);
                     }
-                    if let Some(previous) = used.insert((owner, spelling), ty) {
+                    if let Some(previous) = used.insert((owner, spelling.clone()), ty) {
                         let mut error = Error::new_spanned(
                             ty,
                             "this part declares the component type twice on the same node kind",
@@ -399,8 +527,14 @@ impl<'a> Model<'a> {
                         return Err(error);
                     }
                     let column = components.len();
+                    let head = declarations::type_path(ty)
+                        .ok()
+                        .and_then(|path| path.segments.last())
+                        .map(|segment| segment.ident.clone());
                     components.push(Component {
                         ty,
+                        spelling,
+                        head,
                         owner,
                         field: format_ident!("component_{column}"),
                         plan: format_ident!("{}Component{column}", view.name),
@@ -476,8 +610,12 @@ impl<'a> Model<'a> {
                 }
             }
         }
+        let part_spellings = composition.parts.iter().map(spelling).collect();
+        let node_kind_spellings = nodes.iter().map(|node| spelling(&node.view.kind)).collect();
         let model = Self {
             composition,
+            part_spellings,
+            node_kind_spellings,
             nodes,
             parts,
         };
@@ -504,14 +642,20 @@ impl<'a> Model<'a> {
                 .into_values()
                 .filter(|spellings| spellings.len() > 1)
         });
+        let decl_trail = self.composition.impl_decl_trail();
+        let where_clause = self.composition.where_clause();
+        let target = &self.composition.target;
         let checks = groups.map(|spellings| {
             let impls = spellings.into_iter().map(|component| {
                 let span = needs::diagnostic_span(component);
-                quote_spanned!(span=> impl ComponentRegistrationsMustUseTheSameSpelling for #component {})
+                quote_spanned!(span=>
+                    impl<#decl_trail> ComponentRegistrationsMustUseTheSameSpelling<#target>
+                        for #component #where_clause {}
+                )
             });
             quote! {
                 const _: () = {
-                    trait ComponentRegistrationsMustUseTheSameSpelling {}
+                    trait ComponentRegistrationsMustUseTheSameSpelling<Q> {}
                     #(#impls)*
                 };
             }
@@ -641,7 +785,7 @@ fn answer(
     ty: &Type,
     binding: NeedsFor<'_>,
 ) -> Result<needs::Needs> {
-    let q = &model.composition.name;
+    let q = &model.composition.target;
     let (role, module, arguments) = match binding {
         NeedsFor::Build { owner, kind } | NeedsFor::Component { owner, kind } => {
             let role = if matches!(binding, NeedsFor::Build { .. }) {
@@ -782,12 +926,13 @@ fn answer(
                         check(exported, registered);
                     }
                 });
-                quote_spanned! {span=>
-                    const _: fn() = || {
+                model.composition.wrap_check(
+                    span,
+                    quote_spanned! {span=>
                         #binding_checks
                         #check_needs
-                    };
-                }
+                    },
+                )
             });
     }
     Ok(needs.with_type(ty_base))

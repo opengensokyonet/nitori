@@ -10,9 +10,9 @@ use super::{
 };
 use crate::{
     driver::checked_plan_result,
-    need::{EmptyPos, Need, Pos, View},
+    need::{EmptyPos, LoanValues, Need, Pos, View},
     structure::{
-        KeyAddress, NodeKind,
+        KeyAddress, NodeKind, resolve_node,
         route::{AddressOf, Locate},
     },
 };
@@ -49,6 +49,23 @@ impl<Q: Composition, K: NodeKind> BindLoan<Q, K, List0> for NoNeeds {
     ) -> Option<R> {
         Some(f(List0))
     }
+}
+
+/// Shared implementation for explicit empty `Needs` (`List![]`) bindings.
+#[doc(hidden)]
+pub fn bind_empty_loan<Q, K, N, R>(
+    root: RootMut<'_, Q>,
+    at: &KeyAddress<RootOf<Q>, K>,
+    f: impl for<'a> FnOnce(View<'a, N, EmptyPos>) -> R,
+) -> Option<R>
+where
+    Q: Composition,
+    K: NodeKind,
+    N: Need,
+    for<'a> List0: LoanValues<View<'a, N, EmptyPos>>,
+{
+    resolve_node(&root, at.route())?;
+    Some(f(LoanValues::into_view(List0)))
 }
 
 /// The lending selected for a call at its composition.

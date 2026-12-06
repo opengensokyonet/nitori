@@ -146,43 +146,67 @@ impl<Q: Composition> Driver<Q> {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __compose_operations {
-    ([$q:ty; $vis:vis $ops:ident] [$([$($declarations:tt)*])*]) => {
+    (
+        [$gen:tt; $q:ty; $vis:vis $ops:ident]
+        [$([$($declarations:tt)*])*]
+    ) => {
+        $crate::__compose_operations!(@define_ops $gen [$q; $vis $ops]);
+        $(
+            $crate::__compose_operations!(
+                @register [$gen; $q; $vis $ops]
+                $($declarations)*
+            );
+        )*
+    };
+    (
+        @define_ops
+        [[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_args_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]]
+        [$q:ty; $vis:vis $ops:ident]
+    ) => {
         /// The named operations declared in this composition's `scoped` block.
-        $vis struct $ops<'d> {
+        $vis struct $ops<'d $($g_decl_lead)*>
+        where $($g_where)*
+        {
             driver: &'d mut $crate::driver::Driver<$q>,
         }
 
-        impl $crate::driver::OperationSet for $q {
-            type Operations<'d> = $ops<'d>;
+        impl<$($g_decl_trail)*> $crate::driver::OperationSet for $q
+        where $($g_where)*
+        {
+            type Operations<'d> = $ops<'d $($g_args_lead)*>;
 
             fn operations(driver: &mut $crate::driver::Driver<Self>) -> Self::Operations<'_> {
                 $ops { driver }
             }
         }
-
-        $($crate::__compose_operations!(@register [$q; $vis $ops] $($declarations)*);)*
     };
     (@register $target:tt) => {};
     (
-        @register [$q:ty; $vis:vis $ops:ident]
+        @register [$gen:tt; $q:ty; $vis:vis $ops:ident]
         build $mode:ident [$plan:ident] on [$kind:ty] $body:tt
         $($tail:tt)*
     ) => {
-        $crate::__compose_construction_plan!([$q; $vis] $mode [$plan] on [$kind] $body);
-        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+        $crate::__compose_construction_plan!([$gen; $q; $vis] $mode [$plan] on [$kind] $body);
+        $crate::__compose_operations!(@register [$gen; $q; $vis $ops] $($tail)*);
     };
     (
-        @register [$q:ty; $vis:vis $ops:ident]
+        @register [$gen:tt; $q:ty; $vis:vis $ops:ident]
         scoped $($name:ident)? [$plan:ident] $loan:tt on [$kind:ty] $projection:tt
         $($tail:tt)*
     ) => {
-        $crate::__compose_scoped_plan!([$q; $vis] [$plan] $loan on [$kind] $projection);
-        $crate::__compose_operations!(@scoped_method [$q; $ops] [$($name)?] [$kind; $plan]);
-        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+        $crate::__compose_scoped_plan!([$gen; $q; $vis] [$plan] $loan on [$kind] $projection);
+        $crate::__compose_operations!(@scoped_method [$gen; $q; $ops] [$($name)?] [$kind; $plan]);
+        $crate::__compose_operations!(@register [$gen; $q; $vis $ops] $($tail)*);
     };
-    (@scoped_method [$q:ty; $ops:ident] [] [$kind:ty; $plan:ty]) => {};
-    (@scoped_method [$q:ty; $ops:ident] [$name:ident] [$kind:ty; $plan:ty]) => {
-        impl $ops<'_> {
+    (@scoped_method [$gen:tt; $q:ty; $ops:ident] [] [$kind:ty; $plan:ty]) => {};
+    (
+        @scoped_method
+        [[[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_args_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]]; $q:ty; $ops:ident]
+        [$name:ident] [$kind:ty; $plan:ty]
+    ) => {
+        impl<$($g_decl_trail)*> $ops<'_ $($g_args_lead)*>
+        where $($g_where)*
+        {
             #[doc = concat!("Runs the declared `", stringify!($name), "` operation.")]
             pub fn $name<R>(
                 &mut self,
@@ -196,21 +220,27 @@ macro_rules! __compose_operations {
         }
     };
     (
-        @register [$q:ty; $vis:vis $ops:ident]
+        @register [
+            [[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_args_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]];
+            $q:ty; $vis:vis $ops:ident
+        ]
         lifecycle $when:ident [$runner:ident] [$loan:ident] on [$kind:ty] from_scoped $branches:tt
         $($tail:tt)*
     ) => {
         $crate::__compose_scoped_reactions!(
-            [$q; $vis] [$runner] [$loan] on [$kind]
+            [[[$($g_decl_trail)*] [$($g_decl_lead)*] [$($g_args_lead)*] [$($g_where)*] [$g_end]]; $q; $vis]
+            [$runner] [$loan] on [$kind]
             point [$crate::__compose_operations!(@lifecycle_point $when [$kind])]
             scope [<$crate::__compose_operations!(@lifecycle_point $when [$kind])
                 as $crate::driver::LifecyclePoint<$kind>>::Scope]
             $branches
         );
 
-        impl $crate::driver::RunLifecycle<
+        impl<$($g_decl_trail)*> $crate::driver::RunLifecycle<
             $q, $kind, $crate::__compose_operations!(@lifecycle_point $when [$kind])
-        > for $runner {
+        > for $runner
+        where $($g_where)*
+        {
             fn run(
                 root: $crate::call::RootMut<'_, $q>,
                 at: &$crate::structure::KeyAddress<$crate::call::RootOf<$q>, $kind>,
@@ -223,10 +253,16 @@ macro_rules! __compose_operations {
             }
         }
 
-        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+        $crate::__compose_operations!(
+            @register [[[$($g_decl_trail)*] [$($g_decl_lead)*] [$($g_args_lead)*] [$($g_where)*] [$g_end]]; $q; $vis $ops]
+            $($tail)*
+        );
     };
     (
-        @register [$q:ty; $vis:vis $ops:ident]
+        @register [
+            [[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_args_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]];
+            $q:ty; $vis:vis $ops:ident
+        ]
         lifecycle $when:ident [$runner:ident] [$union:ident] on [$kind:ty] from [$source:ty] {
             $(
                 [$reaction:ty] $method:ident $branch:ident {
@@ -237,7 +273,7 @@ macro_rules! __compose_operations {
         $($tail:tt)*
     ) => {
         $crate::driver::compile_loans!(
-            $vis $union [$source] {
+            $vis $union <$($g_decl_trail)*> [$source] where $($g_where)* {
                 $($method $branch { $($mode $($field).+ $(as $binding)? : $ty),* })*
             }
         );
@@ -245,23 +281,24 @@ macro_rules! __compose_operations {
         /// Runs the driver-fired reactions in their composition order.
         $vis struct $runner;
 
-        impl $crate::driver::RunLifecycle<
+        impl<$($g_decl_trail)*> $crate::driver::RunLifecycle<
             $q, $kind, $crate::__compose_operations!(@lifecycle_point $when [$kind])
-        > for $runner {
+        > for $runner
+        where $($g_where)*
+        {
             fn run(
                 root: $crate::call::RootMut<'_, $q>,
                 at: &$crate::structure::KeyAddress<$crate::call::RootOf<$q>, $kind>,
                 context: &mut $crate::call::ContextOf<$q>,
             ) -> Option<()> {
-                type Point = $crate::__compose_operations!(@lifecycle_point $when [$kind]);
                 $crate::driver::check_lifecycle::<
-                    $q, $kind, Point, $crate::nitori_hetero::List![$($reaction),*]
+                    $q, $kind, $crate::__compose_operations!(@lifecycle_point $when [$kind]), $crate::nitori_hetero::List![$($reaction),*]
                 >();
                 let source = <$q as $crate::driver::OperationView<$kind>>::view(root, at, context)?;
                 let mut loan = $union::from_view(source);
                 $(
                     let branch = loan.$method();
-                    <$reaction as $crate::react::Reaction<Point>>::run::<$crate::need::EmptyPos>(
+                    <$reaction as $crate::react::Reaction<$crate::__compose_operations!(@lifecycle_point $when [$kind])>>::run::<$crate::need::EmptyPos>(
                         $crate::need::LoanValues::into_view($crate::nitori_hetero::list![
                             $($crate::__compose_operations!(@argument [branch] [$($field).+] [$($binding)?])),*
                         ]),
@@ -272,22 +309,30 @@ macro_rules! __compose_operations {
             }
         }
 
-        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+        $crate::__compose_operations!(
+            @register [[[$($g_decl_trail)*] [$($g_decl_lead)*] [$($g_args_lead)*] [$($g_where)*] [$g_end]]; $q; $vis $ops]
+            $($tail)*
+        );
     };
     (@lifecycle_point started [$kind:ty]) => { $crate::react::NodeStarted<$kind> };
     (@lifecycle_point ending [$kind:ty]) => { $crate::react::NodeEnding<$kind> };
     (
-        @register [$q:ty; $vis:vis $ops:ident]
+        @register [
+            [[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_args_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]];
+            $q:ty; $vis:vis $ops:ident
+        ]
         call [$marker:ty] [$union:ident] needs [$base:ty] on [$kind:ty] from [$source:ty] {
             $method:ident $branch:ident { $($mode:ident $($field:ident).+ $(as $binding:ident)? : $ty:ty),* $(,)? }
         }
         $($tail:tt)*
     ) => {
         $crate::driver::compile_loans!(
-            $union [@project $source] { $method $branch { $($mode $($field).+ $(as $binding)? : $ty),* } }
+            $union <$($g_decl_trail)*> [@project $source] where $($g_where)* { $method $branch { $($mode $($field).+ $(as $binding)? : $ty),* } }
         );
 
-        impl $crate::call::BindLoan<$q, $kind, $base> for $marker {
+        impl<$($g_decl_trail)*> $crate::call::BindLoan<$q, $kind, $base> for $marker
+        where $($g_where)*
+        {
             fn bind<R>(
                 root: $crate::call::RootMut<'_, $q>,
                 at: &$crate::structure::KeyAddress<$crate::call::RootOf<$q>, $kind>,
@@ -305,7 +350,10 @@ macro_rules! __compose_operations {
             }
         }
 
-        $crate::__compose_operations!(@register [$q; $vis $ops] $($tail)*);
+        $crate::__compose_operations!(
+            @register [[[$($g_decl_trail)*] [$($g_decl_lead)*] [$($g_args_lead)*] [$($g_where)*] [$g_end]]; $q; $vis $ops]
+            $($tail)*
+        );
     };
     (@loan_kind [$($callback:tt)+] $body:tt;) => { $($callback)+! { @project $body } };
     (@loan_kind [$($callback:tt)+] $body:tt; clone $($tail:ident)*) => {

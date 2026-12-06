@@ -1,4 +1,4 @@
-error[E0119]: conflicting implementations of trait `ComponentRegistrationsMustUseTheSameSpelling` for type `Meter<Byte>`
+error[E0119]: conflicting implementations of trait `ComponentRegistrationsMustUseTheSameSpelling<Q>` for type `Meter<Byte>`
   --> tests/ui/component_registration_alias.rs:50:28
    |
 44 |         components [Root: [Meter<Byte>]];

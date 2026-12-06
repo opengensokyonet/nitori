@@ -1,0 +1,37 @@
+error: cannot find macro `__nitori_Component_Alias` in this scope
+  --> tests/ui/generic_component_registration_alias.rs:75:28
+   |
+72 | / part! {
+73 | |     impl<C: Family, L> Part<L> for Right<C> {
+74 | |         type Args = ();
+75 | |         components [Root: [Alias<C>]];
+   | |                            ^^^^^
+76 | |     }
+77 | | }
+   | |_- this error originates in the macro `__nitori_part_Right` which comes from the expansion of the attribute macro `export_needs`
+...
+81 | / composition! {
+82 | |     impl<C: Family> for Q<C>: Root, StillClock, ();
+83 | |     parts [Left<C>, Right<C>];
+84 | |     views { RootView for Root; }
+85 | | }
+   | |_- in this macro invocation
+   |
+note: similarly named macro `__nitori_Component_Slot` defined here
+  --> tests/ui/generic_component_registration_alias.rs:46:1
+   |
+46 | #[export_needs]
+   | ^^^^^^^^^^^^^^^
+help: a macro with a similar name exists
+   |
+75 -         components [Root: [Alias<C>]];
+75 +         components [Root: [__nitori_Component_Slot<C>]];
+   |
+
+warning: unused import: `__private::calls::StillClock`
+ --> tests/ui/generic_component_registration_alias.rs:6:5
+  |
+6 |     __private::calls::StillClock,
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
