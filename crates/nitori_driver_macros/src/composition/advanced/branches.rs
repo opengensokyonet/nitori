@@ -129,7 +129,7 @@ fn branches(
     let (declarations, list_type) = expected.project();
     let body = quote!({
         #declarations
-        #DriverCrate::need::Sequential::<#list_type, #positions, #position>::new(state, #table)
+        #DriverCrate::need::Sequential::<#list_type, #positions, #position>::new(state, &#table)
     });
     Ok(Projection { position, body })
 }

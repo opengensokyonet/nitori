@@ -1,7 +1,7 @@
 //! External operations declared in a composition's `scoped` block.
 
 use super::{
-    Driver, OperateError,
+    Driver, OperateError, Phase,
     operate::{checked_plan_result, missing_live_plan},
 };
 use crate::{
@@ -95,6 +95,35 @@ impl<Q: Composition + OperationSet> Driver<Q> {
     /// absent node. A panic in an operation or its closure stops the driver.
     pub fn operate_named(&mut self) -> Q::Operations<'_> {
         Q::operations(self)
+    }
+
+    /// Run a callback with the named operations. A panic that crosses the
+    /// callback stops the driver even outside an individual operation.
+    #[doc(hidden)]
+    pub fn with_named_operations<R>(&mut self, f: impl FnOnce(Q::Operations<'_>) -> R) -> R {
+        let mut entry = NamedEntry {
+            driver: self,
+            armed: true,
+        };
+        let result = f(entry.driver.operate_named());
+        entry.armed = false;
+        result
+    }
+}
+
+struct NamedEntry<'a, Q: Composition> {
+    driver: &'a mut Driver<Q>,
+    armed: bool,
+}
+
+impl<Q: Composition> Drop for NamedEntry<'_, Q> {
+    fn drop(&mut self) {
+        if self.armed
+            && let Phase::Live(core) = &mut self.driver.phase
+        {
+            // As after a panic in a lending, the next entry drops the tree.
+            core.running = true;
+        }
     }
 }
 

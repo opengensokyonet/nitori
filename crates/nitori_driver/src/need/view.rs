@@ -1,11 +1,11 @@
 //! What a need is lent as: positions, the shapes of a result and the
 //! member-by-member access every shape gives.
-use alloc::vec::Vec;
 use core::marker::PhantomData;
 
 use nitori_hetero::list::{FullList, List, List0, List1, List7, NonEmpty, for_list_shapes};
 
 use super::MemberNeed;
+use crate::driver::ProjectionVec;
 use crate::structure::{ChildStorage, OptionStorage, SlotStorage};
 
 /// Where a list of needs is lent: what follows from the structure for each
@@ -288,29 +288,27 @@ impl<V> Members<V> for Option<V> {
 /// }
 /// ```
 pub struct KeyedView<'t, K, V> {
-    members: Vec<(K, V)>,
-    /// For each member, whether it is in the lend point's own branch.
-    own: Vec<bool>,
+    // The flag marks the lend point's own branch.
+    members: ProjectionVec<(K, V, bool)>,
     loan: PhantomData<&'t ()>,
 }
-impl<K, V> KeyedView<'_, K, V> {
-    /// A view of `members`, none of them under the same key, each with
-    /// whether it is in the lend point's own branch.
-    pub(crate) fn new(members: Vec<(K, V, bool)>) -> Self {
-        Self::from_members(members)
-    }
+// The view does not structurally pin its keys or member values.
+impl<K, V> Unpin for KeyedView<'_, K, V> {}
 
+impl<K, V> KeyedView<'_, K, V> {
     fn from_members(members: impl IntoIterator<Item = (K, V, bool)>) -> Self {
-        let (members, own) = members.into_iter().map(|(k, v, o)| ((k, v), o)).unzip();
+        let mut stored = ProjectionVec::new();
+        for member in members {
+            stored.push(member);
+        }
         Self {
-            members,
-            own,
+            members: stored,
             loan: PhantomData,
         }
     }
     /// The keys of the members.
     pub fn keys(&self) -> impl Iterator<Item = &K> {
-        self.members.iter().map(|(k, _)| k)
+        self.members.iter().map(|(k, _, _)| k)
     }
     /// How many members there are.
     pub fn len(&self) -> usize {
@@ -322,12 +320,13 @@ impl<K, V> KeyedView<'_, K, V> {
     }
     /// Every member with its key.
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        self.members.iter().map(|(k, v)| (k, v))
+        self.members.iter().map(|(k, v, _)| (k, v))
     }
     /// Every member with its key, exclusive.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (&K, &mut V)> {
-        self.members.iter_mut().map(|(k, v)| (&*k, v))
+        self.members.iter_mut().map(|(k, v, _)| (&*k, v))
     }
+
     /// The members of the lend point's own branch, exclusive, and the
     /// others, shared.
     ///
@@ -341,28 +340,40 @@ impl<K, V> KeyedView<'_, K, V> {
     where
         K: Clone,
     {
-        let (mut own, mut rest) = (Vec::new(), Vec::new());
-        for ((k, v), &o) in self.members.iter_mut().zip(&self.own) {
-            if o {
+        let (mut own, mut rest) = (ProjectionVec::new(), ProjectionVec::new());
+        for (k, v, branch) in self.members.iter_mut() {
+            if *branch {
                 own.push((k.clone(), v, true));
             } else {
                 rest.push((k.clone(), &*v, false));
             }
         }
-        (KeyedView::new(own), KeyedView::new(rest))
+        (
+            KeyedView {
+                members: own,
+                loan: PhantomData,
+            },
+            KeyedView {
+                members: rest,
+                loan: PhantomData,
+            },
+        )
     }
 }
 impl<K: PartialEq, V> KeyedView<'_, K, V> {
     /// The member under `key`.
     pub fn get(&self, key: &K) -> Option<&V> {
-        self.members.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+        self.members
+            .iter()
+            .find(|(k, _, _)| k == key)
+            .map(|(_, v, _)| v)
     }
     /// The member under `key`, exclusive.
     pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
         self.members
             .iter_mut()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v)
+            .find(|(k, _, _)| k == key)
+            .map(|(_, v, _)| v)
     }
 }
 impl<K: PartialEq, V> Members<V> for KeyedView<'_, K, V> {
@@ -658,5 +669,18 @@ mod list_tests {
         let list_pat![shared, before, after, exclusive_ref, _, _, _, _, last] = view;
         *exclusive_ref += u16::from(*shared);
         assert_eq!((exclusive, before, after, last), (5, 5, 7, 11));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::marker::PhantomPinned;
+
+    use super::KeyedView;
+
+    #[test]
+    fn keyed_view_does_not_pin_its_members() {
+        fn assert_unpin<T: Unpin>() {}
+        assert_unpin::<KeyedView<'_, PhantomPinned, PhantomPinned>>();
     }
 }

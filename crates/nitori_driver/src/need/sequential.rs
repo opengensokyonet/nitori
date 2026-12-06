@@ -1,6 +1,6 @@
 //! Ordered short loans such that different branches can borrow the same fields.
 
-use core::marker::PhantomData;
+use core::marker::{Freeze, PhantomData};
 
 use nitori_hetero::list::{FullList, List0, NonEmpty, for_list_shapes};
 
@@ -75,7 +75,7 @@ type Binding<N, P, S> = for<'s, 't> fn(&'s mut <S as BranchSource>::State<'t>) -
 #[doc(hidden)]
 pub trait BranchList: 'static {
     /// A typed table of the borrow for each branch.
-    type Table<P: Pos, S: BranchSource>: Copy;
+    type Table<P: Pos, S: BranchSource>: Copy + Freeze + 'static;
 }
 
 impl BranchList for List0 {
@@ -90,21 +90,14 @@ pub trait NonEmptyBranches: BranchList {
     /// The following branches.
     type Tail: BranchList;
 
-    /// Splits the table into this branch and the remaining table.
+    /// Splits the table into this branch and a reference to the remainder.
     #[allow(clippy::type_complexity)]
     fn split<P: Pos, S: BranchSource>(
-        table: Self::Table<P, S>,
+        table: &'static Self::Table<P, S>,
     ) -> (
         Binding<Self::Head, P::Head, S>,
-        <Self::Tail as BranchList>::Table<P::Tail, S>,
+        &'static <Self::Tail as BranchList>::Table<P::Tail, S>,
     );
-
-    /// Constructs the branch table from its first binding and remaining table.
-    #[doc(hidden)]
-    fn join<P: Pos, S: BranchSource>(
-        head: Binding<Self::Head, P::Head, S>,
-        tail: <Self::Tail as BranchList>::Table<P::Tail, S>,
-    ) -> Self::Table<P, S>;
 }
 
 macro_rules! branch_lists {
@@ -130,16 +123,9 @@ macro_rules! branch_lists {
             type Tail = <Self as NonEmpty>::Tail;
 
             fn split<P: Pos, S: BranchSource>(
-                table: Self::Table<P, S>,
-            ) -> (Binding<$head, P::Head, S>, <<Self as NonEmpty>::Tail as BranchList>::Table<P::Tail, S>) {
-                table
-            }
-
-            fn join<P: Pos, S: BranchSource>(
-                head: Binding<Self::Head, P::Head, S>,
-                tail: <Self::Tail as BranchList>::Table<P::Tail, S>,
-            ) -> Self::Table<P, S> {
-                (head, tail)
+                table: &'static Self::Table<P, S>,
+            ) -> (Binding<$head, P::Head, S>, &'static <<Self as NonEmpty>::Tail as BranchList>::Table<P::Tail, S>) {
+                (table.0, &table.1)
             }
         }
     };
@@ -150,13 +136,13 @@ for_list_shapes!(branch_lists);
 /// The remaining short-loan branches, at the same lend point.
 pub struct Sequential<'t, L: BranchList, P: Pos, S: BranchSource> {
     state: S::State<'t>,
-    table: L::Table<P, S>,
+    table: &'static L::Table<P, S>,
 }
 
 impl<'t, L: BranchList, P: Pos, S: BranchSource> Sequential<'t, L, P, S> {
     /// Attaches the generated short borrows to the selected node.
     #[doc(hidden)]
-    pub fn new(state: S::State<'t>, table: L::Table<P, S>) -> Self {
+    pub fn new(state: S::State<'t>, table: &'static L::Table<P, S>) -> Self {
         Self { state, table }
     }
 

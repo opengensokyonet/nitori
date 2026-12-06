@@ -1,5 +1,5 @@
 #![no_std]
-#![feature(allow_internal_unstable, associated_type_defaults)]
+#![feature(allow_internal_unstable, associated_type_defaults, freeze)]
 #![allow(
     internal_features,
     reason = "composition macros define opaque associated types"

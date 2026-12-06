@@ -77,8 +77,8 @@ impl<X: 'static> Need for Ref<X> {
 /// [`Option`], or a [`KeyedView`]. Each result supports [`Members`].
 /// An exclusive member need stays within that member's subtree.
 ///
-/// A keyed loan collects member keys and views into heap storage on each
-/// loan. [`KeyedView::split_own`] can allocate again for the two groups.
+/// The keyed view keeps one member inline and can allocate for additional
+/// members. [`KeyedView::split_own`] uses the same storage for each group.
 pub struct Under<A, T>(PhantomData<fn() -> (A, T)>);
 impl<A: 'static, T: MemberNeed> Need for Under<A, T> {
     type View<'t, P: Pos> = T::Collected<'t, P>;

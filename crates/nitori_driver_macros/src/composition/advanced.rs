@@ -259,12 +259,21 @@ fn project_needs(
     }
     let resolved = resolve::Plan::new(model, answers, origin, needs)?;
     if !uses_tree(model, origin, needs) {
+        // Flat needs lend only the selected fields along this node's path.
+        // The complete OperationView is still available to explicit operations.
+        if let Some((_, direct)) = fixed::projection(model, origin, &resolved) {
+            let checks = &resolved.checks;
+            return Ok(Projection {
+                position: quote!(#DriverCrate::need::EmptyPos),
+                body: quote!(#(#checks)* #direct),
+            });
+        }
         return flat_projection(model, origin, needs);
     }
     let position = emit::top_position(model, &resolved.needs, needs.list);
     let body = emit::projection(model, origin, &resolved);
-    let body = if let Some((keyed, direct)) = fixed::projection(model, origin, &resolved) {
-        quote!(if !(#keyed) { #direct } else { #body })
+    let body = if let Some((fits, direct)) = fixed::projection(model, origin, &resolved) {
+        quote!(if #fits { #direct } else { #body })
     } else {
         body
     };

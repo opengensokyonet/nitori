@@ -90,51 +90,96 @@ pub(super) fn projection(
         kinds.extend(model.chain(member).take_while(|&kind| kind != anchor));
         kinds.insert(anchor);
     }
-    let keyed = routes.into_iter().map(|(anchor, member)| {
+    let keyed = routes.iter().map(|&(anchor, member)| {
         let route = member_route(model, anchor, member);
         quote!(<#route as #DriverCrate::need::MemberRoute>::HAS_KEYS)
     });
+    let singleton = locators.is_empty() && !routes.is_empty();
+    let guard = if singleton {
+        for &(anchor, member) in &routes {
+            keys.extend(model.chain(member).take_while(|&kind| kind != anchor));
+        }
+        let check = single_rows(model, 0, &kinds);
+        if check.is_empty() {
+            quote!(true)
+        } else {
+            quote!('nitori_single_rows: { let _node = &root; #check true })
+        }
+    } else {
+        quote!(false)
+    };
+    // Along a single known path the route's keys suffice to borrow the rows.
+    // Other plans still use the resolved handles when selecting their origin.
+    let by_key = locators.is_empty();
+    let locate = if by_key { TokenStream::new() } else { locate };
     let steps = model.chain(path_origin).collect::<Vec<_>>();
-    let read_keys = steps.iter().any(|kind| keys.contains(kind));
+    let read_keys = by_key || steps.iter().any(|kind| keys.contains(kind));
     let read_route = read_keys.then(|| quote!(let _route = at.route();));
     let steps = steps.windows(2).rev().map(|edge| {
         let (child, parent) = (edge[0], edge[1]);
         let handle = handle(child);
         let parent_kind = &model.nodes[parent].view.kind;
         let child_kind = &model.nodes[child].view.kind;
-        let key = key_binding(child);
+        let key = lookup_key(child);
         let read_key = read_keys.then(|| quote! {
             let step = #DriverCrate::driver::child_key_step::<#parent_kind, #child_kind, _>(_route)?;
-            let #key = Some(step.key);
+            let #key = step.key;
             let _route = step.below;
         });
-        quote! {
+        let read_handle = (!by_key).then(|| quote!(
             let (#handle, address) = #DriverCrate::driver::child_address::<#parent_kind, #child_kind, _>(&address)?;
-            #read_key
-        }
+        ));
+        quote!(#read_handle #read_key)
     });
-    let row = rows(model, plan, 0, path_origin, &kinds, &keys);
+    let check_address = if by_key {
+        let present = present(origin);
+        quote!(if !#present || _route.below_here().is_some() { return None; })
+    } else {
+        quote!(let _ = address;)
+    };
+    let row = rows(model, plan, 0, path_origin, &kinds, &keys, by_key);
     let q = &model.composition.name;
     let contexts = model.nodes.iter().enumerate().map(|(i, node)| {
         let kind = &node.view.kind;
         let var = kind_context(i);
         quote!(let #var = #DriverCrate::driver::kind_operation_context::<#q, #kind, _>(&_contexts);)
     });
-    let values = plan.needs.iter().map(|need| materialize(model, need));
+    let values = plan
+        .needs
+        .iter()
+        .map(|need| materialize(model, need, origin, singleton));
     let values = list_value(values);
     let values = quote!(#DriverCrate::need::LoanValues::into_view(#values));
     let body = quote! {
         #locate
         #read_route
         #(#steps)*
-        let _ = address;
         let _node_0 = Some(root.into_parts());
         #row
+        #check_address
         let _contexts = #DriverCrate::driver::operation_context::<#q>(context);
         #(#contexts)*
         Some(#values)
     };
-    Some((quote!(false #(|| #keyed)*), body))
+    Some((quote!(!(false #(|| #keyed)*) || #guard), body))
+}
+
+fn single_rows(model: &Model<'_>, kind: usize, kinds: &BTreeSet<usize>) -> TokenStream {
+    let parent = &model.nodes[kind].view.kind;
+    let guards = children(model, kind).filter(|child| kinds.contains(child)).map(|child| {
+        let ty = &model.nodes[child].view.kind;
+        let rest = single_rows(model, child, kinds);
+        quote! {
+            let mut _children = #DriverCrate::driver::child_storage_ref::<#parent, #ty, _, _>(_node).iter();
+            if let Some((_, _node)) = _children.next() {
+                if _children.next().is_some() {
+                    break 'nitori_single_rows false;
+                }
+                #rest
+            }
+        }
+    });
+    quote!(#(#guards)*)
 }
 
 fn locator_address(model: &Model<'_>, target: usize, locator: &super::Locator) -> TokenStream {
@@ -197,6 +242,10 @@ fn key_binding(kind: usize) -> Ident {
     format_ident!("_key_{kind}")
 }
 
+fn lookup_key(kind: usize) -> Ident {
+    format_ident!("_lookup_key_{kind}")
+}
+
 fn handle(kind: usize) -> Ident {
     format_ident!("_handle_{kind}")
 }
@@ -216,6 +265,7 @@ fn rows(
     origin: usize,
     kinds: &BTreeSet<usize>,
     keys: &BTreeSet<usize>,
+    by_key: bool,
 ) -> TokenStream {
     let current = node(kind);
     let exists = present(kind);
@@ -263,9 +313,28 @@ fn rows(
     for (&child, store) in descendants.iter().zip(&stores) {
         let next = node(child);
         if model.chain(origin).any(|on_path| child == on_path) {
-            let handle = handle(child);
+            // An equal key in the route can differ from the stored key.
+            // Keep the stored key when the loan exposes it to its caller.
+            if keys.contains(&child) {
+                let key = key_binding(child);
+                let lookup = lookup_key(child);
+                bindings.push(quote!((#key, #next)));
+                values.push((
+                    quote!(#store.iter_mut().find(|(key, _)| *key == #lookup)
+                        .map_or((None, None), |(key, node)| (Some(key), Some(node)))),
+                    quote!((None, None)),
+                ));
+                continue;
+            }
+            let borrow = if by_key {
+                let key = lookup_key(child);
+                quote!(#store.get_key_mut(#key))
+            } else {
+                let handle = handle(child);
+                quote!(#store.get_mut(#handle))
+            };
             bindings.push(quote!(#next));
-            values.push((quote!(#store.get_mut(#handle)), quote!(None)));
+            values.push((borrow, quote!(None)));
         } else if keys.contains(&child) {
             let key = key_binding(child);
             bindings.push(quote!((#key, #next)));
@@ -296,7 +365,7 @@ fn rows(
     let (values, empty): (Vec<_>, Vec<_>) = values.into_iter().unzip();
     let rest = descendants
         .into_iter()
-        .map(|child| rows(model, plan, child, origin, kinds, keys));
+        .map(|child| rows(model, plan, child, origin, kinds, keys, by_key));
     quote! {
         let #exists = #current.is_some();
         let (#(#bindings,)*) = if let Some(_row) = #current {
@@ -310,7 +379,12 @@ fn rows(
     }
 }
 
-fn materialize(model: &Model<'_>, need: &Selection<'_>) -> TokenStream {
+fn materialize(
+    model: &Model<'_>,
+    need: &Selection<'_>,
+    origin: usize,
+    singleton: bool,
+) -> TokenStream {
     match need {
         Selection::Component(column, mode) => {
             let name = column_name(*column, "field");
@@ -343,8 +417,10 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>) -> TokenStream {
                 #address
             })
         }
-        Selection::At { need, .. } => materialize(model, need),
-        Selection::Capability { ty, need } => assemble(model, ty, need, materialize(model, need)),
+        Selection::At { need, .. } => materialize(model, need, origin, singleton),
+        Selection::Capability { ty, need } => {
+            assemble(model, ty, need, materialize(model, need, origin, singleton))
+        }
         Selection::Requests(kind) => {
             let cx = kind_context(*kind);
             quote!(#cx.requests)
@@ -353,7 +429,9 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>) -> TokenStream {
         Selection::Wakes(priority) => wake_box(priority),
         Selection::EmptyContribution(value) => value.clone(),
         Selection::List(items) => {
-            let values = items.iter().map(|item| materialize(model, item));
+            let values = items
+                .iter()
+                .map(|item| materialize(model, item, origin, singleton));
             list_value(values)
         }
         Selection::Under {
@@ -364,7 +442,24 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>) -> TokenStream {
         } => {
             let route = member_route(model, *anchor, *member);
             let exists = present(*member);
-            let value = materialize(model, need);
+            let value = materialize(model, need, *member, singleton);
+            if singleton {
+                let mut keys = quote!(#DriverCrate::nitori_hetero::list::List0);
+                let mut path = quote!(#DriverCrate::need::Here);
+                for child in model.chain(*member).take_while(|child| child != anchor) {
+                    let parent = model.nodes[child].parent.expect("route has an edge");
+                    let storage = edge_storage(model, parent, child);
+                    path = quote!(#DriverCrate::need::Below<#storage, #path>);
+                    let key = key_binding(child);
+                    keys = quote!(<#path>::prepend_key(#key?, #keys));
+                }
+                let own = super::resolve::within(model, origin, *member)
+                    || super::resolve::within(model, *member, origin);
+                return quote!({
+                    let member = if #exists { Some((#keys, #value, #own)) } else { None };
+                    <#route as #DriverCrate::need::MemberRoute>::collect(member)
+                });
+            }
             quote!({
                 let value = if #exists { Some(#value) } else { None };
                 <#route as #DriverCrate::need::MemberRoute>::from_single(value)

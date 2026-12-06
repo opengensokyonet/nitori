@@ -2,13 +2,13 @@
 
 use core::marker::PhantomData;
 
-use nitori_hetero::list::List0;
+use nitori_hetero::list::{FullList, List0, NonEmpty, for_list_shapes};
 
 use crate::{
     call::{Composition, PartsOf, RootMut, RootOf},
     need::{
-        BranchList, BranchSource, EachChild, EmptyPos, Fire, Firing, NonEmptyBranches, Pos, Scope,
-        ScopeSource, Sequential, SequentialNeeds, View,
+        BranchList, BranchSource, EachChild, EmptyPos, Fire, Firing, Need, Pos, Scope, ScopeSource,
+        Sequential, SequentialNeeds, View,
     },
     react::{Point, Reaction, ReactionPoint},
     structure::{Address, ChildRef, ChildStorage, KeyAddress, KeyRoute, KindFor, NodeKind},
@@ -19,7 +19,7 @@ use super::{Loan, Project, VisibleField, fields::ListPosition, members::Anchor};
 pub struct Branches<Q, P>(PhantomData<(Q, P)>);
 
 impl<Q: Composition, P: Pos> Pos for Branches<Q, P> {
-    type Branches = Self;
+    type Branches = Branches<Q, EmptyPos>;
     type Inner = P;
 }
 
@@ -33,36 +33,50 @@ impl<Q: Composition, P: Pos> BranchSource for Branches<Q, P> {
 
 pub trait BranchPlan<Q: Composition, K: NodeKind>: BranchList {
     type Position: Pos;
-    fn bindings<P: Pos>() -> Self::Table<Self::Position, Branches<Q, P>>;
+    const BINDINGS: &'static Self::Table<Self::Position, Branches<Q, EmptyPos>>;
 }
 
 impl<Q: Composition, K: NodeKind> BranchPlan<Q, K> for List0 {
     type Position = EmptyPos;
 
-    fn bindings<P: Pos>() {}
+    const BINDINGS: &'static () = &();
 }
 
-impl<Q: Composition, K: NodeKind, L: NonEmptyBranches> BranchPlan<Q, K> for L
-where
-    L::Head: Project<Q, K>,
-    L::Tail: BranchPlan<Q, K>,
-{
-    type Position =
-        ListPosition<<L::Head as Project<Q, K>>::Position, <L::Tail as BranchPlan<Q, K>>::Position>;
+macro_rules! branch_plans {
+    (empty $empty:path) => {};
+    (segment $krate:ident::list::$shape:ident; $tail:ident $t:ident;
+        ($head:ident $h:ident) $(($rest:ident $r:ident))*
+    ) => {
+        impl<Q, K, $head, $($rest,)* $tail> BranchPlan<Q, K>
+            for $krate::list::$shape<$head, $($rest,)* $tail>
+        where
+            Q: Composition,
+            K: NodeKind,
+            $head: Need + Project<Q, K>,
+            $($rest: Need,)*
+            $tail: FullList + 'static,
+            Self: NonEmpty<Head = $head, Tail: BranchPlan<Q, K>>,
+        {
+            type Position = ListPosition<
+                <$head as Project<Q, K>>::Position,
+                <<Self as NonEmpty>::Tail as BranchPlan<Q, K>>::Position,
+            >;
 
-    fn bindings<P: Pos>() -> Self::Table<Self::Position, Branches<Q, P>> {
-        L::join::<Self::Position, Branches<Q, P>>(
-            |loan| L::Head::project(loan.reborrow()),
-            L::Tail::bindings::<P>(),
-        )
-    }
+            const BINDINGS: &'static Self::Table<Self::Position, Branches<Q, EmptyPos>> = &(
+                |loan| $head::project(loan.reborrow()),
+                *<<Self as NonEmpty>::Tail as BranchPlan<Q, K>>::BINDINGS,
+            );
+        }
+    };
 }
+
+for_list_shapes!(branch_plans);
 
 impl<Q: Composition, K: NodeKind, L: BranchPlan<Q, K>> Project<Q, K> for SequentialNeeds<L> {
     type Position = Branches<Q, L::Position>;
 
     fn project(loan: Loan<'_, Q>) -> View<'_, Self, Self::Position> {
-        Sequential::new(loan, L::bindings::<L::Position>())
+        Sequential::new(loan, L::BINDINGS)
     }
 }
 

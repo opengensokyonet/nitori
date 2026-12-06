@@ -11,11 +11,12 @@ use nitori_hetero::{List, list, list_pat};
 
 use super::{fixtures::*, parts::*};
 use crate::{
-    component::Held,
+    component::{Held, Part},
     composition,
     driver::{Driver, ViewField, child_key_step, child_storage_ref, test_core},
+    id::Numbered,
     need::{At, EachChild, Mut, OwnKey, Ref, SequentialNeeds, Under, WakerOf},
-    structure::KeyAddress,
+    structure::{KeyAddress, NodeKind, SlotVec},
 };
 
 struct WalkComposition;
@@ -501,4 +502,103 @@ fn names_separate_own_ancestors_and_descendants_from_other_branches() {
             .rx),
         Ok(Some(1))
     );
+}
+
+#[derive(Clone, Debug)]
+struct EntryKey {
+    id: u32,
+    label: &'static str,
+}
+
+impl PartialEq for EntryKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Eq for EntryKey {}
+
+#[derive(Numbered)]
+struct SingletonRoot;
+
+impl NodeKind for SingletonRoot {
+    type Children = List![SlotVec<EntryKey, Entry>, SlotVec<PathKey, Recovery>];
+}
+
+#[derive(Numbered)]
+struct SingletonPart;
+
+crate::part! {
+    impl<L> Part<L> for SingletonPart {
+        type Args = ();
+        components [SingletonRoot: [ConnCore], Entry: [Credit], Recovery: [SentRecords]];
+    }
+}
+
+struct SingletonComposition;
+
+composition! {
+    impl for SingletonComposition: SingletonRoot, TestClock, u8;
+    parts [SingletonPart];
+    views {
+        SingletonRootView for SingletonRoot;
+        SingletonEntryView for Entry under SingletonRoot key EntryKey;
+        SingletonRecoveryView for Recovery under SingletonRoot key PathKey;
+    }
+    scoped {
+        read_entry_keys [ReadEntryKeys] on [Entry] needs [Under<ConnCore, Ref<Credit>>];
+        entry_and_recovery [EntryAndRecovery] on [SingletonRoot]
+            needs [Under<ConnCore, List![Ref<Credit>, Under<ConnCore, Ref<SentRecords>>]>];
+    }
+}
+
+fn singleton_driver() -> Driver<SingletonComposition> {
+    let mut driver = Driver::<SingletonComposition>::new(
+        TestClock {
+            last: Duration::from_secs(10),
+        },
+        (),
+        list![()],
+        0,
+    );
+    let core = test_core(&mut driver);
+    core.add::<Entry, _>(
+        list![EntryKey {
+            id: 1,
+            label: "stored",
+        }],
+        (),
+        0,
+    )
+    .unwrap();
+    core.add::<Recovery, _>(list![PathKey(2)], (), 0).unwrap();
+    driver
+}
+
+#[test]
+fn singleton_under_yields_the_stored_key_for_its_lend_point() {
+    let mut driver = singleton_driver();
+    let at = KeyAddress::<SingletonRoot, SingletonRoot>::child::<Entry, _>(EntryKey {
+        id: 1,
+        label: "address",
+    });
+    let label = driver
+        .operate_named()
+        .read_entry_keys(&at, |entries| entries.keys().next().unwrap().label)
+        .unwrap();
+    assert_eq!(label, Some("stored"));
+}
+
+#[test]
+fn nested_singleton_under_uses_its_enclosing_member_as_lend_point() {
+    let mut driver = singleton_driver();
+    let membership = driver
+        .operate_named()
+        .entry_and_recovery(&KeyAddress::here(), |mut entries| {
+            let (_, list_pat![_, recoveries]) = entries.iter_mut().next().unwrap();
+            let (own, other) = recoveries.split_own();
+            (own.len(), other.keys().copied().collect::<Vec<_>>())
+        })
+        .unwrap();
+    assert_eq!(membership, Some((0, vec![PathKey(2)])));
 }

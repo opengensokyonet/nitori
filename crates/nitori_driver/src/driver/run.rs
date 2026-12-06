@@ -197,6 +197,12 @@ impl<Q: Composition> Core<Q> {
     /// The boxes, the order and the wakes keep their room from one lending
     /// to the next.
     pub(super) fn after_lend(&mut self) {
+        // RequestBox assigns an order to every request before queuing it.
+        if self.cx.order == 0 && self.cx.wakes.is_empty() && self.settles.is_empty() {
+            self.ended_routes.clear();
+            return;
+        }
+
         let mut order = core::mem::take(&mut self.order);
         let mut wakes = core::mem::take(&mut self.wakes);
         loop {

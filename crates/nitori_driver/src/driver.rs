@@ -398,4 +398,81 @@ impl<Q: Composition> Drop for Driver<Q> {
 
 /// The working collection used by generated tree projections.
 #[doc(hidden)]
-pub use alloc::vec::Vec as ProjectionVec;
+pub struct ProjectionVec<T>(ProjectionStorage<T>);
+
+enum ProjectionStorage<T> {
+    Empty,
+    One(T),
+    Many(Vec<T>),
+}
+
+impl<T> Default for ProjectionVec<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> ProjectionVec<T> {
+    /// Creates an empty collection.
+    pub const fn new() -> Self {
+        Self(ProjectionStorage::Empty)
+    }
+
+    /// Appends an element in traversal order.
+    #[inline]
+    pub fn push(&mut self, value: T) {
+        match &mut self.0 {
+            ProjectionStorage::Empty => self.0 = ProjectionStorage::One(value),
+            ProjectionStorage::One(_) => self.spill(value),
+            ProjectionStorage::Many(values) => values.push(value),
+        }
+    }
+
+    #[cold]
+    fn spill(&mut self, value: T) {
+        let ProjectionStorage::One(first) =
+            core::mem::replace(&mut self.0, ProjectionStorage::Empty)
+        else {
+            unreachable!("only a single element spills")
+        };
+        let mut values = Vec::new();
+        values.extend([first, value]);
+        self.0 = ProjectionStorage::Many(values);
+    }
+}
+
+impl<T> IntoIterator for ProjectionVec<T> {
+    type Item = T;
+    type IntoIter = core::iter::Chain<core::option::IntoIter<T>, alloc::vec::IntoIter<T>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        let (one, many) = match self.0 {
+            ProjectionStorage::Empty => (None, Vec::new()),
+            ProjectionStorage::One(value) => (Some(value), Vec::new()),
+            ProjectionStorage::Many(values) => (None, values),
+        };
+        one.into_iter().chain(many)
+    }
+}
+
+impl<T> core::ops::Deref for ProjectionVec<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        match &self.0 {
+            ProjectionStorage::Empty => &[],
+            ProjectionStorage::One(value) => core::slice::from_ref(value),
+            ProjectionStorage::Many(values) => values,
+        }
+    }
+}
+
+impl<T> core::ops::DerefMut for ProjectionVec<T> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        match &mut self.0 {
+            ProjectionStorage::Empty => &mut [],
+            ProjectionStorage::One(value) => core::slice::from_mut(value),
+            ProjectionStorage::Many(values) => values,
+        }
+    }
+}

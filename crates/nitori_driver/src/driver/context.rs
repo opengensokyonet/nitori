@@ -96,6 +96,9 @@ impl<P> WakeList<P> {
     pub(crate) fn new() -> Self {
         Self { wakes: Vec::new() }
     }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.wakes.is_empty()
+    }
     /// The wakes put in, in order, leaving the list empty.
     pub(crate) fn take(&mut self) -> Vec<(ComponentWaker, P)> {
         core::mem::take(&mut self.wakes)
