@@ -16,6 +16,9 @@
 //! field again.
 use core::marker::PhantomData;
 
+#[doc(hidden)]
+#[path = "need/arg.rs"]
+pub mod __arg;
 mod cap;
 mod context;
 mod locator;
@@ -31,7 +34,10 @@ pub use locator::{AtTarget, Count, ExactlyOne};
 pub use scope::{ChildScopePosition, ScopeSource, ScopeState};
 pub use scope::{EachChild, Scope};
 #[doc(hidden)]
-pub use sequential::{BranchList, BranchPosition, BranchSource, NonEmptyBranches};
+pub use sequential::{
+    Branch2, Branch3, Branch4, BranchLeaf, BranchList, BranchPosition, BranchSource,
+    NonEmptyBranches,
+};
 pub use sequential::{Fire, Firing, Sequential, SequentialNeeds};
 #[doc(hidden)]
 pub use view::{Below, Here, MemberEdge, MemberKeys, MemberRoute, MemberStorage};

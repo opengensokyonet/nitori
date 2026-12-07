@@ -172,6 +172,65 @@ impl<'t, L: NonEmptyBranches, P: Pos, S: BranchSource> Sequential<'t, L, P, S> {
     }
 }
 
+/// A single short-loan branch at a leaf of a balanced branch tree.
+#[doc(hidden)]
+pub struct BranchLeaf<N>(PhantomData<fn() -> N>);
+
+impl<N: Need> BranchList for BranchLeaf<N> {
+    type Table<P: Pos, S: BranchSource> = Binding<N, P, S>;
+}
+
+impl<'t, N: Need, P: Pos, S: BranchSource> Sequential<'t, BranchLeaf<N>, P, S> {
+    /// Borrows this branch's inputs for `f` and returns its result.
+    #[inline]
+    pub fn borrow<R>(mut self, f: impl for<'a> FnOnce(View<'a, N, P>) -> R) -> R {
+        f((*self.table)(&mut self.state))
+    }
+}
+
+macro_rules! balanced_branches {
+    ($(#[$meta:meta])* $name:ident; [$($param:ident $branch_ty:ident $method:ident $idx:tt),+]) => {
+        $(#[$meta])*
+        #[doc(hidden)]
+        pub struct $name<$($param),+>(PhantomData<fn() -> ($($param),+)>);
+
+        impl<$($param: Pos),+> Pos for $name<$($param),+> {
+            $(type $branch_ty = $param;)+
+        }
+
+        impl<$($param: BranchList),+> BranchList for $name<$($param),+> {
+            type Table<P: Pos, S: BranchSource> = (
+                $($param::Table<P::$branch_ty, S>,)+
+            );
+        }
+
+        impl<'t, $($param: BranchList,)+ P: Pos, S: BranchSource>
+            Sequential<'t, $name<$($param),+>, P, S>
+        {
+            $(
+                /// Descends into this child branch subtree, preserving the remaining tree state.
+                #[inline]
+                pub fn $method(self) -> Sequential<'t, $param, P::$branch_ty, S> {
+                    Sequential::new(self.state, &self.table.$idx)
+                }
+            )+
+        }
+    };
+}
+
+balanced_branches! {
+    /// A pair of child branch subtrees in a balanced branch tree.
+    Branch2; [B0 Branch0 branch0 0, B1 Branch1 branch1 1]
+}
+balanced_branches! {
+    /// Three child branch subtrees in a balanced branch tree.
+    Branch3; [B0 Branch0 branch0 0, B1 Branch1 branch1 1, B2 Branch2 branch2 2]
+}
+balanced_branches! {
+    /// Four child branch subtrees in a balanced branch tree.
+    Branch4; [B0 Branch0 branch0 0, B1 Branch1 branch1 1, B2 Branch2 branch2 2, B3 Branch3 branch3 3]
+}
+
 type RunPoint<'t, P, S> = fn(&mut <S as BranchSource>::State<'t>, <P as Point>::Payload<'_>);
 
 /// The reactions at a point, ready to fire in declaration order.

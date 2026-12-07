@@ -161,12 +161,13 @@ impl<'a> Plan<'a> {
     ) -> Result<Selection<'a>> {
         if list_type(ty) {
             let items = items(ty)?;
+            let len = items.len();
             return Ok(Selection::List(
                 items
                     .iter()
                     .enumerate()
                     .map(|(index, item)| {
-                        self.resolve(model, at, item, members, None, &expected.list(index))
+                        self.resolve(model, at, item, members, None, &expected.list(index, len))
                     })
                     .collect::<Result<_>>()?,
             ));

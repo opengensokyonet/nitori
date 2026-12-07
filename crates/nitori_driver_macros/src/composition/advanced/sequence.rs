@@ -120,7 +120,7 @@ fn build(
     keys.push(child_key.clone());
     let child_address = address(model, child, &keys);
     let origin_kind = &model.nodes[origin].view.kind;
-    let (declarations, child_needs) = inputs.ty().project();
+    let child_needs = inputs.ty().project();
     let values = list_value([quote!(scope)]);
     let body = quote! {
         let _: &#DriverCrate::structure::KeyAddress<_, #origin_kind> = at;
@@ -130,7 +130,6 @@ fn build(
             #extract_anchor
             #anchor_address
         };
-        #declarations
         let scope = #DriverCrate::need::Scope::<#child_needs, #scope_position>::new(
             #DriverCrate::need::ScopeState { root, context, anchor },
             |state, slot| #child_store.next_key(slot),

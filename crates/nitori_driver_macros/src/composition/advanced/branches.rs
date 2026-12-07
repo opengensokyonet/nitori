@@ -91,52 +91,177 @@ fn branches(
     expected: &NeedType,
     marker: &TokenStream,
 ) -> Result<Projection> {
-    if !matches!(list, Type::Macro(mac) if mac.mac.path.segments.last().is_some_and(|name| name.ident == "List"))
-    {
-        return Err(Error::new_spanned(
-            list,
-            "SequentialNeeds expects List![...] of branch needs",
-        ));
-    }
     let q = &model.composition.target;
     let kind = &model.nodes[origin].view.kind;
-    let mut positions = Vec::new();
-    let mut table = quote!(());
     let reborrow = reborrow();
-    let inputs = items(list)?;
-    let mut batch = answers.batch();
-    let mut projections = Vec::new();
-    for (index, branch) in inputs.iter().enumerate().rev() {
-        projections.extend(batch.expand(|| {
-            let needs = Needs::parse(branch, Type::clone)?.with_type(expected.list(index));
-            let projected =
-                project_needs(model, answers, origin, &needs, firing, expanding, marker)?;
-            Ok((index, projected))
-        })?);
-    }
-    batch.complete()?;
-    for (index, Projection { position, body }) in projections {
-        positions.push(position);
-        table = quote!((
-            |state| {
-                #reborrow
-                let project = move || { let context = context; #body };
-                #DriverCrate::driver::expect_live_plan::<#kind, #marker, _>(
-                    project(), ::core::concat!("short loan branch ", ::core::stringify!(#index))
-                )
-            },
-            #table,
-        ));
-    }
-    positions.reverse();
-    let positions = quote!(#DriverCrate::nitori_hetero::List![#(#positions),*]);
+    let (positions, table) = if matches!(list, Type::Macro(mac) if mac.mac.path.segments.last().is_some_and(|name| name.ident == "List"))
+    {
+        let mut positions = Vec::new();
+        let mut table = quote!(());
+        let inputs = items(list)?;
+        let len = inputs.len();
+        let mut batch = answers.batch();
+        let mut projections = Vec::new();
+        for (index, branch) in inputs.iter().enumerate().rev() {
+            projections.extend(batch.expand(|| {
+                let needs = Needs::parse(branch, Type::clone)?.with_type(expected.list(index, len));
+                let projected =
+                    project_needs(model, answers, origin, &needs, firing, expanding, marker)?;
+                Ok((index, projected))
+            })?);
+        }
+        batch.complete()?;
+        for (index, Projection { position, body }) in projections {
+            positions.push(position);
+            let entry = branch_entry(kind, marker, index, &reborrow, &body);
+            table = quote!((#entry, #table,));
+        }
+        positions.reverse();
+        (
+            quote!(#DriverCrate::nitori_hetero::List![#(#positions),*]),
+            table,
+        )
+    } else {
+        let mut leaves = Vec::new();
+        let tree = parse_branch_tree(list, expected, &mut leaves)?;
+        let mut batch = answers.batch();
+        let mut projections = Vec::with_capacity(leaves.len());
+        for (index, branch, branch_expected) in &leaves {
+            projections.extend(batch.expand(|| {
+                let needs = Needs::parse(branch, Type::clone)?.with_type(branch_expected.clone());
+                let projected =
+                    project_needs(model, answers, origin, &needs, firing, expanding, marker)?;
+                Ok((*index, projected))
+            })?);
+        }
+        batch.complete()?;
+        let mut ordered: Vec<Option<Projection>> = (0..leaves.len()).map(|_| None).collect();
+        for (index, projected) in projections {
+            ordered[index] = Some(projected);
+        }
+        let projections: Vec<_> = ordered
+            .into_iter()
+            .map(|entry| entry.expect("all branch tree leaves expanded"))
+            .collect();
+        assemble_branch_tree(&tree, &projections, kind, marker, &reborrow)
+    };
     let position = quote!(#DriverCrate::need::BranchPosition<#q, #kind, #positions>);
-    let (declarations, list_type) = expected.project();
+    let list_type = expected.project();
     let body = quote!({
-        #declarations
         #DriverCrate::need::Sequential::<#list_type, #positions, #position>::new(state, &#table)
     });
     Ok(Projection { position, body })
+}
+
+enum BranchTree {
+    Leaf(usize),
+    Node {
+        arity: usize,
+        children: Vec<BranchTree>,
+    },
+}
+
+fn branch_tree_error(ty: &Type) -> Error {
+    Error::new_spanned(
+        ty,
+        "SequentialNeeds expects List![...] or a balanced branch tree of branch needs",
+    )
+}
+
+fn parse_branch_tree(
+    ty: &Type,
+    expected: &NeedType,
+    leaves: &mut Vec<(usize, Type, NeedType)>,
+) -> Result<BranchTree> {
+    let Ok((word, args)) = type_word(ty) else {
+        return Err(branch_tree_error(ty));
+    };
+    match (word.as_str(), args.as_slice()) {
+        ("BranchLeaf", [inner]) => {
+            let index = leaves.len();
+            let leaf_expected = expected.arg("BranchLeaf", 0, 1);
+            leaves.push((index, (*inner).clone(), leaf_expected));
+            Ok(BranchTree::Leaf(index))
+        }
+        ("Branch2", children) if children.len() == 2 => {
+            parse_branch_node("Branch2", children, expected, leaves)
+        }
+        ("Branch3", children) if children.len() == 3 => {
+            parse_branch_node("Branch3", children, expected, leaves)
+        }
+        ("Branch4", children) if children.len() == 4 => {
+            parse_branch_node("Branch4", children, expected, leaves)
+        }
+        _ => Err(branch_tree_error(ty)),
+    }
+}
+
+fn parse_branch_node(
+    word: &'static str,
+    children: &[&Type],
+    expected: &NeedType,
+    leaves: &mut Vec<(usize, Type, NeedType)>,
+) -> Result<BranchTree> {
+    let arity = children.len();
+    let parsed = children
+        .iter()
+        .enumerate()
+        .map(|(index, child)| parse_branch_tree(child, &expected.arg(word, index, arity), leaves))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(BranchTree::Node {
+        arity,
+        children: parsed,
+    })
+}
+
+fn branch_entry(
+    kind: &Type,
+    marker: &TokenStream,
+    index: usize,
+    reborrow: &TokenStream,
+    body: &TokenStream,
+) -> TokenStream {
+    quote! {
+        |state| {
+            #reborrow
+            let project = move || { let context = context; #body };
+            #DriverCrate::driver::expect_live_plan::<#kind, #marker, _>(
+                project(), ::core::concat!("short loan branch ", ::core::stringify!(#index))
+            )
+        }
+    }
+}
+
+fn assemble_branch_tree(
+    tree: &BranchTree,
+    projections: &[Projection],
+    kind: &Type,
+    marker: &TokenStream,
+    reborrow: &TokenStream,
+) -> (TokenStream, TokenStream) {
+    match tree {
+        BranchTree::Leaf(index) => {
+            let Projection { position, body } = &projections[*index];
+            (
+                position.clone(),
+                branch_entry(kind, marker, *index, reborrow, body),
+            )
+        }
+        BranchTree::Node { arity, children } => {
+            let mut positions = Vec::with_capacity(children.len());
+            let mut tables = Vec::with_capacity(children.len());
+            for child in children {
+                let (pos, tab) = assemble_branch_tree(child, projections, kind, marker, reborrow);
+                positions.push(pos);
+                tables.push(tab);
+            }
+            let ident = format_ident!("Branch{arity}");
+            (
+                quote!(#DriverCrate::need::#ident<#(#positions),*>),
+                quote!((#(#tables,)*)),
+            )
+        }
+    }
 }
 
 struct FireRunner {

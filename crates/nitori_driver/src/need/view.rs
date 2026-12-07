@@ -37,6 +37,18 @@ pub trait Pos: 'static {
     /// The source retained between short borrows.
     #[doc(hidden)]
     type Branches: super::BranchSource = EmptyPos;
+    /// The position of the first child subtree in a balanced branch tree.
+    #[doc(hidden)]
+    type Branch0: Pos = EmptyPos;
+    /// The position of the second child subtree in a balanced branch tree.
+    #[doc(hidden)]
+    type Branch1: Pos = EmptyPos;
+    /// The position of the third child subtree in a balanced branch tree.
+    #[doc(hidden)]
+    type Branch2: Pos = EmptyPos;
+    /// The position of the fourth child subtree in a balanced branch tree.
+    #[doc(hidden)]
+    type Branch3: Pos = EmptyPos;
 }
 
 /// The position of nothing: every item of [`Pos`] unused.

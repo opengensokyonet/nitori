@@ -16,7 +16,10 @@ use nitori_driver::{
     driver::{Driver, Edit, HandlerFor, ViewField},
     export_needs,
     id::Numbered,
-    need::{At, EachChild, Fire, Members, Mut, OwnKey, Pos, Ref, SequentialNeeds, Under, View},
+    need::{
+        At, Branch2, Branch3, Branch4, BranchLeaf, EachChild, Fire, Members, Mut, OwnAddress,
+        OwnKey, Pos, Ref, SequentialNeeds, Under, View,
+    },
     nitori_hetero::{List, list, list_pat},
     part,
     react::{NodeStarted, Reaction, ReactionPoint},
@@ -199,6 +202,24 @@ composition! {
                 Under<LinkValue, Ref<LinkValue>>, At<RootMark, Ref<RootMark>>, OwnKey<u32>
             ]>
         ];
+        balanced_branches [BalancedBranches] on [Path] needs [
+            SequentialNeeds<Branch4<
+                BranchLeaf<Under<PathMark, Ref<LinkValue>>>,
+                Branch2<
+                    BranchLeaf<Mut<PathMark>>,
+                    BranchLeaf<At<RootMark, Ref<RootMark>>>,
+                >,
+                Branch3<
+                    BranchLeaf<Mut<PathMark>>,
+                    BranchLeaf<EachChild<PathMark, LinkValue, SequentialNeeds<List![OwnKey<u32>, Mut<LinkValue>, Fire<Changed>]>>>,
+                    BranchLeaf<Ref<PathMark>>,
+                >,
+                BranchLeaf<List![
+                    Ref<RootMark>, OwnKey<u32>, OwnAddress, Under<PathMark, Ref<LinkValue>>,
+                    At<RootMark, Ref<RootMark>>, Ref<Report>, Ref<RootMark>, Mut<PathMark>,
+                ]>,
+            >>
+        ];
     }
 }
 
@@ -337,4 +358,40 @@ fn each_child_lends_nested_under_and_at_by_key() {
         })
     });
     assert_eq!(seen, Ok(Some(Some((2, 10, 7)))));
+}
+
+#[test]
+fn balanced_sequential_branch_tree_borrows_and_fires_across_depths() {
+    let (mut driver, path) = tree_with_links();
+    let result = driver
+        .operate_named()
+        .balanced_branches(&path, |mut branches| {
+            let count = branches.reborrow().branch0().borrow(|links| links.len());
+            let root_val = branches.reborrow().branch1().branch1().borrow(|r| r.0);
+            branches
+                .reborrow()
+                .branch1()
+                .branch0()
+                .borrow(|p| p.0 += root_val);
+            branches.reborrow().branch2().branch0().borrow(|p| p.0 += 1);
+            let mark_before = branches.reborrow().branch2().branch2().borrow(|p| p.0);
+            branches.reborrow().branch2().branch1().borrow(|mut links| {
+                links.for_each_mut(|&key, child| {
+                    if key == 7 {
+                        let (_, child) = child.next(|k| k);
+                        let (_, child) = child.next(|link| link.0 += 100);
+                        child.next(|mut firing| firing.fire(()));
+                    }
+                });
+            });
+            branches.reborrow().branch3().borrow(
+                |list_pat![r0, k, addr, links, ar, rep, r1, mut_pm]| {
+                    assert!(addr.route() == path.route());
+                    assert_eq!((r0.0, k, links.len(), ar.0, r1.0), (10, 1, 2, 10, 10));
+                    mut_pm.0 += rep.0;
+                    (count, mark_before, mut_pm.0, rep.0)
+                },
+            )
+        });
+    assert_eq!(result, Ok(Some((2, 11, 113, 102))));
 }

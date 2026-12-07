@@ -889,11 +889,11 @@ fn answer(
     };
     let binding_checks = substitute.check_type_bindings(ty);
     if instantiated.is_some() || !binding_checks.is_empty() {
-        let (declarations, base) = ty_base.project();
+        let base = ty_base.project();
         answers
             .needs_checks
             .borrow_mut()
-            .entry((key, base.to_string() + &declarations.to_string()))
+            .entry((key, base.to_string()))
             .or_insert_with(|| {
                 let span = needs::diagnostic_span(ty);
                 let check_needs = instantiated.map(|instantiated| {
@@ -907,7 +907,6 @@ fn answer(
                     // Compare expression types so the proofs do not introduce
                     // new type items that can require revealing opaque types.
                     quote_spanned! {span=>
-                        #declarations
                         #[diagnostic::on_unimplemented(
                             message = #message,
                             label = "this registration's needs differ from the export",
