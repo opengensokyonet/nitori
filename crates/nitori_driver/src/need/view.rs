@@ -318,6 +318,13 @@ impl<K, V> KeyedView<'_, K, V> {
             loan: PhantomData,
         }
     }
+    /// The members a walk collected, kept as they are.
+    fn from_walk(members: ProjectionVec<(K, V, bool)>) -> Self {
+        Self {
+            members,
+            loan: PhantomData,
+        }
+    }
     /// The keys of the members.
     pub fn keys(&self) -> impl Iterator<Item = &K> {
         self.members.iter().map(|(k, _, _)| k)
@@ -454,6 +461,13 @@ pub trait MemberRoute {
     fn collect<'t, V>(
         values: impl IntoIterator<Item = (Self::Keys, V, bool)>,
     ) -> <Self::Shape as Shape>::Out<'t, V>;
+    /// Wraps the members a walk collected in the route's output shape,
+    /// reusing their collection where the shape keeps one.
+    fn collect_walked<'t, V>(
+        values: ProjectionVec<(Self::Keys, V, bool)>,
+    ) -> <Self::Shape as Shape>::Out<'t, V> {
+        Self::collect(values)
+    }
 }
 
 impl MemberRoute for Here {
@@ -477,6 +491,17 @@ impl MemberRoute for Here {
         debug_assert!(values.next().is_none());
         SingleView::new(value)
     }
+
+    fn collect_walked<'t, V>(
+        values: ProjectionVec<(List0, V, bool)>,
+    ) -> <Self::Shape as Shape>::Out<'t, V> {
+        debug_assert!(values.len() <= 1);
+        // An empty route selects its live anchor.
+        let (_, value, _) = values
+            .into_first()
+            .expect("a single member route selects its anchor");
+        SingleView::new(value)
+    }
 }
 
 impl<S: MemberEdge<Tail>, Tail: MemberRoute> MemberRoute for Below<S, Tail> {
@@ -493,6 +518,12 @@ impl<S: MemberEdge<Tail>, Tail: MemberRoute> MemberRoute for Below<S, Tail> {
         values: impl IntoIterator<Item = (Self::Keys, V, bool)>,
     ) -> <Self::Shape as Shape>::Out<'t, V> {
         Self::Keys::collect(values)
+    }
+
+    fn collect_walked<'t, V>(
+        values: ProjectionVec<(Self::Keys, V, bool)>,
+    ) -> <Self::Shape as Shape>::Out<'t, V> {
+        Self::Keys::collect_walked(values)
     }
 }
 
@@ -547,6 +578,12 @@ pub trait MemberKeys: List {
     fn collect<'t, V>(
         values: impl IntoIterator<Item = (Self, V, bool)>,
     ) -> <Self::Shape as Shape>::Out<'t, V>;
+    /// Wraps the members a walk collected, reusing their collection.
+    fn collect_walked<'t, V>(
+        values: ProjectionVec<(Self, V, bool)>,
+    ) -> <Self::Shape as Shape>::Out<'t, V> {
+        Self::collect(values)
+    }
 }
 
 impl MemberKeys for List0 {
@@ -566,6 +603,13 @@ impl MemberKeys for List0 {
         debug_assert!(values.next().is_none());
         value
     }
+
+    fn collect_walked<'t, V>(
+        values: ProjectionVec<(Self, V, bool)>,
+    ) -> <Self::Shape as Shape>::Out<'t, V> {
+        debug_assert!(values.len() <= 1);
+        values.into_first().map(|(_, value, _)| value)
+    }
 }
 
 impl<K: Clone + PartialEq + 'static> MemberKeys for List1<K> {
@@ -577,6 +621,10 @@ impl<K: Clone + PartialEq + 'static> MemberKeys for List1<K> {
                 .into_iter()
                 .map(|(List1(key, List0), value, own)| (key, value, own)),
         )
+    }
+
+    fn collect_walked<'t, V>(values: ProjectionVec<(Self, V, bool)>) -> KeyedView<'t, K, V> {
+        KeyedView::from_walk(values.map(|(List1(key, List0), value, own)| (key, value, own)))
     }
 }
 
@@ -602,6 +650,10 @@ macro_rules! multiple_member_keys {
 
             fn collect<'t, V>(values: impl IntoIterator<Item = (Self, V, bool)>) -> KeyedView<'t, Self, V> {
                 KeyedView::from_members(values)
+            }
+
+            fn collect_walked<'t, V>(values: ProjectionVec<(Self, V, bool)>) -> KeyedView<'t, Self, V> {
+                KeyedView::from_walk(values)
             }
         }
     };

@@ -52,7 +52,7 @@ pub(super) fn projection(
         let body = generator.projection(plan);
         (body, generator.c.reasons)
     } else {
-        let mut generator = shared::Shared::new(common);
+        let mut generator = shared::Shared::new(common, origin);
         let body = generator.projection(plan);
         (body, generator.c.reasons)
     };

@@ -122,6 +122,9 @@ pub(super) struct Exclusive<'m, 'a> {
     walk_anchor: Option<usize>,
     /// Rows of the lend point's route other than the root's are borrowed.
     lend_rows: bool,
+    /// The shared node and key of each kind on the lend point's route that
+    /// owned values read, found once for all of them.
+    lend_nodes: BTreeMap<usize, (Ident, Ident)>,
 }
 
 fn column_var(column: Column) -> Ident {
@@ -142,30 +145,67 @@ impl<'m, 'a> Exclusive<'m, 'a> {
             descent: None,
             walk_anchor: None,
             lend_rows: false,
+            lend_nodes: BTreeMap::new(),
         }
     }
 
     /// An owned value computed with a short shared borrow of the node of
-    /// `kind` on the lend point's route.
+    /// `kind` on the lend point's route. The owned values of one kind share
+    /// one descent; the descent to the lend point itself is the plan's
+    /// liveness check (see [`Exclusive::lend_descent`]).
     fn owned_at_lend(
         &mut self,
         kind: usize,
         value: impl FnOnce(&Ident, &Ident) -> TokenStream,
     ) -> TokenStream {
         let name = self.c.fresh("owned");
-        let (node, key) = (format_ident!("_node"), format_ident!("_key"));
+        let (node, key) = match self.lend_nodes.get(&kind) {
+            Some(found) => found.clone(),
+            None => {
+                let found = (
+                    format_ident!("_lend_node_{kind}"),
+                    format_ident!("_lend_key_{kind}"),
+                );
+                if self.chain.last() != Some(&kind) {
+                    let (node, key) = &found;
+                    let descend = self.descend_to(kind);
+                    self.early.push(quote!(let (#node, #key, _) = #descend;));
+                }
+                self.lend_nodes.insert(kind, found.clone());
+                found
+            }
+        };
+        let value = value(&node, &key);
+        self.early.push(quote! {
+            let #name = { #value };
+        });
+        quote!(#name)
+    }
+
+    /// The shared descent from the root to the node of `kind` on the lend
+    /// point's route, returning early when it is not live.
+    fn descend_to(&self, kind: usize) -> TokenStream {
         let walk = walk();
         let parts = parts(self.c.model);
         let route = route_type(self.c.model, 0, kind);
-        let value = value(&node, &key);
-        self.early.push(quote! {
-            let #name = {
-                let _root = root.node_ref();
-                let (#node, #key, _) = <#route as #walk::RouteWalk<#parts>>::descend_ref(_root, &(), at.route())?;
-                #value
-            };
-        });
-        quote!(#name)
+        quote!(<#route as #walk::RouteWalk<#parts>>::descend_ref(root.node_ref(), &(), at.route())?)
+    }
+
+    /// The plan's first statement: whether the lend point is live. When
+    /// owned values read the lend point's node, the descent that finds it
+    /// is the check.
+    fn lend_descent(&self) -> TokenStream {
+        let lend = *self
+            .chain
+            .last()
+            .expect("the lend point's route has the root");
+        match self.lend_nodes.get(&lend) {
+            Some((node, key)) => {
+                let descend = self.descend_to(lend);
+                quote!(let (#node, #key, _) = #descend;)
+            }
+            None => quote!(#DriverCrate::structure::resolve_node(&root, at.route())?;),
+        }
     }
 
     fn value(&mut self, selection: &Selection<'_>, place: ExclusivePlace<'_>) -> TokenStream {

@@ -430,6 +430,70 @@ impl<T> ProjectionVec<T> {
         }
     }
 
+    /// Appends the element `make` builds, in traversal order. The element is
+    /// built where it is stored when the collection is empty.
+    #[inline]
+    pub fn push_with(&mut self, make: impl FnOnce() -> T) {
+        match &mut self.0 {
+            ProjectionStorage::Empty => self.0 = ProjectionStorage::One(make()),
+            ProjectionStorage::One(_) => self.spill(make()),
+            ProjectionStorage::Many(values) => values.push(make()),
+        }
+    }
+
+    /// Maps every element in place of the collection, keeping the order.
+    #[inline]
+    pub fn map<U>(self, mut f: impl FnMut(T) -> U) -> ProjectionVec<U> {
+        ProjectionVec(match self.0 {
+            ProjectionStorage::Empty => ProjectionStorage::Empty,
+            ProjectionStorage::One(value) => ProjectionStorage::One(f(value)),
+            ProjectionStorage::Many(values) => {
+                ProjectionStorage::Many(values.into_iter().map(f).collect())
+            }
+        })
+    }
+
+    /// Splits every element in two, keeping the order in both halves.
+    #[inline]
+    pub fn split_with<A, B>(
+        self,
+        mut f: impl FnMut(T) -> (A, B),
+    ) -> (ProjectionVec<A>, ProjectionVec<B>) {
+        match self.0 {
+            ProjectionStorage::Empty => (ProjectionVec::new(), ProjectionVec::new()),
+            ProjectionStorage::One(value) => {
+                let (a, b) = f(value);
+                (
+                    ProjectionVec(ProjectionStorage::One(a)),
+                    ProjectionVec(ProjectionStorage::One(b)),
+                )
+            }
+            ProjectionStorage::Many(values) => {
+                let mut first = Vec::with_capacity(values.len());
+                let mut second = Vec::with_capacity(values.len());
+                for value in values {
+                    let (a, b) = f(value);
+                    first.push(a);
+                    second.push(b);
+                }
+                (
+                    ProjectionVec(ProjectionStorage::Many(first)),
+                    ProjectionVec(ProjectionStorage::Many(second)),
+                )
+            }
+        }
+    }
+
+    /// The first element, dropping the others.
+    #[inline]
+    pub fn into_first(self) -> Option<T> {
+        match self.0 {
+            ProjectionStorage::Empty => None,
+            ProjectionStorage::One(value) => Some(value),
+            ProjectionStorage::Many(values) => values.into_iter().next(),
+        }
+    }
+
     #[cold]
     fn spill(&mut self, value: T) {
         let ProjectionStorage::One(first) =

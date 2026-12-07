@@ -74,16 +74,23 @@ pub(super) struct Shared<'m, 'a> {
     /// Descents already made: place, kind -> node, key, remaining route.
     nodes: Vec<(String, usize, Ident, Ident, Ident)>,
     member: MemberNeeds,
+    /// The lend point's kind.
+    origin: usize,
+    /// The statement of `prelude` that descends to the lend point, which
+    /// finds it live.
+    lend_descent: Option<usize>,
 }
 
 impl<'m, 'a> Shared<'m, 'a> {
-    pub(super) fn new(c: Common<'m, 'a>) -> Self {
+    pub(super) fn new(c: Common<'m, 'a>, origin: usize) -> Self {
         Self {
             c,
             early: Vec::new(),
             prelude: Vec::new(),
             nodes: Vec::new(),
             member: MemberNeeds::default(),
+            origin,
+            lend_descent: None,
         }
     }
 
@@ -96,9 +103,20 @@ impl<'m, 'a> Shared<'m, 'a> {
             .collect::<Vec<_>>();
         let values = list_value(values);
         let contexts = emit_contexts(self.c.model, &needed_contexts(&plan.needs));
+        // Without selectors, nothing runs before the prelude but the
+        // contexts, so the prelude's descent to the lend point, moved to its
+        // front, is the liveness check.
+        let live = match self.lend_descent {
+            Some(index) if self.early.is_empty() => {
+                let descent = self.prelude.remove(index);
+                self.prelude.insert(0, descent);
+                TokenStream::new()
+            }
+            _ => quote!(#DriverCrate::structure::resolve_node(&root, at.route())?;),
+        };
         let (early, prelude) = (&self.early, &self.prelude);
         quote! {
-            #DriverCrate::structure::resolve_node(&root, at.route())?;
+            #live
             #(#early)*
             #contexts
             let _root = root.into_node_ref();
@@ -155,6 +173,9 @@ impl<'m, 'a> Shared<'m, 'a> {
                 _ => quote!(let (#node, #key, #route) = #descend?;),
             }
         };
+        if matches!(place, SharedPlace::Lend) && kind == self.origin && kind != 0 {
+            self.lend_descent = Some(self.prelude.len());
+        }
         self.prelude.push(statement);
         self.nodes
             .push((place_key, kind, node.clone(), key.clone(), route.clone()));
@@ -552,12 +573,17 @@ pub(super) fn member_projection(
         c.refuse("nested Under anchored above its member");
         return None;
     }
-    let mut shared = Shared::new(Common {
-        model: c.model,
-        marker: c.marker,
-        reasons: Vec::new(),
-        fresh: c.fresh,
-    });
+    // Only the member's value is generated, not a projection, so no kind is
+    // the lend point.
+    let mut shared = Shared::new(
+        Common {
+            model: c.model,
+            marker: c.marker,
+            reasons: Vec::new(),
+            fresh: c.fresh,
+        },
+        usize::MAX,
+    );
     let place = SharedPlace::Member {
         anchor,
         member,

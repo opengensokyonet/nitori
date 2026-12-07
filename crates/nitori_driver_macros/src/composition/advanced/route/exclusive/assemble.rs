@@ -225,8 +225,9 @@ impl Exclusive<'_, '_> {
             }
         }
         let early = &self.early;
+        let live = self.lend_descent();
         quote! {
-            #DriverCrate::structure::resolve_node(&root, at.route())?;
+            #live
             #(#early)*
             #(#group_early)*
             #contexts

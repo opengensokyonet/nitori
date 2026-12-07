@@ -717,9 +717,9 @@ where
 {
     let mut values = ProjectionVec::new();
     R::walk_node_ref::<_, T, _>(anchor, &(), own, &mut |keys, member, key, own, addr| {
-        values.push((keys, project(member, key, addr), own.is_own()))
+        values.push_with(|| (keys, project(member, key, addr), own.is_own()))
     });
-    <R::Route as MemberRoute>::collect(values)
+    <R::Route as MemberRoute>::collect_walked(values)
 }
 
 /// Values for each member of `R` below an anchor, shared, in walk order.
@@ -739,7 +739,7 @@ where
         anchor,
         &(),
         BranchMatch::Other,
-        &mut |_, member, key, _, addr| values.push(project(member, key, addr)),
+        &mut |_, member, key, _, addr| values.push_with(|| project(member, key, addr)),
     );
     values
 }
@@ -799,7 +799,7 @@ where
     let mut values = ProjectionVec::new();
     R::walk_store_mut::<T, _>(store, own, slots, &mut |keys, member, key, own, addr| {
         let is_own = own.is_own();
-        values.push((keys, project(member, key, own, addr), is_own))
+        values.push_with(|| (keys, project(member, key, own, addr), is_own))
     });
     values
 }
@@ -857,11 +857,13 @@ where
             BranchMatch::Other
         };
         R::walk_store_ref::<NoAddr, _>(*store, start, &mut |keys, member, key, own, ()| {
-            joined.push((
-                trunk.clone().concat(keys),
-                project(member, key),
-                own.is_own(),
-            ))
+            joined.push_with(|| {
+                (
+                    trunk.clone().concat(keys),
+                    project(member, key),
+                    own.is_own(),
+                )
+            })
         });
     }
     joined
@@ -873,7 +875,7 @@ where
 pub fn finish<'t, R: MemberRoute, V>(
     values: ProjectionVec<(R::Keys, V, bool)>,
 ) -> <R::Shape as Shape>::Out<'t, V> {
-    R::collect(values)
+    R::collect_walked(values)
 }
 
 /// Splits the members of a walk lent to two needs of the same route into
@@ -896,13 +898,7 @@ pub fn split<R: MemberRoute, V, W>(
 where
     R::Keys: Clone,
 {
-    let mut first = ProjectionVec::new();
-    let mut second = ProjectionVec::new();
-    for (keys, (v, w), own) in values {
-        first.push((keys.clone(), v, own));
-        second.push((keys, w, own));
-    }
-    (first, second)
+    values.split_with(|(keys, (v, w), own)| ((keys.clone(), v, own), (keys, w, own)))
 }
 
 /// The anchor itself as its only member.
