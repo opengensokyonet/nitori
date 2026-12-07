@@ -12,6 +12,12 @@ use crate::composition::advanced::{emit::edge_storage, resolve::Borrow};
 
 mod fork;
 
+/// The runtime message of the three generated `expect`s on rows that a walk
+/// leaves in its slots. They hold by the invariants stated where each is
+/// generated; no plan or input can reach them, so they are not `None` returns
+/// (which would read as "the lend point is gone").
+const SLOT_FILLED: &str = "the walk visits the lend point's route (internal invariant)";
+
 /// Where a group's walk runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -274,7 +280,14 @@ impl Exclusive<'_, '_> {
                     path = quote!(#path.1);
                 }
                 let data = format_ident!("_d_{level}");
-                after.push(quote!(let #data = #path.0.take()?;));
+                // Invariant: `reach` and the `off_route` check give the walk
+                // the kinds of the lend point's route down to its member, and
+                // `resolve_node` found the lend point alive, so the walk
+                // visits the route's node at this level with
+                // `BranchMatch::Below` and fills the slot.
+                after.push(quote!(
+                    let #data = #path.0.take().expect(#SLOT_FILLED);
+                ));
                 for (&column, borrow) in columns {
                     let var = column_var(column);
                     let field = field(model, column);
@@ -303,7 +316,10 @@ impl Exclusive<'_, '_> {
                 let vars = at_member.iter().map(|(column, _)| column_var(**column));
                 decls.push(quote!(let mut #chain = None;));
                 on_branch.push(quote!(#chain = Some((#(#refs,)*));));
-                after.push(quote!(let (#(#vars,)*) = #chain?;));
+                // Invariant: the member sits on the lend point's route (the
+                // condition above), so the walk meets it with
+                // `BranchMatch::Below` and fills `chain`.
+                after.push(quote!(let (#(#vars,)*) = #chain.expect(#SLOT_FILLED);));
             }
             if !direct.is_empty() {
                 // The member on the lend point's route splits its child
@@ -510,7 +526,15 @@ impl Exclusive<'_, '_> {
             // a variable declared before that walk.
             Mode::Deposit => {
                 decls.push(quote!(let mut #deposit_var = None;));
-                after.insert(0, quote!(let (#(#names,)*) = #deposit_var?;));
+                // Invariant: this walk runs inside the enclosing member's
+                // `BranchMatch::Below` branch, and `reach` only lets a group
+                // nest in a member that is on the lend point's route, so the
+                // walk of the enclosing group meets that member once and the
+                // variable is filled.
+                after.insert(
+                    0,
+                    quote!(let (#(#names,)*) = #deposit_var.expect(#SLOT_FILLED);),
+                );
                 quote!({
                     #walked
                     #(#finish)*

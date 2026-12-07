@@ -440,6 +440,14 @@ impl<'m, 'a> Exclusive<'m, 'a> {
         if anchor != outer {
             return self.nested_above(anchor, member, need, outer);
         }
+        if member == anchor {
+            // The enclosing member is the nested Under's only member, as for
+            // an anchor that is its own member at the top: the value is made
+            // in the enclosing closure from the member the closure holds.
+            let value = self.value(need, ExclusivePlace::Member { member });
+            let walk = walk();
+            return quote!(#walk::single(#value));
+        }
         let model = self.c.model;
         let name = self.c.fresh("under");
         let enclosing = self.current.replace(UnderLoan {

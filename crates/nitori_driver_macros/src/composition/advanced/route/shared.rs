@@ -499,7 +499,9 @@ impl<'m, 'a> Shared<'m, 'a> {
         };
         let value = self.value(need, &inner_place, &mut body);
         let needs = std::mem::replace(&mut self.member, outer);
-        if needs.address || !needs.early.is_empty() {
+        // A third level that reads the address of the member this walk
+        // follows sets `track`, but this walk does not keep addresses.
+        if needs.address || needs.track || !needs.early.is_empty() {
             return self.c.refuse("nested Under member needs an address");
         }
         let route = route_type(model, anchor, member);

@@ -9,10 +9,13 @@
 #![allow(dead_code, reason = "the test exercises selected generated views")]
 
 mod addresses;
+mod at_holds_under;
 mod at_in_under;
 mod exclusive;
 mod forks;
+mod member_waker;
 mod members;
+mod missing_lend;
 mod missing_target;
 mod nested;
 mod no_under;
@@ -27,7 +30,9 @@ use nitori_driver::{
     driver::{Driver, Edit, HandlerFor, ViewField, child_key_step},
     export_needs,
     id::Numbered,
-    need::{At, Cap, Clock, Mut, OwnAddress, OwnKey, Pos, Ref, Requests, Under, View, Wakes},
+    need::{
+        At, Cap, Clock, Mut, OwnAddress, OwnKey, Pos, Ref, Requests, Under, View, WakerOf, Wakes,
+    },
     nitori_hetero::{List, list, list_pat},
     part,
     request::{HandleRequest, NodeRequest, UndeliveredReason},
@@ -367,6 +372,29 @@ composition! {
             Mut<LinkNote>,
             Under<PathMark, List![OwnKey<u32>, Mut<PathMark>]>,
         ]];
+        // An Under anchored at the enclosing member itself.
+        degenerate_under [DegenerateUnder] on [Link] needs [List![
+            Mut<Report>,
+            Under<RootMark, List![OwnKey<u32>, Under<PathMark, Mut<PathMark>>]>,
+        ]];
+        // Three Unders deep: the third is anchored at the second's anchor.
+        three_deep [ThreeDeep] on [Conn] needs [
+            Under<RootMark, Under<PathMark, List![Ref<LinkNote>, Under<PathMark, Ref<TailValue>>]>>
+        ];
+        // An Under in an At, shared.
+        at_under [AtUnder] on [Link] needs [
+            At<PathMark, Under<PathMark, List![OwnKey<u32>, Ref<LinkValue>]>>
+        ];
+        // A nested Under anchored above the anchor of the Under that holds it.
+        nested_above_anchor [NestedAboveAnchor] on [Link] needs [
+            Under<PathMark, List![OwnKey<u32>, Ref<LinkNote>, Under<RootMark, List![OwnKey<u32>, Ref<PathMark>]>]>
+        ];
+        // Wakers of the members of an exclusive Under, and of the lend point.
+        write_member_waker [WriteMemberWaker] on [Link] needs [List![
+            Mut<Report>,
+            Under<RootMark, List![OwnKey<u32>, WakerOf<LinkNote>, Mut<LinkValue>]>,
+        ]];
+        own_waker [OwnWaker] on [Link] needs [WakerOf<LinkNote>];
         // An Under in the value of an Under member.
         nested_links [NestedLinks] on [Conn] needs [
             Under<RootMark, List![OwnKey<u32>, Under<PathMark, List![OwnKey<u32>, Ref<LinkValue>]>]>

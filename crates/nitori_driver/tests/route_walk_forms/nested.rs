@@ -178,3 +178,111 @@ fn path_mark(driver: &mut Driver<Q>, path: u32) -> u32 {
         .unwrap()
         .unwrap()
 }
+
+#[test]
+fn a_nested_under_anchored_at_its_member_writes_the_member() {
+    let mut driver = tree(&[]);
+    let seen = driver
+        .operate_named()
+        .degenerate_under(&link_at(1, 8), |list_pat![report, mut paths]| {
+            report.0 += 3;
+            let mut seen = Vec::new();
+            for (_, list_pat![key, inner]) in paths.iter_mut() {
+                inner.0 += 10 * *key;
+                seen.push(*key);
+            }
+            seen.sort_unstable();
+            seen
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(seen, [1, 2]);
+    assert_eq!(path_mark(&mut driver, 1), 10);
+    assert_eq!(path_mark(&mut driver, 2), 20);
+    let report = driver
+        .operate(&KeyAddress::here(), |view| {
+            ViewField::<Report>::field(&view).0
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(report, 3);
+    // No other node was written.
+    for (path, link, value, note) in [(1, 7, 2, 20), (1, 8, 4, 40), (2, 9, 5, 50)] {
+        assert_eq!(link_value(&mut driver, path, link), value);
+        let seen = driver
+            .operate(&link_at(path, link), |view| {
+                ViewField::<LinkNote>::field(&view).0
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(seen, note);
+    }
+}
+
+#[test]
+fn three_nested_unders_read_the_tails_of_each_link() {
+    let mut driver = tree_with_tails(&[]);
+    let seen = driver
+        .operate_named()
+        .three_deep(&KeyAddress::here(), |mut paths| {
+            let mut seen = Vec::new();
+            for (_, links) in paths.iter_mut() {
+                for (_, list_pat![note, tails]) in links.iter_mut() {
+                    let (own, other) = tails.split_own();
+                    seen.push((
+                        note.0,
+                        (own.len(), own.iter().map(|(_, tail)| tail.0).sum::<u32>()),
+                        (
+                            other.len(),
+                            other.iter().map(|(_, tail)| tail.0).sum::<u32>(),
+                        ),
+                    ));
+                }
+            }
+            seen.sort_unstable();
+            seen
+        })
+        .unwrap()
+        .unwrap();
+    // The tails below the link are its own, the others below its path are
+    // other, and path 2 has no tails.
+    assert_eq!(
+        seen,
+        [
+            (20, (2, 30), (1, 30)),
+            (40, (1, 30), (2, 30)),
+            (50, (0, 0), (0, 0))
+        ]
+    );
+}
+
+#[test]
+fn a_nested_under_above_the_anchor_of_its_enclosing_under() {
+    let mut driver = tree(&[]);
+    let mut seen = driver
+        .operate_named()
+        .nested_above_anchor(&link_at(1, 8), |mut links| {
+            links
+                .iter_mut()
+                .map(|(_, list_pat![key, note, paths])| {
+                    let (own, other) = paths.split_own();
+                    let own = own
+                        .iter()
+                        .map(|(_, list_pat![path, _])| *path)
+                        .collect::<Vec<_>>();
+                    let mut other = other
+                        .iter()
+                        .map(|(_, list_pat![path, _])| *path)
+                        .collect::<Vec<_>>();
+                    other.sort_unstable();
+                    (*key, note.0, own, other)
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap()
+        .unwrap();
+    seen.sort_unstable();
+    // The members are the links of the lend point's path. Each takes itself
+    // as the lend point of the paths below the root: its own path is own.
+    assert_eq!(seen, [(7, 20, vec![1], vec![2]), (8, 40, vec![1], vec![2])]);
+}
