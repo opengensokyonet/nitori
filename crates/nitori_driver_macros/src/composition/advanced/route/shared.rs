@@ -32,7 +32,17 @@ enum SharedPlace {
         label: TokenStream,
     },
     /// Inside the projection closure of an Under member.
-    Member { anchor: usize, member: usize },
+    Member {
+        anchor: usize,
+        member: usize,
+        /// The key of the anchor node, which is the member's key when the
+        /// anchor is the member.
+        anchor_key: Ident,
+        /// The anchor's node, shared.
+        anchor_node: Ident,
+        /// The place of the outermost Under: the lend point or an At target.
+        top: Box<SharedPlace>,
+    },
     /// An At target chosen from an Under member, inside its closure.
     AtInMember {
         selected: Ident,
@@ -50,6 +60,9 @@ struct MemberNeeds {
     early: Vec<TokenStream>,
     /// The member's address is used in the loan walk.
     address: bool,
+    /// The member's address below the anchor is kept for a nested Under,
+    /// which takes the member as its lend point.
+    track: bool,
 }
 
 pub(super) struct Shared<'m, 'a> {
@@ -87,9 +100,9 @@ impl<'m, 'a> Shared<'m, 'a> {
         quote! {
             #DriverCrate::structure::resolve_node(&root, at.route())?;
             #(#early)*
+            #contexts
             let _root = root.into_node_ref();
             #(#prelude)*
-            #contexts
             Some(#DriverCrate::need::LoanValues::into_view(#values))
         }
     }
@@ -183,10 +196,7 @@ impl<'m, 'a> Shared<'m, 'a> {
     ) -> TokenStream {
         let model = self.c.model;
         if let Some(value) = self.c.context(selection) {
-            return match place {
-                SharedPlace::Lend | SharedPlace::At { .. } => value,
-                _ => self.c.refuse("context in Under"),
-            };
+            return value;
         }
         match selection {
             Selection::Component(_, Borrow::Exclusive) => {
@@ -222,11 +232,20 @@ impl<'m, 'a> Shared<'m, 'a> {
                     let key = self.node_at(place, *kind).1;
                     key_value(&quote!(#key), ty)
                 }
-                SharedPlace::Member { anchor, member } => {
-                    if kind != member || anchor == member {
-                        return self.c.refuse("OwnKey on an anchor member");
+                SharedPlace::Member {
+                    anchor,
+                    member,
+                    anchor_key,
+                    ..
+                } => {
+                    if kind != member {
+                        return self.c.refuse("OwnKey outside its member kind");
                     }
-                    key_value(&quote!(_key), ty)
+                    if anchor == member {
+                        key_value(&quote!(#anchor_key), ty)
+                    } else {
+                        key_value(&quote!(_key), ty)
+                    }
                 }
                 SharedPlace::AtInMember { .. } => {
                     let key = self.member_target(place, *kind, out).1;
@@ -250,13 +269,10 @@ impl<'m, 'a> Shared<'m, 'a> {
                     .collect::<Vec<_>>();
                 list_value(values)
             }
-            Selection::Capability { ty, need } => match place {
-                SharedPlace::Lend | SharedPlace::At { .. } => {
-                    let value = self.value(need, place, out);
-                    assemble(model, ty, need, value)
-                }
-                _ => self.c.refuse("Cap in Under"),
-            },
+            Selection::Capability { ty, need } => {
+                let value = self.value(need, place, out);
+                assemble(model, ty, need, value)
+            }
             Selection::At {
                 target,
                 selector,
@@ -315,7 +331,8 @@ impl<'m, 'a> Shared<'m, 'a> {
                 SharedPlace::Lend | SharedPlace::At { .. } => {
                     self.under(place, *anchor, *member, need)
                 }
-                _ => self.c.refuse("nested Under"),
+                SharedPlace::Member { .. } => self.nested_under(place, *anchor, *member, need, out),
+                SharedPlace::AtInMember { .. } => self.c.refuse("nested Under in an At"),
             },
             Selection::Requests(_)
             | Selection::Clock(_)
@@ -335,10 +352,17 @@ impl<'m, 'a> Shared<'m, 'a> {
         let walk = walk();
         let parts = parts(model);
         let name = self.c.fresh("under");
-        let (node, _, anchor_route) = self.node_at(place, anchor);
+        let (node, anchor_key, anchor_route) = self.node_at(place, anchor);
         let outer = std::mem::take(&mut self.member);
         let mut body = Vec::new();
-        let value = self.value(need, &SharedPlace::Member { anchor, member }, &mut body);
+        let member_place = SharedPlace::Member {
+            anchor,
+            member,
+            anchor_key,
+            anchor_node: node.clone(),
+            top: Box::new(place.clone()),
+        };
+        let value = self.value(need, &member_place, &mut body);
         let needs = std::mem::replace(&mut self.member, outer);
         let route = route_type(model, anchor, member);
         let to_anchor = route_type(model, 0, anchor);
@@ -368,18 +392,125 @@ impl<'m, 'a> Shared<'m, 'a> {
             prefix.push(quote!(let _e = #walk::next_early(&mut #iter);));
         }
         let track = if needs.address {
+            // A nested Under reads the address as well.
+            let addr = if needs.track {
+                quote!(::core::clone::Clone::clone(&_addr))
+            } else {
+                quote!(_addr)
+            };
             prefix.push(
-                quote!(let _maddr = #walk::join::<#to_anchor, #parts, _>(&#anchor_address, _addr);),
+                quote!(let _maddr = #walk::join::<#to_anchor, #parts, _>(&#anchor_address, #addr);),
             );
+            quote!(WithAddr)
+        } else if needs.track {
             quote!(WithAddr)
         } else {
             quote!(NoAddr)
         };
         self.prelude.push(quote! {
             let #name = #walk::collect_ref::<#route, #parts, #walk::#track, _>(
-                #node, #anchor_route,
+                #node, #walk::BranchMatch::Below(#anchor_route),
                 |_member, _key, _addr| {
                     #(#prefix)*
+                    #(#body)*
+                    #value
+                },
+            );
+        });
+        quote!(#name)
+    }
+
+    /// An Under in the value of an Under member: its anchor is the member,
+    /// the anchor of the enclosing Under or a node above that, which the
+    /// member closure reads with a walk of its own.
+    fn nested_under(
+        &mut self,
+        place: &SharedPlace,
+        anchor: usize,
+        member: usize,
+        need: &Selection<'_>,
+        out: &mut Vec<TokenStream>,
+    ) -> TokenStream {
+        let model = self.c.model;
+        let SharedPlace::Member {
+            anchor: outer_anchor,
+            member: outer_member,
+            anchor_key,
+            anchor_node,
+            top,
+        } = place
+        else {
+            unreachable!("only a member place holds a nested Under")
+        };
+        let walk = walk();
+        let parts = parts(model);
+        // The nested Under takes the enclosing member as its lend point.
+        let here = self.c.fresh("here");
+        let (node, branch, key) = if anchor == *outer_member {
+            // Keep the member's key where the walk's own closure cannot hide it.
+            let key = self.c.fresh("member_key");
+            let kind = &model.nodes[*outer_member].view.kind;
+            out.push(quote! {
+                let #key = _key;
+                let #here = #DriverCrate::structure::KeyAddress::<#kind, #kind>::here();
+            });
+            (
+                quote!(_member),
+                quote!(#walk::BranchMatch::Below(#here.route())),
+                quote!(#key),
+            )
+        } else if anchor == *outer_anchor {
+            self.member.track = true;
+            out.push(quote!(let #here = ::core::clone::Clone::clone(&_addr);));
+            (
+                quote!(#anchor_node),
+                quote!(#walk::BranchMatch::Below(#here.route())),
+                quote!(#anchor_key),
+            )
+        } else if super::chain_to(model, *outer_anchor).contains(&anchor) {
+            self.member.track = true;
+            let (node, key, route) = self.node_at(top, anchor);
+            let to_outer = route_type(model, anchor, *outer_anchor);
+            let above = self.c.fresh("above");
+            self.prelude.push(quote! {
+                let #above = #walk::address::<#to_outer, #parts>(#route)?;
+            });
+            out.push(quote! {
+                let #here = #walk::join::<#to_outer, #parts, _>(&#above, ::core::clone::Clone::clone(&_addr));
+            });
+            (
+                quote!(#node),
+                quote!(#walk::BranchMatch::Below(#here.route())),
+                quote!(#key),
+            )
+        } else {
+            return self.c.refuse("nested Under anchored between");
+        };
+        let name = self.c.fresh("under");
+        let outer = std::mem::take(&mut self.member);
+        let mut body = Vec::new();
+        let inner_place = SharedPlace::Member {
+            anchor,
+            member,
+            anchor_key: Ident::new("_nested_key", proc_macro2::Span::call_site()),
+            anchor_node: Ident::new("_nested_node", proc_macro2::Span::call_site()),
+
+            top: top.clone(),
+        };
+        let value = self.value(need, &inner_place, &mut body);
+        let needs = std::mem::replace(&mut self.member, outer);
+        if needs.address || !needs.early.is_empty() {
+            return self.c.refuse("nested Under member needs an address");
+        }
+        let route = route_type(model, anchor, member);
+        out.push(quote! {
+            let _nested_key = #key;
+            let _nested_node = #node;
+        });
+        out.push(quote! {
+            let #name = #walk::collect_ref::<#route, #parts, #walk::NoAddr, _>(
+                #node, #branch,
+                |_member, _key, _addr| {
                     #(#body)*
                     #value
                 },

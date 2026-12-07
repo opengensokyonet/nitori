@@ -11,17 +11,21 @@
 mod addresses;
 mod at_in_under;
 mod exclusive;
+mod members;
 mod missing_target;
+mod nested;
+mod tails;
 
 use nitori_driver::{
     __private::calls::StillClock,
+    capability::Capability,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor, ViewField, child_key_step},
     export_needs,
     id::Numbered,
-    need::{At, Mut, OwnAddress, OwnKey, Pos, Ref, Under, View},
-    nitori_hetero::{List, list},
+    need::{At, Cap, Clock, Mut, OwnAddress, OwnKey, Pos, Ref, Under, View, Wakes},
+    nitori_hetero::{List, list, list_pat},
     part,
     request::{HandleRequest, NodeRequest, UndeliveredReason},
     structure::{KeyAddress, KeyRoute, NodeKind, SlotVec},
@@ -46,6 +50,15 @@ impl NodeKind for Path {
 #[derive(Numbered)]
 struct Link;
 impl NodeKind for Link {
+    type Children = List![SlotVec<u32, Tail>];
+    type Request = (u32, u32);
+    type Handler = AddTail;
+    type Start = u32;
+}
+
+#[derive(Numbered)]
+struct Tail;
+impl NodeKind for Tail {
     type Children = List![];
     type Start = u32;
 }
@@ -92,6 +105,21 @@ impl HandleRequest<Path, ()> for AddLink {
     fn undelivered<R: NodeKind>(_: NodeRequest<R, Path>, _: UndeliveredReason) {}
 }
 
+struct AddTail;
+#[export_needs]
+impl HandleRequest<Link, ()> for AddTail {
+    type Needs = List![];
+
+    fn handle<P: HandlerFor<Link, Self, ()>>(
+        mut edit: Edit<'_, Link, P>,
+        (key, value): (u32, u32),
+    ) {
+        edit.add::<Tail, _>(key, value).unwrap();
+    }
+
+    fn undelivered<R: NodeKind>(_: NodeRequest<R, Link>, _: UndeliveredReason) {}
+}
+
 macro_rules! field {
     ($field:ident on $kind:ident, $start:ty, $initial:expr) => {
         #[derive(Numbered)]
@@ -119,6 +147,9 @@ field!(Report on Conn, (), |_| 0);
 field!(PathMark on Path, (), |_| 0);
 field!(LinkValue on Link, u32, |value: &mut u32| *value);
 field!(LinkNote on Link, u32, |value: &mut u32| *value * 10);
+field!(LinkTag on Link, u32, |value: &mut u32| *value + 100);
+field!(TailValue on Tail, u32, |value: &mut u32| *value);
+field!(TailNote on Tail, u32, |value: &mut u32| *value * 10);
 field!(EntryValue on Entry, u32, |value: &mut u32| *value);
 
 #[derive(Numbered)]
@@ -129,9 +160,38 @@ part! {
         components [
             Conn: [RootMark, Report],
             Path: [PathMark],
-            Link: [LinkValue, LinkNote],
+            Link: [LinkValue, LinkNote, LinkTag],
+            Tail: [TailValue, TailNote],
             Entry: [EntryValue],
         ];
+    }
+}
+
+/// A capability over one member's value and note, read-only.
+struct ReadBoth;
+struct BothRead<'a>(&'a LinkValue, &'a LinkNote);
+
+#[export_needs]
+impl Capability for ReadBoth {
+    type Needs = List![Ref<LinkValue>, Ref<LinkNote>];
+    type Object<'a, P: Pos> = BothRead<'a>;
+
+    fn assemble<'a, P: Pos>(list_pat![value, note]: View<'a, Self::Needs, P>) -> BothRead<'a> {
+        BothRead(value, note)
+    }
+}
+
+/// A capability over one member that writes its value.
+struct Bump;
+struct Bumper<'a>(&'a mut LinkValue, &'a LinkNote);
+
+#[export_needs]
+impl Capability for Bump {
+    type Needs = List![Mut<LinkValue>, Ref<LinkNote>];
+    type Object<'a, P: Pos> = Bumper<'a>;
+
+    fn assemble<'a, P: Pos>(list_pat![value, note]: View<'a, Self::Needs, P>) -> Bumper<'a> {
+        Bumper(value, note)
     }
 }
 
@@ -156,9 +216,10 @@ composition! {
         ConnView for Conn;
         PathView for Path under Conn key u32;
         LinkView for Link under Path key u32;
+        TailView for Tail under Link key u32;
         EntryView for Entry under Conn key u32;
     }
-    handlers [Conn: AddConnChild, Path: AddLink];
+    handlers [Conn: AddConnChild, Path: AddLink, Link: AddTail];
     locators {
         [RootMark] on [Conn] => |_, _| KeyAddress::here();
         [PathMark] on [Path] => |_, from| path_of(from);
@@ -206,6 +267,61 @@ composition! {
             OwnAddress,
             Under<RootMark, List![OwnAddress<KeyAddress<Conn, Link>>, Ref<LinkValue>]>,
             At<PathMark, OwnAddress<KeyAddress<Conn, Path>>>,
+        ]];
+        // Contexts and capabilities in the member values.
+        member_context [MemberContext] on [Conn] needs [
+            Under<RootMark, List![OwnKey<u32>, Clock<StillClock>, Wakes<()>, Ref<LinkValue>]>
+        ];
+        member_cap [MemberCap] on [Conn] needs [
+            Under<RootMark, List![Ref<LinkTag>, Cap<ReadBoth>]>
+        ];
+        write_member_cap [WriteMemberCap] on [Conn] needs [List![
+            Mut<Report>,
+            Under<RootMark, List![OwnKey<u32>, Ref<LinkTag>, Cap<Bump>]>,
+        ]];
+        write_member_context [WriteMemberContext] on [Path] needs [List![
+            Mut<PathMark>,
+            Under<RootMark, List![Clock<StillClock>, Mut<LinkValue>]>,
+        ]];
+        // The key of an anchor that is its own member.
+        anchor_key [AnchorKey] on [Link] needs [
+            Under<PathMark, List![OwnKey<u32>, Ref<PathMark>]>
+        ];
+        write_anchor_key [WriteAnchorKey] on [Link] needs [List![
+            Mut<LinkNote>,
+            Under<PathMark, List![OwnKey<u32>, Mut<PathMark>]>,
+        ]];
+        // An Under in the value of an Under member.
+        nested_links [NestedLinks] on [Conn] needs [
+            Under<RootMark, List![OwnKey<u32>, Under<PathMark, List![OwnKey<u32>, Ref<LinkValue>]>]>
+        ];
+        // The nested Under takes the enclosing member as its lend point.
+        nested_above [NestedAbove] on [Conn] needs [
+            Under<RootMark, List![OwnKey<u32>, Ref<PathMark>, Under<RootMark, Ref<LinkValue>>]>
+        ];
+        write_nested [WriteNested] on [Link] needs [List![
+            Mut<LinkNote>,
+            Under<RootMark, List![OwnKey<u32>, Under<LinkValue, Mut<TailValue>>]>,
+        ]];
+        // A walk whose member is the anchor of another Under.
+        write_tails [WriteTails] on [Link] needs [List![
+            Mut<PathMark>,
+            Mut<LinkNote>,
+            Under<RootMark, Mut<LinkValue>>,
+            Under<LinkValue, List![OwnKey<u32>, Mut<TailValue>]>,
+        ]];
+        write_deep_tails [WriteDeepTails] on [Tail] needs [List![
+            Mut<TailNote>,
+            Mut<LinkNote>,
+            Under<RootMark, Mut<LinkValue>>,
+            Under<LinkValue, Mut<TailValue>>,
+        ]];
+        // The same route lent three times.
+        write_thrice [WriteThrice] on [Path] needs [List![
+            Mut<PathMark>,
+            Under<RootMark, Mut<LinkValue>>,
+            Under<RootMark, Mut<LinkNote>>,
+            Under<RootMark, Ref<LinkTag>>,
         ]];
         // Addresses of members next to an exclusive borrow.
         addresses_mut [AddressesMut] on [Path] needs [List![
@@ -295,6 +411,33 @@ fn tree(entries: &[u32]) -> Driver<Q> {
         );
     }
     driver
+}
+
+/// Tails under links: (7: keys 1, 2 with values 10, 20), (8: key 3, 30).
+fn tree_with_tails(entries: &[u32]) -> Driver<Q> {
+    let mut driver = tree(entries);
+    for (path, link, tails) in [(1, 7, &[(1, 10), (2, 20)][..]), (1, 8, &[(3, 30)][..])] {
+        assert_eq!(
+            driver.operate(&link_at(path, link), |view| {
+                for &tail in tails {
+                    view.requests
+                        .push(NodeRequest::new(link_at(path, link), tail));
+                }
+            }),
+            Ok(Some(()))
+        );
+    }
+    driver
+}
+
+fn tail_at(path: u32, link: u32, key: u32) -> KeyAddress<Conn, Tail> {
+    KeyAddress::below::<Path, _, Tail>(
+        path,
+        KeyAddress::<Path, Path>::below::<Link, _, Tail>(
+            link,
+            KeyAddress::<Link, Link>::child::<Tail, _>(key),
+        ),
+    )
 }
 
 fn link_value(driver: &mut Driver<Q>, path: u32, key: u32) -> u32 {

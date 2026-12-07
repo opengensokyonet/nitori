@@ -147,10 +147,7 @@ impl<'m, 'a> Exclusive<'m, 'a> {
     fn value(&mut self, selection: &Selection<'_>, place: ExclusivePlace<'_>) -> TokenStream {
         let model = self.c.model;
         if let Some(value) = self.c.context(selection) {
-            return match place {
-                ExclusivePlace::Lend | ExclusivePlace::At { .. } => value,
-                _ => self.c.refuse("context in Under"),
-            };
+            return value;
         }
         match selection {
             Selection::Component(column, borrow) => match place {
@@ -209,7 +206,9 @@ impl<'m, 'a> Exclusive<'m, 'a> {
             Selection::Key(kind, ty) => {
                 let key = |_: &Ident, key: &Ident| key_value(&quote!(#key), ty);
                 match place {
-                    ExclusivePlace::Lend => self.owned_at_lend(*kind, key),
+                    ExclusivePlace::Lend | ExclusivePlace::AnchorMember => {
+                        self.owned_at_lend(*kind, key)
+                    }
                     ExclusivePlace::At {
                         selected, label, ..
                     } => {
@@ -222,7 +221,9 @@ impl<'m, 'a> Exclusive<'m, 'a> {
                     ExclusivePlace::Member { member } if *kind == member => {
                         key_value(&quote!(_key), ty)
                     }
-                    _ => self.c.refuse("OwnKey on an anchor member"),
+                    ExclusivePlace::Member { .. } => {
+                        self.c.refuse("OwnKey outside its member kind")
+                    }
                 }
             }
             Selection::Address(kind) => match place {
@@ -256,13 +257,10 @@ impl<'m, 'a> Exclusive<'m, 'a> {
                     .collect::<Vec<_>>();
                 list_value(values)
             }
-            Selection::Capability { ty, need } => match place {
-                ExclusivePlace::Lend | ExclusivePlace::At { .. } => {
-                    let value = self.value(need, place);
-                    assemble(model, ty, need, value)
-                }
-                _ => self.c.refuse("Cap in Under"),
-            },
+            Selection::Capability { ty, need } => {
+                let value = self.value(need, place);
+                assemble(model, ty, need, value)
+            }
             Selection::At {
                 target,
                 selector,
@@ -328,6 +326,9 @@ impl<'m, 'a> Exclusive<'m, 'a> {
             } => match place {
                 ExclusivePlace::Lend => self.under(*anchor, *member, need),
                 ExclusivePlace::At { .. } => self.c.refuse("Mut with Under in At"),
+                ExclusivePlace::Member { member: outer } => {
+                    self.nested_under(*anchor, *member, need, outer)
+                }
                 _ => self.c.refuse("nested Under"),
             },
             Selection::Requests(_)
@@ -423,9 +424,7 @@ impl<'m, 'a> Exclusive<'m, 'a> {
             .iter_mut()
             .find(|group| group.level == level && group.first == first)
         {
-            Some(group) if group.member == member && group.unders.len() < 2 => {
-                group.unders.push(loan)
-            }
+            Some(group) if group.member == member => group.unders.push(loan),
             Some(_) => {
                 self.c.refuse("Mut with nested routes");
             }
@@ -437,6 +436,72 @@ impl<'m, 'a> Exclusive<'m, 'a> {
                 unders: vec![loan],
             }),
         }
+        quote!(#name)
+    }
+
+    /// An Under in the value of an Under member, anchored at that member: the
+    /// member closure walks the member's own children, taking the member as
+    /// the lend point.
+    fn nested_under(
+        &mut self,
+        anchor: usize,
+        member: usize,
+        need: &Selection<'_>,
+        outer: usize,
+    ) -> TokenStream {
+        if anchor != outer {
+            return self.c.refuse("nested Under anchored above its member");
+        }
+        let model = self.c.model;
+        let name = self.c.fresh("under");
+        let enclosing = self.current.replace(UnderLoan {
+            name: name.clone(),
+            value: TokenStream::new(),
+            body: Vec::new(),
+            early: Vec::new(),
+            address: false,
+            waker: false,
+        });
+        let value = self.value(need, ExclusivePlace::Member { member });
+        let loan = std::mem::replace(&mut self.current, enclosing).expect("set above");
+        if loan.address || !loan.early.is_empty() {
+            return self.c.refuse("nested Under member needs an address");
+        }
+        let walk = walk();
+        let parts = parts(model);
+        let first = chain_to(model, member)[depth(model, anchor) + 1];
+        let path = route_type(model, anchor, member);
+        let kind = &model.nodes[anchor].view.kind;
+        let first_ty = &model.nodes[first].view.kind;
+        let children = format_ident!("_children{name}");
+        let store = format_ident!("_store{name}");
+        let here = format_ident!("_here{name}");
+        let slots = format_ident!("_slots{name}");
+        let values = format_ident!("_values{name}");
+        let source = loan
+            .waker
+            .then(|| quote!(let _source = #DriverCrate::driver::waker_source(&_member);));
+        let body = &loan.body;
+        let statements = quote! {
+            let #children = _member.children;
+            let #store = #walk::child_store_mut::<#kind, #first_ty, #parts>(#children);
+            let #here = #DriverCrate::structure::KeyAddress::<#kind, #kind>::here();
+            let mut #slots = <#path as #walk::RouteWalk<#parts>>::slots();
+            let #values = #walk::walk_mut::<#path, #parts, #walk::NoAddr, _>(
+                #store, #here.route(), &mut #slots,
+                |_member, _key, _branch, _addr| {
+                    #source
+                    let _data = _member.data;
+                    #(#body)*
+                    #value
+                },
+            );
+            let #name = #walk::finish::<<#path as #walk::RouteWalk<#parts>>::Route, _>(#values);
+        };
+        let Some(enclosing) = &mut self.current else {
+            unreachable!("a member place belongs to an Under")
+        };
+        enclosing.body.push(statements);
         quote!(#name)
     }
 }

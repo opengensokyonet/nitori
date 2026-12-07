@@ -631,12 +631,13 @@ pub fn next_early<V>(values: &mut impl Iterator<Item = V>) -> V {
         .expect("the shared and exclusive walks visit the same members")
 }
 
-/// The members of `R` below an anchor, shared, in the route's shape.
+/// The members of `R` below an anchor, shared, in the route's shape. `own`
+/// says where the lend point is relative to the anchor.
 #[doc(hidden)]
 #[inline]
-pub fn collect_ref<'a, R, P, T, V>(
+pub fn collect_ref<'a, 'r, R, P, T, V>(
     anchor: &'a Node<R::Start, P>,
-    route: &KeyRoute<R::Start>,
+    own: BranchMatch<'r, R::Start>,
     mut project: impl FnMut(&'a Node<R::End, P>, &'a R::EndKey<()>, T::Addr<R::Start, R::End>) -> V,
 ) -> <<R::Route as MemberRoute>::Shape as Shape>::Out<'a, V>
 where
@@ -645,14 +646,9 @@ where
     P: 'a,
 {
     let mut values = ProjectionVec::new();
-    R::walk_node_ref::<_, T, _>(
-        anchor,
-        &(),
-        BranchMatch::Below(route),
-        &mut |keys, member, key, own, addr| {
-            values.push((keys, project(member, key, addr), own.is_own()))
-        },
-    );
+    R::walk_node_ref::<_, T, _>(anchor, &(), own, &mut |keys, member, key, own, addr| {
+        values.push((keys, project(member, key, addr), own.is_own()))
+    });
     <R::Route as MemberRoute>::collect(values)
 }
 
@@ -723,18 +719,22 @@ pub fn finish<'t, R: MemberRoute, V>(
     R::collect(values)
 }
 
-/// Shapes the members of a walk lent to two needs of the same route.
+/// Splits the members of a walk lent to two needs of the same route into
+/// one list of members for each.
+///
+/// A walk lent to more than two needs splits off one need at a time: its
+/// closure returns `(first, (second, third))` and so on.
 #[allow(
     clippy::type_complexity,
-    reason = "the result is the shapes of two needs lent over one route"
+    reason = "the result is the members of the two needs over one route"
 )]
 #[doc(hidden)]
 #[inline]
-pub fn finish2<'t, R: MemberRoute, V, W>(
+pub fn split<R: MemberRoute, V, W>(
     values: ProjectionVec<(R::Keys, (V, W), bool)>,
 ) -> (
-    <R::Shape as Shape>::Out<'t, V>,
-    <R::Shape as Shape>::Out<'t, W>,
+    ProjectionVec<(R::Keys, V, bool)>,
+    ProjectionVec<(R::Keys, W, bool)>,
 )
 where
     R::Keys: Clone,
@@ -745,7 +745,7 @@ where
         first.push((keys.clone(), v, own));
         second.push((keys, w, own));
     }
-    (R::collect(first), R::collect(second))
+    (first, second)
 }
 
 /// The anchor itself as its only member.
