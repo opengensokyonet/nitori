@@ -143,14 +143,16 @@ pub(crate) mod pack_at {
 /// [`composition!`](crate::composition!) names. Not for use otherwise.
 #[doc(hidden)]
 pub mod __pack {
-    pub use super::pack::{EmptyTable, HandleRequests, handle_named_request};
+    pub use super::pack::{
+        EmptyTable, HandleRequests, ListPack, PackTables, handle_named_request, pack_tables,
+    };
     pub use super::{
         composition::new_root_data,
         index::PackIndex,
         kinds::{
             AllKinds, AnyIs, Comp, FindAt, FindInKids, FindKind, HasKind, InPart, KidKinds,
-            KindsOnce, ListRest, Or, PartsCalls, PartsComps, QueueOrder, RequestAt, RequestQueues,
-            RequestStorage, RootRequestStorage, ViewsInPreorder,
+            KindsOnce, ListRest, Or, PartsCalls, PartsComps, QueueOrder, RequestAt, RequestListAt,
+            RequestQueues, RequestStorage, RootRequestStorage, ViewsInPreorder,
         },
         pack::{
             CallList, CompList, Desc, KindDesc, KindList, KindOps, KindVisit, NewAt, NewAtOf,

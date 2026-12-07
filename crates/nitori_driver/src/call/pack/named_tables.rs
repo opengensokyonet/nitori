@@ -1,17 +1,23 @@
-//! The fields and request dispatch of a composition's named kind tables.
+//! The fields and request dispatch of a composition's kind tables.
 
-use super::{KindDesc, KindList, KindOps, NoKind, NoKindPos, PackList, TableOf};
+use core::marker::PhantomData;
+
+use nitori_hetero::list::{FullList, List0, List1, List2, List3, List4, List5, List6, List7};
+
+use super::{
+    Desc, KindDesc, KindList, KindOps, KindVisit, NoKind, NoKindPos, PackList, PackRows, TableOf,
+};
 use crate::{
-    call::{Composition, RootOf},
+    call::{Composition, RootOf, kinds::RequestListAt},
     driver::{Core, context::RequestList},
     request::{NodeRequest, UndeliveredReason},
-    structure::resolve_ident,
+    structure::{NodeKind, resolve_ident},
 };
 
 /// The unreachable sentinel after a pack's final table.
 pub type EmptyTable<Q> = TableOf<Q, NoKind, NoKindPos>;
 
-/// Dispatches requests through the named kind tables of a composition.
+/// Dispatches requests through the kind tables of a composition.
 pub trait HandleRequests<Q: Composition, L: KindList<Q>>: PackList<Q, L> {
     /// Takes the first queued request for the selected kind. If a reason is
     /// supplied, report the request as undelivered without looking up the node.
@@ -24,7 +30,150 @@ pub trait HandleRequests<Q: Composition, L: KindList<Q>>: PackList<Q, L> {
     );
 }
 
-/// Delivers one request to the kind chosen by the generated dispatcher.
+/// The tables of the rows `Self` of the kinds `L`, in kind order, and what
+/// the driver does through them by the number of a kind.
+pub trait PackTables<Q: Composition, L: KindList<Q>>: PackRows<Q, L> {
+    /// One table for each kind, in kind order.
+    type Owned: 'static;
+    /// Every table, empty.
+    fn empty() -> Self::Owned;
+    /// Borrows each table.
+    fn borrow(owned: &mut Self::Owned) -> Self::Refs<'_>;
+    /// Run `v` on the kind `kind`, counted from the first.
+    fn visit<V: KindVisit<Q>>(owned: &mut Self::Owned, kind: usize, v: V) -> Option<V::Out>;
+    /// Takes the first queued request for the kind `kind`, counted from the
+    /// first, as [`HandleRequests::handle_first`] does.
+    #[allow(private_interfaces)]
+    fn handle_first(
+        core: &mut Core<Q>,
+        kind: usize,
+        tables: impl FnOnce(&mut Q::Tables) -> &mut Self::Owned,
+        undelivered: Option<UndeliveredReason>,
+    );
+}
+
+impl<Q: Composition> PackTables<Q, List0> for List0 {
+    type Owned = List0;
+    fn empty() -> List0 {
+        List0
+    }
+    fn borrow(_: &mut List0) -> List0 {
+        List0
+    }
+    fn visit<V: KindVisit<Q>>(_: &mut List0, _: usize, _: V) -> Option<V::Out> {
+        None
+    }
+    #[allow(private_interfaces)]
+    fn handle_first(
+        _: &mut Core<Q>,
+        _: usize,
+        _: impl FnOnce(&mut Q::Tables) -> &mut List0,
+        _: Option<UndeliveredReason>,
+    ) {
+    }
+}
+
+macro_rules! tables_segment {
+    ($shape:ident, $width:tt; $(($kind:ident, $op:ident, $field:ident, $index:tt)),+) => {
+        impl<
+            Q: Composition,
+            $($kind: NodeKind + 'static, $op,)+
+            Kinds: FullList + KindList<Q>,
+            Ops: FullList + PackTables<Q, Kinds, Owned: FullList>,
+        > PackTables<Q, $shape<$($kind,)+ Kinds>> for $shape<$($op,)+ Ops>
+        where
+            $(Desc<$kind>: KindDesc<Q, Kind = $kind>,
+              $op: KindOps<Q, Desc<$kind>>,
+              Q::RequestBoxes: RequestListAt<RootOf<Q>, $kind>,)+
+            Ops: for<'a> PackRows<Q, Kinds, Refs<'a>: FullList>,
+        {
+            type Owned = $shape<$(TableOf<Q, Desc<$kind>, $op>,)+ Ops::Owned>;
+            fn empty() -> Self::Owned {
+                $shape($(tables_segment!(@default $field),)+ Ops::empty())
+            }
+            fn borrow(owned: &mut Self::Owned) -> Self::Refs<'_> {
+                let $shape($($field,)+ rest) = owned;
+                $shape($($field,)+ Ops::borrow(rest))
+            }
+            fn visit<V: KindVisit<Q>>(owned: &mut Self::Owned, kind: usize, v: V) -> Option<V::Out> {
+                match kind {
+                    $($index => Some(v.visit::<Desc<$kind>, $op>(&mut owned.$index)),)+
+                    n => Ops::visit(&mut owned.$width, n - $width, v),
+                }
+            }
+            #[allow(private_interfaces)]
+            fn handle_first(
+                core: &mut Core<Q>,
+                kind: usize,
+                tables: impl FnOnce(&mut Q::Tables) -> &mut Self::Owned,
+                undelivered: Option<UndeliveredReason>,
+            ) {
+                match kind {
+                    $($index => handle_named_request::<Q, Desc<$kind>, $op>(
+                        core,
+                        move |all| &mut tables(all).$index,
+                        |requests| {
+                            <Q::RequestBoxes as RequestListAt<RootOf<Q>, $kind>>::request_list(requests)
+                        },
+                        undelivered,
+                    ),)+
+                    n => Ops::handle_first(core, n - $width, move |all| &mut tables(all).$width, undelivered),
+                }
+            }
+        }
+    };
+    (@default $field:ident) => { ::core::default::Default::default() };
+}
+tables_segment!(List1, 1; (A, Pa, a, 0));
+tables_segment!(List2, 2; (A, Pa, a, 0), (B, Pb, b, 1));
+tables_segment!(List3, 3; (A, Pa, a, 0), (B, Pb, b, 1), (C, Pc, c, 2));
+tables_segment!(List4, 4; (A, Pa, a, 0), (B, Pb, b, 1), (C, Pc, c, 2), (D, Pd, d, 3));
+tables_segment!(List5, 5; (A, Pa, a, 0), (B, Pb, b, 1), (C, Pc, c, 2), (D, Pd, d, 3), (E, Pe, e, 4));
+tables_segment!(List6, 6; (A, Pa, a, 0), (B, Pb, b, 1), (C, Pc, c, 2), (D, Pd, d, 3), (E, Pe, e, 4), (F, Pf, f, 5));
+tables_segment!(List7, 7; (A, Pa, a, 0), (B, Pb, b, 1), (C, Pc, c, 2), (D, Pd, d, 3), (E, Pe, e, 4), (F, Pf, f, 5), (G, Pg, g, 6));
+
+/// The pack of a composition: its rows `Rows`, one for each kind, the
+/// tables kept in kind order. One generic impl serves every composition.
+pub struct ListPack<Rows>(PhantomData<fn() -> Rows>);
+
+impl<Q: Composition, L: KindList<Q>, Rows: PackTables<Q, L>> PackList<Q, L> for ListPack<Rows> {
+    type Rows = Rows;
+    type Tables = (Rows::Owned, EmptyTable<Q>);
+    fn tables() -> Self::Tables {
+        (Rows::empty(), ::core::default::Default::default())
+    }
+    fn table_refs(tables: &mut Self::Tables) -> (Rows::Refs<'_>, &mut EmptyTable<Q>) {
+        let (owned, end) = tables;
+        (Rows::borrow(owned), end)
+    }
+    fn visit<V: KindVisit<Q>>(tables: &mut Self::Tables, kind: usize, v: V) -> Option<V::Out> {
+        Rows::visit(&mut tables.0, kind, v)
+    }
+}
+
+impl<Q: Composition, L: KindList<Q>, Rows: PackTables<Q, L>> HandleRequests<Q, L>
+    for ListPack<Rows>
+{
+    #[allow(private_interfaces)]
+    fn handle_first(
+        core: &mut Core<Q>,
+        kind: usize,
+        tables: impl FnOnce(&mut Q::Tables) -> &mut Self::Tables,
+        undelivered: Option<UndeliveredReason>,
+    ) {
+        Rows::handle_first(core, kind, move |all| &mut tables(all).0, undelivered);
+    }
+}
+
+/// The pack `P` of `Q` with its tables: only to define
+/// [`Composition::Pack`] and [`Composition::Tables`] at once.
+pub fn pack_tables<Q: Composition, P: PackList<Q, crate::call::KindsOf<Q>>>(
+    _: PhantomData<P>,
+) -> PhantomData<(P, P::Tables)> {
+    PhantomData
+}
+
+/// Delivers one request to the kind chosen by the dispatcher.
 pub fn handle_named_request<Q, D, O>(
     core: &mut Core<Q>,
     table: impl FnOnce(&mut Q::Tables) -> &mut TableOf<Q, D, O>,
@@ -78,7 +227,7 @@ macro_rules! __compose_kind_tables {
             )* $(,)?
         }
     ) => {
-        /// One table for each of the kinds of this composition.
+        /// One request list for each of the kinds of this composition.
         #[allow(non_camel_case_types)]
         $vis struct $tables<$first, $($field,)* End> {
             $first: $first,
@@ -100,10 +249,9 @@ macro_rules! __compose_kind_tables {
                 _: ::core::marker::PhantomData<$q>,
                 _: ::core::marker::PhantomData<$first>,
                 $(_: ::core::marker::PhantomData<$field>,)*
-            ) -> ::core::marker::PhantomData<(
-                $pack<$crate::nitori_hetero::List![$first $(, $field)*]>,
-                $crate::__compose_kind_tables!(@table_type [$q; $tables]; [$first: $head] $([$field: $kind])*),
-            )>
+            ) -> ::core::marker::PhantomData<
+                $crate::call::__pack::ListPack<$crate::nitori_hetero::List![$first $(, $field)*]>,
+            >
             where
                 $($g_where)*
                 $first: $crate::call::__pack::KindOps<$q, $crate::call::__pack::Desc<$head>>,
@@ -119,88 +267,15 @@ macro_rules! __compose_kind_tables {
             };
             () => {{
                 $crate::call::__pack::check_composition::<$q>();
-                $pack::__from_kinds(
+                $crate::call::__pack::pack_tables::<$q, _>($pack::__from_kinds(
                     ::core::marker::PhantomData::<$q>,
                     $crate::__compose_kind_tables!(@proof $q; [$head] [$head_start, $head_end]
                         [$head_handler] [$($head_component),*] [$root_plan]),
                     $($crate::__compose_kind_tables!(@proof $q; [$kind] [$start, $end]
                         [$handler] [$($component),*] [$builder]),)*
-                )
+                ))
             }};
         }
-
-        #[allow(non_camel_case_types)]
-        impl<$($g_decl_trail)* $first, $($field),*> $crate::call::__pack::PackList<
-            $q, $crate::nitori_hetero::List![$head $(, $kind)*]
-        > for $pack<$crate::nitori_hetero::List![$first $(, $field)*]>
-        where
-            $($g_where)*
-            $first: $crate::call::__pack::KindOps<$q, $crate::call::__pack::Desc<$head>>,
-            $($field: $crate::call::__pack::KindOps<$q, $crate::call::__pack::Desc<$kind>>,)*
-        {
-            type Rows = $crate::nitori_hetero::List![$first $(, $field)*];
-            type Tables = $crate::__compose_kind_tables!(@table_type
-                [$q; $tables]; [$first: $head] $([$field: $kind])*
-            );
-            fn tables() -> Self::Tables {
-                $tables {
-                    $first: ::core::default::Default::default(),
-                    $($field: ::core::default::Default::default(),)*
-                    end: ::core::default::Default::default(),
-                }
-            }
-
-            fn table_refs(tables: &mut Self::Tables) -> (
-                <Self::Rows as $crate::call::__pack::PackRows<$q, $crate::nitori_hetero::List![$head $(, $kind)*]>>::Refs<'_>,
-                &mut $crate::call::__pack::EmptyTable<$q>,
-            ) {
-                ($crate::nitori_hetero::list![&mut tables.$first $(, &mut tables.$field)*], &mut tables.end)
-            }
-
-            fn visit<V: $crate::call::__pack::KindVisit<$q>>(
-                tables: &mut Self::Tables,
-                kind: usize,
-                visitor: V,
-            ) -> Option<V::Out> {
-                #[allow(non_camel_case_types)]
-                enum Ordinal { $first, $($field),* }
-                match kind {
-                    n if n == Ordinal::$first as usize =>
-                        Some(visitor.visit::<$crate::call::__pack::Desc<$head>, $first>(&mut tables.$first)),
-                    $(n if n == Ordinal::$field as usize =>
-                        Some(visitor.visit::<$crate::call::__pack::Desc<$kind>, $field>(&mut tables.$field)),)*
-                    _ => None,
-                }
-            }
-
-        }
-
-        #[allow(non_camel_case_types)]
-        impl<$($g_decl_trail)* $first, $($field),*> $crate::call::__pack::HandleRequests<
-            $q, $crate::nitori_hetero::List![$head $(, $kind)*]
-        > for $pack<$crate::nitori_hetero::List![$first $(, $field)*]>
-        where
-            $($g_where)*
-            $first: $crate::call::__pack::KindOps<$q, $crate::call::__pack::Desc<$head>>,
-            $($field: $crate::call::__pack::KindOps<$q, $crate::call::__pack::Desc<$kind>>,)*
-        {
-            fn handle_first(
-                core: &mut $crate::call::__pack::Core<$q>,
-                kind: usize,
-                tables: impl FnOnce(&mut <$q as $crate::call::Composition>::Tables) -> &mut Self::Tables,
-                undelivered: Option<$crate::request::UndeliveredReason>,
-            ) {
-                $crate::__compose_kind_tables!(@requests [core kind tables undelivered] [$q]
-                    [$first: $head] $([$field: $kind])*
-                );
-            }
-        }
-    };
-    (@table_type [$q:ty; $tables:ident]; $([$field:ident: $kind:ty])+) => {
-        $tables<
-            $($crate::call::__pack::TableOf<$q, $crate::call::__pack::Desc<$kind>, $field>,)*
-            $crate::call::__pack::EmptyTable<$q>,
-        >
     };
     (
         @proof $q:ty; [$kind:ty] [$start:ty, $end:ty]
@@ -213,29 +288,14 @@ macro_rules! __compose_kind_tables {
             $crate::call::Declared<$builder>,
         >()
     };
-    (@requests [$core:ident $index:ident $tables:ident $undelivered:ident] [$q:ty]
-        $([$field:ident: $kind:ty])+
-    ) => {{
-        #[allow(non_camel_case_types)]
-        enum Ordinal { $($field),+ }
-        match $index {
-            $(n if n == Ordinal::$field as usize =>
-                $crate::call::__pack::handle_named_request::<
-                    $q, $crate::call::__pack::Desc<$kind>, $field,
-                >(
-                    $core,
-                    |all| &mut $tables(all).$field,
-                    |requests| &mut requests.$field,
-                    $undelivered,
-                ),)+
-            _ => {},
-        }
-    }};
     (@request_type [$tables:ident $root:ty, $g_end:ty]; $([$field:ident: $kind:ty])+) => {
         $tables<
             $($crate::call::__pack::RequestList<$crate::request::NodeRequest<$root, $kind>>,)*
             $g_end,
         >
+    };
+    (@request_type [$tables:ident $root:ty, $g_end:ty]; [$([$field:ident: $kind:ty])+]) => {
+        $crate::__compose_kind_tables!(@request_type [$tables $root, $g_end]; $([$field: $kind])+)
     };
     (@request_storage [[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]] [$tables:ident $root:ty]; [$first:ident: $first_kind:ty] $([$field:ident: $kind:ty])*) => {
         impl<$($g_decl_trail)*> $crate::call::__pack::RootRequestStorage<$root> for
@@ -310,6 +370,16 @@ macro_rules! __compose_kind_tables {
         )+
     };
     (@request_access_one [[$($g_decl_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]] [$tables:ident $root:ty] $all:tt [$field:ident: $kind:ty]) => {
+        // The lifetime only keeps the leading comma of `$g_decl_lead` valid.
+        impl<'__r $($g_decl_lead)*> $crate::call::__pack::RequestListAt<$root, $kind> for
+            $crate::__compose_kind_tables!(@request_type [$tables $root, $g_end]; $all)
+        where $($g_where)*
+        {
+            fn request_list(&mut self) -> &mut $crate::call::__pack::RequestList<$crate::request::NodeRequest<$root, $kind>> {
+                &mut self.$field
+            }
+        }
+
         impl<'a $($g_decl_lead)*> $crate::call::__pack::RequestAt<'a, $root, $kind, ()> for
             $crate::__compose_kind_tables!(@loans ['a $tables $root, $g_end]; $all)
         where $($g_where)*

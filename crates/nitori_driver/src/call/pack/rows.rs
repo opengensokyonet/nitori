@@ -12,7 +12,7 @@ pub trait PackRows<Q: Composition, Kinds: KindList<Q>> {
     type Tail: PackRows<Q, Kinds::Tail>;
     /// The rows after the first segment.
     type SegmentTail: PackRows<Q, Kinds::SegmentTail>;
-    /// Disjoint references borrowed from the named table fields.
+    /// Disjoint references borrowed from the kind tables.
     type Refs<'a>: List;
 
     /// The first kind's reference, or the sentinel for the empty list.

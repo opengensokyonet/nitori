@@ -253,6 +253,13 @@ pub trait RequestAt<'a, R: NodeKind, K: NodeKind, I> {
     fn request_at(&self) -> crate::need::RequestBox<'a, NodeRequest<R, K>>;
 }
 
+/// Selects the request list of the nodes of kind `K` from the request
+/// boxes of a composition, for the driver.
+pub trait RequestListAt<R: NodeKind, K: NodeKind> {
+    /// The request list for nodes of kind `K`.
+    fn request_list(&mut self) -> &mut RequestList<NodeRequest<R, K>>;
+}
+
 /// The queue order across all request boxes.
 pub type QueueOrder = Vec<(u64, usize)>;
 

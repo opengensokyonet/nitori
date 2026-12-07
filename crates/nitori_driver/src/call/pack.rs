@@ -202,7 +202,9 @@ pub trait KindVisit<Q: Composition> {
 mod named_tables;
 mod rows;
 
-pub use named_tables::{EmptyTable, HandleRequests, handle_named_request};
+pub use named_tables::{
+    EmptyTable, HandleRequests, ListPack, PackTables, handle_named_request, pack_tables,
+};
 pub use rows::PackRows;
 
 /// The pack of the kinds `L` of `Q`.
