@@ -1,0 +1,390 @@
+//! Plans that borrow the tree only for reading.
+//!
+//! The generated code borrows the root node once and descends from it to
+//! every place a need reads: the lend point, the node an At selector chose,
+//! and the members of each Under. Selectors take the root loan, so their
+//! results (and the values an At inside an Under needs for every member)
+//! are computed before the loan turns into a shared node.
+
+use crate::composition::driver_crate::DriverCrate;
+
+use proc_macro2::{Ident, TokenStream};
+use quote::quote;
+
+use super::{Common, field, key_value, parts, route_type, walk};
+use crate::composition::{
+    advanced::{
+        emit::{assemble, emit_contexts, locator_label, needed_contexts},
+        resolve::{Borrow, Plan, Selection},
+        selector_name,
+    },
+    list_value,
+};
+
+#[derive(Clone)]
+enum SharedPlace {
+    /// The lend point, by `at.route()`.
+    Lend,
+    /// An At target chosen from the lend point.
+    At {
+        selected: Ident,
+        target: usize,
+        label: TokenStream,
+    },
+    /// Inside the projection closure of an Under member.
+    Member { anchor: usize, member: usize },
+    /// An At target chosen from an Under member, inside its closure.
+    AtInMember {
+        selected: Ident,
+        label: TokenStream,
+        target: usize,
+        /// The target's node and key, once located. The root is always live.
+        located: Option<(Ident, Ident)>,
+    },
+}
+
+/// What a member closure needs from its Under.
+#[derive(Default)]
+struct MemberNeeds {
+    /// Values computed per member before the root is borrowed for the loan.
+    early: Vec<TokenStream>,
+    /// The member's address is used in the loan walk.
+    address: bool,
+}
+
+pub(super) struct Shared<'m, 'a> {
+    pub(super) c: Common<'m, 'a>,
+    /// Statements that still need `root` (selectors).
+    early: Vec<TokenStream>,
+    /// Statements after `_root` holds the root node for the loan.
+    prelude: Vec<TokenStream>,
+    /// Descents already made: place, kind -> node, key, remaining route.
+    nodes: Vec<(String, usize, Ident, Ident, Ident)>,
+    member: MemberNeeds,
+}
+
+impl<'m, 'a> Shared<'m, 'a> {
+    pub(super) fn new(c: Common<'m, 'a>) -> Self {
+        Self {
+            c,
+            early: Vec::new(),
+            prelude: Vec::new(),
+            nodes: Vec::new(),
+            member: MemberNeeds::default(),
+        }
+    }
+
+    pub(super) fn projection(&mut self, plan: &Plan<'_>) -> TokenStream {
+        let mut unused = Vec::new();
+        let values = plan
+            .needs
+            .iter()
+            .map(|need| self.value(need, &SharedPlace::Lend, &mut unused))
+            .collect::<Vec<_>>();
+        let values = list_value(values);
+        let contexts = emit_contexts(self.c.model, &needed_contexts(&plan.needs));
+        let (early, prelude) = (&self.early, &self.prelude);
+        quote! {
+            #DriverCrate::structure::resolve_node(&root, at.route())?;
+            #(#early)*
+            let _root = root.into_node_ref();
+            #(#prelude)*
+            #contexts
+            Some(#DriverCrate::need::LoanValues::into_view(#values))
+        }
+    }
+
+    fn place_route(place: &SharedPlace) -> TokenStream {
+        match place {
+            SharedPlace::At { selected, .. } => quote!(#selected.route()),
+            _ => quote!(at.route()),
+        }
+    }
+
+    /// The node of `kind` on the route of a top-level place.
+    fn node_at(&mut self, place: &SharedPlace, kind: usize) -> (Ident, Ident, Ident) {
+        let place_key = match place {
+            SharedPlace::Lend => String::new(),
+            SharedPlace::At { selected, .. } => selected.to_string(),
+            _ => unreachable!("only top-level places descend from the root"),
+        };
+        if let Some((_, _, node, key, route)) = self
+            .nodes
+            .iter()
+            .find(|(known, known_kind, ..)| *known == place_key && *known_kind == kind)
+        {
+            return (node.clone(), key.clone(), route.clone());
+        }
+        let (node, key, route) = (
+            self.c.fresh("node"),
+            self.c.fresh("key"),
+            self.c.fresh("route"),
+        );
+        let from = Self::place_route(place);
+        let statement = if kind == 0 {
+            quote!(let (#node, #key, #route) = (_root, &(), #from);)
+        } else {
+            let walk = walk();
+            let path = route_type(self.c.model, 0, kind);
+            let parts = parts(self.c.model);
+            let descend =
+                quote!(<#path as #walk::RouteWalk<#parts>>::descend_ref(_root, &(), #from));
+            match place {
+                SharedPlace::At { target, label, .. } => {
+                    let target_kind = &self.c.model.nodes[*target].view.kind;
+                    let marker = self.c.marker;
+                    quote! {
+                        let (#node, #key, #route) = #DriverCrate::driver::expect_live_plan::<#target_kind, #marker, _>(
+                            #descend, #label
+                        );
+                    }
+                }
+                _ => quote!(let (#node, #key, #route) = #descend?;),
+            }
+        };
+        self.prelude.push(statement);
+        self.nodes
+            .push((place_key, kind, node.clone(), key.clone(), route.clone()));
+        (node, key, route)
+    }
+
+    /// The node and key of `kind` on the route of an At target chosen from
+    /// an Under member, inside the member's closure.
+    fn member_target(
+        &mut self,
+        place: &SharedPlace,
+        kind: usize,
+        out: &mut Vec<TokenStream>,
+    ) -> (Ident, Ident) {
+        let SharedPlace::AtInMember {
+            selected,
+            label,
+            target,
+            located,
+        } = place
+        else {
+            unreachable!("only an At in a member locates inside the closure")
+        };
+        if let Some((node, key)) = located
+            && kind == *target
+        {
+            return (node.clone(), key.clone());
+        }
+        let (node, key, statement) = self.c.locate(selected, kind, label);
+        out.push(statement);
+        (node, key)
+    }
+
+    fn value(
+        &mut self,
+        selection: &Selection<'_>,
+        place: &SharedPlace,
+        out: &mut Vec<TokenStream>,
+    ) -> TokenStream {
+        let model = self.c.model;
+        if let Some(value) = self.c.context(selection) {
+            return match place {
+                SharedPlace::Lend | SharedPlace::At { .. } => value,
+                _ => self.c.refuse("context in Under"),
+            };
+        }
+        match selection {
+            Selection::Component(_, Borrow::Exclusive) => {
+                unreachable!("shared plans have no exclusive borrow")
+            }
+            Selection::Component(column, Borrow::Shared) | Selection::Waker(column) => {
+                let node = match place {
+                    SharedPlace::Lend | SharedPlace::At { .. } => {
+                        let node = self.node_at(place, column.kind).0;
+                        quote!(#node)
+                    }
+                    SharedPlace::Member { member, .. } => {
+                        if column.kind != *member {
+                            return self.c.refuse("Under leaf outside its member kind");
+                        }
+                        quote!(_member)
+                    }
+                    SharedPlace::AtInMember { .. } => {
+                        let node = self.member_target(place, column.kind, out).0;
+                        quote!(#node)
+                    }
+                };
+                if let Selection::Waker(column) = selection {
+                    let slot = column.slot;
+                    quote!(#DriverCrate::driver::waker_source(#node).component_at(#slot))
+                } else {
+                    let field = field(model, *column);
+                    quote!(&#node.data.#field)
+                }
+            }
+            Selection::Key(kind, ty) => match place {
+                SharedPlace::Lend | SharedPlace::At { .. } => {
+                    let key = self.node_at(place, *kind).1;
+                    key_value(&quote!(#key), ty)
+                }
+                SharedPlace::Member { anchor, member } => {
+                    if kind != member || anchor == member {
+                        return self.c.refuse("OwnKey on an anchor member");
+                    }
+                    key_value(&quote!(_key), ty)
+                }
+                SharedPlace::AtInMember { .. } => {
+                    let key = self.member_target(place, *kind, out).1;
+                    key_value(&quote!(#key), ty)
+                }
+            },
+            Selection::Address(_) => match place {
+                SharedPlace::Lend => quote!(::core::clone::Clone::clone(at)),
+                SharedPlace::At { selected, .. } | SharedPlace::AtInMember { selected, .. } => {
+                    quote!(::core::clone::Clone::clone(&#selected))
+                }
+                SharedPlace::Member { .. } => {
+                    self.member.address = true;
+                    quote!(::core::clone::Clone::clone(&_maddr))
+                }
+            },
+            Selection::List(items) => {
+                let values = items
+                    .iter()
+                    .map(|item| self.value(item, place, out))
+                    .collect::<Vec<_>>();
+                list_value(values)
+            }
+            Selection::Capability { ty, need } => match place {
+                SharedPlace::Lend | SharedPlace::At { .. } => {
+                    let value = self.value(need, place, out);
+                    assemble(model, ty, need, value)
+                }
+                _ => self.c.refuse("Cap in Under"),
+            },
+            Selection::At {
+                target,
+                selector,
+                need,
+                ..
+            } => {
+                let function = selector_name(model, selector);
+                let label = locator_label(selector);
+                match place {
+                    SharedPlace::Lend => {
+                        let selected = self.c.fresh("selected");
+                        self.early
+                            .push(quote!(let #selected = #function(&root, at.route());));
+                        let inner = SharedPlace::At {
+                            selected,
+                            target: *target,
+                            label,
+                        };
+                        // The selected node must be live whatever the need
+                        // reads from it (or from a kind above it).
+                        self.node_at(&inner, *target);
+                        self.value(need, &inner, out)
+                    }
+                    SharedPlace::Member { .. } => {
+                        // The selector needs the root, which the loan walk
+                        // holds; the selections are made in a walk before it.
+                        let index = syn::Index::from(self.member.early.len());
+                        self.member
+                            .early
+                            .push(quote!(#function(&root, _maddr.route())));
+                        let selected = self.c.fresh("selected");
+                        out.push(quote!(let #selected = _e.#index;));
+                        // The selected node must be live whatever the need
+                        // reads from it (or from a kind above it).
+                        let located = (*target != 0).then(|| {
+                            let (node, key, statement) = self.c.locate(&selected, *target, &label);
+                            out.push(statement);
+                            (node, key)
+                        });
+                        let inner = SharedPlace::AtInMember {
+                            selected,
+                            label,
+                            target: *target,
+                            located,
+                        };
+                        self.value(need, &inner, out)
+                    }
+                    _ => self.c.refuse("nested At"),
+                }
+            }
+            Selection::Under {
+                anchor,
+                member,
+                need,
+            } => match place {
+                SharedPlace::Lend | SharedPlace::At { .. } => {
+                    self.under(place, *anchor, *member, need)
+                }
+                _ => self.c.refuse("nested Under"),
+            },
+            Selection::Requests(_)
+            | Selection::Clock(_)
+            | Selection::Wakes(_)
+            | Selection::EmptyContribution(_) => unreachable!("contexts are handled above"),
+        }
+    }
+
+    fn under(
+        &mut self,
+        place: &SharedPlace,
+        anchor: usize,
+        member: usize,
+        need: &Selection<'_>,
+    ) -> TokenStream {
+        let model = self.c.model;
+        let walk = walk();
+        let parts = parts(model);
+        let name = self.c.fresh("under");
+        let (node, _, anchor_route) = self.node_at(place, anchor);
+        let outer = std::mem::take(&mut self.member);
+        let mut body = Vec::new();
+        let value = self.value(need, &SharedPlace::Member { anchor, member }, &mut body);
+        let needs = std::mem::replace(&mut self.member, outer);
+        let route = route_type(model, anchor, member);
+        let to_anchor = route_type(model, 0, anchor);
+        let from = Self::place_route(place);
+        let anchor_address = self.c.fresh("anchor_address");
+        if needs.address || !needs.early.is_empty() {
+            self.early.push(quote! {
+                let #anchor_address = #walk::address::<#to_anchor, #parts>(#from)?;
+            });
+        }
+        let mut prefix = Vec::new();
+        if !needs.early.is_empty() {
+            let early = &needs.early;
+            let (values, iter) = (self.c.fresh("early"), self.c.fresh("early_iter"));
+            self.early.push(quote! {
+                let #values = {
+                    let _root = root.node_ref();
+                    let (_anchor, _, _) = <#to_anchor as #walk::RouteWalk<#parts>>::descend_ref(_root, &(), #from)?;
+                    #walk::early_ref::<#route, #parts, #walk::WithAddr, _>(_anchor, |_member, _key, _addr| {
+                        let _maddr = #walk::join::<#to_anchor, #parts, _>(&#anchor_address, _addr);
+                        (#(#early,)*)
+                    })
+                };
+            });
+            self.prelude
+                .push(quote!(let mut #iter = #values.into_iter();));
+            prefix.push(quote!(let _e = #walk::next_early(&mut #iter);));
+        }
+        let track = if needs.address {
+            prefix.push(
+                quote!(let _maddr = #walk::join::<#to_anchor, #parts, _>(&#anchor_address, _addr);),
+            );
+            quote!(WithAddr)
+        } else {
+            quote!(NoAddr)
+        };
+        self.prelude.push(quote! {
+            let #name = #walk::collect_ref::<#route, #parts, #walk::#track, _>(
+                #node, #anchor_route,
+                |_member, _key, _addr| {
+                    #(#prefix)*
+                    #(#body)*
+                    #value
+                },
+            );
+        });
+        quote!(#name)
+    }
+}

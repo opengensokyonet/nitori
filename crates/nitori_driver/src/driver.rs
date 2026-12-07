@@ -57,6 +57,8 @@ mod operation_path;
 mod operation_view;
 mod place;
 mod ready;
+#[doc(hidden)]
+pub mod route_walk;
 mod run;
 mod scoped_plan;
 mod table;

@@ -7,6 +7,7 @@ mod emit;
 pub(super) use emit::{children, edge_storage, member_route};
 mod fixed;
 mod resolve;
+mod route;
 mod sequence;
 mod wrapped;
 
@@ -279,6 +280,13 @@ fn project_needs(
         return flat_projection(model, origin, needs);
     }
     let position = emit::top_position(model, &resolved.needs, needs.list);
+    if let Some(body) = route::projection(model, origin, &resolved, marker) {
+        let checks = &resolved.checks;
+        return Ok(Projection {
+            position,
+            body: quote!(#(#checks)* #body),
+        });
+    }
     let body = match fixed::projection(model, origin, &resolved, marker) {
         Some((None, direct)) => direct,
         Some((Some(fits), direct)) => {

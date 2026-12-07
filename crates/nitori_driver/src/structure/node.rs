@@ -205,6 +205,19 @@ impl<'a, K: KindFor<P>, P> RootBorrow<'a, Node<K, P>> {
         self.node.children()
     }
 
+    /// The root node, shared. Generated code splits a loan with it.
+    #[doc(hidden)]
+    pub fn node_ref(&self) -> &Node<K, P> {
+        self.node
+    }
+
+    /// The root node, shared for the whole loan. Generated code splits a
+    /// loan with it.
+    #[doc(hidden)]
+    pub fn into_node_ref(self) -> &'a Node<K, P> {
+        self.node
+    }
+
     /// Gives disjoint access to the component row and existing child elements.
     pub fn into_parts(self) -> NodeMut<'a, K, P> {
         self.node.view_mut()
@@ -222,6 +235,10 @@ impl<'a, K: KindFor<P>, P> RootBorrow<'a, Node<K, P>> {
 ///     *loan = replacement;
 /// }
 /// ```
+///
+/// Code the composition macros generate destructures this type to take the
+/// row and the child stores apart. That needs the fields to stay public and
+/// the type to have no `Drop`.
 pub struct NodeMut<'a, K: KindFor<P>, P> {
     /// The component row.
     pub data: &'a mut K::Data,

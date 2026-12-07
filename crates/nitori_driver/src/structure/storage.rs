@@ -36,6 +36,10 @@ pub trait Store<N, K, H>: Default {
         Some(key)
     }
     /// Every node now kept with its key.
+    ///
+    /// The order is the same as [`Store::iter_mut`] while the store is not
+    /// changed. The driver relies on it: two walks over one unchanged tree,
+    /// one shared and one exclusive, visit the nodes in the same order.
     fn iter<'s>(&'s self) -> impl Iterator<Item = (&'s K, &'s N)>
     where
         H: Copy,
@@ -46,6 +50,9 @@ pub trait Store<N, K, H>: Default {
             .filter_map(|handle| Some((self.key(handle)?, self.get(handle)?)))
     }
     /// Every node now kept with its key, exclusive.
+    ///
+    /// The order is the same as [`Store::iter`] while the store is not
+    /// changed.
     fn iter_mut<'s>(&'s mut self) -> impl Iterator<Item = (&'s K, &'s mut N)>
     where
         K: 's,
