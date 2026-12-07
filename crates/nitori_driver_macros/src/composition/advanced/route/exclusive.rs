@@ -46,8 +46,11 @@ enum ExclusivePlace<'p> {
         label: &'p TokenStream,
         target: usize,
         member: usize,
-        /// The needs inside the At write, so the target must be the member.
+        /// The needs inside the At write, so the target must be the member
+        /// or below it.
         exclusive: bool,
+        /// The data of the target when it is below the member.
+        target_data: Option<&'p Ident>,
     },
 }
 
@@ -58,6 +61,11 @@ struct Group {
     anchor: usize,
     member: usize,
     unders: Vec<UnderLoan>,
+    /// The anchor of the Unders, which differs from `anchor` for a walk
+    /// forked below the trunk's member.
+    origin: usize,
+    /// The group whose walk this one forks from, at that group's member.
+    trunk: Option<usize>,
 }
 
 struct UnderLoan {
@@ -72,6 +80,20 @@ struct UnderLoan {
     at_owned: Vec<TokenStream>,
     /// The entry of `early` of that At.
     at_index: usize,
+    /// An Under anchored above the member, which the member's value reads in
+    /// the stores of every member of the walk.
+    above: Option<Above>,
+    /// The member's child stores are taken in its closure.
+    children: bool,
+}
+
+/// What a walk needs from the members of an Under whose value reads the
+/// member's children in the stores of all the walk's members.
+struct Above {
+    /// The first kind below the member that those Unders walk.
+    first: usize,
+    /// The route from the member to the members of the first such Under.
+    tail: TokenStream,
 }
 
 /// The At target whose route the loan descends along instead of the lend
@@ -95,6 +117,9 @@ pub(super) struct Exclusive<'m, 'a> {
     /// Needs of the member closure being generated.
     current: Option<UnderLoan>,
     descent: Option<Descent>,
+    /// The anchor of the Under whose member closure is being generated,
+    /// when a walk beside the descent runs it.
+    walk_anchor: Option<usize>,
     /// Rows of the lend point's route other than the root's are borrowed.
     lend_rows: bool,
 }
@@ -115,6 +140,7 @@ impl<'m, 'a> Exclusive<'m, 'a> {
             at_loans: Vec::new(),
             current: None,
             descent: None,
+            walk_anchor: None,
             lend_rows: false,
         }
     }
@@ -182,8 +208,11 @@ impl<'m, 'a> Exclusive<'m, 'a> {
                     target,
                     member,
                     exclusive,
+                    target_data,
                     ..
-                } => self.at_member_column(*column, *borrow, member, target, exclusive),
+                } => {
+                    self.at_member_column(*column, *borrow, member, target, exclusive, target_data)
+                }
             },
             Selection::Waker(column) => {
                 let slot = column.slot;
@@ -368,26 +397,31 @@ impl<'m, 'a> Exclusive<'m, 'a> {
             waker: false,
             at_owned: Vec::new(),
             at_index: 0,
+            above: None,
+            children: false,
         });
+        let outer_anchor = self.walk_anchor.replace(anchor);
         let value = self.value(need, ExclusivePlace::Member { member });
+        self.walk_anchor = outer_anchor;
         let mut loan = std::mem::replace(&mut self.current, outer).expect("set above");
         loan.value = value;
         let first = chain_to(model, member)[level + 1];
         match self
             .groups
             .iter_mut()
-            .find(|group| group.level == level && group.first == first)
+            .find(|group| group.level == level && group.first == first && group.member == member)
         {
-            Some(group) if group.member == member => group.unders.push(loan),
-            Some(_) => {
-                self.c.refuse("Mut with nested routes");
-            }
+            Some(group) => group.unders.push(loan),
+            // Groups over one store with different members are merged into
+            // a fork before generating.
             None => self.groups.push(Group {
                 level,
                 first,
                 anchor,
                 member,
                 unders: vec![loan],
+                origin: anchor,
+                trunk: None,
             }),
         }
         quote!(#name)
@@ -404,7 +438,7 @@ impl<'m, 'a> Exclusive<'m, 'a> {
         outer: usize,
     ) -> TokenStream {
         if anchor != outer {
-            return self.c.refuse("nested Under anchored above its member");
+            return self.nested_above(anchor, member, need, outer);
         }
         let model = self.c.model;
         let name = self.c.fresh("under");
@@ -417,8 +451,12 @@ impl<'m, 'a> Exclusive<'m, 'a> {
             waker: false,
             at_owned: Vec::new(),
             at_index: 0,
+            above: None,
+            children: false,
         });
+        let outer_anchor = self.walk_anchor.take();
         let value = self.value(need, ExclusivePlace::Member { member });
+        self.walk_anchor = outer_anchor;
         let loan = std::mem::replace(&mut self.current, enclosing).expect("set above");
         if loan.address || !loan.early.is_empty() {
             return self.c.refuse("nested Under member needs an address");
@@ -458,6 +496,66 @@ impl<'m, 'a> Exclusive<'m, 'a> {
             unreachable!("a member place belongs to an Under")
         };
         enclosing.body.push(statements);
+        if std::mem::replace(&mut enclosing.children, true) {
+            return self.c.refuse("Two uses of a member's children");
+        }
+        quote!(#name)
+    }
+
+    /// An Under in the value of an Under member, anchored at the anchor of
+    /// the enclosing walk, over members below the enclosing member. It
+    /// takes the enclosing member as its lend point and reads every member
+    /// of the walk, so the enclosing walk first takes its members apart
+    /// and the values are made after it, which `group_code` arranges.
+    fn nested_above(
+        &mut self,
+        anchor: usize,
+        member: usize,
+        need: &Selection<'_>,
+        outer: usize,
+    ) -> TokenStream {
+        let model = self.c.model;
+        let reason = "nested Under anchored above its member";
+        let chain = chain_to(model, member);
+        let outer_depth = depth(model, outer);
+        if self.walk_anchor != Some(anchor)
+            || chain.get(outer_depth) != Some(&outer)
+            || chain.len() <= outer_depth + 1
+        {
+            return self.c.refuse(reason);
+        }
+        let first = chain[outer_depth + 1];
+        if self
+            .current
+            .as_ref()
+            .and_then(|loan| loan.above.as_ref())
+            .is_some_and(|above| above.first != first)
+        {
+            return self.c.refuse(reason);
+        }
+        let Some((body, value)) =
+            super::shared::member_projection(&mut self.c, anchor, member, need)
+        else {
+            return quote!(());
+        };
+        let walk = walk();
+        let parts = parts(model);
+        let tail = route_type(model, outer, member);
+        let full = route_type(model, anchor, member);
+        let name = self.c.fresh("under");
+        let statement = quote! {
+            let #name = #walk::finish::<<#full as #walk::RouteWalk<#parts>>::Route, _>(
+                #walk::collect_stores_ref::<#tail, #parts, _, _>(&_kids[..], _index, |_member, _key| {
+                    #(#body)*
+                    #value
+                }),
+            );
+        };
+        let Some(loan) = &mut self.current else {
+            unreachable!("a member place belongs to an Under")
+        };
+        loan.body.push(statement);
+        loan.above.get_or_insert(Above { first, tail });
         quote!(#name)
     }
 }

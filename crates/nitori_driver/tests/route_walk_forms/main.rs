@@ -2,15 +2,16 @@
 //! composition macros hand to it, checked for the values borrowed, the nodes
 //! written and the nodes left alone.
 //!
-//! The tree is a `Conn` root with `Path` children, `Link` children of paths,
-//! and `Entry` children of the root; an entry is kept under the key of the
-//! link it belongs to. The test modules share it through the crate root.
+//! The tree is a `Conn` root with `Path` children, `Link` and `Stamp`
+//! children of paths, `Tail` children of links, and `Entry` children of the
+//! root; an entry is kept under the key of the link it belongs to. The test modules share it through the crate root.
 #![feature(impl_trait_in_assoc_type)]
 #![allow(dead_code, reason = "the test exercises selected generated views")]
 
 mod addresses;
 mod at_in_under;
 mod exclusive;
+mod forks;
 mod members;
 mod missing_target;
 mod nested;
@@ -44,8 +45,8 @@ impl NodeKind for Conn {
 #[derive(Numbered)]
 struct Path;
 impl NodeKind for Path {
-    type Children = List![SlotVec<u32, Link>];
-    type Request = (u32, u32);
+    type Children = List![SlotVec<u32, Link>, SlotVec<u32, Stamp>];
+    type Request = AddUnderPath;
     type Handler = AddLink;
 }
 
@@ -55,6 +56,13 @@ impl NodeKind for Link {
     type Children = List![SlotVec<u32, Tail>];
     type Request = (u32, u32);
     type Handler = AddTail;
+    type Start = u32;
+}
+
+#[derive(Numbered)]
+struct Stamp;
+impl NodeKind for Stamp {
+    type Children = List![];
     type Start = u32;
 }
 
@@ -92,16 +100,21 @@ impl HandleRequest<Conn, ()> for AddConnChild {
     fn undelivered<R: NodeKind>(_: NodeRequest<R, Conn>, _: UndeliveredReason) {}
 }
 
+enum AddUnderPath {
+    Link(u32, u32),
+    Stamp(u32, u32),
+}
+
 struct AddLink;
 #[export_needs]
 impl HandleRequest<Path, ()> for AddLink {
     type Needs = List![];
 
-    fn handle<P: HandlerFor<Path, Self, ()>>(
-        mut edit: Edit<'_, Path, P>,
-        (key, value): (u32, u32),
-    ) {
-        edit.add::<Link, _>(key, value).unwrap();
+    fn handle<P: HandlerFor<Path, Self, ()>>(mut edit: Edit<'_, Path, P>, add: AddUnderPath) {
+        match add {
+            AddUnderPath::Link(key, value) => edit.add::<Link, _>(key, value).unwrap(),
+            AddUnderPath::Stamp(key, value) => edit.add::<Stamp, _>(key, value).unwrap(),
+        }
     }
 
     fn undelivered<R: NodeKind>(_: NodeRequest<R, Path>, _: UndeliveredReason) {}
@@ -150,6 +163,7 @@ field!(PathMark on Path, (), |_| 0);
 field!(LinkValue on Link, u32, |value: &mut u32| *value);
 field!(LinkNote on Link, u32, |value: &mut u32| *value * 10);
 field!(LinkTag on Link, u32, |value: &mut u32| *value + 100);
+field!(StampValue on Stamp, u32, |value: &mut u32| *value);
 field!(TailValue on Tail, u32, |value: &mut u32| *value);
 field!(TailNote on Tail, u32, |value: &mut u32| *value * 10);
 field!(EntryValue on Entry, u32, |value: &mut u32| *value);
@@ -163,6 +177,7 @@ part! {
             Conn: [RootMark, Report],
             Path: [PathMark],
             Link: [LinkValue, LinkNote, LinkTag],
+            Stamp: [StampValue],
             Tail: [TailValue, TailNote],
             Entry: [EntryValue],
         ];
@@ -224,6 +239,31 @@ impl Capability for BumpRoot {
     }
 }
 
+/// The tail of the member link that a plan below picks: the second tail of
+/// link 7, the tail of link 8, and tail 5 of every other link.
+fn tail_of(from: &KeyRoute<Conn>) -> KeyAddress<Conn, Tail> {
+    let path = child_key_step::<Conn, Path, _>(from).expect("the member is below a path");
+    let link = child_key_step::<Path, Link, _>(path.below).expect("the member is a link");
+    let key = match *link.key {
+        7 => 2,
+        8 => 3,
+        _ => 5,
+    };
+    tail_at(*path.key, *link.key, key)
+}
+
+/// The tail that a plan picks for the other of links 7 and 8, which is
+/// outside the member.
+fn tail_outside(from: &KeyRoute<Conn>) -> KeyAddress<Conn, Tail> {
+    let path = child_key_step::<Conn, Path, _>(from).expect("the member is below a path");
+    let link = child_key_step::<Path, Link, _>(path.below).expect("the member is a link");
+    match *link.key {
+        7 => tail_at(*path.key, 8, 3),
+        8 => tail_at(*path.key, 7, 2),
+        _ => tail_at(*path.key, *link.key, 5),
+    }
+}
+
 /// The link that contains the lend point (or is it).
 fn link_of(from: &KeyRoute<Conn>) -> KeyAddress<Conn, Link> {
     let path = child_key_step::<Conn, Path, _>(from).expect("the lend point is below a path");
@@ -248,6 +288,7 @@ composition! {
         PathView for Path under Conn key u32;
         LinkView for Link under Path key u32;
         TailView for Tail under Link key u32;
+        StampView for Stamp under Path key u32;
         EntryView for Entry under Conn key u32;
     }
     handlers [Conn: AddConnChild, Path: AddLink, Link: AddTail];
@@ -257,6 +298,8 @@ composition! {
         [EntryValue] on [Entry] => |_, from| entry_of(from);
         [LinkValue] on [Link] => |_, from| link_of(from);
         [LinkTag] on [Link] => |_, from| other_link_of(from);
+        [TailValue] on [Tail] => |_, from| tail_of(from);
+        [TailNote] on [Tail] => |_, from| tail_outside(from);
     }
     scoped {
         // At inside Under, shared.
@@ -332,6 +375,13 @@ composition! {
         nested_above [NestedAbove] on [Conn] needs [
             Under<RootMark, List![OwnKey<u32>, Ref<PathMark>, Under<RootMark, Ref<LinkValue>>]>
         ];
+        nested_above_mut [NestedAboveMut] on [Conn] needs [
+            Under<RootMark, List![OwnKey<u32>, Mut<PathMark>, Under<RootMark, Ref<LinkValue>>]>
+        ];
+        write_nested_above [WriteNestedAbove] on [Link] needs [List![
+            Mut<Report>,
+            Under<RootMark, List![Mut<PathMark>, Under<RootMark, List![OwnKey<u32>, Ref<LinkValue>]>]>,
+        ]];
         write_nested [WriteNested] on [Link] needs [List![
             Mut<LinkNote>,
             Under<RootMark, List![OwnKey<u32>, Under<LinkValue, Mut<TailValue>>]>,
@@ -361,6 +411,28 @@ composition! {
             Mut<PathMark>,
             OwnAddress,
             Under<PathMark, List![OwnAddress, Mut<LinkValue>]>,
+        ]];
+        // Routes that share their first edge and part below it: a member
+        // and the members below it; the nodes beside the lend route.
+        fork_member_and_below [ForkMemberAndBelow] on [Conn] needs [List![
+            Under<RootMark, List![OwnKey<u32>, Mut<PathMark>]>,
+            Under<RootMark, List![OwnKey<u32>, Mut<LinkValue>]>,
+        ]];
+        fork_on_route [ForkOnRoute] on [Link] needs [List![
+            Mut<LinkNote>,
+            Mut<PathMark>,
+            Under<RootMark, List![OwnKey<u32>, Mut<LinkValue>]>,
+            Under<RootMark, List![OwnKey<u32>, Mut<StampValue>]>,
+        ]];
+        fork_link_and_tail [ForkLinkAndTail] on [Link] needs [List![
+            Mut<LinkNote>,
+            Under<RootMark, List![OwnKey<u32>, Mut<LinkValue>]>,
+            Under<RootMark, List![OwnKey<u32>, Mut<TailValue>]>,
+        ]];
+        fork_shared [ForkShared] on [Conn] needs [List![
+            Under<RootMark, List![OwnKey<u32>, Ref<PathMark>]>,
+            Under<RootMark, List![OwnKey<u32>, Ref<LinkValue>]>,
+            Under<RootMark, List![OwnKey<u32>, Ref<StampValue>]>,
         ]];
         // At targets that the needs read nothing from, or only the root row:
         // the selected node must still be live. Shared, from the lend point.
@@ -460,6 +532,18 @@ composition! {
                 ]>,
             ]>,
         ]];
+        // An At below the member that writes the target.
+        write_tail_at_member [WriteTailAtMember] on [Conn] needs [List![
+            Mut<Report>,
+            Under<RootMark, List![
+                OwnKey<u32>,
+                Ref<LinkTag>,
+                At<TailValue, List![OwnKey<u32>, Mut<TailValue>, Ref<LinkValue>, Ref<RootMark>]>,
+            ]>,
+        ]];
+        write_tail_outside_member [WriteTailOutsideMember] on [Conn] needs [
+            Under<RootMark, At<TailNote, Mut<TailNote>>>
+        ];
         write_at_other_member [WriteAtOtherMember] on [Conn] needs [
             Under<RootMark, At<LinkTag, Mut<LinkValue>>>
         ];
@@ -510,7 +594,10 @@ fn tree(entries: &[u32]) -> Driver<Q> {
         assert_eq!(
             driver.operate(&path_at(path), |view| {
                 for &link in links {
-                    view.requests.push(NodeRequest::new(path_at(path), link));
+                    view.requests.push(NodeRequest::new(
+                        path_at(path),
+                        AddUnderPath::Link(link.0, link.1),
+                    ));
                 }
             }),
             Ok(Some(()))
@@ -544,6 +631,30 @@ fn tail_at(path: u32, link: u32, key: u32) -> KeyAddress<Conn, Tail> {
             KeyAddress::<Link, Link>::child::<Tail, _>(key),
         ),
     )
+}
+
+/// Stamps under the paths: (1: keys 5, 6 with values 50, 60), (2: key 5,
+/// value 500).
+fn tree_with_stamps(entries: &[u32]) -> Driver<Q> {
+    let mut driver = tree(entries);
+    for (path, stamps) in [(1, &[(5, 50), (6, 60)][..]), (2, &[(5, 500)][..])] {
+        assert_eq!(
+            driver.operate(&path_at(path), |view| {
+                for &(key, value) in stamps {
+                    view.requests.push(NodeRequest::new(
+                        path_at(path),
+                        AddUnderPath::Stamp(key, value),
+                    ));
+                }
+            }),
+            Ok(Some(()))
+        );
+    }
+    driver
+}
+
+fn stamp_at(path: u32, key: u32) -> KeyAddress<Conn, Stamp> {
+    KeyAddress::below::<Path, _, Stamp>(path, KeyAddress::<Path, Path>::child::<Stamp, _>(key))
 }
 
 fn link_value(driver: &mut Driver<Q>, path: u32, key: u32) -> u32 {

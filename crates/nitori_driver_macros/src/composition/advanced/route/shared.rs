@@ -519,3 +519,55 @@ impl<'m, 'a> Shared<'m, 'a> {
         quote!(#name)
     }
 }
+
+/// Whether a need reads only what a shared member projection can give: rows
+/// of the member, its key, wakers, contexts and capabilities over those.
+fn is_plain(need: &Selection<'_>) -> bool {
+    match need {
+        Selection::Component(_, borrow) => *borrow == Borrow::Shared,
+        Selection::Waker(_)
+        | Selection::Key(..)
+        | Selection::Requests(_)
+        | Selection::Clock(_)
+        | Selection::Wakes(_)
+        | Selection::EmptyContribution(_) => true,
+        Selection::List(items) => items.iter().all(is_plain),
+        Selection::Capability { need, .. } => is_plain(need),
+        Selection::Address(_) | Selection::Under { .. } | Selection::At { .. } => false,
+    }
+}
+
+/// The projection of a plain need over a member node, shared: the statements
+/// and the value inside a closure `|_member, _key|` of a shared walk. None
+/// (with a reason recorded) when the need reads more than that.
+pub(super) fn member_projection(
+    c: &mut Common<'_, '_>,
+    anchor: usize,
+    member: usize,
+    need: &Selection<'_>,
+) -> Option<(Vec<TokenStream>, TokenStream)> {
+    if !is_plain(need) {
+        c.refuse("nested Under anchored above its member");
+        return None;
+    }
+    let mut shared = Shared::new(Common {
+        model: c.model,
+        marker: c.marker,
+        reasons: Vec::new(),
+        fresh: c.fresh,
+    });
+    let place = SharedPlace::Member {
+        anchor,
+        member,
+        anchor_key: Ident::new("_nested_key", proc_macro2::Span::call_site()),
+        anchor_node: Ident::new("_nested_node", proc_macro2::Span::call_site()),
+        top: Box::new(SharedPlace::Lend),
+    };
+    let mut body = Vec::new();
+    let value = shared.value(need, &place, &mut body);
+    c.fresh = shared.c.fresh;
+    for reason in &shared.c.reasons {
+        c.refuse(reason);
+    }
+    shared.c.reasons.is_empty().then_some((body, value))
+}

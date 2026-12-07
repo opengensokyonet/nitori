@@ -12,13 +12,17 @@
 //!   target's route instead of the lend point's (a [`Descent`]), which needs
 //!   the plan to borrow nothing else on the lend point's route.
 //!
-//! Inside an Under member, the At's target must be the member itself when
-//! its needs write, and the member's own row is borrowed.
+//! Inside an Under member, the At's target must be the member itself or a
+//! node below it when its needs write (a runtime check in the walk before
+//! the loan), and the loan walk takes the member's row, or descends from the
+//! member's children to the target.
 
 use proc_macro2::{Ident, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 
-use super::super::{chain_to, field};
+use crate::composition::driver_crate::DriverCrate;
+
+use super::super::{chain_to, depth, field, parts, route_type, walk};
 use super::{Descent, Exclusive, ExclusivePlace, column_var};
 use crate::composition::advanced::resolve::{Borrow, Column, Selection};
 
@@ -119,8 +123,11 @@ impl Exclusive<'_, '_> {
         label: TokenStream,
         need: &Selection<'_>,
     ) -> TokenStream {
+        let model = self.c.model;
         let exclusive = need.is_exclusive();
-        if exclusive && target != member {
+        let below =
+            target != member && chain_to(model, target).get(depth(model, member)) == Some(&member);
+        if exclusive && target != member && !below {
             return self.c.refuse("Mut with At ref");
         }
         let selected = format_ident!("_selected");
@@ -131,6 +138,19 @@ impl Exclusive<'_, '_> {
         current.early.push(TokenStream::new());
         let outer = (std::mem::take(&mut current.at_owned), current.at_index);
         current.at_index = index;
+        let target_data = (exclusive && below).then(|| {
+            let data = self.c.fresh("tdata");
+            let copy = self.at_member_owned(quote!(::core::clone::Clone::clone(&#selected)));
+            let statements = self.descend_to_target(member, target, &copy, &data);
+            let Some(current) = &mut self.current else {
+                unreachable!("a member place belongs to an Under")
+            };
+            current.body.extend(statements);
+            if std::mem::replace(&mut current.children, true) {
+                self.c.refuse("Two uses of a member's children");
+            }
+            data
+        });
         let inner = self.value(
             need,
             ExclusivePlace::AtInMember {
@@ -139,15 +159,24 @@ impl Exclusive<'_, '_> {
                 target,
                 member,
                 exclusive,
+                target_data: target_data.as_ref(),
             },
         );
         let check = (target != 0).then(|| self.live_target(&selected, &label, target));
         let guard = exclusive.then(|| {
             let marker = self.c.marker;
             let target_kind = &self.c.model.nodes[target].view.kind;
+            let inside = if below {
+                let (walk, parts) = (walk(), parts(model));
+                let to_member = route_type(model, 0, member);
+                quote!(#walk::address::<#to_member, #parts>(#selected.route())
+                    == Some(::core::clone::Clone::clone(&_maddr)))
+            } else {
+                quote!(#selected == _maddr)
+            };
             quote! {
                 assert!(
-                    #selected == _maddr,
+                    #inside,
                     "{} in plan `{}` for kind `{}` left an Under member's subtree",
                     #label, ::core::any::type_name::<#marker>(), ::core::any::type_name::<#target_kind>(),
                 );
@@ -192,13 +221,23 @@ impl Exclusive<'_, '_> {
         member: usize,
         target: usize,
         exclusive: bool,
+        target_data: Option<&Ident>,
     ) -> TokenStream {
         let model = self.c.model;
         if column.kind == 0 && borrow == Borrow::Shared {
             self.columns.insert(column, borrow);
             return column_var(column).into_token_stream();
         }
-        if exclusive && column.kind == member && target == member {
+        if let Some(data) = target_data
+            && column.kind == target
+        {
+            let field = field(model, column);
+            return match borrow {
+                Borrow::Shared => quote!(&#data.#field),
+                Borrow::Exclusive => quote!(&mut #data.#field),
+            };
+        }
+        if exclusive && column.kind == member && (target == member || target_data.is_some()) {
             let field = field(model, column);
             return match borrow {
                 Borrow::Shared => quote!(&_data.#field),
@@ -206,5 +245,52 @@ impl Exclusive<'_, '_> {
             };
         }
         self.c.refuse("Mut with At ref")
+    }
+
+    /// The statements that take the data of the At target below an Under
+    /// member from the member's children into `data`. The check before the
+    /// loan walk has seen the node live inside the member's subtree and the
+    /// tree does not change before this walk, so the descent cannot miss.
+    fn descend_to_target(
+        &mut self,
+        member: usize,
+        target: usize,
+        selected: &TokenStream,
+        data: &Ident,
+    ) -> Vec<TokenStream> {
+        let model = self.c.model;
+        let (walk, parts) = (walk(), parts(model));
+        let to_member = route_type(model, 0, member);
+        let kinds = chain_to(model, target);
+        let first = depth(model, member);
+        let mut rest = self.c.fresh("rest");
+        let mut children = self.c.fresh("children");
+        let mut statements = vec![quote! {
+            let #rest = #walk::follow::<#to_member, #parts>(#selected.route())
+                .expect("a selected node inside the member is below it");
+            let #children = _member.children;
+        }];
+        for level in first..kinds.len() - 1 {
+            let parent = &model.nodes[kinds[level]].view.kind;
+            let child = &model.nodes[kinds[level + 1]].view.kind;
+            let (node, next_rest, next_children) = (
+                self.c.fresh("tnode"),
+                self.c.fresh("rest"),
+                self.c.fresh("children"),
+            );
+            let level_data = if level + 2 == kinds.len() {
+                data.clone()
+            } else {
+                self.c.fresh("above")
+            };
+            statements.push(quote! {
+                let (#node, #next_rest) = #walk::descend_store_mut::<#parent, #child, #parts>(
+                    #walk::child_store_mut::<#parent, #child, #parts>(#children), #rest,
+                ).expect("a selected node inside the member is live");
+                let #DriverCrate::structure::NodeMut { data: #level_data, children: #next_children, .. } = #node;
+            });
+            (rest, children) = (next_rest, next_children);
+        }
+        statements
     }
 }

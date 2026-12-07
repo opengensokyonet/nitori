@@ -192,3 +192,54 @@ fn an_at_that_leaves_the_member_is_reported() {
         .operate_named()
         .write_at_other_member(&KeyAddress::here(), |_| ());
 }
+
+#[test]
+fn an_at_below_the_member_writes_the_target() {
+    let mut driver = tree_with_tails(&[]);
+    assert_eq!(
+        driver.operate(&link_at(2, 9), |view| {
+            view.requests.push(NodeRequest::new(link_at(2, 9), (5, 50)));
+        }),
+        Ok(Some(()))
+    );
+    let mut seen = driver
+        .operate_named()
+        .write_tail_at_member(&KeyAddress::here(), |list_pat![report, mut members]| {
+            report.0 += 1;
+            members
+                .iter_mut()
+                .map(
+                    |(_, list_pat![link, _, list_pat![tail, value, link_value, root]])| {
+                        value.0 += 1;
+                        (*link, *tail, value.0, link_value.0, root.0)
+                    },
+                )
+                .collect::<Vec<_>>()
+        })
+        .unwrap()
+        .unwrap();
+    seen.sort_unstable();
+    assert_eq!(seen, [(7, 2, 21, 2, 0), (8, 3, 31, 4, 0), (9, 5, 51, 5, 0)]);
+    // Only the picked tails were written.
+    for (path, link, key, value) in [(1, 7, 1, 10), (1, 7, 2, 21), (1, 8, 3, 31), (2, 9, 5, 51)] {
+        assert_eq!(tail_value(&mut driver, path, link, key), value);
+    }
+}
+
+#[test]
+#[should_panic(expected = "left an Under member's subtree")]
+fn an_at_below_a_member_that_picks_another_members_tail_is_reported() {
+    let mut driver = tree_with_tails(&[]);
+    let _ = driver
+        .operate_named()
+        .write_tail_outside_member(&KeyAddress::here(), |_| ());
+}
+
+fn tail_value(driver: &mut Driver<Q>, path: u32, link: u32, key: u32) -> u32 {
+    driver
+        .operate(&tail_at(path, link, key), |view| {
+            ViewField::<TailValue>::field(&view).0
+        })
+        .unwrap()
+        .unwrap()
+}

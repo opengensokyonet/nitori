@@ -10,6 +10,21 @@ use super::super::super::{chain_to, depth, field, parts, route_type, walk};
 use super::super::{Exclusive, column_var};
 use crate::composition::advanced::{emit::edge_storage, resolve::Borrow};
 
+mod fork;
+
+/// Where a group's walk runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    /// Beside the descent along the lend point's route.
+    Top,
+    /// Inside the member closure of another walk, anchored at that member;
+    /// the shaped members leave the closure through a variable.
+    Deposit,
+    /// Inside the member closure of the trunk walk, below that member;
+    /// the unshaped members are the closure's result.
+    Fork,
+}
+
 /// The statements of a group's walk, by where they go.
 pub(super) struct GroupCode {
     /// Before the loan takes the root.
@@ -20,6 +35,8 @@ pub(super) struct GroupCode {
     pub walk: TokenStream,
     /// After the walk: the rows its slots and chain hold.
     pub after: Vec<TokenStream>,
+    /// The members of the walk before shaping.
+    pub values: Ident,
 }
 
 impl Exclusive<'_, '_> {
@@ -72,6 +89,15 @@ impl Exclusive<'_, '_> {
             self.c.refuse("Mut with an Under on a node a walk passes");
             return member_depth;
         }
+        let forks = self.fork_subs(index);
+        let at_member = if forks.is_empty() {
+            at_member
+        } else {
+            if !at_member.is_empty() {
+                self.c.refuse("Mut with nested routes");
+            }
+            forks
+        };
         match at_member.iter().find(|&&other| self.is_through(other)) {
             Some(&inner) => self.reach(inner, &below),
             None => {
@@ -79,6 +105,38 @@ impl Exclusive<'_, '_> {
                     self.c.refuse("Mut with an Under on a node a walk passes");
                 }
                 member_depth
+            }
+        }
+    }
+
+    /// Refuses a walk whose values read the children of every member
+    /// (see `nested_above`) in a place that cannot take the walk apart:
+    /// forks, a walk inside another walk's member, an Under anchored at its
+    /// member, or an Under beside it whose first edge differs. Also refuses
+    /// the walks whose members' child stores are taken twice.
+    pub(super) fn check_above(&mut self, through: Option<usize>, deeper: &[usize]) {
+        for index in 0..self.groups.len() {
+            let group = &self.groups[index];
+            if group.unders.iter().any(|under| under.children)
+                && (!self.fork_subs(index).is_empty()
+                    || group.unders.iter().any(|under| under.above.is_some())
+                    || (through == Some(index) && !deeper.is_empty()))
+            {
+                self.c.refuse("Two uses of a member's children");
+            }
+            let mut firsts = group
+                .unders
+                .iter()
+                .filter_map(|under| under.above.as_ref().map(|above| above.first));
+            let Some(first) = firsts.next() else {
+                continue;
+            };
+            let inside = group.trunk.is_some()
+                || !self.fork_subs(index).is_empty()
+                || deeper.contains(&index)
+                || (through == Some(index) && !deeper.is_empty());
+            if inside || firsts.any(|other| other != first) {
+                self.c.refuse("nested Under anchored above its member");
             }
         }
     }
@@ -123,16 +181,17 @@ impl Exclusive<'_, '_> {
     }
 
     /// The code that walks the group `index` from `store`, with the groups in
-    /// `deeper` walked inside the member on the lend point's route. A
-    /// `nested` walk runs inside the member closure of another walk, so
-    /// its members go to a variable that outlives that closure.
+    /// `deeper` walked inside the member on the lend point's route. In a
+    /// [`Mode::Deposit`] or [`Mode::Fork`] walk, which runs inside the
+    /// member closure of another walk, `route` names the member's branch
+    /// match or route and the members leave that closure.
     pub(super) fn group_code(
         &self,
         index: usize,
         deeper: &[usize],
         store: &Ident,
         route: &Ident,
-        nested: bool,
+        mode: Mode,
     ) -> GroupCode {
         let model = self.c.model;
         let group = &self.groups[index];
@@ -159,9 +218,11 @@ impl Exclusive<'_, '_> {
                 quote!(let #anchor_address = #walk::address::<#to_anchor, #parts>(at.route())?;),
             );
         }
-        if group.unders.iter().any(|under| under.waker) {
-            prefix.push(quote!(let _source = #DriverCrate::driver::waker_source(&_member);));
-        }
+        let source = group
+            .unders
+            .iter()
+            .any(|under| under.waker)
+            .then(|| quote!(let _source = #DriverCrate::driver::waker_source(&_member);));
         let track = if group.unders.iter().any(|under| under.address) {
             prefix.push(
                 quote!(let _maddr = #walk::join::<#to_anchor, #parts, _>(&#anchor_address, _addr);),
@@ -170,7 +231,6 @@ impl Exclusive<'_, '_> {
         } else {
             quote!(NoAddr)
         };
-        prefix.push(quote!(let _data = _member.data;));
         for under in &group.unders {
             if under.early.is_empty() {
                 continue;
@@ -272,7 +332,7 @@ impl Exclusive<'_, '_> {
                         below_other,
                         &format_ident!("_s_{member_depth}_{first}"),
                         &route_member,
-                        true,
+                        Mode::Deposit,
                     );
                     before.extend(code.before);
                     decls.extend(code.decls);
@@ -295,69 +355,216 @@ impl Exclusive<'_, '_> {
             .map(|under| &under.name)
             .collect::<Vec<_>>();
         let bodies = group.unders.iter().map(|under| &under.body);
-        let member_values = group
-            .unders
-            .iter()
-            .map(|under| &under.value)
-            .collect::<Vec<_>>();
+        let route_ty = quote!(<#path as #walk::RouteWalk<#parts>>::Route);
+
+        // The walks that fork below this one's member.
+        let forks = self.fork_subs(index);
+        let mut fork_walks = Vec::new();
+        let mut fork_values = Vec::new();
+        if !forks.is_empty() {
+            let (_, below) = self.nested_groups(index, deeper);
+            let children = format_ident!("_fc_{suffix}");
+            let firsts = forks
+                .iter()
+                .map(|&fork| self.groups[fork].first)
+                .collect::<Vec<_>>();
+            let store_name = |child: usize| format_ident!("_fs_{suffix}_{child}");
+            fork_walks.push(quote!(let #children = _member.children;));
+            fork_walks.extend(self.split_stores(group.member, &children, &firsts, &store_name));
+            for &fork in &forks {
+                let first = self.groups[fork].first;
+                let below_fork = if self.is_through(fork) {
+                    &below[..]
+                } else {
+                    &[]
+                };
+                let code = self.group_code(
+                    fork,
+                    below_fork,
+                    &store_name(first),
+                    &format_ident!("_branch"),
+                    Mode::Fork,
+                );
+                before.extend(code.before);
+                decls.extend(code.decls);
+                fork_walks.push(code.walk);
+                after.extend(code.after);
+                fork_values.push(code.values);
+            }
+        }
+
         // The members of several needs over one route are returned nested
         // as `(first, (second, third))` and split one need at a time.
-        let route_ty = quote!(<#path as #walk::RouteWalk<#parts>>::Route);
-        let result = member_values
-            .iter()
-            .rev()
-            .fold(None, |rest, value| match rest {
+        let lead = group.unders.iter().rev().fold(None, |rest, under| {
+            let value = &under.value;
+            match rest {
                 None => Some(quote!(#value)),
                 Some(rest) => Some(quote!((#value, #rest))),
-            })
-            .expect("a group has an Under");
+            }
+        });
+        let forked = fork_values
+            .iter()
+            .rev()
+            .fold(None, |rest, name| match rest {
+                None => Some(quote!(#name)),
+                Some(rest) => Some(quote!((#name, #rest))),
+            });
+        let result = match (&lead, &forked) {
+            (Some(lead), Some(forked)) => quote!((#lead, #forked)),
+            (Some(single), None) | (None, Some(single)) => single.clone(),
+            (None, None) => unreachable!("a group has an Under or a fork"),
+        };
         let mut finish = Vec::new();
-        let mut rest = values.clone();
-        for (position, name) in names.iter().enumerate() {
-            if position + 1 == names.len() {
-                finish.push(quote!(let #name = #walk::finish::<#route_ty, _>(#rest);));
-            } else {
+        if forks.is_empty() {
+            finish.extend(self.finish_unders(index, &values, &route_ty, &suffix));
+        } else {
+            // The walk's result is the trunk's members, then each fork's.
+            let mut rest = values.clone();
+            if lead.is_some() {
                 let (head, next) = (
-                    format_ident!("_head_{suffix}"),
-                    format_ident!("_rest_{suffix}"),
+                    format_ident!("_lead_{suffix}"),
+                    format_ident!("_forks_{suffix}"),
                 );
-                finish.push(quote! {
-                    let (#head, #next) = #walk::split::<#route_ty, _, _>(#rest);
-                    let #name = #walk::finish::<#route_ty, _>(#head);
-                });
+                finish.push(quote!(let (#head, #next) = #walk::split::<#route_ty, _, _>(#rest);));
+                finish.extend(self.finish_unders(index, &head, &route_ty, &suffix));
                 rest = next;
+            }
+            for (position, &fork) in forks.iter().enumerate() {
+                let fork_group = &self.groups[fork];
+                let fork_suffix = format!("{}_{}", fork_group.level, fork_group.first);
+                let walked = if position + 1 == forks.len() {
+                    rest.clone()
+                } else {
+                    let (head, next) = (
+                        format_ident!("_fork_{fork_suffix}"),
+                        format_ident!("_after_{fork_suffix}"),
+                    );
+                    finish
+                        .push(quote!(let (#head, #next) = #walk::split::<#route_ty, _, _>(#rest);));
+                    rest = next;
+                    head
+                };
+                let joined = format_ident!("_joined_{fork_suffix}");
+                finish.push(quote!(let #joined = #walk::join_keys(#walked);));
+                let full = route_type(model, fork_group.origin, fork_group.member);
+                let full_ty = quote!(<#full as #walk::RouteWalk<#parts>>::Route);
+                finish.extend(self.finish_unders(fork, &joined, &full_ty, &fork_suffix));
             }
         }
         decls.push(quote!(let mut #slots = <#path as #walk::RouteWalk<#parts>>::slots();));
-        let members = quote! {
-            let #values = #walk::walk_mut::<#path, #parts, #walk::#track, _>(
-                #store, #route, &mut #slots,
-                |_member, _key, _branch, _addr| {
-                    #(#prefix)*
-                    #(#(#bodies)*)*
-                    #inside
-                    #result
-                },
-            );
-            #(#finish)*
+        let start = match mode {
+            Mode::Fork => quote!(walk_mut_from),
+            Mode::Top | Mode::Deposit => quote!(walk_mut),
         };
-        let code = if nested {
+        let above = group.unders.iter().find_map(|under| under.above.as_ref());
+        let walked = match above {
+            None => quote! {
+                let #values = #walk::#start::<#path, #parts, #walk::#track, _>(
+                    #store, #route, &mut #slots,
+                    |_member, _key, _branch, _addr| {
+                        #source
+                        let _data = _member.data;
+                        #(#prefix)*
+                        #(#(#bodies)*)*
+                        #(#fork_walks)*
+                        #inside
+                        #result
+                    },
+                );
+            },
+            // The values read the children of every member, so the walk
+            // takes the members apart and a loop makes the values.
+            Some(above) => {
+                let parted = format_ident!("_parted_{suffix}");
+                let kind = &model.nodes[group.member].view.kind;
+                let first = &model.nodes[above.first].view.kind;
+                let tail = &above.tail;
+                quote! {
+                    let #parted = #walk::#start::<#path, #parts, #walk::#track, _>(
+                        #store, #route, &mut #slots,
+                        |_member, _key, _branch, _addr| {
+                            let _source = #DriverCrate::driver::waker_source(&_member);
+                            let #DriverCrate::structure::NodeMut { data: _data, children: _children, .. } = _member;
+                            let _kid = <#tail as #walk::RouteBelow<#parts>>::share(
+                                #walk::child_store_mut::<#kind, #first, #parts>(_children),
+                            );
+                            (_data, _kid, _key, _branch, _addr, _source)
+                        },
+                    );
+                    let mut _kids = #DriverCrate::driver::ProjectionVec::new();
+                    for (_keys, _parted, _) in #parted.iter() {
+                        _kids.push((::core::clone::Clone::clone(_keys), _parted.1));
+                    }
+                    let mut #values = #DriverCrate::driver::ProjectionVec::new();
+                    for (_index, (_keys, (_data, _kid, _key, _branch, _addr, _source), _own)) in #parted.into_iter().enumerate() {
+                        #(#prefix)*
+                        #(#(#bodies)*)*
+                        #inside
+                        #values.push((_keys, #result, _own));
+                    }
+                }
+            }
+        };
+        let code = match mode {
             // Inside another walk's closure: the members leave it through
             // a variable declared before that walk.
-            decls.push(quote!(let mut #deposit_var = None;));
-            after.insert(0, quote!(let (#(#names,)*) = #deposit_var?;));
-            quote!({
-                #members
-                #deposit_var = Some((#(#names,)*));
-            })
-        } else {
-            members
+            Mode::Deposit => {
+                decls.push(quote!(let mut #deposit_var = None;));
+                after.insert(0, quote!(let (#(#names,)*) = #deposit_var?;));
+                quote!({
+                    #walked
+                    #(#finish)*
+                    #deposit_var = Some((#(#names,)*));
+                })
+            }
+            Mode::Top => quote! {
+                #walked
+                #(#finish)*
+            },
+            // The trunk shapes the members.
+            Mode::Fork => walked,
         };
         GroupCode {
             before,
             decls,
             walk: code,
             after,
+            values,
         }
+    }
+
+    /// The statements that shape the members in `source`, a walk of the
+    /// group `index` over `route`, for each of the group's needs.
+    fn finish_unders(
+        &self,
+        index: usize,
+        source: &Ident,
+        route: &TokenStream,
+        suffix: &str,
+    ) -> Vec<TokenStream> {
+        let walk = walk();
+        let names = self.groups[index]
+            .unders
+            .iter()
+            .map(|under| &under.name)
+            .collect::<Vec<_>>();
+        let mut finish = Vec::new();
+        let mut rest = source.clone();
+        for (position, name) in names.iter().enumerate() {
+            if position + 1 == names.len() {
+                finish.push(quote!(let #name = #walk::finish::<#route, _>(#rest);));
+            } else {
+                let (head, next) = (
+                    format_ident!("_head_{suffix}"),
+                    format_ident!("_rest_{suffix}"),
+                );
+                finish.push(quote! {
+                    let (#head, #next) = #walk::split::<#route, _, _>(#rest);
+                    let #name = #walk::finish::<#route, _>(#head);
+                });
+                rest = next;
+            }
+        }
+        finish
     }
 }

@@ -12,7 +12,7 @@
 
 use core::marker::PhantomData;
 
-use nitori_hetero::list::List0;
+use nitori_hetero::list::{Concat, List, List0};
 
 #[doc(hidden)]
 pub use crate::driver::external::BranchMatch;
@@ -204,6 +204,9 @@ pub trait RouteWalk<P> {
         route: &KeyRoute<Self::Start>,
         below: KeyAddress<Self::End, X>,
     ) -> Option<KeyAddress<Self::Start, X>>;
+
+    /// The rest of `route` below the end kind of this route.
+    fn follow(route: &KeyRoute<Self::Start>) -> Option<&KeyRoute<Self::End>>;
 }
 
 /// A route with at least one edge, which can start from the store of its
@@ -239,6 +242,21 @@ pub trait RouteBelow<P>: RouteWalk<P> {
     )>
     where
         P: 'a;
+
+    /// Visits every end node below the store, shared.
+    fn walk_store_ref<'a, 'r, T: Track, F>(
+        store: Self::FirstRef<'a>,
+        own: BranchMatch<'r, Self::Start>,
+        f: &mut F,
+    ) where
+        P: 'a,
+        F: FnMut(
+            Keys<Self, P>,
+            &'a Node<Self::End, P>,
+            &'a Self::EndKey<()>,
+            BranchMatch<'r, Self::End>,
+            T::Addr<Self::Start, Self::End>,
+        );
 
     /// Visits every end node below the store, exclusive.
     fn walk_store_mut<'a, 'r, T: Track, F>(
@@ -317,6 +335,11 @@ impl<P, K0: KindFor<P>> RouteWalk<P> for Stop<K0> {
     #[inline]
     fn rebase<X>(_: &KeyRoute<K0>, below: KeyAddress<K0, X>) -> Option<KeyAddress<K0, X>> {
         Some(below)
+    }
+
+    #[inline]
+    fn follow(route: &KeyRoute<K0>) -> Option<&KeyRoute<K0>> {
+        Some(route)
     }
 }
 
@@ -449,6 +472,12 @@ where
             X,
         >(step.key.clone(), below))
     }
+
+    #[inline]
+    fn follow(route: &KeyRoute<Parent>) -> Option<&KeyRoute<Self::End>> {
+        let step = child_key_step::<Parent, Child, EdgeI<Parent, Child>>(route)?;
+        Tail::follow(step.below)
+    }
 }
 
 impl<P, Parent, Child, Tail> RouteBelow<P> for Down<Parent, Child, Tail>
@@ -493,6 +522,40 @@ where
         let key = store.key(handle)?;
         let child = store.get(handle)?;
         Tail::descend_ref(child, key, step.below)
+    }
+
+    #[inline]
+    fn walk_store_ref<'a, 'r, T: Track, F>(
+        store: Self::FirstRef<'a>,
+        own: BranchMatch<'r, Parent>,
+        f: &mut F,
+    ) where
+        P: 'a,
+        F: FnMut(
+            Keys<Self, P>,
+            &'a Node<Self::End, P>,
+            &'a Self::EndKey<()>,
+            BranchMatch<'r, Self::End>,
+            T::Addr<Parent, Self::End>,
+        ),
+    {
+        for (key, child) in store.iter() {
+            let own = own.child::<Child, EdgeI<Parent, Child>>(key);
+            Tail::walk_node_ref::<_, T, _>(
+                child,
+                key,
+                own,
+                &mut |keys, member, end_key, own, addr| {
+                    f(
+                        Below::<EdgeStorage<Parent, Child>, Tail::Route>::prepend_key(key, keys),
+                        member,
+                        end_key,
+                        own,
+                        T::below::<Parent, Child, EdgeI<Parent, Child>, Self::End>(key, addr),
+                    )
+                },
+            );
+        }
     }
 
     #[inline]
@@ -574,6 +637,13 @@ pub fn address<R: RouteWalk<P>, P>(
     route: &KeyRoute<R::Start>,
 ) -> Option<KeyAddress<R::Start, R::End>> {
     R::rebase(route, KeyAddress::here())
+}
+
+/// The part of `route` below the node it reaches along `R`.
+#[doc(hidden)]
+#[inline]
+pub fn follow<R: RouteWalk<P>, P>(route: &KeyRoute<R::Start>) -> Option<&KeyRoute<R::End>> {
+    R::follow(route)
 }
 
 /// The address of a node below the node at `anchor`.
@@ -675,6 +745,7 @@ where
 }
 
 /// The members of `R` below an anchor's store, exclusive, before shaping.
+/// `route` is the lend point's route below the anchor.
 #[allow(
     clippy::type_complexity,
     reason = "the projection closure takes the member, its key, its branch match and its address"
@@ -684,6 +755,34 @@ where
 pub fn walk_mut<'a, 'r, R, P, T, V>(
     store: R::FirstStore<'a>,
     route: &'r KeyRoute<R::Start>,
+    slots: &mut R::Slots<'a>,
+    project: impl FnMut(
+        NodeMut<'a, R::End, P>,
+        &'a R::EndKey<()>,
+        BranchMatch<'r, R::End>,
+        T::Addr<R::Start, R::End>,
+    ) -> V,
+) -> ProjectionVec<(Keys<R, P>, V, bool)>
+where
+    R: RouteBelow<P>,
+    T: Track,
+    P: 'a,
+{
+    walk_mut_from::<R, P, T, V>(store, BranchMatch::Below(route), slots, project)
+}
+
+/// The members of `R` below the store of a member of another walk,
+/// exclusive, before shaping. `own` says where that member is relative to
+/// the lend point.
+#[allow(
+    clippy::type_complexity,
+    reason = "the projection closure takes the member, its key, its branch match and its address"
+)]
+#[doc(hidden)]
+#[inline]
+pub fn walk_mut_from<'a, 'r, R, P, T, V>(
+    store: R::FirstStore<'a>,
+    own: BranchMatch<'r, R::Start>,
     slots: &mut R::Slots<'a>,
     mut project: impl FnMut(
         NodeMut<'a, R::End, P>,
@@ -698,16 +797,74 @@ where
     P: 'a,
 {
     let mut values = ProjectionVec::new();
-    R::walk_store_mut::<T, _>(
-        store,
-        BranchMatch::Below(route),
-        slots,
-        &mut |keys, member, key, own, addr| {
-            let is_own = own.is_own();
-            values.push((keys, project(member, key, own, addr), is_own))
-        },
-    );
+    R::walk_store_mut::<T, _>(store, own, slots, &mut |keys, member, key, own, addr| {
+        let is_own = own.is_own();
+        values.push((keys, project(member, key, own, addr), is_own))
+    });
     values
+}
+
+/// Joins the members that walks below each member of a trunk walk found:
+/// the key of each is the trunk member's keys followed by its own.
+#[allow(
+    clippy::type_complexity,
+    reason = "the members of a fork nested in the members of the trunk walk, and their joined keys"
+)]
+#[doc(hidden)]
+#[inline]
+pub fn join_keys<Trunk, Sub, V>(
+    walked: ProjectionVec<(Trunk, ProjectionVec<(Sub, V, bool)>, bool)>,
+) -> ProjectionVec<(<Trunk as Concat<Sub>>::Output, V, bool)>
+where
+    Trunk: Concat<Sub> + Clone,
+    Sub: List,
+{
+    let mut joined = ProjectionVec::new();
+    for (trunk, members, _) in walked {
+        for (keys, value, own) in members {
+            joined.push((trunk.clone().concat(keys), value, own));
+        }
+    }
+    joined
+}
+
+/// The members of `R`, a route below a member of an earlier walk, in the
+/// stores of every such member, shared. `stores` holds the keys and store of
+/// each member of the earlier walk; the members below the one at `own` are
+/// own, the others are not. The keys of a member are those of the walk's
+/// member, followed by its own.
+#[allow(
+    clippy::type_complexity,
+    reason = "the members' keys are the trunk member's keys joined to their own"
+)]
+#[doc(hidden)]
+#[inline]
+pub fn collect_stores_ref<'a, R, P, Trunk, V>(
+    stores: &[(Trunk, R::FirstRef<'a>)],
+    own: usize,
+    mut project: impl FnMut(&'a Node<R::End, P>, &'a R::EndKey<()>) -> V,
+) -> ProjectionVec<(<Trunk as Concat<Keys<R, P>>>::Output, V, bool)>
+where
+    R: RouteBelow<P>,
+    P: 'a,
+    Trunk: Concat<Keys<R, P>> + Clone,
+{
+    let mut joined = ProjectionVec::new();
+    for (position, (trunk, store)) in stores.iter().enumerate() {
+        let start = if position == own {
+            BranchMatch::Above
+        } else {
+            BranchMatch::Other
+        };
+        R::walk_store_ref::<NoAddr, _>(*store, start, &mut |keys, member, key, own, ()| {
+            joined.push((
+                trunk.clone().concat(keys),
+                project(member, key),
+                own.is_own(),
+            ))
+        });
+    }
+    joined
 }
 
 /// Shapes the members of a walk.

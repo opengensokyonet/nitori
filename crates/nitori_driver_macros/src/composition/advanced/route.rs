@@ -11,7 +11,11 @@
 //! At selections) with short shared borrows, then descend along the lend
 //! point's route once (or the route of an At target that has an exclusive
 //! borrow), splitting each row from its child stores and walking the members
-//! of each Under from its anchor's store.
+//! of each Under from its anchor's store. Unders over one store whose routes
+//! part below it share one walk up to the parting node and walk the rest of
+//! each route from that node's children, and an Under in a member's value
+//! that reads the whole tree above the member makes the walk take its members
+//! apart first and build the values after it.
 //!
 //! [`projection`] returns nothing for a plan it does not cover; the caller
 //! then uses the fixed and emitted projections.

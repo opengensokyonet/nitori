@@ -1,6 +1,9 @@
 //! An Under in the value of an Under member.
 
-use nitori_driver::{driver::ViewField, nitori_hetero::list_pat};
+use nitori_driver::{
+    driver::ViewField,
+    nitori_hetero::{list, list_pat},
+};
 
 use crate::*;
 
@@ -84,4 +87,94 @@ fn a_nested_exclusive_under_writes_the_children_of_each_member() {
         .unwrap()
         .unwrap();
     assert_eq!(note, 45);
+}
+
+#[test]
+fn a_nested_under_above_a_written_member_reads_every_member() {
+    let mut driver = tree(&[]);
+    let mut seen = driver
+        .operate_named()
+        .nested_above_mut(&KeyAddress::here(), |mut paths| {
+            paths
+                .iter_mut()
+                .map(|(_, list_pat![path, mark, links])| {
+                    mark.0 = 10 * *path;
+                    let (own, other) = links.split_own();
+                    (
+                        *path,
+                        own.len(),
+                        other.len(),
+                        own.iter().map(|(_, value)| value.0).sum::<u32>(),
+                        other.iter().map(|(_, value)| value.0).sum::<u32>(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap()
+        .unwrap();
+    seen.sort_unstable();
+    // Each path reads all three links; the ones below it are its own.
+    assert_eq!(seen, [(1, 2, 1, 6, 5), (2, 1, 2, 5, 6)]);
+    assert_eq!(path_mark(&mut driver, 1), 10);
+    assert_eq!(path_mark(&mut driver, 2), 20);
+    // Nothing else was written.
+    for (path, link, value) in [(1, 7, 2), (1, 8, 4), (2, 9, 5)] {
+        assert_eq!(link_value(&mut driver, path, link), value);
+    }
+}
+
+#[test]
+fn a_nested_under_above_a_member_lends_every_key() {
+    let mut driver = tree(&[]);
+    let mut seen = driver
+        .operate_named()
+        .write_nested_above(&link_at(1, 8), |list_pat![report, mut paths]| {
+            report.0 += 5;
+            paths
+                .iter_mut()
+                .map(|(_, list_pat![mark, links])| {
+                    mark.0 += 7;
+                    [(1, 7), (1, 8), (2, 9), (2, 7)].map(|(path, link)| {
+                        links.get(&list![path, link]).map(|view| {
+                            let list_pat![key, value] = view;
+                            assert_eq!(*key, link);
+                            value.0
+                        })
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap()
+        .unwrap();
+    seen.sort_unstable();
+    for found in &seen {
+        assert_eq!(found, &[Some(2), Some(4), Some(5), None]);
+    }
+    assert_eq!(seen.len(), 2);
+    assert_eq!(path_mark(&mut driver, 1), 7);
+    assert_eq!(path_mark(&mut driver, 2), 7);
+    let report = driver
+        .operate(&KeyAddress::here(), |view| {
+            ViewField::<Report>::field(&view).0
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(report, 5);
+    // The links keep their notes.
+    for (path, link, note) in [(1, 7, 20), (1, 8, 40), (2, 9, 50)] {
+        let seen = driver
+            .operate(&link_at(path, link), |view| {
+                ViewField::<LinkNote>::field(&view).0
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(seen, note);
+    }
+}
+
+fn path_mark(driver: &mut Driver<Q>, path: u32) -> u32 {
+    driver
+        .operate(&path_at(path), |view| ViewField::<PathMark>::field(&view).0)
+        .unwrap()
+        .unwrap()
 }
