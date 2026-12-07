@@ -95,46 +95,6 @@ fn the_lend_point_itself_is_written_through_an_at() {
 }
 
 #[test]
-fn an_at_next_to_a_row_of_the_lend_point_route() {
-    let mut driver = tree(&[7]);
-    driver
-        .operate_named()
-        .at_mut_beside(&link_at(1, 7), |list_pat![note, entry]| {
-            note.0 += 1;
-            entry.0 += 1;
-        })
-        .unwrap()
-        .unwrap();
-    assert_eq!(entry_value(&mut driver, 7), 701);
-    assert_eq!(link_note(&mut driver, 1, 7), 21);
-}
-
-#[test]
-fn an_exclusive_at_and_an_under_in_either_order() {
-    let mut driver = tree(&[7]);
-    let (count,) = driver
-        .operate_named()
-        .at_mut_then_under(&link_at(1, 7), |list_pat![entry, links]| {
-            entry.0 += 1;
-            (links.len(),)
-        })
-        .unwrap()
-        .unwrap();
-    assert_eq!(count, 3);
-    let (count,) = driver
-        .operate_named()
-        .under_then_at_mut(&link_at(1, 7), |list_pat![links, entry]| {
-            entry.0 += 10;
-            (links.len(),)
-        })
-        .unwrap()
-        .unwrap();
-    assert_eq!(count, 3);
-    assert_eq!(entry_value(&mut driver, 7), 711);
-    assert_eq!(link_value(&mut driver, 1, 7), 2);
-}
-
-#[test]
 fn an_at_that_selects_the_member_writes_it_with_the_root_row() {
     let mut driver = tree(&[]);
     driver

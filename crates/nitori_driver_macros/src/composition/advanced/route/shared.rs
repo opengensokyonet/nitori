@@ -11,7 +11,7 @@ use crate::composition::driver_crate::DriverCrate;
 use proc_macro2::{Ident, TokenStream};
 use quote::quote;
 
-use super::{Common, field, key_value, parts, route_type, walk};
+use super::{Common, Refusal, field, key_value, parts, route_type, walk};
 use crate::composition::{
     advanced::{
         emit::{assemble, emit_contexts, locator_label, needed_contexts},
@@ -231,7 +231,7 @@ impl<'m, 'a> Shared<'m, 'a> {
                     }
                     SharedPlace::Member { member, .. } => {
                         if column.kind != *member {
-                            return self.c.refuse("Under leaf outside its member kind");
+                            return self.c.refuse(Refusal::LeafOutsideMember);
                         }
                         quote!(_member)
                     }
@@ -260,7 +260,7 @@ impl<'m, 'a> Shared<'m, 'a> {
                     ..
                 } => {
                     if kind != member {
-                        return self.c.refuse("OwnKey outside its member kind");
+                        return self.c.refuse(Refusal::KeyOutsideMember);
                     }
                     if anchor == member {
                         key_value(&quote!(#anchor_key), ty)
@@ -341,7 +341,7 @@ impl<'m, 'a> Shared<'m, 'a> {
                         };
                         self.value(need, &inner, out)
                     }
-                    _ => self.c.refuse("nested At"),
+                    _ => self.c.refuse(Refusal::NestedAt),
                 }
             }
             Selection::Under {
@@ -353,7 +353,7 @@ impl<'m, 'a> Shared<'m, 'a> {
                     self.under(place, *anchor, *member, need)
                 }
                 SharedPlace::Member { .. } => self.nested_under(place, *anchor, *member, need, out),
-                SharedPlace::AtInMember { .. } => self.c.refuse("nested Under in an At"),
+                SharedPlace::AtInMember { .. } => self.c.refuse(Refusal::UnderInAtInUnder),
             },
             Selection::Requests(_)
             | Selection::Clock(_)
@@ -505,7 +505,7 @@ impl<'m, 'a> Shared<'m, 'a> {
                 quote!(#key),
             )
         } else {
-            return self.c.refuse("nested Under anchored between");
+            return self.c.refuse(Refusal::UnderAnchoredBetween);
         };
         let name = self.c.fresh("under");
         let outer = std::mem::take(&mut self.member);
@@ -523,7 +523,7 @@ impl<'m, 'a> Shared<'m, 'a> {
         // A third level that reads the address of the member this walk
         // follows sets `track`, but this walk does not keep addresses.
         if needs.address || needs.track || !needs.early.is_empty() {
-            return self.c.refuse("nested Under member needs an address");
+            return self.c.refuse(Refusal::NestedMemberAddress);
         }
         let route = route_type(model, anchor, member);
         out.push(quote! {
@@ -570,7 +570,7 @@ pub(super) fn member_projection(
     need: &Selection<'_>,
 ) -> Option<(Vec<TokenStream>, TokenStream)> {
     if !is_plain(need) {
-        c.refuse("nested Under anchored above its member");
+        c.refuse(Refusal::UnderAnchoredAbove);
         return None;
     }
     // Only the member's value is generated, not a projection, so no kind is
@@ -595,7 +595,7 @@ pub(super) fn member_projection(
     let value = shared.value(need, &place, &mut body);
     c.fresh = shared.c.fresh;
     for reason in &shared.c.reasons {
-        c.refuse(reason);
+        c.refuse(*reason);
     }
     shared.c.reasons.is_empty().then_some((body, value))
 }

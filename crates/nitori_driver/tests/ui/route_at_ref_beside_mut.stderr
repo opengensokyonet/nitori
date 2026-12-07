@@ -1,0 +1,5 @@
+error: an `At` that reads a component cannot be requested beside an exclusive borrow through the same child of the lend point's route, because the selection could name the node that is borrowed exclusively; request the `At` in a separate need
+ --> tests/ui/route_at_ref_beside_mut.rs:7:53
+  |
+7 |     run [Run] on [Link] needs [List![Mut<LinkNote>, At<LinkTag, Ref<LinkValue>>]];
+  |                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^

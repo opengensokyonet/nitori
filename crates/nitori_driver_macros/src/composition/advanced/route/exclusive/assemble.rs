@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 
-use super::super::{depth, field, parts, route_type, walk};
+use super::super::{Refusal, depth, field, parts, route_type, walk};
 use super::{Exclusive, ExclusivePlace, column_var};
 use crate::composition::{
     advanced::{
@@ -70,14 +70,14 @@ impl Exclusive<'_, '_> {
             .iter()
             .any(|&other| !self.fork_subs(other).is_empty())
         {
-            self.c.refuse("Mut with nested routes");
+            self.c.refuse(Refusal::PartingRoutes);
         }
         self.check_above(through, &deeper);
         let last = match through {
             Some(index) => {
                 let reach = self.reach(index, &deeper);
                 if data_depth.is_some_and(|data| data > reach) {
-                    self.c.refuse("Mut with rows below a walked member");
+                    self.c.refuse(Refusal::RowsBelowMember);
                 }
                 self.groups[index].level
             }
@@ -97,7 +97,7 @@ impl Exclusive<'_, '_> {
                 .iter()
                 .any(|group| group.level == 0 && group.first == loan.3)
         }) {
-            self.c.refuse("Mut with At ref");
+            self.c.refuse(Refusal::AtRowOnLendRoute);
         }
         if !self.c.reasons.is_empty() {
             return TokenStream::new();

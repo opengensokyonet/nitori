@@ -50,7 +50,6 @@ pub(super) enum Selection<'a> {
         need: Box<Selection<'a>>,
     },
     At {
-        from: usize,
         target: usize,
         selector: &'a Locator,
         need: Box<Selection<'a>>,
@@ -317,7 +316,6 @@ impl<'a> Plan<'a> {
                 )?;
                 check_scope(model, ty, members, target, &need)?;
                 Ok(Selection::At {
-                    from: at,
                     target,
                     selector,
                     need: Box::new(need),

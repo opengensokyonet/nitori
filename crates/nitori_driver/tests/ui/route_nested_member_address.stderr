@@ -1,0 +1,5 @@
+error: a nested `Under` cannot read `OwnAddress`, use `At`, or hold another `Under` anchored at or above its own anchor; flatten the nesting, or request the address, the `At` or the innermost `Under` separately
+ --> tests/ui/route_nested_member_address.rs:7:51
+  |
+7 | ...List![Mut<Report>, Under<RootMark, List![Ref<LinkValue>, Under<LinkValue, List![OwnAddress, Mut<TailValue>]>]>]];
+  |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

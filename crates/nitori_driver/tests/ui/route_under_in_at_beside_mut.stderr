@@ -1,0 +1,5 @@
+error: an `At` holding an `Under` cannot be requested together with an exclusive borrow (`Mut`); request the `At` in a separate need
+ --> tests/ui/route_under_in_at_beside_mut.rs:7:53
+  |
+7 |     run [Run] on [Link] needs [List![Mut<LinkNote>, At<PathMark, Under<PathMark, Ref<LinkValue>>>]];
+  |                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

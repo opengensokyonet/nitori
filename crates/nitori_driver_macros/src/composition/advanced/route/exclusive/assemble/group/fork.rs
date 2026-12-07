@@ -8,7 +8,7 @@
 //! keys of the members of a fork are the trunk member's keys followed by
 //! their own.
 
-use super::super::super::super::{chain_to, depth};
+use super::super::super::super::{Refusal, chain_to, depth};
 use super::super::super::{Exclusive, Group};
 
 impl Exclusive<'_, '_> {
@@ -57,14 +57,14 @@ impl Exclusive<'_, '_> {
                 }
                 let below = chain_to(model, group.member)[fork_depth + 1];
                 if forks.iter().any(|fork| fork.first == below) {
-                    self.c.refuse("Mut with nested routes");
+                    self.c.refuse(Refusal::PartingRoutes);
                 }
                 if group
                     .unders
                     .iter()
                     .any(|under| under.address || !under.early.is_empty())
                 {
-                    self.c.refuse("Mut with an address below a fork");
+                    self.c.refuse(Refusal::PartedMemberAddress);
                 }
                 forks.push(Group {
                     level: fork_depth,

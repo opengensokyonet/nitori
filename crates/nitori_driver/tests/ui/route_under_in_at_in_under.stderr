@@ -1,0 +1,5 @@
+error: an `Under` inside an `At` that is inside another `Under` is not supported; move the inner `Under` out of the `At`, or request it in a separate need
+ --> tests/ui/route_under_in_at_in_under.rs:7:32
+  |
+7 |     run [Run] on [Conn] needs [Under<RootMark, List![Ref<LinkValue>, At<LinkTag, Under<LinkValue, Ref<TailValue>>>]>];
+  |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

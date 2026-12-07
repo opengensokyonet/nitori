@@ -1,0 +1,5 @@
+error: an `At` cannot be nested in this position; select the final node with a single `At`, placed directly in the needs or in an `Under`
+ --> tests/ui/route_nested_at.rs:7:51
+  |
+7 |     run [Run] on [Link] needs [List![Mut<Report>, At<LinkTag, At<EntryValue, Ref<EntryValue>>>]];
+  |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -1,0 +1,5 @@
+error: `OwnAddress` and `At` are not supported in an `Under` whose route parts from the route of another exclusively borrowing `Under`; request them in a separate need
+ --> tests/ui/route_parted_member_address.rs:7:38
+  |
+7 |     run [Run] on [Conn] needs [List![Under<RootMark, List![OwnAddress, Mut<LinkValue>]>, Under<RootMark, Mut<StampValue>>]];
+  |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

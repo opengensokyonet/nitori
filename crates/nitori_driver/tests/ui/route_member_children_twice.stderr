@@ -1,0 +1,5 @@
+error: inside an `Under`, at most one need may read below the member (a nested `Under` anchored at the member, or an `At` that selects a node below it); request the others separately
+ --> tests/ui/route_member_children_twice.rs:7:51
+  |
+7 | ...[Mut<Report>, Under<RootMark, List![Ref<LinkValue>, Under<LinkValue, Ref<TailNote>>, At<TailValue, Mut<TailValue>>]>]];
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -1,0 +1,5 @@
+error: a component of the lend point's route lies below the member kind of an `Under` that borrows exclusively; request the two in separate needs
+ --> tests/ui/route_rows_below_member.rs:7:53
+  |
+7 |     run [Run] on [Link] needs [List![Mut<LinkNote>, Under<RootMark, Mut<PathMark>>]];
+  |                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

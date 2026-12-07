@@ -16,7 +16,7 @@ use crate::composition::driver_crate::DriverCrate;
 use std::collections::HashSet;
 
 use proc_macro2::TokenStream;
-use quote::{format_ident, quote};
+use quote::{ToTokens, format_ident, quote};
 use syn::{
     Error, Expr, Result, Token, Type,
     parse::{Parse, ParseStream},
@@ -25,8 +25,8 @@ use syn::{
 use super::{
     Answers, Model, NeedsFor,
     declarations::{kw, spelling},
-    group, list_value,
-    needs::{Fields, Needs, diagnostic, type_word},
+    group,
+    needs::{Needs, diagnostic, type_word},
 };
 
 pub(super) struct Locator {
@@ -270,59 +270,50 @@ fn project_needs(
     if !uses_tree(model, origin, needs) {
         // Flat needs lend only the selected fields along this node's path.
         // The complete OperationView is still available to explicit operations.
-        if let Some((_, direct)) = fixed::projection(model, origin, &resolved, marker) {
-            let checks = &resolved.checks;
-            return Ok(Projection {
-                position: quote!(#DriverCrate::need::EmptyPos),
-                body: quote!(#(#checks)* #direct),
-            });
-        }
-        return flat_projection(model, origin, needs);
-    }
-    let position = emit::top_position(model, &resolved.needs, needs.list);
-    if let Some(body) = route::projection(model, origin, &resolved, marker) {
+        let direct = fixed::projection(model, origin, &resolved);
         let checks = &resolved.checks;
         return Ok(Projection {
-            position,
-            body: quote!(#(#checks)* #body),
+            position: quote!(#DriverCrate::need::EmptyPos),
+            body: quote!(#(#checks)* #direct),
         });
     }
-    let body = match fixed::projection(model, origin, &resolved, marker) {
-        Some((None, direct)) => direct,
-        Some((Some(fits), direct)) => {
-            let fallback = emit::projection(model, origin, &resolved, marker);
-            quote!(if #fits { #direct } else { #fallback })
-        }
-        None => emit::projection(model, origin, &resolved, marker),
-    };
+    let position = emit::top_position(model, &resolved.needs, needs.list);
+    let body = route::projection(model, origin, &resolved, marker)
+        .map_err(|reasons| unsupported(needs, &reasons))?;
     let checks = &resolved.checks;
-    let body = quote!(#(#checks)* #body);
-    Ok(Projection { position, body })
+    Ok(Projection {
+        position,
+        body: quote!(#(#checks)* #body),
+    })
 }
 
-// This helper is used after the needs have been checked for overlap.
-fn flat_projection(model: &Model<'_>, origin: usize, needs: &Needs) -> Result<Projection> {
-    let q = &model.composition.target;
-    let decl_trail = model.composition.impl_decl_trail();
-    let args_lead = model.composition.type_args_lead();
-    let where_clause = model.composition.where_clause();
-    let view = &model.nodes[origin].view.name;
-    let kind = &model.nodes[origin].view.kind;
-    let Fields { fields, checks } = needs.fields(model, origin)?;
-    let bindings = (0..fields.len()).map(|index| format_ident!("need_{index}"));
-    let values = list_value(bindings.map(|binding| quote!(_fields.#binding)));
-    Ok(Projection {
-        position: quote!(#DriverCrate::need::EmptyPos),
-        body: quote! {
-            #(#checks)*
-            #DriverCrate::driver::compile_loans!(
-                NeedsLoan<#decl_trail> [@project #view<'a #args_lead>] #where_clause { lend NeedsFields { #(#fields),* } }
-            );
-            let view = <#q as #DriverCrate::driver::OperationView<#kind>>::view(root, at, context)?;
-            let _fields = NeedsFields::__project_view(view);
-            Some(#DriverCrate::need::LoanValues::into_view(#values))
-        },
-    })
+/// The error for a tree plan that the route generator does not cover: one
+/// for each reason, at the first need that holds the `At` or `Under` the
+/// reason is about.
+fn unsupported(needs: &Needs, reasons: &[route::Refusal]) -> Error {
+    fn holds(tokens: TokenStream, word: &str) -> bool {
+        tokens.into_iter().any(|token| match token {
+            proc_macro2::TokenTree::Ident(ident) => ident == word,
+            proc_macro2::TokenTree::Group(group) => holds(group.stream(), word),
+            _ => false,
+        })
+    }
+    let mut errors = reasons.iter().map(|reason| {
+        let need = needs
+            .items
+            .iter()
+            .find(|need| holds(need.declared.to_token_stream(), reason.subject()))
+            .or(needs.items.first());
+        match need {
+            Some(need) => diagnostic(&need.declared, reason.message()),
+            None => Error::new(proc_macro2::Span::call_site(), reason.message()),
+        }
+    });
+    let mut first = errors.next().expect("a refusal has a reason");
+    for error in errors {
+        first.combine(error);
+    }
+    first
 }
 
 pub(super) fn binding(

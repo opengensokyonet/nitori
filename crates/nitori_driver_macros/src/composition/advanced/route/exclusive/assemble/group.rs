@@ -6,7 +6,7 @@ use crate::composition::driver_crate::DriverCrate;
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 
-use super::super::super::{chain_to, depth, field, parts, route_type, walk};
+use super::super::super::{Refusal, chain_to, depth, field, parts, route_type, walk};
 use super::super::{Exclusive, column_var};
 use crate::composition::advanced::{emit::edge_storage, resolve::Borrow};
 
@@ -89,10 +89,10 @@ impl Exclusive<'_, '_> {
             level > group.level && level <= member_depth && ancestry[level] != column.kind
         });
         if off_route {
-            self.c.refuse("Mut with rows below a walked member");
+            self.c.refuse(Refusal::RowsBelowMember);
         }
         if passed || !(deeper.is_empty() || member_on_route) {
-            self.c.refuse("Mut with an Under on a node a walk passes");
+            self.c.refuse(Refusal::UnderOnPassedNode);
             return member_depth;
         }
         let forks = self.fork_subs(index);
@@ -100,7 +100,7 @@ impl Exclusive<'_, '_> {
             at_member
         } else {
             if !at_member.is_empty() {
-                self.c.refuse("Mut with nested routes");
+                self.c.refuse(Refusal::PartingRoutes);
             }
             forks
         };
@@ -108,7 +108,7 @@ impl Exclusive<'_, '_> {
             Some(&inner) => self.reach(inner, &below),
             None => {
                 if !below.is_empty() {
-                    self.c.refuse("Mut with an Under on a node a walk passes");
+                    self.c.refuse(Refusal::UnderOnPassedNode);
                 }
                 member_depth
             }
@@ -128,7 +128,7 @@ impl Exclusive<'_, '_> {
                     || group.unders.iter().any(|under| under.above.is_some())
                     || (through == Some(index) && !deeper.is_empty()))
             {
-                self.c.refuse("Two uses of a member's children");
+                self.c.refuse(Refusal::MemberChildrenTwice);
             }
             let mut firsts = group
                 .unders
@@ -142,7 +142,7 @@ impl Exclusive<'_, '_> {
                 || deeper.contains(&index)
                 || (through == Some(index) && !deeper.is_empty());
             if inside || firsts.any(|other| other != first) {
-                self.c.refuse("nested Under anchored above its member");
+                self.c.refuse(Refusal::UnderAnchoredAbove);
             }
         }
     }

@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 
-use super::{Common, chain_to, depth, field, key_value, parts, route_type, walk};
+use super::{Common, Refusal, chain_to, depth, field, key_value, parts, route_type, walk};
 use crate::composition::{
     advanced::{
         emit::{assemble, locator_label},
@@ -219,11 +219,11 @@ impl<'m, 'a> Exclusive<'m, 'a> {
             Selection::Component(column, borrow) => match place {
                 ExclusivePlace::Lend | ExclusivePlace::AnchorMember => {
                     if self.chain.get(depth(model, column.kind)) != Some(&column.kind) {
-                        return self.c.refuse("component off the lend route");
+                        return self.c.refuse(Refusal::ComponentOffRoute);
                     }
                     if column.kind != 0 {
                         if self.descent.is_some() {
-                            return self.c.refuse("Mut in At beside other rows");
+                            return self.c.refuse(Refusal::AtMutBesideRows);
                         }
                         self.lend_rows = true;
                     }
@@ -233,7 +233,7 @@ impl<'m, 'a> Exclusive<'m, 'a> {
                 }
                 ExclusivePlace::Member { member } => {
                     if column.kind != member {
-                        return self.c.refuse("Under leaf outside its member kind");
+                        return self.c.refuse(Refusal::LeafOutsideMember);
                     }
                     let field = field(model, *column);
                     match borrow {
@@ -277,7 +277,7 @@ impl<'m, 'a> Exclusive<'m, 'a> {
                     }
                     ExclusivePlace::Member { member } => {
                         if column.kind != member {
-                            return self.c.refuse("Under leaf outside its member kind");
+                            return self.c.refuse(Refusal::LeafOutsideMember);
                         }
                         if let Some(current) = &mut self.current {
                             current.waker = true;
@@ -307,9 +307,7 @@ impl<'m, 'a> Exclusive<'m, 'a> {
                     ExclusivePlace::Member { member } if *kind == member => {
                         key_value(&quote!(_key), ty)
                     }
-                    ExclusivePlace::Member { .. } => {
-                        self.c.refuse("OwnKey outside its member kind")
-                    }
+                    ExclusivePlace::Member { .. } => self.c.refuse(Refusal::KeyOutsideMember),
                 }
             }
             Selection::Address(kind) => match place {
@@ -381,7 +379,7 @@ impl<'m, 'a> Exclusive<'m, 'a> {
                     ExclusivePlace::Member { member } => {
                         self.at_in_member(member, *target, function, label, need)
                     }
-                    _ => self.c.refuse("nested At"),
+                    _ => self.c.refuse(Refusal::NestedAt),
                 }
             }
             Selection::Under {
@@ -390,11 +388,11 @@ impl<'m, 'a> Exclusive<'m, 'a> {
                 need,
             } => match place {
                 ExclusivePlace::Lend => self.under(*anchor, *member, need),
-                ExclusivePlace::At { .. } => self.c.refuse("Mut with Under in At"),
+                ExclusivePlace::At { .. } => self.c.refuse(Refusal::UnderInAtBesideMut),
                 ExclusivePlace::Member { member: outer } => {
                     self.nested_under(*anchor, *member, need, outer)
                 }
-                _ => self.c.refuse("nested Under"),
+                _ => self.c.refuse(Refusal::NestedUnder),
             },
             Selection::Requests(_)
             | Selection::Clock(_)
@@ -419,10 +417,10 @@ impl<'m, 'a> Exclusive<'m, 'a> {
         let model = self.c.model;
         let level = depth(model, anchor);
         if self.descent.is_some() {
-            return self.c.refuse("Mut in At beside other rows");
+            return self.c.refuse(Refusal::AtMutBesideRows);
         }
         if self.chain.get(level) != Some(&anchor) {
-            return self.c.refuse("anchor off the lend route");
+            return self.c.refuse(Refusal::AnchorOffRoute);
         }
         if anchor == member {
             let value = self.value(need, ExclusivePlace::AnchorMember);
@@ -509,7 +507,7 @@ impl<'m, 'a> Exclusive<'m, 'a> {
         self.walk_anchor = outer_anchor;
         let loan = std::mem::replace(&mut self.current, enclosing).expect("set above");
         if loan.address || !loan.early.is_empty() {
-            return self.c.refuse("nested Under member needs an address");
+            return self.c.refuse(Refusal::NestedMemberAddress);
         }
         let walk = walk();
         let parts = parts(model);
@@ -547,7 +545,7 @@ impl<'m, 'a> Exclusive<'m, 'a> {
         };
         enclosing.body.push(statements);
         if std::mem::replace(&mut enclosing.children, true) {
-            return self.c.refuse("Two uses of a member's children");
+            return self.c.refuse(Refusal::MemberChildrenTwice);
         }
         quote!(#name)
     }
@@ -565,7 +563,7 @@ impl<'m, 'a> Exclusive<'m, 'a> {
         outer: usize,
     ) -> TokenStream {
         let model = self.c.model;
-        let reason = "nested Under anchored above its member";
+        let reason = Refusal::UnderAnchoredAbove;
         let chain = chain_to(model, member);
         let outer_depth = depth(model, outer);
         if self.walk_anchor != Some(anchor)

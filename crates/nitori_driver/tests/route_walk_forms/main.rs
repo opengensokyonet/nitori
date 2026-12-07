@@ -378,10 +378,6 @@ composition! {
             Mut<Report>,
             Under<RootMark, List![OwnKey<u32>, Under<PathMark, Mut<PathMark>>]>,
         ]];
-        // Three Unders deep: the third is anchored at the second's anchor.
-        three_deep [ThreeDeep] on [Conn] needs [
-            Under<RootMark, Under<PathMark, List![Ref<LinkNote>, Under<PathMark, Ref<TailValue>>]>>
-        ];
         // An Under in an At, shared.
         at_under [AtUnder] on [Link] needs [
             At<PathMark, Under<PathMark, List![OwnKey<u32>, Ref<LinkValue>]>>
@@ -531,11 +527,6 @@ composition! {
         at_own_link_mut [AtOwnLinkMut] on [Link] needs [
             At<LinkValue, List![Mut<LinkValue>, Mut<LinkNote>, OwnKey<u32>]>
         ];
-        // An exclusive At next to other rows of the lend point's route.
-        at_mut_beside [AtMutBeside] on [Link] needs [List![
-            Mut<LinkNote>,
-            At<EntryValue, Mut<EntryValue>>,
-        ]];
         // Owned values of the lend point (or of its ancestors) next to an
         // exclusive At whose target takes the descent.
         at_own_key_mut [AtOwnKeyMut] on [Link] needs [List![
@@ -552,14 +543,6 @@ composition! {
             WakerOf<LinkNote>,
             WakerOf<PathMark>,
             Mut<LinkNote>,
-        ]];
-        at_mut_then_under [AtMutThenUnder] on [Link] needs [List![
-            At<EntryValue, Mut<EntryValue>>,
-            Under<RootMark, Ref<LinkValue>>,
-        ]];
-        under_then_at_mut [UnderThenAtMut] on [Link] needs [List![
-            Under<RootMark, Ref<LinkValue>>,
-            At<EntryValue, Mut<EntryValue>>,
         ]];
         // An At in an Under member that writes the member.
         write_at_member [WriteAtMember] on [Conn] needs [

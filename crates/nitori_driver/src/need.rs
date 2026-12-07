@@ -85,6 +85,13 @@ impl<X: 'static> Need for Ref<X> {
 ///
 /// The keyed view keeps one member inline and can allocate for additional
 /// members. [`KeyedView::split_own`] uses the same storage for each group.
+///
+/// Not every combination of an `Under` with other needs that borrow
+/// exclusively is supported: `Under`s whose member routes part more than
+/// once, nested `Under`s anchored above their enclosing member, and an
+/// `Under` beside a row of the lend point's route below its member are
+/// rejected when the composition is expanded. The error names the
+/// unsupported form; request the parts in separate needs.
 pub struct Under<A, T>(PhantomData<fn() -> (A, T)>);
 impl<A: 'static, T: MemberNeed> Need for Under<A, T> {
     type View<'t, P: Pos> = T::Collected<'t, P>;
@@ -114,6 +121,11 @@ impl<A: 'static, T: MemberNeed> MemberNeed for Under<A, T> {
 /// The composition supplies one selector per `B` in its `locators` block.
 /// It must return a live node carrying `B`. The view follows [`AtTarget::Count`].
 /// Inside an [`Under`], the plan runs the selector for each selected member.
+///
+/// An `At` that borrows exclusively cannot be requested together with other
+/// rows of the lend point's route, with an `Under`, or with an `At` on
+/// another node. Such a need is rejected when the composition is expanded;
+/// request the `At` in a separate need.
 pub struct At<B, T>(PhantomData<fn() -> (B, T)>);
 impl<B: AtTarget + 'static, T: Need> Need for At<B, T> {
     type View<'t, P: Pos> = <B::Count as Count>::Out<T::View<'t, P::Inner>>;

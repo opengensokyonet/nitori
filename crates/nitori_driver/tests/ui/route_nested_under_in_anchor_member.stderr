@@ -1,0 +1,5 @@
+error: an `Under` cannot be nested in an `Under` that selects its own anchor node, or, when the needs borrow exclusively, in an `At` inside an `Under`; move the inner `Under` out, or request it separately
+ --> tests/ui/route_nested_under_in_anchor_member.rs:7:51
+  |
+7 |     run [Run] on [Link] needs [List![Mut<Report>, Under<PathMark, List![Mut<PathMark>, Under<PathMark, Ref<LinkValue>>]>]];
+  |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

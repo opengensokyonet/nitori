@@ -1,0 +1,5 @@
+error: an Under member cannot borrow a component outside its subtree exclusively
+ --> tests/ui/route_member_at_outside_mut.rs:7:51
+  |
+7 |     run [Run] on [Conn] needs [List![Mut<Report>, Under<RootMark, List![Ref<LinkValue>, At<EntryValue, Mut<EntryValue>>]>]];
+  |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

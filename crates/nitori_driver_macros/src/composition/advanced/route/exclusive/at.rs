@@ -22,7 +22,7 @@ use quote::{ToTokens, format_ident, quote};
 
 use crate::composition::driver_crate::DriverCrate;
 
-use super::super::{chain_to, depth, field, parts, route_type, walk};
+use super::super::{Refusal, chain_to, depth, field, parts, route_type, walk};
 use super::{Descent, Exclusive, ExclusivePlace, column_var};
 use crate::composition::advanced::resolve::{Borrow, Column, Selection};
 
@@ -72,7 +72,7 @@ impl Exclusive<'_, '_> {
         }
         if self.descent.is_none() && borrow == Borrow::Exclusive {
             if self.lend_rows || !self.groups.is_empty() || !self.at_loans.is_empty() {
-                return self.c.refuse("Mut in At beside other rows");
+                return self.c.refuse(Refusal::AtMutBesideRows);
             }
             self.chain = chain_to(model, target);
             self.descent = Some(Descent {
@@ -81,14 +81,14 @@ impl Exclusive<'_, '_> {
         }
         if let Some(descent) = &self.descent {
             if descent.selected != *selected {
-                return self.c.refuse("Mut in At beside other rows");
+                return self.c.refuse(Refusal::AtMutBesideRows);
             }
             self.columns.insert(column, borrow);
             return column_var(column).into_token_stream();
         }
         let first = chain_to(model, target)[1];
         if self.chain.get(1) == Some(&first) {
-            return self.c.refuse("Mut with At ref");
+            return self.c.refuse(Refusal::AtRowOnLendRoute);
         }
         let node = match self
             .at_loans
@@ -128,7 +128,7 @@ impl Exclusive<'_, '_> {
         let below =
             target != member && chain_to(model, target).get(depth(model, member)) == Some(&member);
         if exclusive && target != member && !below {
-            return self.c.refuse("Mut with At ref");
+            return self.c.refuse(Refusal::AtOutsideMember);
         }
         let selected = format_ident!("_selected");
         let Some(current) = &mut self.current else {
@@ -147,7 +147,7 @@ impl Exclusive<'_, '_> {
             };
             current.body.extend(statements);
             if std::mem::replace(&mut current.children, true) {
-                self.c.refuse("Two uses of a member's children");
+                self.c.refuse(Refusal::MemberChildrenTwice);
             }
             data
         });
@@ -244,7 +244,7 @@ impl Exclusive<'_, '_> {
                 Borrow::Exclusive => quote!(&mut _data.#field),
             };
         }
-        self.c.refuse("Mut with At ref")
+        self.c.refuse(Refusal::AtOutsideMember)
     }
 
     /// The statements that take the data of the At target below an Under
