@@ -126,7 +126,7 @@ pub use kinds::OtherKind;
 pub use lending::Declared;
 pub(crate) use lending::LendCall;
 #[doc(hidden)]
-pub use lending::{BindLoan, NoNeeds, bind_empty_loan};
+pub use lending::{BindLoan, EmptyLoan, NoNeeds, bind_empty_loan};
 pub use prove::{BuildAt, ProveHandler};
 #[cfg(test)]
 pub(crate) use walk::{build, end, node_ending, node_started, poll_call, start_calls, wake};

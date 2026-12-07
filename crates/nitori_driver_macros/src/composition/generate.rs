@@ -202,6 +202,8 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
         let Ops {
             declarations,
             helpers,
+            component_plans,
+            handler_plan,
             started,
             ending,
         } = ops;
@@ -218,11 +220,8 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
         operation_refs.push(quote!([#operation_callback]()));
 
         let table = format_ident!("kind_{index}");
-        let plans = node.components.iter().map(|component| &component.plan);
-        let handler = node.handler.map_or_else(
-            || quote!(#DriverCrate::call::NoNeeds),
-            |handler| quote!(#handler),
-        );
+        let plans = &component_plans;
+        let handler = handler_plan;
         let build = node.parent.map(|_| {
             let plan = format_ident!("{q}Build{index}");
             quote!(build [#plan])
@@ -363,6 +362,10 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
 struct Ops {
     declarations: Vec<TokenStream>,
     helpers: Vec<TokenStream>,
+    /// The loan marker of each component, in the order of the node's components.
+    component_plans: Vec<TokenStream>,
+    /// The loan marker of the node's handler.
+    handler_plan: TokenStream,
     started: TokenStream,
     ending: TokenStream,
 }
@@ -375,6 +378,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
     let args_lead = model.composition.type_args_lead();
     let mut declarations = Vec::new();
     let mut helpers = Vec::new();
+    let mut component_plans = Vec::new();
     let mut batch = answers.batch();
 
     for component in &node.components {
@@ -387,13 +391,18 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
             #owner, #DriverCrate::call::PartsOf<#q>, #kind
         >>::Needs);
         let vis = &model.nodes[0].view.visibility;
+        if needs.is_empty_list() {
+            // Compile cost: empty needs share one marker and one impl in the driver
+            // crate instead of a marker and an impl for every component.
+            component_plans.push(quote!(#DriverCrate::call::EmptyLoan));
+            continue;
+        }
+        component_plans.push(quote!(#plan));
         helpers.push(quote! {
             /// The loan of the component's declared needs.
             #vis struct #plan;
         });
-        if needs.is_empty_list() {
-            helpers.push(empty_binding(model, index, &marker));
-        } else if advanced::uses_tree(model, index, &needs) {
+        if advanced::uses_tree(model, index, &needs) {
             helpers.extend(batch.expand(|| {
                 advanced::binding(model, answers, index, &needs, &base, &quote!(#marker))
             })?);
@@ -431,14 +440,16 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
             )?);
         }
     }
+    let mut handler_plan = quote!(#DriverCrate::call::NoNeeds);
     if let Some(handler) = node.handler {
         let prefix = format_ident!("{view}Handler");
+        handler_plan = quote!(#handler);
         let needs = answer(model, answers, handler, NeedsFor::Handler(kind))?;
         let priority = &model.composition.priority;
         let base =
             quote!(<#handler as #DriverCrate::request::HandleRequest<#kind, #priority>>::Needs);
         if needs.is_empty_list() {
-            helpers.push(empty_binding(model, index, handler));
+            handler_plan = quote!(#DriverCrate::call::EmptyLoan);
         } else if advanced::uses_tree(model, index, &needs) {
             helpers.extend(batch.expand(|| {
                 advanced::binding(model, answers, index, &needs, &base, &quote!(#handler))
@@ -521,6 +532,8 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
     Ok(Ops {
         declarations,
         helpers,
+        component_plans,
+        handler_plan,
         started,
         ending,
     })

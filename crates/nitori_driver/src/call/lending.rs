@@ -51,6 +51,32 @@ impl<Q: Composition, K: NodeKind> BindLoan<Q, K, List0> for NoNeeds {
     }
 }
 
+/// A declared binding for any empty needs, shared by every composition.
+///
+/// Unlike [`NoNeeds`], it still checks that the anchor node exists, as
+/// [`bind_empty_loan`] does. The impl is generic over the needs and states
+/// emptiness only in its where clause, so it is checked once here instead of
+/// once per composition declaration.
+#[doc(hidden)]
+pub struct EmptyLoan;
+
+impl<Q, K, N> BindLoan<Q, K, N> for EmptyLoan
+where
+    Q: Composition,
+    K: NodeKind,
+    N: Need,
+    for<'a> List0: LoanValues<View<'a, N, EmptyPos>>,
+{
+    fn bind<R>(
+        root: RootMut<'_, Q>,
+        at: &KeyAddress<RootOf<Q>, K>,
+        _: &mut ContextOf<Q>,
+        f: impl for<'a> FnOnce(View<'a, N, Self::Position>) -> R,
+    ) -> Option<R> {
+        bind_empty_loan::<Q, K, N, R>(root, at, f)
+    }
+}
+
 /// Shared implementation for explicit empty `Needs` (`List![]`) bindings.
 #[doc(hidden)]
 pub fn bind_empty_loan<Q, K, N, R>(
