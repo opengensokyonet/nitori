@@ -1,0 +1,5 @@
+error: a branch tree needs at least two branches; write SequentialNeeds<List![...]> for one branch
+  --> tests/ui/single_branch_tree.rs:42:58
+   |
+42 |         single [Single] on [Root] needs [SequentialNeeds<BranchLeaf<Mut<State>>>];
+   |                                                          ^^^^^^^^^^^^^^^^^^^^^^

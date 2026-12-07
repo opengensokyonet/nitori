@@ -124,6 +124,12 @@ fn branches(
     } else {
         let mut leaves = Vec::new();
         let tree = parse_branch_tree(list, expected, &mut leaves)?;
+        if let BranchTree::Leaf(_) = tree {
+            return Err(Error::new_spanned(
+                list,
+                "a branch tree needs at least two branches; write SequentialNeeds<List![...]> for one branch",
+            ));
+        }
         let mut batch = answers.batch();
         let mut projections = Vec::with_capacity(leaves.len());
         for (index, branch, branch_expected) in &leaves {
