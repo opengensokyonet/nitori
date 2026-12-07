@@ -85,9 +85,18 @@ impl Exclusive<'_, '_> {
         let parts = parts(model);
         let mut code = Vec::new();
         let mut group_early = Vec::new();
+        // The loan descends along the lend point's route, or along the route
+        // of the At target that has an exclusive borrow.
+        let start = match &self.descent {
+            Some(descent) => {
+                let selected = &descent.selected;
+                quote!(#selected.route())
+            }
+            None => quote!(at.route()),
+        };
         code.push(quote! {
             let _n_0 = root.into_parts();
-            let _r_0 = at.route();
+            let _r_0 = #start;
         });
         let bind = |columns: &BTreeMap<Column, Borrow>, level: usize, data: &Ident| {
             columns

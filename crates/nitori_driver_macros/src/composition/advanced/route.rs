@@ -1,5 +1,5 @@
-//! Project tree needs that contain an `Under` through the driver's generic
-//! route walker instead of generating the traversal.
+//! Project tree needs through the driver's generic route walker instead of
+//! generating the traversal.
 //!
 //! The generated code gives the walker route types (`Stop` and `Down` in
 //! `nitori_driver::driver::route_walk`) and, for each member, a closure that
@@ -9,8 +9,9 @@
 //! Shared plans borrow the root node once and descend to each place. Plans
 //! with an exclusive borrow first compute the owned values (keys, wakers,
 //! At selections) with short shared borrows, then descend along the lend
-//! point's route once, splitting each row from its child stores and walking
-//! the members of each Under from its anchor's store.
+//! point's route once (or the route of an At target that has an exclusive
+//! borrow), splitting each row from its child stores and walking the members
+//! of each Under from its anchor's store.
 //!
 //! [`projection`] returns nothing for a plan it does not cover; the caller
 //! then uses the fixed and emitted projections.
@@ -29,25 +30,13 @@ use super::{
     resolve::{Column, Plan, Selection},
 };
 
-fn has_under(selection: &Selection<'_>) -> bool {
-    match selection {
-        Selection::Under { .. } => true,
-        Selection::At { need, .. } | Selection::Capability { need, .. } => has_under(need),
-        Selection::List(items) => items.iter().any(has_under),
-        _ => false,
-    }
-}
-
-/// The projection body, when the plan has an `Under` and is covered.
+/// The projection body, when the plan is covered.
 pub(super) fn projection(
     model: &Model<'_>,
     origin: usize,
     plan: &Plan<'_>,
     marker: &TokenStream,
 ) -> Option<TokenStream> {
-    if !plan.needs.iter().any(has_under) {
-        return None;
-    }
     let common = Common {
         model,
         marker,

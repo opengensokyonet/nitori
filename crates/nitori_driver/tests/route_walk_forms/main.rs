@@ -14,7 +14,9 @@ mod exclusive;
 mod members;
 mod missing_target;
 mod nested;
+mod no_under;
 mod tails;
+mod write_at;
 
 use nitori_driver::{
     __private::calls::StillClock,
@@ -24,7 +26,7 @@ use nitori_driver::{
     driver::{Driver, Edit, HandlerFor, ViewField, child_key_step},
     export_needs,
     id::Numbered,
-    need::{At, Cap, Clock, Mut, OwnAddress, OwnKey, Pos, Ref, Under, View, Wakes},
+    need::{At, Cap, Clock, Mut, OwnAddress, OwnKey, Pos, Ref, Requests, Under, View, Wakes},
     nitori_hetero::{List, list, list_pat},
     part,
     request::{HandleRequest, NodeRequest, UndeliveredReason},
@@ -208,6 +210,35 @@ fn entry_of(from: &KeyRoute<Conn>) -> KeyAddress<Conn, Entry> {
     KeyAddress::<Conn, Conn>::child::<Entry, _>(*link.key)
 }
 
+/// A capability over the root's mark and one member's value, which it writes.
+struct BumpRoot;
+struct RootBumper<'a>(&'a RootMark, &'a mut LinkValue);
+
+#[export_needs]
+impl Capability for BumpRoot {
+    type Needs = List![Ref<RootMark>, Mut<LinkValue>];
+    type Object<'a, P: Pos> = RootBumper<'a>;
+
+    fn assemble<'a, P: Pos>(list_pat![root, value]: View<'a, Self::Needs, P>) -> RootBumper<'a> {
+        RootBumper(root, value)
+    }
+}
+
+/// The link that contains the lend point (or is it).
+fn link_of(from: &KeyRoute<Conn>) -> KeyAddress<Conn, Link> {
+    let path = child_key_step::<Conn, Path, _>(from).expect("the lend point is below a path");
+    let link = child_key_step::<Path, Link, _>(path.below).expect("the lend point is a link");
+    link_at(*path.key, *link.key)
+}
+
+/// The link beside the lend point's link in its path, whose key differs
+/// from it by the bits of 15.
+fn other_link_of(from: &KeyRoute<Conn>) -> KeyAddress<Conn, Link> {
+    let path = child_key_step::<Conn, Path, _>(from).expect("the lend point is below a path");
+    let link = child_key_step::<Path, Link, _>(path.below).expect("the lend point is a link");
+    link_at(*path.key, *link.key ^ 15)
+}
+
 struct Q;
 composition! {
     impl for Q: Conn, StillClock, ();
@@ -224,6 +255,8 @@ composition! {
         [RootMark] on [Conn] => |_, _| KeyAddress::here();
         [PathMark] on [Path] => |_, from| path_of(from);
         [EntryValue] on [Entry] => |_, from| entry_of(from);
+        [LinkValue] on [Link] => |_, from| link_of(from);
+        [LinkTag] on [Link] => |_, from| other_link_of(from);
     }
     scoped {
         // At inside Under, shared.
@@ -357,6 +390,79 @@ composition! {
             Under<RootMark, Mut<LinkValue>>,
             At<EntryValue, Ref<RootMark>>,
         ]];
+        // Plans without an Under: shared.
+        no_under_shared [NoUnderShared] on [Link] needs [List![
+            OwnKey<u32>,
+            Ref<LinkValue>,
+            OwnAddress,
+            At<PathMark, List![OwnKey<u32>, Ref<PathMark>, OwnAddress<KeyAddress<Conn, Path>>]>,
+            At<EntryValue, List![Ref<EntryValue>, Ref<RootMark>]>,
+        ]];
+        no_under_other [NoUnderOther] on [Link] needs [
+            At<LinkTag, List![OwnKey<u32>, Ref<LinkValue>, Ref<PathMark>]>
+        ];
+        no_under_cap [NoUnderCap] on [Link] needs [List![
+            Cap<ReadBoth>,
+            Clock<StillClock>,
+            Wakes<()>,
+            Requests<NodeRequest<Conn, Conn>>,
+        ]];
+        // Plans without an Under: exclusive rows of the lend point's route.
+        no_under_mut [NoUnderMut] on [Link] needs [List![
+            Mut<RootMark>,
+            Ref<PathMark>,
+            Mut<LinkNote>,
+            OwnKey<u32>,
+            OwnAddress,
+        ]];
+        // An exclusive borrow of the root through an At.
+        at_root_mut [AtRootMut] on [Link] needs [List![
+            Mut<LinkNote>,
+            At<RootMark, Mut<RootMark>>,
+        ]];
+        // Exclusive borrows through an At that selects another node.
+        at_entry_mut [AtEntryMut] on [Link] needs [
+            At<EntryValue, List![OwnKey<u32>, Mut<EntryValue>, Ref<RootMark>]>
+        ];
+        at_other_link_mut [AtOtherLinkMut] on [Link] needs [
+            At<LinkTag, List![Mut<LinkValue>, Ref<PathMark>, OwnKey<u32>, OwnAddress<KeyAddress<Conn, Link>>]>
+        ];
+        at_own_link_mut [AtOwnLinkMut] on [Link] needs [
+            At<LinkValue, List![Mut<LinkValue>, Mut<LinkNote>, OwnKey<u32>]>
+        ];
+        // An exclusive At next to other rows of the lend point's route.
+        at_mut_beside [AtMutBeside] on [Link] needs [List![
+            Mut<LinkNote>,
+            At<EntryValue, Mut<EntryValue>>,
+        ]];
+        at_mut_then_under [AtMutThenUnder] on [Link] needs [List![
+            At<EntryValue, Mut<EntryValue>>,
+            Under<RootMark, Ref<LinkValue>>,
+        ]];
+        under_then_at_mut [UnderThenAtMut] on [Link] needs [List![
+            Under<RootMark, Ref<LinkValue>>,
+            At<EntryValue, Mut<EntryValue>>,
+        ]];
+        // An At in an Under member that writes the member.
+        write_at_member [WriteAtMember] on [Conn] needs [
+            Under<RootMark, At<LinkValue, Cap<BumpRoot>>>
+        ];
+        write_at_member_owned [WriteAtMemberOwned] on [Conn] needs [List![
+            Mut<Report>,
+            Under<RootMark, List![
+                Ref<LinkTag>,
+                At<LinkValue, List![
+                    OwnKey<u32>,
+                    OwnAddress<KeyAddress<Conn, Link>>,
+                    Mut<LinkValue>,
+                    Ref<LinkNote>,
+                    Ref<RootMark>,
+                ]>,
+            ]>,
+        ]];
+        write_at_other_member [WriteAtOtherMember] on [Conn] needs [
+            Under<RootMark, At<LinkTag, Mut<LinkValue>>>
+        ];
         // Exclusive, from each member.
         write_member_entry_address [WriteMemberEntryAddress] on [Conn] needs [List![
             Mut<Report>,
