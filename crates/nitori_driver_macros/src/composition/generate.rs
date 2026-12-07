@@ -392,7 +392,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
             #vis struct #plan;
         });
         if needs.is_empty_list() {
-            helpers.push(empty_binding(model, index, &marker, &base));
+            helpers.push(empty_binding(model, index, &marker));
         } else if advanced::uses_tree(model, index, &needs) {
             helpers.extend(batch.expand(|| {
                 advanced::binding(model, answers, index, &needs, &base, &quote!(#marker))
@@ -414,7 +414,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
         let needs = answer(model, answers, call, NeedsFor::Call(kind))?;
         let base = quote!(<#call as #DriverCrate::call::CallKind<#q, #kind>>::Needs);
         if needs.is_empty_list() {
-            helpers.push(empty_binding(model, index, call, &base));
+            helpers.push(empty_binding(model, index, call));
         } else if advanced::uses_tree(model, index, &needs) {
             helpers.extend(batch.expand(|| {
                 advanced::binding(model, answers, index, &needs, &base, &quote!(#call))
@@ -438,7 +438,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
         let base =
             quote!(<#handler as #DriverCrate::request::HandleRequest<#kind, #priority>>::Needs);
         if needs.is_empty_list() {
-            helpers.push(empty_binding(model, index, handler, &base));
+            helpers.push(empty_binding(model, index, handler));
         } else if advanced::uses_tree(model, index, &needs) {
             helpers.extend(batch.expand(|| {
                 advanced::binding(model, answers, index, &needs, &base, &quote!(#handler))
@@ -526,25 +526,32 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
     })
 }
 
-fn empty_binding(
-    model: &Model<'_>,
-    index: usize,
-    marker: &Type,
-    base: &TokenStream,
-) -> TokenStream {
+fn empty_binding(model: &Model<'_>, index: usize, marker: &Type) -> TokenStream {
     let q = &model.composition.target;
     let decl_trail = model.composition.impl_decl_trail();
-    let where_clause = model.composition.where_clause();
+    let where_preds = model.composition.where_preds();
     let kind = &model.nodes[index].view.kind;
+    // Compile cost: the impl is generic over the needs and its signature does not
+    // name the component's `Needs` projection. A projection in the impl header and in
+    // `bind`'s signature is normalized again in every impl's own parameter
+    // environment (header, signature comparison, well-formedness), so it cannot be
+    // shared between impls. "The needs are empty" is proved once where the marker
+    // is used, through the where clause below.
     quote! {
-        impl<#decl_trail> #DriverCrate::call::BindLoan<#q, #kind, #base> for #marker #where_clause {
+        impl<#decl_trail __N> #DriverCrate::call::BindLoan<#q, #kind, __N> for #marker
+        where
+            #where_preds
+            __N: #DriverCrate::need::Need,
+            for<'a> #DriverCrate::nitori_hetero::list::List0:
+                #DriverCrate::need::LoanValues<#DriverCrate::need::View<'a, __N, #DriverCrate::need::EmptyPos>>,
+        {
             fn bind<R>(
                 root: #DriverCrate::call::RootMut<'_, #q>,
                 at: &#DriverCrate::structure::KeyAddress<#DriverCrate::call::RootOf<#q>, #kind>,
                 _: &mut #DriverCrate::call::ContextOf<#q>,
-                f: impl for<'a> FnOnce(#DriverCrate::need::View<'a, #base, #DriverCrate::need::EmptyPos>) -> R,
+                f: impl for<'a> FnOnce(#DriverCrate::need::View<'a, __N, #DriverCrate::need::EmptyPos>) -> R,
             ) -> ::core::option::Option<R> {
-                #DriverCrate::call::bind_empty_loan::<#q, #kind, #base, R>(root, at, f)
+                #DriverCrate::call::bind_empty_loan::<#q, #kind, __N, R>(root, at, f)
             }
         }
     }
