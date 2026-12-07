@@ -1,9 +1,11 @@
 # nitori_call
 
-`nitori_call` runs operations written as ordinary async functions on a
-resource that their caller lends for one poll at a time. An operation can await
-other operations and ordinary futures, yield items, and return a final value.
-It is experimental and requires the repository's pinned Rust nightly.
+`nitori_call` runs operations written as ordinary async functions that ask
+whoever polls them for what they work on. A request ends the poll in which it
+is made, and the answer comes with the next poll: usually a view, a borrow of
+the resource valid for that poll. An operation can await other operations and
+ordinary futures, yield items, and return a final value. It is experimental
+and requires the repository's pinned Rust nightly.
 
 It builds without the standard library, with `alloc`. The default `std`
 feature makes slots and accesses `Send`, checked against the thread polling
@@ -12,15 +14,105 @@ their call, and adds the executor of `std::sync::Mutex` and the receiver of
 is not `Send`, and neither is a call whose operation keeps one across an
 await.
 
-## Why calls?
+## Requests and answers
 
 A poll hands a future only a context with a waker, so a future holds what it
 works on, or its way to reach it, from the moment it is constructed. A call
-stores the operation but not what the operation works on: the code that polls
-the call lends it a view, a borrow of the resource valid for that poll. This
-addresses two problems.
+holds an operation but not what the operation works on, and each poll of the
+call may lend it a view or none:
 
-### Who holds a resource in one operation
+- When the operation uses the resource and a view is at hand, the access runs
+  in place, within the same poll.
+- Without a view, the access asks for one: the poll ends with
+  `CallPoll::NeedsView`, and the caller answers by polling again with a view.
+- `yield` hands out an item and ends the poll; the next poll continues after
+  it.
+- At a release point, `io.release_view().await`, an operation lent a
+  releasable view offers it back: the poll ends with `CallPoll::Releasable`,
+  and the next poll, without the view or with the same one, tells whether it
+  was released.
+- Waiting for anything else is an ordinary `Pending`.
+
+```rust
+#![feature(impl_trait_in_assoc_type)]
+use nitori_call::{Call, CallPoll, Direct, Lend, Receiver, ReceiverAccess, call};
+use nitori_io::prelude::*;
+use std::{
+    pin::{Pin, pin},
+    task::{Context, Waker},
+};
+
+#[call]
+async fn first_byte<F: Read<Metadata = ()>, A: ReceiverAccess<Family = F>>(
+    io: &mut A,
+) -> Option<u8> {
+    let [byte] = io.read_array::<1>().await.ok()?.value;
+    Some(byte)
+}
+
+fn main() {
+    let mut input = b"ab".as_slice();
+    let mut call = pin!(Call::<Direct<&[u8]>, _>::new(FirstByte::new()));
+    let mut cx = Context::from_waker(Waker::noop());
+
+    // Polled without a view, the operation asks for one.
+    let poll = call.as_mut().poll_return_with(None, &mut cx);
+    assert!(matches!(poll, CallPoll::NeedsView));
+
+    // The next poll answers with a view of the input.
+    let mut view = pin!(Pin::new(&mut input).view());
+    let poll = call.as_mut().poll_return_with(Some(Lend::Fixed(view.as_mut())), &mut cx);
+    assert!(matches!(poll, CallPoll::Ready(Some(b'a'))));
+}
+```
+
+Code rarely polls a call by hand. An executor does it (see
+[Executors](#executors)), and decides how each poll obtains its views: a
+buffer in memory lends a view on every poll, a reference to a mutex locks at
+the first access of a poll and unlocks when the poll ends, and a driver that
+owns the state of a whole connection lends every view on every poll. The
+operation is the same in each case.
+
+### Relation to effect handlers
+
+Readers who know algebraic effects and effect handlers, as in OCaml 5, Koka or
+Effekt, can read a call as a restricted form of them built on `poll`. The
+design did not start from effect handlers; the correspondence was noticed after
+it was built, so the names here are its own.
+
+| Effect handlers | `nitori_call` |
+| --- | --- |
+| Performing an operation | Accessing a view: in place with a view at hand, `CallPoll::NeedsView` without one |
+| A handler | An executor, which decides how each poll obtains its views |
+| Resuming the continuation with an answer | Polling the call again with the view |
+| The continuation | The suspended call, the state machine the compiler generated for the operation |
+| A generator effect | `yield` in `#[call(yields = T)]`: `poll_with` hands out each item, `poll_return_with` discards it and continues at once |
+| Effect types in a signature | Capability bounds on families, such as `A: ReceiverAccess<Family = F>` with `F: Read` |
+| Capabilities passed as arguments, as in Effekt | Slots and accesses passed to the operation, which their brand keeps inside the call |
+
+The differences follow from building on futures:
+
+- Whoever polls the call answers its requests; they are not looked up along
+  the stack. Futures in between, such as `FuturesUnordered` or `join!`, pass
+  them on.
+- A call resumes at most once per suspension, since a future cannot be cloned.
+  Dropping the call cancels its operation.
+- The executor supplies the resource; what a capability method does is defined
+  on its family. Receivers of one family share its capabilities and differ in
+  how they obtain the view.
+- Suspensions and items go past the executor: `Pending` to the task's waker,
+  items to the reader of the execution. Each poll still returns through the
+  executor, so an acquisition lasts from the first access after a suspension
+  until the poll ends: the next `Pending`, item or release point.
+- A request says which receiver needs a view (`views_needed`), not what the
+  operation will do with it, so an executor cannot, for example, choose a read
+  lock for an operation that only reads.
+
+## Uses of calls
+
+### One acquisition for each poll
+
+Calls were designed for this case.
 
 Consider a buffer shared with the task that delivers bytes into it, such as the
 receive buffer of a QUIC stream implemented in user space, and a reader of
@@ -202,7 +294,12 @@ A `LentCall` never waits for a view, so its operation sees the waker the call
 is polled with. A driver can therefore give each call a waker of its own and
 poll only the calls whose events woke them.
 
-## Read a length-prefixed record
+This use was found after the design: a QUIC connection, whose sending,
+receiving and timers all borrow the connection state, turned out to fit it.
+[`nitori_driver`](../nitori_driver/README.md) builds a driver for the state of
+one connection on it.
+
+### One operation on different resources
 
 The following operation reads a one-byte length and appends exactly that
 payload. It uses the `nitori_io` capabilities, so the same code works with a
@@ -244,7 +341,10 @@ fn main() {
 }
 ```
 
-The first parameter is the access, `&mut A` with `A: ReceiverAccess<Family = F>`
+## Operations
+
+An operation is an async function with `#[call]`, as `read_record` above. Its
+first parameter is the access, `&mut A` with `A: ReceiverAccess<Family = F>`
 or `&mut impl ReceiverAccess<Family = F>`, where the type parameter `F` is
 bounded by the capabilities the operation needs; the operation is defined for
 every family with those bounds. The output and the items can then write an
