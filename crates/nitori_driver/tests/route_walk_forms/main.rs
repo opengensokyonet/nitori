@@ -19,6 +19,7 @@ mod missing_lend;
 mod missing_target;
 mod nested;
 mod no_under;
+mod owned_at_lend;
 mod tails;
 mod write_at;
 
@@ -534,6 +535,23 @@ composition! {
         at_mut_beside [AtMutBeside] on [Link] needs [List![
             Mut<LinkNote>,
             At<EntryValue, Mut<EntryValue>>,
+        ]];
+        // Owned values of the lend point (or of its ancestors) next to an
+        // exclusive At whose target takes the descent.
+        at_own_key_mut [AtOwnKeyMut] on [Link] needs [List![
+            OwnKey<u32>,
+            At<EntryValue, Mut<EntryValue>>,
+        ]];
+        waker_at_path [WakerAtPath] on [Link] needs [List![
+            WakerOf<PathMark>,
+            At<PathMark, Mut<PathMark>>,
+        ]];
+        own_many_mut [OwnManyMut] on [Link] needs [List![
+            OwnKey<u32>,
+            OwnAddress,
+            WakerOf<LinkNote>,
+            WakerOf<PathMark>,
+            Mut<LinkNote>,
         ]];
         at_mut_then_under [AtMutThenUnder] on [Link] needs [List![
             At<EntryValue, Mut<EntryValue>>,

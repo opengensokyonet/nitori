@@ -104,7 +104,11 @@ struct Descent {
 
 pub(super) struct Exclusive<'m, 'a> {
     pub(super) c: Common<'m, 'a>,
-    /// Kinds from the root to the lend point.
+    /// The lend point's kind. `chain` ends at it until an exclusive `At`
+    /// takes the descent to its target.
+    origin: usize,
+    /// Kinds from the root to the lend point, or to the target of the
+    /// exclusive `At` that took the descent.
     chain: Vec<usize>,
     /// Statements before the loan takes the root.
     early: Vec<TokenStream>,
@@ -136,6 +140,7 @@ impl<'m, 'a> Exclusive<'m, 'a> {
         let chain = chain_to(c.model, origin);
         Self {
             c,
+            origin,
             chain,
             early: Vec::new(),
             columns: BTreeMap::new(),
@@ -166,7 +171,7 @@ impl<'m, 'a> Exclusive<'m, 'a> {
                     format_ident!("_lend_node_{kind}"),
                     format_ident!("_lend_key_{kind}"),
                 );
-                if self.chain.last() != Some(&kind) {
+                if kind != self.origin {
                     let (node, key) = &found;
                     let descend = self.descend_to(kind);
                     self.early.push(quote!(let (#node, #key, _) = #descend;));
@@ -195,10 +200,7 @@ impl<'m, 'a> Exclusive<'m, 'a> {
     /// owned values read the lend point's node, the descent that finds it
     /// is the check.
     fn lend_descent(&self) -> TokenStream {
-        let lend = *self
-            .chain
-            .last()
-            .expect("the lend point's route has the root");
+        let lend = self.origin;
         match self.lend_nodes.get(&lend) {
             Some((node, key)) => {
                 let descend = self.descend_to(lend);

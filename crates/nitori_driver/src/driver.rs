@@ -430,8 +430,9 @@ impl<T> ProjectionVec<T> {
         }
     }
 
-    /// Appends the element `make` builds, in traversal order. The element is
-    /// built where it is stored when the collection is empty.
+    /// Appends the element `make` builds, in traversal order. Building it in
+    /// the call lets the compiler construct it in its slot instead of
+    /// moving a finished value; this is an optimization, not a guarantee.
     #[inline]
     pub fn push_with(&mut self, make: impl FnOnce() -> T) {
         match &mut self.0 {
@@ -441,7 +442,7 @@ impl<T> ProjectionVec<T> {
         }
     }
 
-    /// Maps every element in place of the collection, keeping the order.
+    /// Maps every element into a new collection, keeping the order.
     #[inline]
     pub fn map<U>(self, mut f: impl FnMut(T) -> U) -> ProjectionVec<U> {
         ProjectionVec(match self.0 {
