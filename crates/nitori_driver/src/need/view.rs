@@ -449,8 +449,6 @@ pub struct Below<S, Tail>(PhantomData<fn() -> (S, Tail)>);
 /// The keys and output shape for a plan's route from an anchor to its members.
 #[doc(hidden)]
 pub trait MemberRoute {
-    /// Whether at least one edge keeps keyed members.
-    const HAS_KEYS: bool;
     /// Forms the output of a fixed path with at most one member.
     fn from_single<'t, V>(value: Option<V>) -> <Self::Shape as Shape>::Out<'t, V>;
     /// The keys of the route in anchor-to-member order, skipping unkeyed edges.
@@ -471,8 +469,6 @@ pub trait MemberRoute {
 }
 
 impl MemberRoute for Here {
-    const HAS_KEYS: bool = false;
-
     fn from_single<'t, V>(value: Option<V>) -> <Self::Shape as Shape>::Out<'t, V> {
         SingleView::new(value.expect("the zero-edge route selects its anchor"))
     }
@@ -505,8 +501,6 @@ impl MemberRoute for Here {
 }
 
 impl<S: MemberEdge<Tail>, Tail: MemberRoute> MemberRoute for Below<S, Tail> {
-    const HAS_KEYS: bool = Self::Keys::HAS_KEYS;
-
     fn from_single<'t, V>(value: Option<V>) -> <Self::Shape as Shape>::Out<'t, V> {
         Self::Keys::from_single(value)
     }
@@ -565,8 +559,6 @@ where
 /// A canonical list of the keys on a route below an anchor.
 #[doc(hidden)]
 pub trait MemberKeys: List {
-    /// Whether the route contains keys.
-    const HAS_KEYS: bool = true;
     /// Forms the output of a fixed path, after the generated plan checks the shape.
     fn from_single<'t, V>(_: Option<V>) -> <Self::Shape as Shape>::Out<'t, V> {
         unreachable!("a keyed path must use its keyed projection")
@@ -587,8 +579,6 @@ pub trait MemberKeys: List {
 }
 
 impl MemberKeys for List0 {
-    const HAS_KEYS: bool = false;
-
     type Shape = Optional;
 
     fn from_single<'t, V>(value: Option<V>) -> <Self::Shape as Shape>::Out<'t, V> {

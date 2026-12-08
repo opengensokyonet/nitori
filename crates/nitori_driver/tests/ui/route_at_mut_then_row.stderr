@@ -1,0 +1,5 @@
+error: an `At` that borrows exclusively cannot be requested together with components of the lend point's route, an `Under`, or an `At` on another node; request it in a separate need
+ --> tests/ui/route_at_mut_then_row.rs:7:71
+  |
+7 |     run [Run] on [Link] needs [List![At<EntryValue, Mut<EntryValue>>, Ref<LinkNote>]];
+  |                                                                       ^^^^^^^^^^^^^

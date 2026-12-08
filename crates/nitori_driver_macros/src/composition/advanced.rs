@@ -290,7 +290,7 @@ fn project_needs(
 /// The error for a tree plan that the route generator does not cover: one
 /// for each reason, at the first need that holds the `At` or `Under` the
 /// reason is about.
-fn unsupported(needs: &Needs, reasons: &[route::Refusal]) -> Error {
+fn unsupported(needs: &Needs, reasons: &[route::Refused]) -> Error {
     fn holds(tokens: TokenStream, word: &str) -> bool {
         tokens.into_iter().any(|token| match token {
             proc_macro2::TokenTree::Ident(ident) => ident == word,
@@ -298,15 +298,27 @@ fn unsupported(needs: &Needs, reasons: &[route::Refusal]) -> Error {
             _ => false,
         })
     }
-    let mut errors = reasons.iter().map(|reason| {
-        let need = needs
-            .items
-            .iter()
-            .find(|need| holds(need.declared.to_token_stream(), reason.subject()))
+    let mut errors = reasons.iter().map(|refused| {
+        let reason = refused.reason;
+        let need = refused
+            .need
+            .and_then(|index| needs.items.get(index))
+            .or_else(|| {
+                needs
+                    .items
+                    .iter()
+                    .find(|need| holds(need.declared.to_token_stream(), reason.subject()))
+            })
             .or(needs.items.first());
         match need {
-            Some(need) => diagnostic(&need.declared, reason.message()),
-            None => Error::new(proc_macro2::Span::call_site(), reason.message()),
+            Some(need) => diagnostic(
+                &need.declared,
+                reason.message(refused.capability.as_deref()),
+            ),
+            None => Error::new(
+                proc_macro2::Span::call_site(),
+                reason.message(refused.capability.as_deref()),
+            ),
         }
     });
     let mut first = errors.next().expect("a refusal has a reason");

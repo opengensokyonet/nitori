@@ -1,5 +1,5 @@
 error: this combination of `Under` needs that borrow exclusively is not supported: their member routes part below a shared node more than once, or beside an `Under` anchored at that node; request some of the `Under` needs separately
- --> tests/ui/route_three_member_parting.rs:7:38
+ --> tests/ui/route_three_member_parting.rs:7:71
   |
 7 |     run [Run] on [Conn] needs [List![Under<RootMark, Mut<LinkValue>>, Under<RootMark, Mut<TailValue>>, Under<RootMark, Mut<StampValue...
-  |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |                                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

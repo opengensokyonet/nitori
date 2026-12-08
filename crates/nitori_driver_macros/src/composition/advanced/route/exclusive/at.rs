@@ -104,6 +104,7 @@ impl Exclusive<'_, '_> {
                     label.clone(),
                     first,
                     node.clone(),
+                    self.c.need,
                 ));
                 node
             }
@@ -127,9 +128,11 @@ impl Exclusive<'_, '_> {
         let exclusive = need.is_exclusive();
         let below =
             target != member && chain_to(model, target).get(depth(model, member)) == Some(&member);
-        if exclusive && target != member && !below {
-            return self.c.refuse(Refusal::AtOutsideMember);
-        }
+        assert!(
+            !exclusive || target == member || below,
+            "invariant: resolve's `check_scope` keeps the target of an At that borrows \
+             exclusively inside every enclosing Under member"
+        );
         let selected = format_ident!("_selected");
         let Some(current) = &mut self.current else {
             unreachable!("a member place belongs to an Under")

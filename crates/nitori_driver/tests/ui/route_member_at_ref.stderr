@@ -1,4 +1,4 @@
-error: inside an `Under`, an `At` combined with an exclusive borrow must select the member itself or a node below it; an `At` that selects another node cannot read it here, so request it outside the `Under`
+error: inside an `Under` of needs that borrow exclusively, an `At` can read only root components, or the components of the member and of the node it selects when it borrows them exclusively itself; request this `At` in a separate need
  --> tests/ui/route_member_at_ref.rs:7:51
   |
 7 |     run [Run] on [Conn] needs [List![Mut<Report>, Under<RootMark, At<LinkTag, Ref<LinkNote>>>]];

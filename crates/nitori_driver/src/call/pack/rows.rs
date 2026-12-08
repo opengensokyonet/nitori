@@ -4,7 +4,7 @@ use nitori_hetero::list::{FullList, List, List0, List1, List2, List3, List4, Lis
 
 use super::{Composition, Desc, EmptyTable, KindList, KindOps, NoKindPos, TableOf};
 
-/// Operations and references to the matching table fields, by segment.
+/// Operations and the owned table storage of the rows, by segment.
 pub trait PackRows<Q: Composition, Kinds: KindList<Q>> {
     /// The first kind's operations.
     type Head: KindOps<Q, Kinds::Head>;

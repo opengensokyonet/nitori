@@ -25,6 +25,8 @@ mod shared;
 
 use crate::composition::driver_crate::DriverCrate;
 
+use std::rc::Rc;
+
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 
@@ -40,11 +42,13 @@ pub(super) fn projection(
     origin: usize,
     plan: &Plan<'_>,
     marker: &TokenStream,
-) -> Result<TokenStream, Vec<Refusal>> {
+) -> Result<TokenStream, Vec<Refused>> {
     let common = Common {
         model,
         marker,
         reasons: Vec::new(),
+        need: None,
+        capability: None,
         fresh: 0,
     };
     let (body, reasons) = if plan.needs.iter().any(Selection::is_exclusive) {
@@ -63,6 +67,17 @@ pub(super) fn projection(
     }
 }
 
+/// A [`Refusal`] and the top-level need of the plan that causes it, when one
+/// does: the need being generated, or the later of the needs that conflict.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct Refused {
+    pub(super) reason: Refusal,
+    pub(super) need: Option<usize>,
+    /// The innermost capability (`Cap`) whose needs the plan was expanding
+    /// when the refusal was recorded.
+    pub(super) capability: Option<Rc<str>>,
+}
+
 /// Why the generators do not cover a plan. The documentation of each variant
 /// gives the internal reason it stands for; [`Refusal::message`] is what the
 /// user reads.
@@ -76,8 +91,6 @@ pub(super) enum Refusal {
     PartedMemberAddress,
     /// "Under leaf outside its member kind".
     LeafOutsideMember,
-    /// "OwnKey outside its member kind".
-    KeyOutsideMember,
     /// "nested At".
     NestedAt,
     /// "nested Under in an At".
@@ -97,8 +110,9 @@ pub(super) enum Refusal {
     /// "Mut with At ref" at the lend point: an At row on the first edge of
     /// the lend point's route.
     AtRowOnLendRoute,
-    /// "Mut with At ref" in an Under member: an At that does not select the
-    /// member or a node below it.
+    /// "Mut with At ref" in an Under member: a component row that an At in the
+    /// member reads, beside exclusive borrows, other than a root row or the
+    /// row of a node the At borrows exclusively.
     AtOutsideMember,
     /// "Mut in At beside other rows".
     AtMutBesideRows,
@@ -106,10 +120,6 @@ pub(super) enum Refusal {
     MemberChildrenTwice,
     /// "Mut with an Under on a node a walk passes".
     UnderOnPassedNode,
-    /// "component off the lend route".
-    ComponentOffRoute,
-    /// "anchor off the lend route".
-    AnchorOffRoute,
 }
 
 impl Refusal {
@@ -125,8 +135,27 @@ impl Refusal {
         }
     }
 
-    /// The compile error text for the user.
-    pub(super) fn message(self) -> &'static str {
+    /// The compile error text for the user. `capability` is the capability
+    /// (`Cap`) whose needs the refused need belongs to, when it does.
+    pub(super) fn message(self, capability: Option<&str>) -> String {
+        let Some(capability) = capability else {
+            return self.general().to_owned();
+        };
+        match self {
+            Self::LeafOutsideMember => format!(
+                "inside an `Under`, a component need must belong to the member kind the `Under` \
+                 selects, but the needs of the capability `{capability}` requested in this \
+                 `Under` read a component of another kind; request the capability outside the \
+                 `Under`, or use a capability whose needs stay on the member"
+            ),
+            _ => format!(
+                "{}; the unsupported need is part of the needs of the capability `{capability}`",
+                self.general()
+            ),
+        }
+    }
+
+    fn general(self) -> &'static str {
         match self {
             Self::PartingRoutes => {
                 "this combination of `Under` needs that borrow exclusively is not supported: their \
@@ -140,10 +169,6 @@ impl Refusal {
             Self::LeafOutsideMember => {
                 "inside an `Under`, a component need must belong to the member kind the `Under` \
                  selects; request a component of another kind outside the `Under`"
-            }
-            Self::KeyOutsideMember => {
-                "inside an `Under`, `OwnKey` must be the key of the member kind the `Under` \
-                 selects; request other keys outside the `Under`"
             }
             Self::NestedAt => {
                 "an `At` cannot be nested in this position; select the final node with a single \
@@ -188,9 +213,9 @@ impl Refusal {
                  name the node that is borrowed exclusively; request the `At` in a separate need"
             }
             Self::AtOutsideMember => {
-                "inside an `Under`, an `At` combined with an exclusive borrow must select the \
-                 member itself or a node below it; an `At` that selects another node cannot \
-                 read it here, so request it outside the `Under`"
+                "inside an `Under` of needs that borrow exclusively, an `At` can read only root \
+                 components, or the components of the member and of the node it selects when it \
+                 borrows them exclusively itself; request this `At` in a separate need"
             }
             Self::AtMutBesideRows => {
                 "an `At` that borrows exclusively cannot be requested together with components \
@@ -206,14 +231,6 @@ impl Refusal {
                 "an `Under` that borrows exclusively cannot be anchored on a node that the route \
                  of another `Under` passes through below its own anchor; request one of them \
                  separately"
-            }
-            Self::ComponentOffRoute => {
-                "a component need outside `Under` and `At` must belong to the lend point or one \
-                 of its ancestors"
-            }
-            Self::AnchorOffRoute => {
-                "the anchor of an `Under` that borrows exclusively must be the lend point or one \
-                 of its ancestors"
             }
         }
     }
@@ -275,15 +292,34 @@ struct Common<'m, 'a> {
     marker: &'m TokenStream,
     /// Why the plan is not covered, one entry for each kind of reason. An
     /// empty list means the generated body is complete.
-    reasons: Vec<Refusal>,
+    reasons: Vec<Refused>,
+    /// The top-level need being generated.
+    need: Option<usize>,
+    /// The capability whose needs are being generated.
+    capability: Option<Rc<str>>,
     fresh: usize,
 }
 
 impl Common<'_, '_> {
     /// Records that the plan is not covered; the value is a placeholder.
     fn refuse(&mut self, reason: Refusal) -> TokenStream {
-        if !self.reasons.contains(&reason) {
-            self.reasons.push(reason);
+        self.refuse_at(reason, self.need)
+    }
+
+    /// Records that the plan is not covered because of the top-level need
+    /// `need`.
+    fn refuse_at(&mut self, reason: Refusal, need: Option<usize>) -> TokenStream {
+        let capability = self.capability.clone();
+        self.record(Refused {
+            reason,
+            need,
+            capability,
+        })
+    }
+
+    fn record(&mut self, refused: Refused) -> TokenStream {
+        if !self.reasons.contains(&refused) {
+            self.reasons.push(refused);
         }
         quote!(())
     }

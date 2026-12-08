@@ -48,6 +48,7 @@ impl Exclusive<'_, '_> {
             let fork_depth = depth(model, fork_kind);
             let (level, first, anchor) = (cluster[0].level, cluster[0].first, cluster[0].anchor);
             let trunk = self.groups.len();
+            let latest = cluster.iter().filter_map(|group| group.need).max();
             let mut unders = Vec::new();
             let mut forks: Vec<Group> = Vec::new();
             for group in cluster {
@@ -57,14 +58,14 @@ impl Exclusive<'_, '_> {
                 }
                 let below = chain_to(model, group.member)[fork_depth + 1];
                 if forks.iter().any(|fork| fork.first == below) {
-                    self.c.refuse(Refusal::PartingRoutes);
+                    self.c.refuse_at(Refusal::PartingRoutes, group.need);
                 }
                 if group
                     .unders
                     .iter()
                     .any(|under| under.address || !under.early.is_empty())
                 {
-                    self.c.refuse(Refusal::PartedMemberAddress);
+                    self.c.refuse_at(Refusal::PartedMemberAddress, group.need);
                 }
                 forks.push(Group {
                     level: fork_depth,
@@ -74,6 +75,7 @@ impl Exclusive<'_, '_> {
                     unders: group.unders,
                     origin: group.origin,
                     trunk: Some(trunk),
+                    need: group.need,
                 });
             }
             self.groups.push(Group {
@@ -84,6 +86,7 @@ impl Exclusive<'_, '_> {
                 unders,
                 origin: anchor,
                 trunk: None,
+                need: latest,
             });
             self.groups.extend(forks);
         }

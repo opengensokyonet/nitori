@@ -89,10 +89,14 @@ impl Exclusive<'_, '_> {
             level > group.level && level <= member_depth && ancestry[level] != column.kind
         });
         if off_route {
-            self.c.refuse(Refusal::RowsBelowMember);
+            self.c
+                .refuse_at(Refusal::RowsBelowMember, self.groups[index].need);
         }
         if passed || !(deeper.is_empty() || member_on_route) {
-            self.c.refuse(Refusal::UnderOnPassedNode);
+            {
+                let need = self.latest_need(deeper);
+                self.c.refuse_at(Refusal::UnderOnPassedNode, need);
+            }
             return member_depth;
         }
         let forks = self.fork_subs(index);
@@ -100,7 +104,10 @@ impl Exclusive<'_, '_> {
             at_member
         } else {
             if !at_member.is_empty() {
-                self.c.refuse(Refusal::PartingRoutes);
+                {
+                    let need = self.latest_need(&at_member);
+                    self.c.refuse_at(Refusal::PartingRoutes, need);
+                }
             }
             forks
         };
@@ -108,7 +115,10 @@ impl Exclusive<'_, '_> {
             Some(&inner) => self.reach(inner, &below),
             None => {
                 if !below.is_empty() {
-                    self.c.refuse(Refusal::UnderOnPassedNode);
+                    {
+                        let need = self.latest_need(&below);
+                        self.c.refuse_at(Refusal::UnderOnPassedNode, need);
+                    }
                 }
                 member_depth
             }
@@ -128,7 +138,7 @@ impl Exclusive<'_, '_> {
                     || group.unders.iter().any(|under| under.above.is_some())
                     || (through == Some(index) && !deeper.is_empty()))
             {
-                self.c.refuse(Refusal::MemberChildrenTwice);
+                self.c.refuse_at(Refusal::MemberChildrenTwice, group.need);
             }
             let mut firsts = group
                 .unders
@@ -142,9 +152,17 @@ impl Exclusive<'_, '_> {
                 || deeper.contains(&index)
                 || (through == Some(index) && !deeper.is_empty());
             if inside || firsts.any(|other| other != first) {
-                self.c.refuse(Refusal::UnderAnchoredAbove);
+                self.c.refuse_at(Refusal::UnderAnchoredAbove, group.need);
             }
         }
+    }
+
+    /// The latest top-level need that put an Under in one of `groups`.
+    pub(super) fn latest_need(&self, groups: &[usize]) -> Option<usize> {
+        groups
+            .iter()
+            .filter_map(|&index| self.groups[index].need)
+            .max()
     }
 
     /// Splits the child stores of a node into one variable for each of the

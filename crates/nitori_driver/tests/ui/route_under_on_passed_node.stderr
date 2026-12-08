@@ -1,5 +1,5 @@
 error: an `Under` that borrows exclusively cannot be anchored on a node that the route of another `Under` passes through below its own anchor; request one of them separately
- --> tests/ui/route_under_on_passed_node.rs:7:38
+ --> tests/ui/route_under_on_passed_node.rs:7:71
   |
 7 |     run [Run] on [Path] needs [List![Under<RootMark, Mut<LinkValue>>, Under<PathMark, Mut<StampValue>>]];
-  |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |                                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

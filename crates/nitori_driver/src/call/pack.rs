@@ -199,11 +199,11 @@ pub trait KindVisit<Q: Composition> {
     fn visit<D: KindDesc<Q>, O: KindOps<Q, D>>(self, table: &mut TableOf<Q, D, O>) -> Self::Out;
 }
 
-mod named_tables;
+mod list_pack;
 mod rows;
 
-pub use named_tables::{
-    EmptyTable, HandleRequests, ListPack, PackTables, handle_named_request, pack_tables,
+pub use list_pack::{
+    EmptyTable, HandleRequests, ListPack, PackTables, handle_kind_request, pack_tables,
 };
 pub use rows::PackRows;
 
@@ -211,7 +211,8 @@ pub use rows::PackRows;
 pub trait PackList<Q: Composition, L: KindList<Q>> {
     /// The table rows, in kind order.
     type Rows: PackRows<Q, L>;
-    /// The generated tables, one named field per kind.
+    /// The tables: the rows' owned storage, and the empty table the pack
+    /// ends with.
     type Tables: 'static;
     /// Every table, empty.
     fn tables() -> Self::Tables;

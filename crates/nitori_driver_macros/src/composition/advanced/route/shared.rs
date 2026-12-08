@@ -99,8 +99,13 @@ impl<'m, 'a> Shared<'m, 'a> {
         let values = plan
             .needs
             .iter()
-            .map(|need| self.value(need, &SharedPlace::Lend, &mut unused))
+            .enumerate()
+            .map(|(index, need)| {
+                self.c.need = Some(index);
+                self.value(need, &SharedPlace::Lend, &mut unused)
+            })
             .collect::<Vec<_>>();
+        self.c.need = None;
         let values = list_value(values);
         let contexts = emit_contexts(self.c.model, &needed_contexts(&plan.needs));
         // Without selectors, nothing runs before the prelude but the
@@ -259,9 +264,10 @@ impl<'m, 'a> Shared<'m, 'a> {
                     anchor_key,
                     ..
                 } => {
-                    if kind != member {
-                        return self.c.refuse(Refusal::KeyOutsideMember);
-                    }
+                    assert!(
+                        kind == member,
+                        "invariant: a key need inside an Under is resolved at the Under's member"
+                    );
                     if anchor == member {
                         key_value(&quote!(#anchor_key), ty)
                     } else {
@@ -291,7 +297,9 @@ impl<'m, 'a> Shared<'m, 'a> {
                 list_value(values)
             }
             Selection::Capability { ty, need } => {
+                let outer = self.c.capability.replace(ty.to_string().into());
                 let value = self.value(need, place, out);
+                self.c.capability = outer;
                 assemble(model, ty, need, value)
             }
             Selection::At {
@@ -580,6 +588,8 @@ pub(super) fn member_projection(
             model: c.model,
             marker: c.marker,
             reasons: Vec::new(),
+            need: c.need,
+            capability: c.capability.clone(),
             fresh: c.fresh,
         },
         usize::MAX,
@@ -594,8 +604,8 @@ pub(super) fn member_projection(
     let mut body = Vec::new();
     let value = shared.value(need, &place, &mut body);
     c.fresh = shared.c.fresh;
-    for reason in &shared.c.reasons {
-        c.refuse(*reason);
+    for refused in &shared.c.reasons {
+        c.record(refused.clone());
     }
     shared.c.reasons.is_empty().then_some((body, value))
 }

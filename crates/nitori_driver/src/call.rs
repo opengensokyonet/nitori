@@ -144,7 +144,7 @@ pub(crate) mod pack_at {
 #[doc(hidden)]
 pub mod __pack {
     pub use super::pack::{
-        EmptyTable, HandleRequests, ListPack, PackTables, handle_named_request, pack_tables,
+        EmptyTable, HandleRequests, ListPack, PackTables, handle_kind_request, pack_tables,
     };
     pub use super::{
         composition::new_root_data,

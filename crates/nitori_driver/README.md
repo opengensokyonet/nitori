@@ -27,8 +27,10 @@ and what each kind of node can be asked.
   component contributed by part `P`. Use `Under` to borrow from a subtree,
   `At` to select a lend point, and `SequentialNeeds` to borrow overlapping
   fields in separate steps.
-  Some combinations of exclusive borrows with `Under` and `At` are
-  rejected when the composition is expanded; their rustdoc lists them.
+  Some combinations of `Under` and `At` with each other and with
+  exclusive borrows are rejected when the composition is expanded, with
+  an error that names the form; the rustdoc of `Under` and `At` gives
+  typical examples.
 - `component`: a `Build` runs when the node is added. An ordinary
   component list builds each component in order. A share can also list
   `Constructors<List![One<A>, Group<B>]>` to run single and grouped

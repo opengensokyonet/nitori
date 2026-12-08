@@ -109,7 +109,7 @@ macro_rules! tables_segment {
                 undelivered: Option<UndeliveredReason>,
             ) {
                 match kind {
-                    $($index => handle_named_request::<Q, Desc<$kind>, $op>(
+                    $($index => handle_kind_request::<Q, Desc<$kind>, $op>(
                         core,
                         move |all| &mut tables(all).$index,
                         |requests| {
@@ -174,7 +174,7 @@ pub fn pack_tables<Q: Composition, P: PackList<Q, crate::call::KindsOf<Q>>>(
 }
 
 /// Delivers one request to the kind chosen by the dispatcher.
-pub fn handle_named_request<Q, D, O>(
+pub fn handle_kind_request<Q, D, O>(
     core: &mut Core<Q>,
     table: impl FnOnce(&mut Q::Tables) -> &mut TableOf<Q, D, O>,
     request: impl FnOnce(&mut Q::RequestBoxes) -> &mut RequestList<NodeRequest<RootOf<Q>, D::Kind>>,
@@ -240,7 +240,8 @@ macro_rules! __compose_kind_tables {
             [$first: $head] $([$field: $kind])*
         );
 
-        /// Positions proved for the kinds of this composition.
+        /// The namespace of the pack constructor of this composition; the
+        /// pack itself is the type `ListPack` the constructor returns.
         $vis struct $pack<P>(::core::marker::PhantomData<fn() -> P>);
 
         impl $pack<()> {

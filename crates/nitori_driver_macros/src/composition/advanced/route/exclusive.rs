@@ -66,6 +66,8 @@ struct Group {
     origin: usize,
     /// The group whose walk this one forks from, at that group's member.
     trunk: Option<usize>,
+    /// The latest top-level need that put an Under in the group.
+    need: Option<usize>,
 }
 
 struct UnderLoan {
@@ -117,7 +119,8 @@ pub(super) struct Exclusive<'m, 'a> {
     groups: Vec<Group>,
     /// Shared rows of At targets beside the lend point's route: selection,
     /// kind, label, the root's child kind above it, node variable.
-    at_loans: Vec<(Ident, usize, TokenStream, usize, Ident)>,
+    /// The top-level need that took them comes last.
+    at_loans: Vec<(Ident, usize, TokenStream, usize, Ident, Option<usize>)>,
     /// Needs of the member closure being generated.
     current: Option<UnderLoan>,
     descent: Option<Descent>,
@@ -218,13 +221,18 @@ impl<'m, 'a> Exclusive<'m, 'a> {
         match selection {
             Selection::Component(column, borrow) => match place {
                 ExclusivePlace::Lend | ExclusivePlace::AnchorMember => {
-                    if self.chain.get(depth(model, column.kind)) != Some(&column.kind) {
-                        return self.c.refuse(Refusal::ComponentOffRoute);
+                    // The descent to an At target replaces `chain`, so a row of
+                    // the lend point's route may be off it then.
+                    if column.kind != 0 && self.descent.is_some() {
+                        return self.c.refuse(Refusal::AtMutBesideRows);
                     }
+                    assert!(
+                        self.chain.get(depth(model, column.kind)) == Some(&column.kind),
+                        "invariant: without a descent, `chain` ends at the lend point, and the \
+                         component of a need resolved at the lend point (or at an Under anchor on \
+                         the chain, whose ancestors are on the chain) is on the chain of that node",
+                    );
                     if column.kind != 0 {
-                        if self.descent.is_some() {
-                            return self.c.refuse(Refusal::AtMutBesideRows);
-                        }
                         self.lend_rows = true;
                     }
                     self.columns.insert(*column, *borrow);
@@ -307,7 +315,9 @@ impl<'m, 'a> Exclusive<'m, 'a> {
                     ExclusivePlace::Member { member } if *kind == member => {
                         key_value(&quote!(_key), ty)
                     }
-                    ExclusivePlace::Member { .. } => self.c.refuse(Refusal::KeyOutsideMember),
+                    ExclusivePlace::Member { .. } => unreachable!(
+                        "invariant: a key need inside an Under is resolved at the Under's member"
+                    ),
                 }
             }
             Selection::Address(kind) => match place {
@@ -342,7 +352,9 @@ impl<'m, 'a> Exclusive<'m, 'a> {
                 list_value(values)
             }
             Selection::Capability { ty, need } => {
+                let outer = self.c.capability.replace(ty.to_string().into());
                 let value = self.value(need, place);
+                self.c.capability = outer;
                 assemble(model, ty, need, value)
             }
             Selection::At {
@@ -419,9 +431,11 @@ impl<'m, 'a> Exclusive<'m, 'a> {
         if self.descent.is_some() {
             return self.c.refuse(Refusal::AtMutBesideRows);
         }
-        if self.chain.get(level) != Some(&anchor) {
-            return self.c.refuse(Refusal::AnchorOffRoute);
-        }
+        assert!(
+            self.chain.get(level) == Some(&anchor),
+            "invariant: without a descent (refused above), `chain` ends at the lend point, and \
+             an Under anchor is found on the chain of the node the need is resolved at",
+        );
         if anchor == member {
             let value = self.value(need, ExclusivePlace::AnchorMember);
             let walk = walk();
@@ -451,7 +465,10 @@ impl<'m, 'a> Exclusive<'m, 'a> {
             .iter_mut()
             .find(|group| group.level == level && group.first == first && group.member == member)
         {
-            Some(group) => group.unders.push(loan),
+            Some(group) => {
+                group.unders.push(loan);
+                group.need = self.c.need;
+            }
             // Groups over one store with different members are merged into
             // a fork before generating.
             None => self.groups.push(Group {
@@ -462,6 +479,7 @@ impl<'m, 'a> Exclusive<'m, 'a> {
                 unders: vec![loan],
                 origin: anchor,
                 trunk: None,
+                need: self.c.need,
             }),
         }
         quote!(#name)
