@@ -4,7 +4,7 @@ use core::{cell::Cell, marker::PhantomData};
 
 use super::{Need, Pos};
 use crate::{
-    driver::context::{Deferral, DeferredList},
+    driver::context::{Deferral, DeferredList, DeferredRunnerNumber, PointNumber},
     id::{NumberValue, Numbered},
     react::{Deferred, ReactionPoint},
     structure::NodeIdent,
@@ -53,7 +53,7 @@ pub struct Deferring<'t, P> {
     /// The driver's list and the composition's runner of the reactions,
     /// or none when no reaction to `P` is declared at the node's kind and
     /// above it.
-    target: Option<(&'t Cell<DeferredList>, u32)>,
+    target: Option<(&'t Cell<DeferredList>, DeferredRunnerNumber)>,
     node: NodeIdent,
     point: PhantomData<fn() -> P>,
 }
@@ -68,7 +68,11 @@ impl<'t, P: DeferredPoint> Deferring<'t, P> {
     /// The handle for the node `node`, whose reactions to `P` the
     /// composition's runner `runner` runs; `None` when no reaction is
     /// declared.
-    pub(crate) fn new(list: &'t Cell<DeferredList>, node: NodeIdent, runner: Option<u32>) -> Self {
+    pub(crate) fn new(
+        list: &'t Cell<DeferredList>,
+        node: NodeIdent,
+        runner: Option<DeferredRunnerNumber>,
+    ) -> Self {
         Self {
             target: runner.map(|runner| (list, runner)),
             node,
@@ -83,11 +87,11 @@ impl<'t, P: DeferredPoint> Deferring<'t, P> {
             return;
         };
         let mut deferred = list.take();
-        deferred.record(Deferral::new(
-            <P::Number as NumberValue>::VALUE,
-            self.node,
+        deferred.record(Deferral {
+            point: PointNumber(<P::Number as NumberValue>::VALUE),
+            node: self.node,
             runner,
-        ));
+        });
         list.set(deferred);
     }
 }

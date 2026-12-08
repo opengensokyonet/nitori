@@ -344,12 +344,12 @@ impl FireRunners {
         let definition = quote! {
             #[allow(non_snake_case)]
             fn #name<'r #decl_lead>(
-                runner: u32,
+                runner: #DriverCrate::driver::DeferredRunnerNumber,
                 root: #DriverCrate::call::RootMut<'r, #q>,
                 at: #DriverCrate::structure::KeyRoute<#root>,
                 context: &'r mut #DriverCrate::call::ContextOf<#q>,
             ) #where_clause {
-                match runner {
+                match runner.get() {
                     #(#arms)*
                     // Invariant: a `Deferring` carries a number given above.
                     _ => {}

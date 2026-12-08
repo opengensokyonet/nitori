@@ -18,7 +18,7 @@ use crate::{
     component::{ArgsOf, PartList},
     driver::{
         ItemLimit, PollBudget,
-        context::{DriverContext, WakeList},
+        context::{DeferredRunnerNumber, DriverContext, WakeList},
     },
     need::LentClock,
     structure::{ChildAddresses, KeyRoute, KindFor, Node, NodeKind, RootBorrow},
@@ -85,7 +85,7 @@ pub trait Composition: 'static + Sized {
     /// [`composition!`](crate::composition!) when a need defers a point.
     #[doc(hidden)]
     fn run_deferred(
-        runner: u32,
+        runner: DeferredRunnerNumber,
         root: RootMut<'_, Self>,
         at: KeyRoute<RootOf<Self>>,
         context: &mut ContextOf<Self>,
@@ -288,7 +288,7 @@ macro_rules! __compose_registered {
             }
             $(
                 fn run_deferred(
-                    runner: u32,
+                    runner: $crate::driver::DeferredRunnerNumber,
                     root: $crate::call::RootMut<'_, Self>,
                     at: $crate::structure::KeyRoute<$root>,
                     context: &mut $crate::call::ContextOf<Self>,

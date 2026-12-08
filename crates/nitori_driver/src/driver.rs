@@ -75,6 +75,8 @@ pub(crate) use add::AddRefused;
 pub use budget::{ItemLimit, PollBudget, PollWork};
 #[doc(hidden)]
 pub use construction_plan::{BuildChild, BuildRoot};
+#[doc(hidden)]
+pub use context::DeferredRunnerNumber;
 pub use edit::{
     AddChildError, Edit, EditPos, HandlerFor, HandlerPos, NoChildError, ReplaceChildError,
     SerialsExhaustedError,

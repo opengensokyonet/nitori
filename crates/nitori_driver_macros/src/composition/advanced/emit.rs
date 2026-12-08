@@ -187,7 +187,9 @@ pub(super) fn deferring(
 ) -> TokenStream {
     let q = &model.composition.target;
     let runner = match runner {
-        Some(index) => quote!(::core::option::Option::Some(#index)),
+        Some(index) => quote!(::core::option::Option::Some(
+            #DriverCrate::driver::DeferredRunnerNumber::new(#index)
+        )),
         None => quote!(::core::option::Option::None),
     };
     quote!(#DriverCrate::driver::deferring::<#q, #point>(&_contexts, #source, #runner))

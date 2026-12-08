@@ -273,7 +273,7 @@ impl<Q: Composition> Core<Q> {
     /// point whose node ended. Forget them all after.
     fn run_deferred(&mut self) {
         while let Some(deferral) = self.cx.deferred.next() {
-            let node = deferral.node();
+            let node = deferral.node;
             let Some(kind) = self
                 .nodes
                 .live(node.number)
@@ -282,14 +282,25 @@ impl<Q: Composition> Core<Q> {
             else {
                 continue;
             };
-            let Some(route) = <Q::Pack as PackList<Q, KindsOf<Q>>>::visit(
+            let route = <Q::Pack as PackList<Q, KindsOf<Q>>>::visit(
                 &mut self.tables,
                 kind,
                 KeyRouteOf {
                     number: node.number,
                 },
             )
-            .flatten() else {
+            .flatten();
+            // Invariant: a node live in `nodes` with this serial has its
+            // kind in the pack and its entry in that kind's table: the
+            // driver adds the entry with the slot, and ends the node (entry
+            // and slot) within one operation, never across a run of
+            // deferred points. Skip it in a release build rather than run
+            // reactions at an unknown node.
+            debug_assert!(
+                route.is_some(),
+                "a live node is missing from the table of its kind"
+            );
+            let Some(route) = route else {
                 continue;
             };
             Q::run_deferred(

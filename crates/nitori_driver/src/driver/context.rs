@@ -20,39 +20,47 @@ pub struct DriverContext<C: MonotonicClock, P, Requests> {
     pub(crate) deferred: DeferredList,
 }
 
-/// A deferred point recorded at a node: the point's number, the node, and
-/// the composition's runner of the point's reactions at the node's kind.
+/// The number of a deferred point, read from its type-level number.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PointNumber(pub(crate) u64);
+
+/// The number the composition gave a runner of the reactions to a deferred
+/// point at one node kind.
+///
+/// Written by [`composition!`](crate::composition!): the numbers are made
+/// along with the dispatch that runs them, and the number is read back only
+/// there.
+#[doc(hidden)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct DeferredRunnerNumber(u32);
+impl DeferredRunnerNumber {
+    /// The runner numbered `number` by the composition.
+    #[must_use]
+    pub const fn new(number: u32) -> Self {
+        Self(number)
+    }
+    /// The number, to match against those the composition gave.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+/// A deferred point recorded at a node: the point, the node, and the
+/// composition's runner of the point's reactions at the node's kind.
 #[derive(Clone, Copy)]
 pub(crate) struct Deferral {
-    /// The point's type-level number, as a value.
-    pub(crate) point: u64,
-    /// The node's serial ([`NodeIdent`]).
-    pub(crate) serial: u64,
-    /// The node's number in the driver's table.
-    pub(crate) number: u32,
+    /// The point.
+    pub(crate) point: PointNumber,
+    /// The node it was recorded at.
+    pub(crate) node: NodeIdent,
     /// The runner, numbered by the composition.
-    pub(crate) runner: u32,
+    pub(crate) runner: DeferredRunnerNumber,
 }
 impl Deferral {
-    /// The point `point` at the node `node`, run by `runner`.
-    pub(crate) fn new(point: u64, node: NodeIdent, runner: u32) -> Self {
-        Self {
-            point,
-            serial: node.serial,
-            number: node.number,
-            runner,
-        }
-    }
-    /// The node it was recorded at.
-    pub(crate) fn node(&self) -> NodeIdent {
-        NodeIdent {
-            number: self.number,
-            serial: self.serial,
-        }
-    }
     /// Whether both are the same point at the same node.
     fn same(&self, other: &Self) -> bool {
-        self.point == other.point && self.number == other.number && self.serial == other.serial
+        self.point == other.point && self.node == other.node
     }
 }
 

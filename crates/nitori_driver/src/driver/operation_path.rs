@@ -1,6 +1,6 @@
 //! Disjoint rows on the route from the root to an external operation.
 
-use super::{RootContext, WakerSource, waker_source};
+use super::{RootContext, WakerSource, context::DeferredRunnerNumber, waker_source};
 use crate::{
     call::{
         __pack::{RequestAt, RequestStorage},
@@ -44,13 +44,21 @@ pub fn operation_context<Q: Composition>(context: &mut ContextOf<Q>) -> Operatio
 pub fn deferring<'a, Q: Composition, P: DeferredPoint>(
     context: &OperationContext<'a, Q>,
     source: WakerSource,
-    runner: Option<u32>,
+    runner: Option<DeferredRunnerNumber>,
 ) -> Deferring<'a, P> {
     Deferring::new(context.deferred, source.ident(), runner)
 }
 
 /// The address of the node a deferred point was recorded at: its keys
 /// `route`, which lead to a node of the kind `K`.
+///
+/// Not checked: `K` must be the kind of the node `route` leads to. It holds
+/// for the one caller, the dispatch that [`composition!`](crate::composition!)
+/// writes: a runner's number is given together with the kind it runs at
+/// (the `K` of its arm), and the driver passes the keys of a node of that
+/// kind only, since it reads them from the table of the kind recorded at
+/// the node. It is `pub` because that dispatch expands in the crate of the
+/// composition; nothing else calls it.
 #[doc(hidden)]
 pub fn deferred_anchor<R: NodeKind, K>(route: KeyRoute<R>) -> KeyAddress<R, K> {
     KeyAddress::from_route(route)
