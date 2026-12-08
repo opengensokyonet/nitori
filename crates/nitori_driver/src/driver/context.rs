@@ -5,14 +5,95 @@ use core::cell::Cell;
 
 use nitori_clock::MonotonicClock;
 
-use crate::need::{ComponentWaker, LentClock, RequestBox, WakeBox};
+use crate::{
+    need::{ComponentWaker, LentClock, RequestBox, WakeBox},
+    structure::NodeIdent,
+};
 
-/// The clock, wake box and request queues lent during operations.
+/// The clock, wake box, request queues and deferred points lent during
+/// operations.
 pub struct DriverContext<C: MonotonicClock, P, Requests> {
     pub(crate) clock: LentClock<C>,
     pub(crate) wakes: WakeList<P>,
     pub(crate) requests: Requests,
     pub(crate) order: u64,
+    pub(crate) deferred: DeferredList,
+}
+
+/// A deferred point recorded at a node: the point's number, the node, and
+/// the composition's runner of the point's reactions at the node's kind.
+#[derive(Clone, Copy)]
+pub(crate) struct Deferral {
+    /// The point's type-level number, as a value.
+    pub(crate) point: u64,
+    /// The node's serial ([`NodeIdent`]).
+    pub(crate) serial: u64,
+    /// The node's number in the driver's table.
+    pub(crate) number: u32,
+    /// The runner, numbered by the composition.
+    pub(crate) runner: u32,
+}
+impl Deferral {
+    /// The point `point` at the node `node`, run by `runner`.
+    pub(crate) fn new(point: u64, node: NodeIdent, runner: u32) -> Self {
+        Self {
+            point,
+            serial: node.serial,
+            number: node.number,
+            runner,
+        }
+    }
+    /// The node it was recorded at.
+    pub(crate) fn node(&self) -> NodeIdent {
+        NodeIdent {
+            number: self.number,
+            serial: self.serial,
+        }
+    }
+    /// Whether both are the same point at the same node.
+    fn same(&self, other: &Self) -> bool {
+        self.point == other.point && self.number == other.number && self.serial == other.serial
+    }
+}
+
+/// The deferred points recorded in a step, in the order they were first
+/// recorded: those before `ran` have run, the others wait.
+///
+/// The driver keeps it for its life, so that a step that records points
+/// does not allocate once the room is there.
+#[derive(Default)]
+pub(crate) struct DeferredList {
+    entries: Vec<Deferral>,
+    ran: usize,
+}
+impl DeferredList {
+    /// Record `deferral` after those waiting, unless the same point waits
+    /// at the same node already: then it keeps its place.
+    ///
+    /// The search runs over those waiting, the latest first: a step
+    /// records few distinct points at few nodes.
+    pub(crate) fn record(&mut self, deferral: Deferral) {
+        let waiting = self.entries.get(self.ran..).unwrap_or_default();
+        if waiting.iter().rev().any(|d| d.same(&deferral)) {
+            return;
+        }
+        self.entries.push(deferral);
+    }
+    /// The first point waiting, now counted as run.
+    pub(crate) fn next(&mut self) -> Option<Deferral> {
+        let next = *self.entries.get(self.ran)?;
+        self.ran += 1;
+        Some(next)
+    }
+    /// Whether no point waits.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.ran >= self.entries.len()
+    }
+    /// Forget every point, keeping the room.
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.ran = 0;
+    }
 }
 
 /// The requests `R` put in during a lending, each with its place in the

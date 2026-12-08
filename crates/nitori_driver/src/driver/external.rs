@@ -49,7 +49,8 @@ pub type Lent<'a, Q, K, N> = View<'a, N, <Q as Lend<K, N>>::Position>;
 ///
 /// External lending currently rejects mixed tree paths in a simultaneous list,
 /// nested or ancestor needs within `Under` members, part-qualified and
-/// contribution needs, and own-key, own-address, and component-waker needs.
+/// contribution needs, and own-key, own-address, component-waker and
+/// [`Defer`](crate::need::Defer) needs.
 /// Compositions can declare such loans in `scoped` for
 /// [`Driver::operate_named`].
 #[diagnostic::on_unimplemented(

@@ -21,6 +21,7 @@ use core::marker::PhantomData;
 pub mod __arg;
 mod cap;
 mod context;
+mod defer;
 mod locator;
 mod scope;
 mod sequential;
@@ -29,6 +30,7 @@ mod waker;
 
 pub use cap::Cap;
 pub use context::{Clock, LentClock, RequestBox, Requests, WakeBox, Wakes};
+pub use defer::{Defer, DeferredPoint, Deferring};
 pub use locator::{AtTarget, Count, ExactlyOne};
 #[doc(hidden)]
 pub use scope::{ChildScopePosition, ScopeSource, ScopeState};

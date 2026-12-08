@@ -10,6 +10,11 @@
 //! The driver fires [`NodeStarted`] after addition and [`NodeEnding`]
 //! before removal. Both points collect reactions from the node's own
 //! kind and from its ancestors' kinds.
+//!
+//! A point whose reactions only recompute from the current state can be
+//! [`Deferred`]: a [`Defer`](crate::need::Defer) need records the point at
+//! a node, and the driver runs the reactions once at the end of the step,
+//! for each point and node recorded.
 
 use core::marker::PhantomData;
 
@@ -24,11 +29,45 @@ pub(crate) mod selection;
 /// A point an action has, that other parts react to: its type-level
 /// number tells it apart, and the payload is what the action tells them.
 ///
-/// A [`Fire`](crate::need::Fire) need fires a point. The driver fires its own points
-/// [`NodeStarted<K>`] and [`NodeEnding<K>`].
+/// A [`Fire`](crate::need::Fire) need fires an [`Immediate`] point. A
+/// [`Defer`](crate::need::Defer) need records a [`Deferred`] point, whose
+/// payload is `()`. The driver fires its own points [`NodeStarted<K>`] and
+/// [`NodeEnding<K>`].
 pub trait ReactionPoint: Numbered + 'static {
     /// What a firing carries to every reaction, borrowed for `'a`.
     type Payload<'a>: Copy;
+    /// When the reactions run: [`Immediate`], the default, or [`Deferred`].
+    type Timing: ReactionTiming<Self::Payload<'static>> = Immediate;
+}
+
+/// When the reactions to a [`ReactionPoint`] with the payload `T` run:
+/// [`Immediate`] or [`Deferred`].
+#[diagnostic::on_unimplemented(
+    message = "a deferred reaction point carries no payload, not `{T}`",
+    note = "a point whose `Timing` is `Deferred` has `type Payload<'a> = ();` its reactions read what they need from components"
+)]
+pub trait ReactionTiming<T>: timing::Sealed {}
+
+/// The reactions run where the point is fired, by a
+/// [`Fire`](crate::need::Fire) need, with the firing's payload.
+pub struct Immediate;
+impl<T> ReactionTiming<T> for Immediate {}
+
+/// The reactions run at the end of the driver's step: a
+/// [`Defer`](crate::need::Defer) need records the point at a node, and the
+/// driver runs the reactions once for each point and node recorded.
+///
+/// For reactions that only recompute from the current state, so that
+/// running them once at the end gives what running them at each record
+/// would. The point carries no payload.
+pub struct Deferred;
+impl ReactionTiming<()> for Deferred {}
+
+mod timing {
+    /// Only this crate says when reactions run.
+    pub trait Sealed {}
+    impl Sealed for super::Immediate {}
+    impl Sealed for super::Deferred {}
 }
 
 /// A point reactions can be listed for: every [`ReactionPoint`], and the

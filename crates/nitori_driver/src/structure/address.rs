@@ -145,6 +145,11 @@ impl<K: NodeKind, T> KeyAddress<K, T> {
     pub(crate) fn into_route(self) -> KeyRoute<K> {
         self.0
     }
+
+    /// The address with the keys `route`, which leads to a node of `T`.
+    pub(crate) fn from_route(route: KeyRoute<K>) -> Self {
+        Self(route, PhantomData)
+    }
 }
 impl<K: NodeKind, T> Clone for KeyAddress<K, T> {
     fn clone(&self) -> Self {

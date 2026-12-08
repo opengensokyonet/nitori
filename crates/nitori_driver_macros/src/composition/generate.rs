@@ -338,10 +338,16 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
     );
     let external_facts = super::external::facts(model);
     let fire_runners = answers.fire_runners.borrow().definitions();
+    let (deferred, deferred_runner) = match answers.fire_runners.borrow().deferred_definition(model)
+    {
+        Some((name, definition)) => (quote!(deferred [#name]), definition),
+        None => (TokenStream::new(), TokenStream::new()),
+    };
     Ok(quote! {
         #check_view_order
         #external_facts
         #fire_runners
+        #deferred_runner
         #(#callbacks)*
         #DriverCrate::__compose_registered! {
             gen #gen_group
@@ -354,6 +360,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
             root_build [#root_build]
             #view_scope
             #budget
+            #deferred
         }
         #(#view_fields)*
     })
@@ -402,7 +409,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
             /// The loan of the component's declared needs.
             #vis struct #plan;
         });
-        if advanced::uses_tree(model, index, &needs) {
+        if advanced::uses_projection(model, index, &needs) {
             helpers.extend(batch.expand(|| {
                 advanced::binding(model, answers, index, &needs, &base, &quote!(#marker))
             })?);
@@ -424,7 +431,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
         let base = quote!(<#call as #DriverCrate::call::CallKind<#q, #kind>>::Needs);
         if needs.is_empty_list() {
             helpers.push(empty_binding(model, index, call));
-        } else if advanced::uses_tree(model, index, &needs) {
+        } else if advanced::uses_projection(model, index, &needs) {
             helpers.extend(batch.expand(|| {
                 advanced::binding(model, answers, index, &needs, &base, &quote!(#call))
             })?);
@@ -450,7 +457,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
             quote!(<#handler as #DriverCrate::request::HandleRequest<#kind, #priority>>::Needs);
         if needs.is_empty_list() {
             handler_plan = quote!(#DriverCrate::call::EmptyLoan);
-        } else if advanced::uses_tree(model, index, &needs) {
+        } else if advanced::uses_projection(model, index, &needs) {
             helpers.extend(batch.expand(|| {
                 advanced::binding(model, answers, index, &needs, &base, &quote!(#handler))
             })?);
@@ -488,7 +495,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
             .collect::<Result<Vec<_>>>()?;
         if inputs
             .iter()
-            .any(|needs| advanced::uses_tree(model, index, needs))
+            .any(|needs| advanced::uses_projection(model, index, needs))
         {
             let mut branches = Vec::new();
             for (slot, (reaction, needs)) in reactions.iter().zip(inputs).enumerate() {

@@ -41,7 +41,9 @@ and what each kind of node can be asked.
 - `capability` and `react`: capabilities put together from needs, or
   contributed by the parts, each part's contribution to a family listed
   in the part or in the composition; reaction points that the other parts react
-  to where an action happens. The driver's `NodeStarted` and `NodeEnding`
+  to where an action happens. A deferred point's reactions run once at the
+  end of the driver's step for each node it was recorded at (`Defer`),
+  before the step's requests. The driver's `NodeStarted` and `NodeEnding`
   both collect reactions from the node's own kind and its ancestors.
   When a node ends, its reactions run before its calls are dropped, its
   components end and the node is removed.

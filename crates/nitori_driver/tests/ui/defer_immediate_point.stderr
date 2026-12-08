@@ -1,0 +1,235 @@
+error[E0271]: type mismatch resolving `<Changed as ReactionPoint>::Timing == Deferred`
+  --> tests/ui/defer_immediate_point.rs:48:1
+   |
+48 | / composition! {
+49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+50 | |     parts [Fields];
+51 | |     views { RootView for Root; }
+...  |
+55 | | }
+   | |_^ expected `Deferred`, found `Immediate`
+   |
+   = note: required for `Changed` to implement `DeferredPoint`
+   = note: required for `Defer<Changed>` to implement `Need`
+   = note: 1 redundant requirement hidden
+   = note: required for `List2<nitori_driver::need::Ref<RootMark>, Defer<Changed>>` to implement `Need`
+   = note: this error originates in the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<Changed as ReactionPoint>::Timing == Deferred`
+  --> tests/ui/defer_immediate_point.rs:48:1
+   |
+48 | / composition! {
+49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+50 | |     parts [Fields];
+51 | |     views { RootView for Root; }
+...  |
+55 | | }
+   | |_^ expected `Deferred`, found `Immediate`
+   |
+   = note: required for `Changed` to implement `DeferredPoint`
+   = note: required for `Defer<Changed>` to implement `Need`
+   = note: 1 redundant requirement hidden
+   = note: required for `List2<nitori_driver::need::Ref<RootMark>, Defer<Changed>>` to implement `Need`
+note: required by a bound in `nitori_driver::call::BindLoan`
+  --> src/call/lending.rs
+   |
+   | pub trait BindLoan<Q: Composition, K: NodeKind, N: Need> {
+   |                                                    ^^^^ required by this bound in `BindLoan`
+   = note: this error originates in the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<Q as ScopedProjection<Root, RootChanged>>::Loan<'a> == _`
+  --> tests/ui/defer_immediate_point.rs:48:1
+   |
+48 | / composition! {
+49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+50 | |     parts [Fields];
+51 | |     views { RootView for Root; }
+...  |
+55 | | }
+   | | ^
+   | | |
+   | |_types differ
+   |   type mismatch resolving `<Q as ScopedProjection<Root, RootChanged>>::Loan<'a> == _`
+
+error[E0271]: type mismatch resolving `<Q as ScopedProjection<Root, RootChanged>>::Loan<'_> == _`
+  --> tests/ui/defer_immediate_point.rs:48:1
+   |
+48 | / composition! {
+49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+50 | |     parts [Fields];
+51 | |     views { RootView for Root; }
+...  |
+55 | | }
+   | |_^ type mismatch resolving `<Q as ScopedProjection<Root, RootChanged>>::Loan<'_> == _`
+   |
+note: types differ
+  --> tests/ui/defer_immediate_point.rs:48:1
+   |
+48 | / composition! {
+49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+50 | |     parts [Fields];
+51 | |     views { RootView for Root; }
+...  |
+55 | | }
+   | |_^
+   = note: this error originates in the macro `$crate::__compose_scoped_plan` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0276]: impl has stricter requirements than trait
+  --> tests/ui/defer_immediate_point.rs:48:1
+   |
+48 | / composition! {
+49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+50 | |     parts [Fields];
+51 | |     views { RootView for Root; }
+...  |
+55 | | }
+   | |_^ impl has extra requirement `Option<<Q as nitori_driver::driver::ScopedProjection<Root, RootChanged>>::Loan<'_>> well-formed`
+   |
+   = note: this error originates in the macro `$crate::__compose_scoped_plan` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<Changed as ReactionPoint>::Timing == Deferred`
+  --> tests/ui/defer_immediate_point.rs:48:1
+   |
+48 | / composition! {
+49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+50 | |     parts [Fields];
+51 | |     views { RootView for Root; }
+...  |
+55 | | }
+   | |_^ expected `Deferred`, found `Immediate`
+   |
+   = note: required for `Changed` to implement `DeferredPoint`
+   = note: required for `Defer<Changed>` to implement `Need`
+   = note: 1 redundant requirement hidden
+   = note: required for `List2<nitori_driver::need::Ref<RootMark>, Defer<Changed>>` to implement `Need`
+   = note: this error originates in the macro `$crate::__compose_scoped_plan` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: the type `Option<<List2<nitori_driver::need::Ref<RootMark>, Defer<Changed>> as Need>::View<'a, EmptyPos>>` is not well-formed
+  --> tests/ui/defer_immediate_point.rs:48:1
+   |
+48 | / composition! {
+49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+50 | |     parts [Fields];
+51 | |     views { RootView for Root; }
+...  |
+55 | | }
+   | |_^
+   |
+   = note: this error originates in the macro `$crate::__compose_scoped_plan` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<Changed as ReactionPoint>::Timing == Deferred`
+  --> tests/ui/defer_immediate_point.rs:48:1
+   |
+48 | / composition! {
+49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+50 | |     parts [Fields];
+51 | |     views { RootView for Root; }
+...  |
+55 | | }
+   | |_^ expected `Deferred`, found `Immediate`
+   |
+   = note: required for `Changed` to implement `DeferredPoint`
+   = note: required for `Defer<Changed>` to implement `Need`
+   = note: 1 redundant requirement hidden
+   = note: required for `List2<nitori_driver::need::Ref<RootMark>, Defer<Changed>>` to implement `Need`
+   = note: this error originates in the macro `$crate::__compose_scoped_plan` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<Q as ScopedProjection<Root, RootChanged>>::Loan<'a> == _`
+  --> tests/ui/defer_immediate_point.rs:48:1
+   |
+48 | / composition! {
+49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+50 | |     parts [Fields];
+51 | |     views { RootView for Root; }
+...  |
+55 | | }
+   | |_^ type mismatch resolving `<Q as ScopedProjection<Root, RootChanged>>::Loan<'a> == _`
+   |
+note: types differ
+  --> tests/ui/defer_immediate_point.rs:48:1
+   |
+48 | / composition! {
+49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+50 | |     parts [Fields];
+51 | |     views { RootView for Root; }
+...  |
+55 | | }
+   | |_^
+   = note: this error originates in the macro `$crate::__compose_scoped_plan` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: the type `Option<<Q as nitori_driver::driver::ScopedProjection<Root, RootChanged>>::Loan<'a>>` is not well-formed
+  --> tests/ui/defer_immediate_point.rs:48:1
+   |
+48 | / composition! {
+49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+50 | |     parts [Fields];
+51 | |     views { RootView for Root; }
+...  |
+55 | | }
+   | |_^
+   |
+   = note: this error originates in the macro `$crate::__compose_scoped_plan` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<Changed as ReactionPoint>::Timing == Deferred`
+  --> tests/ui/defer_immediate_point.rs:53:67
+   |
+48 | / composition! {
+49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+50 | |     parts [Fields];
+51 | |     views { RootView for Root; }
+52 | |     scoped {
+53 | |         [RootChanged] on [Root] needs [List![Ref<RootMark>, Defer<Changed>]];
+   | |                                                                   ^^^^^^^ expected `Deferred`, found `Immediate`
+54 | |     }
+55 | | }
+   | |_- this error originates in the macro `__nitori_Q_scoped_operations` which comes from the expansion of the macro `::nitori_driver::__composition_finish`
+   |
+   = note: required for `Changed` to implement `DeferredPoint`
+note: required by a bound in `nitori_driver::driver::deferring`
+  --> src/driver/operation_path.rs
+   |
+   | pub fn deferring<'a, Q: Composition, P: DeferredPoint>(
+   |                                         ^^^^^^^^^^^^^ required by this bound in `deferring`
+
+error[E0271]: type mismatch resolving `<Q as ScopedProjection<Root, RootChanged>>::Loan<'a> == _`
+  --> tests/ui/defer_immediate_point.rs:48:1
+   |
+48 | / composition! {
+49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+50 | |     parts [Fields];
+51 | |     views { RootView for Root; }
+...  |
+55 | | }
+   | | ^
+   | | |
+   | |_value returned here
+   |   type mismatch resolving `<Q as ScopedProjection<Root, RootChanged>>::Loan<'a> == _`
+   |
+note: types differ
+  --> tests/ui/defer_immediate_point.rs:48:1
+   |
+48 | / composition! {
+49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+50 | |     parts [Fields];
+51 | |     views { RootView for Root; }
+...  |
+55 | | }
+   | |_^
+   = note: this error originates in the macro `$crate::__compose_scoped_plan` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<Changed as ReactionPoint>::Timing == Deferred`
+  --> tests/ui/defer_immediate_point.rs:48:1
+   |
+48 | / composition! {
+49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+50 | |     parts [Fields];
+51 | |     views { RootView for Root; }
+...  |
+55 | | }
+   | |_^ expected `Deferred`, found `Immediate`
+   |
+   = note: required for `Changed` to implement `DeferredPoint`
+   = note: required for `Defer<Changed>` to implement `Need`
+   = note: 1 redundant requirement hidden
+   = note: required for `List2<nitori_driver::need::Ref<RootMark>, Defer<Changed>>` to implement `Need`
+   = note: this error originates in the macro `$crate::__compose_scoped_plan` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)

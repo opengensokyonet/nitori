@@ -6,11 +6,11 @@ use crate::{
         __pack::{RequestAt, RequestStorage},
         ClockOf, Composition, ContextOf, PriorityOf, RootOf,
     },
-    need::{LentClock, WakeBox},
+    need::{DeferredPoint, Deferring, LentClock, WakeBox},
     request::NodeRequest,
     structure::{
-        Address, ChildAt, ChildIndex, ChildOfKind, ChildRef, ChildStores, HandleAt, KeyAt,
-        KeyRoute, KindFor, NodeKind, NodeMut, NodeRead, StorageAt, Store, StoreOf,
+        Address, ChildAt, ChildIndex, ChildOfKind, ChildRef, ChildStores, HandleAt, KeyAddress,
+        KeyAt, KeyRoute, KindFor, NodeKind, NodeMut, NodeRead, StorageAt, Store, StoreOf,
     },
 };
 
@@ -22,16 +22,38 @@ pub struct OperationContext<'a, Q: Composition> {
     pub(super) clock: &'a LentClock<ClockOf<Q>>,
     pub(super) wakes: WakeBox<'a, PriorityOf<Q>>,
     requests: RequestLoans<'a, Q>,
+    deferred: &'a core::cell::Cell<super::context::DeferredList>,
 }
 
-/// Splits the request boxes, clock and wake box from the node tree.
+/// Splits the request boxes, clock, wake box and deferred points from the
+/// node tree.
 pub fn operation_context<Q: Composition>(context: &mut ContextOf<Q>) -> OperationContext<'_, Q> {
     let order = core::cell::Cell::from_mut(&mut context.order);
     OperationContext {
         clock: &context.clock,
         wakes: context.wakes.lend(),
         requests: context.requests.borrow_requests(order),
+        deferred: core::cell::Cell::from_mut(&mut context.deferred),
     }
+}
+
+/// The handle that records the deferred point `P` at the node of `source`,
+/// whose reactions the composition's runner `runner` runs; `None` when no
+/// reaction to `P` is declared there.
+#[doc(hidden)]
+pub fn deferring<'a, Q: Composition, P: DeferredPoint>(
+    context: &OperationContext<'a, Q>,
+    source: WakerSource,
+    runner: Option<u32>,
+) -> Deferring<'a, P> {
+    Deferring::new(context.deferred, source.ident(), runner)
+}
+
+/// The address of the node a deferred point was recorded at: its keys
+/// `route`, which lead to a node of the kind `K`.
+#[doc(hidden)]
+pub fn deferred_anchor<R: NodeKind, K>(route: KeyRoute<R>) -> KeyAddress<R, K> {
+    KeyAddress::from_route(route)
 }
 
 /// Context entries for the nodes of one kind on the operation path.

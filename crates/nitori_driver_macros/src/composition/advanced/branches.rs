@@ -276,10 +276,20 @@ struct FireRunner {
     reachable: BTreeSet<String>,
 }
 
+/// The runner of a deferred point's reactions at a kind: its number, which
+/// a `Deferring` carries to the driver, the kind and the fire runner.
+struct DeferredRunner {
+    index: u32,
+    origin: usize,
+    point: TokenStream,
+    fire: Ident,
+}
+
 #[derive(Default)]
 pub(in crate::composition) struct FireRunners {
     runners: BTreeMap<(usize, String), FireRunner>,
     active: Vec<BTreeSet<String>>,
+    deferred: BTreeMap<(usize, String), DeferredRunner>,
 }
 
 impl FireRunners {
@@ -288,6 +298,65 @@ impl FireRunners {
             .values()
             .map(|runner| runner.definition.clone())
             .collect()
+    }
+
+    /// The function that runs a deferred runner by its number, which the
+    /// composition's `run_deferred` calls, and its definition; none when
+    /// no need defers a point.
+    pub(in crate::composition) fn deferred_definition(
+        &self,
+        model: &Model<'_>,
+    ) -> Option<(Ident, TokenStream)> {
+        if self.deferred.is_empty() {
+            return None;
+        }
+        let q = &model.composition.target;
+        let root = &model.composition.root;
+        let decl_lead = model.composition.impl_decl_lead();
+        let where_clause = model.composition.where_clause();
+        let q_name = &model.composition.name;
+        let name = format_ident!(
+            "__nitori_{q_name}_deferred",
+            span = Span::from(proc_macro::Span::def_site()),
+        );
+        let mut runners = self.deferred.values().collect::<Vec<_>>();
+        runners.sort_by_key(|runner| runner.index);
+        let arms = runners.iter().map(|runner| {
+            let DeferredRunner {
+                index,
+                origin,
+                point,
+                fire,
+            } = runner;
+            let kind = &model.nodes[*origin].view.kind;
+            let position =
+                quote!(#DriverCrate::need::BranchPosition<#q, #kind, #DriverCrate::need::EmptyPos>);
+            quote! {
+                #index => {
+                    let state = #DriverCrate::need::ScopeState::<#q, #kind>::owned(
+                        root, context, #DriverCrate::driver::deferred_anchor(at),
+                    );
+                    let mut firing: #DriverCrate::need::Firing<'_, #point, #position> = #fire(state);
+                    firing.fire(());
+                }
+            }
+        });
+        let definition = quote! {
+            #[allow(non_snake_case)]
+            fn #name<'r #decl_lead>(
+                runner: u32,
+                root: #DriverCrate::call::RootMut<'r, #q>,
+                at: #DriverCrate::structure::KeyRoute<#root>,
+                context: &'r mut #DriverCrate::call::ContextOf<#q>,
+            ) #where_clause {
+                match runner {
+                    #(#arms)*
+                    // Invariant: a `Deferring` carries a number given above.
+                    _ => {}
+                }
+            }
+        };
+        Some((name, definition))
     }
 
     fn reuse(&mut self, key: &(usize, String), firing: &[String]) -> Option<Ident> {
@@ -311,6 +380,80 @@ fn fire(
     point: &Type,
     firing: &[String],
 ) -> Result<Projection> {
+    let q = &model.composition.target;
+    let kind = &model.nodes[origin].view.kind;
+    let position =
+        quote!(#DriverCrate::need::BranchPosition<#q, #kind, #DriverCrate::need::EmptyPos>);
+    let Some(name) = runner(model, answers, origin, point, firing)? else {
+        // There is no registered point type to identify these tokens.
+        // Keep empty firings local, with their own Rust type and order check.
+        let body = quote! {
+            #DriverCrate::need::Firing::<#point, #position>::new(state, |_, _| {
+                #DriverCrate::driver::check_reactions::<
+                    #q, #kind, #point, #DriverCrate::nitori_hetero::list::List0
+                >();
+            })
+        };
+        return Ok(Projection { position, body });
+    };
+    let body = quote!({
+        let firing: #DriverCrate::need::Firing<'_, #point, #position> = #name(state);
+        firing
+    });
+    Ok(Projection { position, body })
+}
+
+/// The number of the runner of the reactions to the deferred point `point`
+/// at the kind `origin`, made when a need first defers it there; none when
+/// no reaction to it is declared there. A point that the reactions of
+/// `firing` are being expanded for is a cycle, as for a [`fire`].
+pub(super) fn defer(
+    model: &Model<'_>,
+    answers: &Answers,
+    origin: usize,
+    point: &Type,
+    firing: &[String],
+) -> Result<Option<u32>> {
+    let Some(fire) = runner(model, answers, origin, point, firing)? else {
+        return Ok(None);
+    };
+    let mut runners = answers.fire_runners.borrow_mut();
+    let next = runners.deferred.len();
+    let runner = runners
+        .deferred
+        .entry((origin, spelling(point)))
+        .or_insert_with(|| DeferredRunner {
+            index: u32::try_from(next).expect("fewer than 2^32 deferred runners"),
+            origin,
+            point: quote!(#point),
+            fire,
+        });
+    Ok(Some(runner.index))
+}
+
+/// The check that no reaction to `point` is declared at the kind `origin`,
+/// in the order the composition reads them.
+pub(super) fn no_reactions(model: &Model<'_>, origin: usize, point: &TokenStream) -> TokenStream {
+    let q = &model.composition.target;
+    let kind = &model.nodes[origin].view.kind;
+    quote! {
+        #DriverCrate::driver::check_reactions::<
+            #q, #kind, #point, #DriverCrate::nitori_hetero::list::List0
+        >();
+    }
+}
+
+/// The runner of the reactions to `point` at the kind `origin`: made when
+/// first asked for, and the same one after; none when no reaction to it is
+/// declared there. Fails when `point` is among the points the reactions of
+/// `firing` are being expanded for: the reactions would fire it again.
+fn runner(
+    model: &Model<'_>,
+    answers: &Answers,
+    origin: usize,
+    point: &Type,
+    firing: &[String],
+) -> Result<Option<Ident>> {
     let spelling = spelling(point);
     if firing.contains(&spelling) {
         return Err(Error::new_spanned(
@@ -324,75 +467,60 @@ fn fire(
         quote!(#DriverCrate::need::BranchPosition<#q, #kind, #DriverCrate::need::EmptyPos>);
     let key = (origin, spelling);
     let cached = answers.fire_runners.borrow_mut().reuse(&key, firing);
-    let name = if let Some(name) = cached {
-        name
-    } else {
-        let reactions = model.reactions(origin, point);
-        if reactions.is_empty() {
-            // There is no registered point type to identify these tokens.
-            // Keep empty firings local, with their own Rust type and order check.
-            if let Some(parent) = answers.fire_runners.borrow_mut().active.last_mut() {
-                parent.insert(key.1);
-            }
-            let body = quote! {
-                #DriverCrate::need::Firing::<#point, #position>::new(state, |_, _| {
-                    #DriverCrate::driver::check_reactions::<
-                        #q, #kind, #point, #DriverCrate::nitori_hetero::list::List0
-                    >();
-                })
-            };
-            return Ok(Projection { position, body });
+    if let Some(name) = cached {
+        return Ok(Some(name));
+    }
+    let reactions = model.reactions(origin, point);
+    if reactions.is_empty() {
+        if let Some(parent) = answers.fire_runners.borrow_mut().active.last_mut() {
+            parent.insert(key.1);
         }
+        return Ok(None);
+    }
 
-        let mut nested = firing.to_vec();
-        nested.push(key.1.clone());
-        answers
-            .fire_runners
-            .borrow_mut()
-            .active
-            .push(BTreeSet::new());
-        let run = fire_body(model, answers, origin, point, &reactions, &nested);
-        let mut runners = answers.fire_runners.borrow_mut();
-        let mut reachable = runners.active.pop().expect("the active firing");
-        let run = run?;
-        reachable.insert(key.1.clone());
-        if let Some(parent) = runners.active.last_mut() {
-            parent.extend(reachable.iter().cloned());
+    let mut nested = firing.to_vec();
+    nested.push(key.1.clone());
+    answers
+        .fire_runners
+        .borrow_mut()
+        .active
+        .push(BTreeSet::new());
+    let run = fire_body(model, answers, origin, point, &reactions, &nested);
+    let mut runners = answers.fire_runners.borrow_mut();
+    let mut reachable = runners.active.pop().expect("the active firing");
+    let run = run?;
+    reachable.insert(key.1.clone());
+    if let Some(parent) = runners.active.last_mut() {
+        parent.extend(reachable.iter().cloned());
+    }
+    let q_name = &model.composition.name;
+    let decl_lead = model.composition.impl_decl_lead();
+    let where_clause = model.composition.where_clause();
+    let name = format_ident!(
+        "__nitori_{q_name}_fire_{}",
+        runners.runners.len(),
+        span = Span::from(proc_macro::Span::def_site()),
+    );
+    let definition = quote! {
+        #[allow(non_snake_case)]
+        #[inline]
+        fn #name<'t #decl_lead>(
+            state: #DriverCrate::need::ScopeState<'t, #q, #kind>,
+        ) -> #DriverCrate::need::Firing<'t, #point, #position> #where_clause {
+            #DriverCrate::need::Firing::<#point, #position>::new(
+                state, |_state, _payload| { #run },
+            )
         }
-        let q_name = &model.composition.name;
-        let decl_lead = model.composition.impl_decl_lead();
-        let where_clause = model.composition.where_clause();
-        let name = format_ident!(
-            "__nitori_{q_name}_fire_{}",
-            runners.runners.len(),
-            span = Span::from(proc_macro::Span::def_site()),
-        );
-        let definition = quote! {
-            #[allow(non_snake_case)]
-            #[inline]
-            fn #name<'t #decl_lead>(
-                state: #DriverCrate::need::ScopeState<'t, #q, #kind>,
-            ) -> #DriverCrate::need::Firing<'t, #point, #position> #where_clause {
-                #DriverCrate::need::Firing::<#point, #position>::new(
-                    state, |_state, _payload| { #run },
-                )
-            }
-        };
-        runners.runners.insert(
-            key,
-            FireRunner {
-                name: name.clone(),
-                definition,
-                reachable,
-            },
-        );
-        name
     };
-    let body = quote!({
-        let firing: #DriverCrate::need::Firing<'_, #point, #position> = #name(state);
-        firing
-    });
-    Ok(Projection { position, body })
+    runners.runners.insert(
+        key,
+        FireRunner {
+            name: name.clone(),
+            definition,
+            reachable,
+        },
+    );
+    Ok(Some(name))
 }
 
 fn fire_body(

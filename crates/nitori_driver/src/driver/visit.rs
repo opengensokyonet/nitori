@@ -56,6 +56,18 @@ impl<Q: Composition> KindVisit<Q> for WakeComponent<'_, Q> {
     }
 }
 
+/// The keys of the node kept under `number`.
+pub(super) struct KeyRouteOf {
+    pub(super) number: u32,
+}
+impl<Q: Composition> KindVisit<Q> for KeyRouteOf {
+    type Out = Option<KeyRoute<RootOf<Q>>>;
+    fn visit<D: KindDesc<Q>, O: KindOps<Q, D>>(self, table: &mut TableOf<Q, D, O>) -> Self::Out {
+        let e = table.nodes.get(&self.number)?;
+        Some(O::key_route(&e.fk))
+    }
+}
+
 /// Drop the calls of the node `number`.
 pub(super) struct DropCalls {
     pub(super) number: u32,

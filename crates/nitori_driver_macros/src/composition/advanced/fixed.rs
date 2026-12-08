@@ -11,7 +11,7 @@ use quote::{format_ident, quote};
 use super::{
     Model,
     emit::{
-        children, column_name, edge_storage, emit_contexts, kind_context, lent_clock,
+        children, column_name, deferring, edge_storage, emit_contexts, kind_context, lent_clock,
         needed_contexts, wake_box, waker,
     },
     resolve::{Borrow, Plan, Selection},
@@ -42,7 +42,7 @@ pub(super) fn projection(model: &Model<'_>, origin: usize, plan: &Plan<'_>) -> T
     let present = present(origin);
     let row = rows(model, plan, 0, origin, &kinds, &keys);
     let contexts = emit_contexts(model, &needed_contexts(&plan.needs));
-    let values = list_value(plan.needs.iter().map(|need| materialize(need)));
+    let values = list_value(plan.needs.iter().map(|need| materialize(model, need)));
     let values = quote!(#DriverCrate::need::LoanValues::into_view(#values));
     quote! {
         let _route = at.route();
@@ -68,6 +68,10 @@ fn collect_keys(selection: &Selection<'_>, keys: &mut BTreeSet<usize>) {
         }
         _ => {}
     }
+}
+
+fn defer_source(kind: usize) -> Ident {
+    format_ident!("_defer_source_{kind}")
 }
 
 fn key_binding(kind: usize) -> Ident {
@@ -123,6 +127,17 @@ fn rows(
             let value = waker(column.slot, &format_ident!("_row"));
             quote!(let #name = #value;)
         })
+        .collect::<Vec<_>>();
+    let defers = plan
+        .defers
+        .contains(&kind)
+        .then(|| {
+            let name = defer_source(kind);
+            bindings.push(quote!(#name));
+            values.push((quote!(Some(#name)), quote!(None)));
+            quote!(let #name = #DriverCrate::driver::waker_source(&_row);)
+        })
+        .into_iter()
         .collect::<Vec<_>>();
     let descendants = children(model, kind)
         .filter(|child| kinds.contains(child))
@@ -191,6 +206,7 @@ fn rows(
         let #exists = #current.is_some();
         let (#(#bindings,)*) = if let Some(_row) = #current {
             #(#wakers)*
+            #(#defers)*
             #split
             (#(#values,)*)
         } else {
@@ -200,7 +216,7 @@ fn rows(
     }
 }
 
-fn materialize(need: &Selection<'_>) -> TokenStream {
+fn materialize(model: &Model<'_>, need: &Selection<'_>) -> TokenStream {
     match need {
         Selection::Component(column, mode) => {
             let name = column_name(*column, "field");
@@ -226,9 +242,17 @@ fn materialize(need: &Selection<'_>) -> TokenStream {
         }
         Selection::Clock(clock) => lent_clock(clock),
         Selection::Wakes(priority) => wake_box(priority),
+        Selection::Defer {
+            kind,
+            point,
+            runner,
+        } => {
+            let source = defer_source(*kind);
+            deferring(model, point, *runner, &quote!(#source?))
+        }
         Selection::EmptyContribution(value) => value.clone(),
-        Selection::List(items) => list_value(items.iter().map(|item| materialize(item))),
-        Selection::Contribution { need, .. } => materialize(need),
+        Selection::List(items) => list_value(items.iter().map(|item| materialize(model, item))),
+        Selection::Contribution { need, .. } => materialize(model, need),
         Selection::Address(_)
         | Selection::At { .. }
         | Selection::Capability { .. }

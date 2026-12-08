@@ -21,7 +21,7 @@ use crate::{
         context::{DriverContext, WakeList},
     },
     need::LentClock,
-    structure::{ChildAddresses, KindFor, Node, NodeKind, RootBorrow},
+    structure::{ChildAddresses, KeyRoute, KindFor, Node, NodeKind, RootBorrow},
 };
 
 /// A composition: a root kind, a list of parts, the driver's clock and
@@ -80,6 +80,20 @@ pub trait Composition: 'static + Sized {
         start: &mut <Self::Root as NodeKind>::Start,
         args: &ArgsOf<Self::Parts>,
     ) -> RootNode<Self>;
+    /// Run the reactions of the deferred runner `runner` at the node at
+    /// `at`, a node of the kind the runner is for. Written by
+    /// [`composition!`](crate::composition!) when a need defers a point.
+    #[doc(hidden)]
+    fn run_deferred(
+        runner: u32,
+        root: RootMut<'_, Self>,
+        at: KeyRoute<RootOf<Self>>,
+        context: &mut ContextOf<Self>,
+    ) {
+        // Invariant: a composition that does not write this function
+        // numbers no runner, so no point is recorded for it.
+        let _ = (runner, root, at, context);
+    }
 }
 /// The root kind of `Q`.
 pub type RootOf<Q> = <Q as Composition>::Root;
@@ -119,6 +133,7 @@ pub(crate) fn context<Q: Composition>(
         wakes: WakeList::new(),
         requests: Q::RequestBoxes::empty(),
         order: 0,
+        deferred: Default::default(),
     }
 }
 
@@ -186,6 +201,7 @@ macro_rules! __compose_registered {
         root_build [$root_plan:ty]
         $(view_scope [$scope:ident = $scope_ty:ty])?
         $(budget [$budget:ty])?
+        $(deferred [$deferred:ident])?
     ) => {
         $crate::__compose_kind_tables!(
             gen $gen;
@@ -195,7 +211,7 @@ macro_rules! __compose_registered {
             $gen
             [$q; $root; $crate::structure::PartsWithRows<$parts, $row_layout<$q>>;
              $clock; $priority; $crate::__compose_registered!(@contributions [$($contributions)?])]
-            [$pack] [$root_plan] [$($budget)?]
+            [$pack] [$root_plan] [$($budget)?] [$($deferred)?]
         );
         $crate::__compose_root_view!(
             @collect [$gen; $q; $root; $vis $view; $wakers; $root_storage; [$($scope = $scope_ty)?]] [];
@@ -242,7 +258,7 @@ macro_rules! __compose_registered {
     (@request_boxes [$pack:ident]) => {
         type RequestBoxes = $pack!(@requests);
     };
-    (@base [[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_args_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]] [$q:ty; $root:ty; $parts:ty; $clock:ty; $priority:ty; $contributions:ty] $pack:tt [$root_plan:ty] [$($budget:ty)?]) => {
+    (@base [[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_args_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]] [$q:ty; $root:ty; $parts:ty; $clock:ty; $priority:ty; $contributions:ty] $pack:tt [$root_plan:ty] [$($budget:ty)?] [$($deferred:ident)?]) => {
         impl<$($g_decl_trail)*> $crate::call::Composition for $q
         where $($g_where)*
         {
@@ -270,6 +286,16 @@ macro_rules! __compose_registered {
                     <$root_plan as $crate::driver::BuildRoot<Self>>::construct(start, args)
                 )
             }
+            $(
+                fn run_deferred(
+                    runner: u32,
+                    root: $crate::call::RootMut<'_, Self>,
+                    at: $crate::structure::KeyRoute<$root>,
+                    context: &mut $crate::call::ContextOf<Self>,
+                ) {
+                    $deferred(runner, root, at, context)
+                }
+            )?
         }
     };
 }

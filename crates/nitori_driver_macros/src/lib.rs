@@ -148,6 +148,13 @@ pub fn part(input: TokenStream) -> TokenStream {
 /// typed key address for a live node of the declared kind carrying `B`.
 /// Every `At<Hub, _>` in the composition uses that selector.
 ///
+/// `Defer<P>` records the deferred point `P` at the lend point, or at the
+/// node an `At` selects. It borrows nothing, so it can stand beside other
+/// needs in one list. The composition checks the reactions it runs as it
+/// checks those of a `Fire<P>` at the same node: a reaction that fires or
+/// defers, directly or through other points, the point it reacts to is a
+/// cycle, reported at the need.
+///
 /// `Mut`, `Ref`, `WakerOf` and the anchors of `Under` and `EachChild`
 /// first match the registered spelling after type substitution. With no
 /// exact match on the visible chain, a unique registration with the same

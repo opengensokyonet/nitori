@@ -10,7 +10,7 @@ use crate::{
         BranchList, BranchSource, EachChild, EmptyPos, Fire, Firing, Need, Pos, Scope, ScopeSource,
         Sequential, SequentialNeeds, View,
     },
-    react::{Point, Reaction, ReactionPoint},
+    react::{Immediate, Point, Reaction, ReactionPoint},
     structure::{Address, ChildRef, ChildStorage, KeyAddress, KeyRoute, KindFor, NodeKind},
 };
 
@@ -132,7 +132,7 @@ impl<Q, K, P> Project<Q, K> for Fire<P>
 where
     Q: Composition + ReactionsAt<K, P, First: Run<Q, K, P>>,
     K: NodeKind,
-    P: ReactionPoint,
+    P: ReactionPoint<Timing = Immediate>,
 {
     type Position = Branches<Q, EmptyPos>;
 

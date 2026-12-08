@@ -14,7 +14,7 @@ use quote::quote;
 use super::{Common, Refusal, Source, field, key_value, parts, route_type, walk};
 use crate::composition::{
     advanced::{
-        emit::{assemble, emit_contexts, locator_label, needed_contexts},
+        emit::{assemble, deferring, emit_contexts, locator_label, needed_contexts},
         resolve::{Borrow, Plan, Selection},
         selector_name,
     },
@@ -253,6 +253,30 @@ impl<'m, 'a> Shared<'m, 'a> {
                     let field = field(model, *column);
                     quote!(&#node.data.#field)
                 }
+            }
+            Selection::Defer {
+                kind,
+                point,
+                runner,
+            } => {
+                let node = match place {
+                    SharedPlace::Lend | SharedPlace::At { .. } => {
+                        let node = self.node_at(place, *kind).0;
+                        quote!(#node)
+                    }
+                    SharedPlace::Member { member, .. } => {
+                        if kind != member {
+                            return self.c.refuse(Refusal::LeafOutsideMember);
+                        }
+                        quote!(_member)
+                    }
+                    SharedPlace::AtInMember { .. } => {
+                        let node = self.member_target(place, *kind, out).0;
+                        quote!(#node)
+                    }
+                };
+                let source = quote!(#DriverCrate::driver::waker_source(#node));
+                deferring(model, point, *runner, &source)
             }
             Selection::Key(kind, ty) => match place {
                 SharedPlace::Lend | SharedPlace::At { .. } => {
@@ -569,6 +593,7 @@ fn is_plain(need: &Selection<'_>) -> bool {
     match need {
         Selection::Component(_, borrow) => *borrow == Borrow::Shared,
         Selection::Waker(_)
+        | Selection::Defer { .. }
         | Selection::Key(..)
         | Selection::Requests(_)
         | Selection::Clock(_)

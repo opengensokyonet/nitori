@@ -120,7 +120,8 @@ pub(super) fn needed_contexts(selections: &[Selection<'_>]) -> BTreeSet<usize> {
             Selection::Requests(kind) => {
                 needed.insert(*kind);
             }
-            Selection::Clock(_) | Selection::Wakes(_) => {
+            // `Defer` reads the deferred points of the operation context.
+            Selection::Clock(_) | Selection::Wakes(_) | Selection::Defer { .. } => {
                 needed.insert(0);
             }
             Selection::List(items) => {
@@ -174,6 +175,22 @@ pub(super) fn wake_box(priority: &TokenStream) -> TokenStream {
         let wakes: #DriverCrate::need::WakeBox<'_, #priority> = _context_0.wakes;
         wakes
     })
+}
+
+/// The handle of `Defer<point>` at the node of the waker source `source`,
+/// whose reactions the deferred runner `runner` runs.
+pub(super) fn deferring(
+    model: &Model<'_>,
+    point: &TokenStream,
+    runner: Option<u32>,
+    source: &TokenStream,
+) -> TokenStream {
+    let q = &model.composition.target;
+    let runner = match runner {
+        Some(index) => quote!(::core::option::Option::Some(#index)),
+        None => quote!(::core::option::Option::None),
+    };
+    quote!(#DriverCrate::driver::deferring::<#q, #point>(&_contexts, #source, #runner))
 }
 
 pub(super) fn locator_label(locator: &super::Locator) -> TokenStream {

@@ -12,7 +12,7 @@ use super::{
     Core, PollBudget, PollWork,
     nodes::NodeSlot,
     ready::{Item, Target},
-    visit::{PollCall, WakeComponent},
+    visit::{KeyRouteOf, PollCall, WakeComponent},
     wake::{CallWaker, OuterCell},
 };
 use crate::call::{
@@ -186,19 +186,24 @@ impl<Q: Composition> Core<Q> {
         }
     }
 
-    /// After a lending: the requests put in, in the order they were put
-    /// in across every kind, each handed to its kind's handler, then the
-    /// wakes, until neither was put in again; then the calls that settled,
-    /// each at its priority.
+    /// After a lending: the reactions to the deferred points recorded,
+    /// in the order they were first recorded; then the requests put in,
+    /// in the order they were put in across every kind, each handed to
+    /// its kind's handler; then the wakes; again until none of the three
+    /// was put in. Then the calls that settled, each at its priority.
     ///
     /// The handler gets a reason for requests that reach no live node.
     /// Requests a handler puts in run after those put in before them.
     ///
-    /// The boxes, the order and the wakes keep their room from one lending
-    /// to the next.
+    /// The boxes, the order, the deferred points and the wakes keep their
+    /// room from one lending to the next.
     pub(super) fn after_lend(&mut self) {
         // RequestBox assigns an order to every request before queuing it.
-        if self.cx.order == 0 && self.cx.wakes.is_empty() && self.settles.is_empty() {
+        if self.cx.order == 0
+            && self.cx.wakes.is_empty()
+            && self.settles.is_empty()
+            && self.cx.deferred.is_empty()
+        {
             self.ended_routes.clear();
             return;
         }
@@ -206,6 +211,7 @@ impl<Q: Composition> Core<Q> {
         let mut order = core::mem::take(&mut self.order);
         let mut wakes = core::mem::take(&mut self.wakes);
         loop {
+            self.run_deferred();
             // What a handler puts in stays in its box until the next
             // round: only what is queued here is handled in this one.
             order.clear();
@@ -245,7 +251,7 @@ impl<Q: Composition> Core<Q> {
                     self.ready.wake(item, p);
                 }
             }
-            if !any {
+            if !any && self.cx.deferred.is_empty() {
                 break;
             }
         }
@@ -260,5 +266,39 @@ impl<Q: Composition> Core<Q> {
             }
         }
         self.settles = settles;
+    }
+
+    /// Run the reactions to every deferred point waiting, and to those
+    /// they record, in the order they were first recorded; pass over a
+    /// point whose node ended. Forget them all after.
+    fn run_deferred(&mut self) {
+        while let Some(deferral) = self.cx.deferred.next() {
+            let node = deferral.node();
+            let Some(kind) = self
+                .nodes
+                .live(node.number)
+                .filter(|n| n.serial == node.serial)
+                .map(|n| n.kind)
+            else {
+                continue;
+            };
+            let Some(route) = <Q::Pack as PackList<Q, KindsOf<Q>>>::visit(
+                &mut self.tables,
+                kind,
+                KeyRouteOf {
+                    number: node.number,
+                },
+            )
+            .flatten() else {
+                continue;
+            };
+            Q::run_deferred(
+                deferral.runner,
+                self.root.view_root_mut(),
+                route,
+                &mut self.cx,
+            );
+        }
+        self.cx.deferred.clear();
     }
 }

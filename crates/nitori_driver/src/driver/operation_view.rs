@@ -47,6 +47,10 @@ impl WakerSource {
     pub fn component_at(self, slot: usize) -> ComponentWaker {
         ComponentWaker::new(self.0, slot)
     }
+    /// The node.
+    pub(crate) fn ident(self) -> NodeIdent {
+        self.0
+    }
 }
 /// Reads the node identity without borrowing its data.
 pub fn waker_source<K: KindFor<P>, P>(node: &impl NodeRead<K, P>) -> WakerSource {

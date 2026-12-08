@@ -7,7 +7,7 @@ use nitori_hetero::list::{FullList, List0, NonEmpty, for_list_shapes};
 
 use crate::{
     call::Composition,
-    react::{Point, ReactionPoint},
+    react::{Immediate, Point, ReactionPoint},
     structure::NodeKind,
 };
 
@@ -28,9 +28,11 @@ impl<L: BranchList> Need for SequentialNeeds<L> {
 ///
 /// A [`SequentialNeeds`] branch can declare this need separately from
 /// the fields that the caller has to release before firing the reactions.
+/// `P` is an [`Immediate`] point: a [`Deferred`](crate::react::Deferred)
+/// one is recorded with [`Defer`](super::Defer) instead.
 pub struct Fire<P>(PhantomData<fn() -> P>);
 
-impl<P: ReactionPoint> Need for Fire<P> {
+impl<P: ReactionPoint<Timing = Immediate>> Need for Fire<P> {
     type View<'t, B: Pos> = Firing<'t, P, B::Branches>;
 }
 

@@ -8,8 +8,9 @@
 //! it at the priority it set ([`Loan::set_wake_priority`]); a component's
 //! waker ([`ComponentWaker`]) wakes it through [`Wakes`] at the priority
 //! given there. An item can make several short loans. After the item,
-//! the driver handles their requests in submission order, then their
-//! wakes, then ranks the calls that settled
+//! the driver runs the reactions to the deferred points recorded
+//! ([`Defer`](crate::need::Defer)), then handles their requests in
+//! submission order, then their wakes, then ranks the calls that settled
 //! ([`Loan::settle`]), and takes the highest item again.
 //!
 //! Dropping the driver ends every node, the nodes below before the node
@@ -185,7 +186,8 @@ pub use operation_capability::{ShortCapability, ShortContribution};
 #[doc(hidden)]
 pub use operation_path::{
     ChildKeyStep, OperationContext, OperationStep, child_address, child_key_step,
-    child_storage_ref, kind_operation_context, operation_context, operation_step,
+    child_storage_ref, deferred_anchor, deferring, kind_operation_context, operation_context,
+    operation_step,
 };
 pub use operation_view::ViewField;
 #[doc(hidden)]

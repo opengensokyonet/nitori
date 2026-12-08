@@ -1,0 +1,5 @@
+error: reaction cycle fires `Changed` again
+  --> tests/ui/defer_self_cycle.rs:42:39
+   |
+42 |     type Needs = List![Ref<RootMark>, Defer<Changed>];
+   |                                       ^^^^^^^^^^^^^^

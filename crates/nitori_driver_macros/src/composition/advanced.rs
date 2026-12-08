@@ -176,6 +176,17 @@ pub(super) fn uses_tree(model: &Model<'_>, origin: usize, needs: &Needs) -> bool
         .any(|need| needs_tree(model, origin, &need.resolved))
 }
 
+/// Whether the needs are lent by a projection of this module rather than by
+/// the named fields of a node's view: those that read the tree, and those
+/// that record a deferred point, which the fields do not lend.
+pub(super) fn uses_projection(model: &Model<'_>, origin: usize, needs: &Needs) -> bool {
+    uses_tree(model, origin, needs)
+        || needs
+            .items
+            .iter()
+            .any(|need| type_word(&need.resolved).is_ok_and(|(word, _)| word == "Defer"))
+}
+
 pub(super) struct Projection {
     pub position: TokenStream,
     pub body: TokenStream,
@@ -266,7 +277,7 @@ fn project_needs(
     {
         return Ok(projected);
     }
-    let resolved = resolve::Plan::new(model, answers, origin, needs)?;
+    let resolved = resolve::Plan::new(model, answers, origin, needs, firing)?;
     if !uses_tree(model, origin, needs) {
         // Flat needs lend only the selected fields along this node's path.
         // The complete OperationView is still available to explicit operations.

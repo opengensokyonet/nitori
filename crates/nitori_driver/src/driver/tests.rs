@@ -18,6 +18,7 @@ mod args;
 mod budget;
 mod contributed;
 mod deep;
+mod defer;
 mod edit;
 mod ending;
 mod fixture;

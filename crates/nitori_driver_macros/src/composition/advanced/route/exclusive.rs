@@ -18,7 +18,7 @@ use quote::{format_ident, quote};
 use super::{Common, Refusal, Source, chain_to, depth, field, key_value, parts, route_type, walk};
 use crate::composition::{
     advanced::{
-        emit::{assemble, locator_label},
+        emit::{assemble, deferring, locator_label},
         resolve::{Borrow, Column, Selection},
         selector_name,
     },
@@ -191,6 +191,43 @@ impl<'m, 'a> Exclusive<'m, 'a> {
         quote!(#name)
     }
 
+    /// An owned value made from the waker source of the node of `kind` at
+    /// `place` by `value`: computed with a short shared borrow before the
+    /// loan, or from the member's source inside its walk.
+    fn node_source(
+        &mut self,
+        kind: usize,
+        place: ExclusivePlace<'_>,
+        value: impl Fn(&TokenStream) -> TokenStream,
+    ) -> TokenStream {
+        let owned =
+            |node: &Ident, _: &Ident| value(&quote!(#DriverCrate::driver::waker_source(#node)));
+        match place {
+            ExclusivePlace::Lend | ExclusivePlace::AnchorMember => self.owned_at_lend(kind, owned),
+            ExclusivePlace::At {
+                selected, label, ..
+            } => {
+                let value = self.owned_at_target(selected, label, kind, owned);
+                self.early_value(value)
+            }
+            ExclusivePlace::AtInMember {
+                selected, label, ..
+            } => {
+                let value = self.owned_at_target(selected, label, kind, owned);
+                self.at_member_owned(value)
+            }
+            ExclusivePlace::Member { member } => {
+                if kind != member {
+                    return self.c.refuse(Refusal::LeafOutsideMember);
+                }
+                if let Some(current) = &mut self.current {
+                    current.waker = true;
+                }
+                value(&quote!(_source))
+            }
+        }
+    }
+
     /// The shared descent from the root to the node of `kind` on the lend
     /// point's route, returning early when it is not live.
     fn descend_to(&self, kind: usize) -> TokenStream {
@@ -267,33 +304,19 @@ impl<'m, 'a> Exclusive<'m, 'a> {
             },
             Selection::Waker(column) => {
                 let slot = column.slot;
-                let waker = |node: &Ident, _: &Ident| quote!(#DriverCrate::driver::waker_source(#node).component_at(#slot));
-                match place {
-                    ExclusivePlace::Lend | ExclusivePlace::AnchorMember => {
-                        self.owned_at_lend(column.kind, waker)
-                    }
-                    ExclusivePlace::At {
-                        selected, label, ..
-                    } => {
-                        let value = self.owned_at_target(selected, label, column.kind, waker);
-                        self.early_value(value)
-                    }
-                    ExclusivePlace::AtInMember {
-                        selected, label, ..
-                    } => {
-                        let value = self.owned_at_target(selected, label, column.kind, waker);
-                        self.at_member_owned(value)
-                    }
-                    ExclusivePlace::Member { member } => {
-                        if column.kind != member {
-                            return self.c.refuse(Refusal::LeafOutsideMember);
-                        }
-                        if let Some(current) = &mut self.current {
-                            current.waker = true;
-                        }
-                        quote!(_source.component_at(#slot))
-                    }
-                }
+                self.node_source(
+                    column.kind,
+                    place,
+                    |source| quote!(#source.component_at(#slot)),
+                )
+            }
+            Selection::Defer {
+                kind,
+                point,
+                runner,
+            } => {
+                let source = self.node_source(*kind, place, Clone::clone);
+                deferring(model, point, *runner, &source)
             }
             Selection::Key(kind, ty) => {
                 let key = |_: &Ident, key: &Ident| key_value(&quote!(#key), ty);

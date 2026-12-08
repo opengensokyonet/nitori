@@ -1,0 +1,224 @@
+error[E0271]: type mismatch resolving `<Changed as ReactionPoint>::Timing == Immediate`
+  --> tests/ui/fire_deferred_point.rs:33:1
+   |
+33 | / composition! {
+34 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+35 | |     parts [Fields];
+36 | |     views { RootView for Root; }
+...  |
+40 | | }
+   | |_^ type mismatch resolving `<Changed as ReactionPoint>::Timing == Immediate`
+   |
+note: expected this to be `Immediate`
+  --> tests/ui/fire_deferred_point.rs:20:19
+   |
+20 |     type Timing = Deferred;
+   |                   ^^^^^^^^
+   = note: required for `Fire<Changed>` to implement `Need`
+   = note: this error originates in the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<Changed as ReactionPoint>::Timing == Immediate`
+  --> tests/ui/fire_deferred_point.rs:33:1
+   |
+33 | / composition! {
+34 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+35 | |     parts [Fields];
+36 | |     views { RootView for Root; }
+...  |
+40 | | }
+   | |_^ type mismatch resolving `<Changed as ReactionPoint>::Timing == Immediate`
+   |
+note: expected this to be `Immediate`
+  --> tests/ui/fire_deferred_point.rs:20:19
+   |
+20 |     type Timing = Deferred;
+   |                   ^^^^^^^^
+   = note: required for `Fire<Changed>` to implement `Need`
+note: required by a bound in `nitori_driver::call::BindLoan`
+  --> src/call/lending.rs
+   |
+   | pub trait BindLoan<Q: Composition, K: NodeKind, N: Need> {
+   |                                                    ^^^^ required by this bound in `BindLoan`
+   = note: this error originates in the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<Q as ScopedProjection<Root, RootChanged>>::Loan<'a> == _`
+  --> tests/ui/fire_deferred_point.rs:33:1
+   |
+33 | / composition! {
+34 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+35 | |     parts [Fields];
+36 | |     views { RootView for Root; }
+...  |
+40 | | }
+   | | ^
+   | | |
+   | |_types differ
+   |   type mismatch resolving `<Q as ScopedProjection<Root, RootChanged>>::Loan<'a> == _`
+
+error[E0271]: type mismatch resolving `<Q as ScopedProjection<Root, RootChanged>>::Loan<'_> == _`
+  --> tests/ui/fire_deferred_point.rs:33:1
+   |
+33 | / composition! {
+34 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+35 | |     parts [Fields];
+36 | |     views { RootView for Root; }
+...  |
+40 | | }
+   | |_^ type mismatch resolving `<Q as ScopedProjection<Root, RootChanged>>::Loan<'_> == _`
+   |
+note: types differ
+  --> tests/ui/fire_deferred_point.rs:33:1
+   |
+33 | / composition! {
+34 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+35 | |     parts [Fields];
+36 | |     views { RootView for Root; }
+...  |
+40 | | }
+   | |_^
+   = note: this error originates in the macro `$crate::__compose_scoped_plan` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0276]: impl has stricter requirements than trait
+  --> tests/ui/fire_deferred_point.rs:33:1
+   |
+33 | / composition! {
+34 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+35 | |     parts [Fields];
+36 | |     views { RootView for Root; }
+...  |
+40 | | }
+   | |_^ impl has extra requirement `Option<<Q as nitori_driver::driver::ScopedProjection<Root, RootChanged>>::Loan<'_>> well-formed`
+   |
+   = note: this error originates in the macro `$crate::__compose_scoped_plan` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<Changed as ReactionPoint>::Timing == Immediate`
+  --> tests/ui/fire_deferred_point.rs:33:1
+   |
+33 | / composition! {
+34 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+35 | |     parts [Fields];
+36 | |     views { RootView for Root; }
+...  |
+40 | | }
+   | |_^ type mismatch resolving `<Changed as ReactionPoint>::Timing == Immediate`
+   |
+note: expected this to be `Immediate`
+  --> tests/ui/fire_deferred_point.rs:20:19
+   |
+20 |     type Timing = Deferred;
+   |                   ^^^^^^^^
+   = note: required for `Fire<Changed>` to implement `Need`
+   = note: this error originates in the macro `$crate::__compose_scoped_plan` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: the type `Option<<Fire<Changed> as Need>::View<'a, nitori_driver::need::BranchPosition<Q, Root, EmptyPos>>>` is not well-formed
+  --> tests/ui/fire_deferred_point.rs:33:1
+   |
+33 | / composition! {
+34 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+35 | |     parts [Fields];
+36 | |     views { RootView for Root; }
+...  |
+40 | | }
+   | |_^
+   |
+   = note: this error originates in the macro `$crate::__compose_scoped_plan` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<Changed as ReactionPoint>::Timing == Immediate`
+  --> tests/ui/fire_deferred_point.rs:33:1
+   |
+33 | / composition! {
+34 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+35 | |     parts [Fields];
+36 | |     views { RootView for Root; }
+...  |
+40 | | }
+   | |_^ type mismatch resolving `<Changed as ReactionPoint>::Timing == Immediate`
+   |
+note: expected this to be `Immediate`
+  --> tests/ui/fire_deferred_point.rs:20:19
+   |
+20 |     type Timing = Deferred;
+   |                   ^^^^^^^^
+   = note: required for `Fire<Changed>` to implement `Need`
+   = note: this error originates in the macro `$crate::__compose_scoped_plan` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<Q as ScopedProjection<Root, RootChanged>>::Loan<'a> == _`
+  --> tests/ui/fire_deferred_point.rs:33:1
+   |
+33 | / composition! {
+34 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+35 | |     parts [Fields];
+36 | |     views { RootView for Root; }
+...  |
+40 | | }
+   | |_^ type mismatch resolving `<Q as ScopedProjection<Root, RootChanged>>::Loan<'a> == _`
+   |
+note: types differ
+  --> tests/ui/fire_deferred_point.rs:33:1
+   |
+33 | / composition! {
+34 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+35 | |     parts [Fields];
+36 | |     views { RootView for Root; }
+...  |
+40 | | }
+   | |_^
+   = note: this error originates in the macro `$crate::__compose_scoped_plan` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: the type `Option<<Q as nitori_driver::driver::ScopedProjection<Root, RootChanged>>::Loan<'a>>` is not well-formed
+  --> tests/ui/fire_deferred_point.rs:33:1
+   |
+33 | / composition! {
+34 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+35 | |     parts [Fields];
+36 | |     views { RootView for Root; }
+...  |
+40 | | }
+   | |_^
+   |
+   = note: this error originates in the macro `$crate::__compose_scoped_plan` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<Q as ScopedProjection<Root, RootChanged>>::Loan<'a> == _`
+  --> tests/ui/fire_deferred_point.rs:33:1
+   |
+33 | / composition! {
+34 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+35 | |     parts [Fields];
+36 | |     views { RootView for Root; }
+...  |
+40 | | }
+   | | ^
+   | | |
+   | |_value returned here
+   |   type mismatch resolving `<Q as ScopedProjection<Root, RootChanged>>::Loan<'a> == _`
+   |
+note: types differ
+  --> tests/ui/fire_deferred_point.rs:33:1
+   |
+33 | / composition! {
+34 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+35 | |     parts [Fields];
+36 | |     views { RootView for Root; }
+...  |
+40 | | }
+   | |_^
+   = note: this error originates in the macro `$crate::__compose_scoped_plan` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: type mismatch resolving `<Changed as ReactionPoint>::Timing == Immediate`
+  --> tests/ui/fire_deferred_point.rs:33:1
+   |
+33 | / composition! {
+34 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+35 | |     parts [Fields];
+36 | |     views { RootView for Root; }
+...  |
+40 | | }
+   | |_^ type mismatch resolving `<Changed as ReactionPoint>::Timing == Immediate`
+   |
+note: expected this to be `Immediate`
+  --> tests/ui/fire_deferred_point.rs:20:19
+   |
+20 |     type Timing = Deferred;
+   |                   ^^^^^^^^
+   = note: required for `Fire<Changed>` to implement `Need`
+   = note: this error originates in the macro `$crate::__compose_scoped_plan` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)

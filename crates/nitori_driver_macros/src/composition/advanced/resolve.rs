@@ -10,8 +10,8 @@ use quote::ToTokens;
 use syn::{Error, Result, Type};
 
 use super::{
-    Answers, ExpansionKey, Locator, Model, check_expansion, contribution, locator, request_kind,
-    sole_branch_message,
+    Answers, ExpansionKey, Locator, Model, branches, check_expansion, contribution, locator,
+    request_kind, sole_branch_message,
 };
 use crate::composition::{
     Component, NeedsFor, answer,
@@ -41,6 +41,13 @@ pub(super) enum Selection<'a> {
     Requests(usize),
     Clock(TokenStream),
     Wakes(TokenStream),
+    /// `Defer<P>` at the node of a kind: the point and the composition's
+    /// runner of its reactions there, none when no reaction is declared.
+    Defer {
+        kind: usize,
+        point: TokenStream,
+        runner: Option<u32>,
+    },
     EmptyContribution(TokenStream),
     List(Vec<Selection<'a>>),
     Capability {
@@ -83,6 +90,8 @@ impl Selection<'_> {
 
 pub(super) struct Plan<'a> {
     answers: &'a Answers,
+    /// The points whose reactions are being expanded around this plan.
+    firing: Vec<String>,
     expanding: Vec<ExpansionKey>,
     has_contribution: bool,
     pub needs: Vec<Selection<'a>>,
@@ -90,6 +99,11 @@ pub(super) struct Plan<'a> {
     pub fields: BTreeMap<Column, Borrow>,
     fallbacks: BTreeMap<Column, String>,
     pub wakers: BTreeSet<Column>,
+    /// The kinds a `Defer` records a point at.
+    pub defers: BTreeSet<usize>,
+    /// An error in the needs of a reaction a `Defer` expanded, already
+    /// placed where those needs are written.
+    nested: Option<Error>,
 }
 
 impl<'a> Plan<'a> {
@@ -98,9 +112,11 @@ impl<'a> Plan<'a> {
         answers: &'a Answers,
         origin: usize,
         needs: &Needs,
+        firing: &[String],
     ) -> Result<Self> {
         let mut result = Self {
             answers,
+            firing: firing.to_vec(),
             expanding: Vec::new(),
             has_contribution: false,
             needs: Vec::new(),
@@ -108,18 +124,24 @@ impl<'a> Plan<'a> {
             fields: BTreeMap::new(),
             fallbacks: BTreeMap::new(),
             wakers: BTreeSet::new(),
+            defers: BTreeSet::new(),
+            nested: None,
         };
         for (index, need) in needs.items.iter().enumerate() {
-            let selected = result
-                .resolve(
-                    model,
-                    origin,
-                    &need.resolved,
-                    &[],
-                    None,
-                    &needs.item_type(index),
-                )
-                .map_err(|error| diagnostic(&need.declared, error))?;
+            let selected = result.resolve(
+                model,
+                origin,
+                &need.resolved,
+                &[],
+                None,
+                &needs.item_type(index),
+            );
+            let selected = selected.map_err(|error| {
+                result
+                    .nested
+                    .take()
+                    .unwrap_or_else(|| diagnostic(&need.declared, error))
+            })?;
             result.needs.push(selected);
         }
         Ok(result)
@@ -412,6 +434,32 @@ impl<'a> Plan<'a> {
                         "OwnAddress must match the selected node kind",
                     ))
                 }
+            }
+            ("Defer", [point]) => {
+                let spelling = spelling(point);
+                if self.firing.contains(&spelling) {
+                    return Err(Error::new_spanned(
+                        ty,
+                        format!("reaction cycle fires `{spelling}` again"),
+                    ));
+                }
+                let runner = match branches::defer(model, self.answers, at, point, &self.firing) {
+                    Ok(runner) => runner,
+                    Err(error) => {
+                        self.nested = Some(error);
+                        return Err(Error::new_spanned(ty, "in the reactions this need defers"));
+                    }
+                };
+                if runner.is_none() {
+                    self.checks
+                        .push(branches::no_reactions(model, at, &point.to_token_stream()));
+                }
+                self.defers.insert(at);
+                Ok(Selection::Defer {
+                    kind: at,
+                    point: point.to_token_stream(),
+                    runner,
+                })
             }
             ("Clock", [clock]) => Ok(Selection::Clock(clock.to_token_stream())),
             ("Wakes", [priority]) => Ok(Selection::Wakes(priority.to_token_stream())),
