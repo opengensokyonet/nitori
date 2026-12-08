@@ -1,0 +1,5 @@
+error: inside an `Under`, a component need must belong to the member kind the `Under` selects, but the needs of the capability `crate::Outer` requested in this `Under` read a component of another kind; request the capability outside the `Under`, or use a capability whose needs stay on the member
+  --> tests/ui/route_cap_nested_leaf_outside_member.rs:36:32
+   |
+36 |     run [Run] on [Conn] needs [Under<RootMark, List![Ref<LinkValue>, Cap<crate::Outer>]>];
+   |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

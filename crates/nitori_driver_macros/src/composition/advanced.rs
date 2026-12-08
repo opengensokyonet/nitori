@@ -311,13 +311,10 @@ fn unsupported(needs: &Needs, reasons: &[route::Refused]) -> Error {
             })
             .or(needs.items.first());
         match need {
-            Some(need) => diagnostic(
-                &need.declared,
-                reason.message(refused.capability.as_deref()),
-            ),
+            Some(need) => diagnostic(&need.declared, reason.message(refused.source.as_deref())),
             None => Error::new(
                 proc_macro2::Span::call_site(),
-                reason.message(refused.capability.as_deref()),
+                reason.message(refused.source.as_deref()),
             ),
         }
     });

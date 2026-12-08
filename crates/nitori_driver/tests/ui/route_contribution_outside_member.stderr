@@ -1,0 +1,5 @@
+error: inside an `Under`, a component need must belong to the member kind the `Under` selects, but the needs of the contribution of `Owner` to the family `Family`, requested through `PartNeeds` in this `Under`, read a component of another kind; request `PartNeeds` outside the `Under`, or use a contribution whose needs stay on the member
+  --> tests/ui/route_contribution_outside_member.rs:46:13
+   |
+46 |             Under<RootMark, List![Ref<LinkValue>, PartNeeds<Family, Q, Owner>]>
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

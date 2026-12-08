@@ -686,4 +686,78 @@ mod tests {
             "conflicting bindings for impl parameter `'a`: `'first` and `'second`"
         );
     }
+
+    fn applies(parameters: &Generics, declared: Type, actual: Type, qualified: bool) -> bool {
+        matches_pattern(&parameters.params, &declared, &actual, qualified)
+    }
+
+    #[test]
+    fn a_pattern_matches_by_last_segment_with_parameters_standing_for_any_type() {
+        let generics: Generics = parse_quote!(<O, L>);
+        assert!(applies(
+            &generics,
+            parse_quote!(Owner<O>),
+            parse_quote!(Owner<Fields>),
+            false
+        ));
+        assert!(applies(
+            &generics,
+            parse_quote!(O),
+            parse_quote!(Owner<Fields>),
+            false
+        ));
+        assert!(applies(
+            &generics,
+            parse_quote!(O::Assoc),
+            parse_quote!(Owner),
+            false
+        ));
+        assert!(applies(
+            &generics,
+            parse_quote!(a::Owner),
+            parse_quote!(b::Owner),
+            false
+        ));
+        assert!(!applies(
+            &generics,
+            parse_quote!(Owner<O>),
+            parse_quote!(Other<Fields>),
+            false
+        ));
+        assert!(!applies(
+            &generics,
+            parse_quote!((O, L)),
+            parse_quote!((A,)),
+            false
+        ));
+        assert!(!applies(
+            &generics,
+            parse_quote!(&O),
+            parse_quote!(&mut A),
+            false
+        ));
+    }
+
+    #[test]
+    fn a_qualified_pattern_needs_the_same_path_unless_a_parameter_is_named() {
+        let generics: Generics = parse_quote!(<O>);
+        assert!(!applies(
+            &generics,
+            parse_quote!(Owner),
+            parse_quote!(right::Owner),
+            true
+        ));
+        assert!(applies(
+            &generics,
+            parse_quote!(right::Owner),
+            parse_quote!(right::Owner),
+            true
+        ));
+        assert!(!applies(
+            &generics,
+            parse_quote!(left::Owner),
+            parse_quote!(Owner),
+            true
+        ));
+    }
 }

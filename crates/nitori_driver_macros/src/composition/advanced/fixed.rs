@@ -62,6 +62,7 @@ fn collect_keys(selection: &Selection<'_>, keys: &mut BTreeSet<usize>) {
                 collect_keys(item, keys);
             }
         }
+        Selection::Contribution { need, .. } => collect_keys(need, keys),
         Selection::Key(kind, _) => {
             keys.insert(*kind);
         }
@@ -227,6 +228,7 @@ fn materialize(need: &Selection<'_>) -> TokenStream {
         Selection::Wakes(priority) => wake_box(priority),
         Selection::EmptyContribution(value) => value.clone(),
         Selection::List(items) => list_value(items.iter().map(|item| materialize(item))),
+        Selection::Contribution { need, .. } => materialize(need),
         Selection::Address(_)
         | Selection::At { .. }
         | Selection::Capability { .. }

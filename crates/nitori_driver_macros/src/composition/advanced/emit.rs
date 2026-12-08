@@ -46,6 +46,7 @@ fn position(model: &Model<'_>, selection: &Selection<'_>) -> TokenStream {
                 <#route as #DriverCrate::need::MemberRoute>::Shape, #inside
             >)
         }
+        Selection::Contribution { need, .. } => position(model, need),
         Selection::At { need, .. } | Selection::Capability { need, .. } => {
             let inside = position(model, need);
             quote!(#DriverCrate::need::TreePosition<#DriverCrate::need::Single, #inside>)
@@ -129,7 +130,8 @@ pub(super) fn needed_contexts(selections: &[Selection<'_>]) -> BTreeSet<usize> {
             }
             Selection::At { need, .. }
             | Selection::Under { need, .. }
-            | Selection::Capability { need, .. } => collect(need, needed),
+            | Selection::Capability { need, .. }
+            | Selection::Contribution { need, .. } => collect(need, needed),
             Selection::Component(..)
             | Selection::Waker(_)
             | Selection::Key(..)

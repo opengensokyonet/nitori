@@ -48,7 +48,7 @@ pub(super) fn projection(
         marker,
         reasons: Vec::new(),
         need: None,
-        capability: None,
+        source: None,
         fresh: 0,
     };
     let (body, reasons) = if plan.needs.iter().any(Selection::is_exclusive) {
@@ -73,9 +73,31 @@ pub(super) fn projection(
 pub(super) struct Refused {
     pub(super) reason: Refusal,
     pub(super) need: Option<usize>,
-    /// The innermost capability (`Cap`) whose needs the plan was expanding
-    /// when the refusal was recorded.
-    pub(super) capability: Option<Rc<str>>,
+    /// The outermost need expansion (`Cap` or `PartNeeds`) the plan was in
+    /// when the refusal was recorded: the one the user wrote in the needs.
+    pub(super) source: Option<Rc<Source>>,
+}
+
+/// Where the needs a refusal is about come from, when the user did not write
+/// them out in the needs themselves.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) enum Source {
+    /// The needs of a capability, as spelled in `Cap`.
+    Capability(Rc<str>),
+    /// The needs of a part's contribution to a family, read through `PartNeeds`.
+    Contribution { family: Rc<str>, part: Rc<str> },
+}
+
+impl Source {
+    /// The needs, as a noun phrase for a message.
+    fn describe(&self) -> String {
+        match self {
+            Self::Capability(name) => format!("the needs of the capability `{name}`"),
+            Self::Contribution { family, part } => {
+                format!("the needs of the contribution of `{part}` to the family `{family}`")
+            }
+        }
+    }
 }
 
 /// Why the generators do not cover a plan. The documentation of each variant
@@ -135,21 +157,50 @@ impl Refusal {
         }
     }
 
-    /// The compile error text for the user. `capability` is the capability
-    /// (`Cap`) whose needs the refused need belongs to, when it does.
-    pub(super) fn message(self, capability: Option<&str>) -> String {
-        let Some(capability) = capability else {
+    /// Whether the refusal comes from the combination of several needs, so
+    /// that every need in the combination would cause it again. It is
+    /// reported once, at the first need of the combination.
+    fn is_combination(self) -> bool {
+        matches!(
+            self,
+            Self::PartingRoutes
+                | Self::PartedMemberAddress
+                | Self::RowsBelowMember
+                | Self::AtRowOnLendRoute
+                | Self::AtMutBesideRows
+                | Self::UnderOnPassedNode
+        )
+    }
+
+    /// The compile error text for the user. `source` is the capability
+    /// (`Cap`) or contribution (`PartNeeds`) whose needs the refused need
+    /// belongs to, when it does.
+    pub(super) fn message(self, source: Option<&Source>) -> String {
+        let Some(source) = source else {
             return self.general().to_owned();
         };
+        let needs = source.describe();
         match self {
-            Self::LeafOutsideMember => format!(
-                "inside an `Under`, a component need must belong to the member kind the `Under` \
-                 selects, but the needs of the capability `{capability}` requested in this \
-                 `Under` read a component of another kind; request the capability outside the \
-                 `Under`, or use a capability whose needs stay on the member"
-            ),
+            Self::LeafOutsideMember => {
+                let (reads, remedy) = match source {
+                    Source::Capability(_) => (
+                        format!("{needs} requested in this `Under` read"),
+                        "request the capability outside the `Under`, or use a capability whose \
+                         needs stay on the member",
+                    ),
+                    Source::Contribution { .. } => (
+                        format!("{needs}, requested through `PartNeeds` in this `Under`, read"),
+                        "request `PartNeeds` outside the `Under`, or use a contribution whose \
+                         needs stay on the member",
+                    ),
+                };
+                format!(
+                    "inside an `Under`, a component need must belong to the member kind the \
+                     `Under` selects, but {reads} a component of another kind; {remedy}"
+                )
+            }
             _ => format!(
-                "{}; the unsupported need is part of the needs of the capability `{capability}`",
+                "{}; the unsupported need is part of {needs}",
                 self.general()
             ),
         }
@@ -295,8 +346,9 @@ struct Common<'m, 'a> {
     reasons: Vec<Refused>,
     /// The top-level need being generated.
     need: Option<usize>,
-    /// The capability whose needs are being generated.
-    capability: Option<Rc<str>>,
+    /// The capability or contribution whose needs are being generated, the
+    /// outermost one when they nest.
+    source: Option<Rc<Source>>,
     fresh: usize,
 }
 
@@ -309,19 +361,38 @@ impl Common<'_, '_> {
     /// Records that the plan is not covered because of the top-level need
     /// `need`.
     fn refuse_at(&mut self, reason: Refusal, need: Option<usize>) -> TokenStream {
-        let capability = self.capability.clone();
+        let source = self.source.clone();
         self.record(Refused {
             reason,
             need,
-            capability,
+            source,
         })
     }
 
     fn record(&mut self, refused: Refused) -> TokenStream {
-        if !self.reasons.contains(&refused) {
+        // A combination of needs is refused once, whichever needs record it.
+        let seen = self.reasons.iter().any(|seen| {
+            if refused.reason.is_combination() {
+                seen.reason == refused.reason && seen.source == refused.source
+            } else {
+                *seen == refused
+            }
+        });
+        if !seen {
             self.reasons.push(refused);
         }
         quote!(())
+    }
+
+    /// Enters the expansion of the needs of `source`, unless one is being
+    /// expanded already: the refusal names what the user wrote in the needs.
+    /// Returns what to put back in `source` when the expansion ends.
+    fn enter(&mut self, source: Source) -> Option<Rc<Source>> {
+        let outer = self.source.clone();
+        if outer.is_none() {
+            self.source = Some(Rc::new(source));
+        }
+        outer
     }
 
     fn fresh(&mut self, prefix: &str) -> Ident {

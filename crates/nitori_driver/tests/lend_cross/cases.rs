@@ -68,6 +68,40 @@ mod local {
     }
 }
 
+mod gauged {
+    #![allow(
+        clippy::type_complexity,
+        reason = "the generated loan names the exported needs as written in the part crate"
+    )]
+
+    use crate::client::*;
+    use nitori_driver::{
+        __private::calls::StillClock,
+        composition,
+        driver::{Driver, OperateError},
+        need::Mut,
+        nitori_hetero::list,
+        structure::KeyAddress,
+    };
+
+    struct Gauged;
+
+    composition! {
+        impl for Gauged: Leaf, StillClock, ();
+        parts [GaugePart];
+        views { GaugedView for Leaf; }
+    }
+
+    /// Lends a component whose exported needs name a path of the part crate.
+    pub(super) fn lend_gauge() -> Result<Option<u32>, OperateError> {
+        let mut driver = Driver::<Gauged>::new(StillClock, 5, list![()], ());
+        driver.lend::<Leaf, Mut<Gauge>, _>(&KeyAddress::here(), |gauge| {
+            gauge.0 += 1;
+            gauge.0
+        })
+    }
+}
+
 #[derive(Numbered)]
 struct Root;
 
@@ -217,4 +251,9 @@ fn each_child_reborrows_an_ancestor_and_under_preserves_branch_keys() {
         driver.lend::<Root, Ref<Counter>, _>(&root, |counter| counter.0),
         Ok(Some(30))
     );
+}
+
+#[test]
+fn a_component_exported_by_the_part_crate_lends_through_its_own_aliases() {
+    assert_eq!(gauged::lend_gauge(), Ok(Some(6)));
 }

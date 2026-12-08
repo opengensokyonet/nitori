@@ -1,0 +1,5 @@
+error: an `At` that borrows exclusively cannot be requested together with components of the lend point's route, an `Under`, or an `At` on another node; request it in a separate need
+  --> tests/ui/route_at_mut_beside_many_rows.rs:11:13
+   |
+11 |             Ref<LinkNote>,
+   |             ^^^^^^^^^^^^^

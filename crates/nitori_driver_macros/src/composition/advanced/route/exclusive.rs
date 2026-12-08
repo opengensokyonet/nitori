@@ -15,13 +15,14 @@ use std::collections::BTreeMap;
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 
-use super::{Common, Refusal, chain_to, depth, field, key_value, parts, route_type, walk};
+use super::{Common, Refusal, Source, chain_to, depth, field, key_value, parts, route_type, walk};
 use crate::composition::{
     advanced::{
         emit::{assemble, locator_label},
         resolve::{Borrow, Column, Selection},
         selector_name,
     },
+    declarations::display_spelling,
     list_value,
 };
 
@@ -352,10 +353,21 @@ impl<'m, 'a> Exclusive<'m, 'a> {
                 list_value(values)
             }
             Selection::Capability { ty, need } => {
-                let outer = self.c.capability.replace(ty.to_string().into());
+                let source = Source::Capability(display_spelling(&ty.to_string()).into());
+                let outer = self.c.enter(source);
                 let value = self.value(need, place);
-                self.c.capability = outer;
+                self.c.source = outer;
                 assemble(model, ty, need, value)
+            }
+            Selection::Contribution { family, part, need } => {
+                let source = Source::Contribution {
+                    family: family.clone(),
+                    part: part.clone(),
+                };
+                let outer = self.c.enter(source);
+                let value = self.value(need, place);
+                self.c.source = outer;
+                value
             }
             Selection::At {
                 target,

@@ -209,10 +209,8 @@ pub(crate) fn export_needs(attr: TokenStream, item: ItemImpl) -> Result<TokenStr
     // The alias spells the needs themselves when it can, so a composition can
     // write the needs as a concrete type in its own signatures instead of
     // projecting them from the part's impl. Otherwise the alias is the projection.
-    let spelled = declared_needs.and_then(|mut declared| {
-        substitution.visit_type_mut(&mut declared);
-        spell(&generics, &head, &declared)
-    });
+    let spelled =
+        declared_needs.and_then(|declared| spell(&generics, &head, &mut substitution, declared));
     let form = match &spelled {
         Some(spelled) => {
             let used = spelled
@@ -320,7 +318,20 @@ struct Spelled {
 /// mention head parameters, and every bound that involves a parameter the alias
 /// keeps may only involve other parameters the alias keeps. `None` when the
 /// needs cannot be spelled that way.
-fn spell(generics: &Generics, head: &[&GenericParam], needs: &Type) -> Option<Spelled> {
+fn spell(
+    generics: &Generics,
+    head: &[&GenericParam],
+    substitution: &mut Substitution<'_>,
+    mut needs: Type,
+) -> Option<Spelled> {
+    // `Self::Assoc` names an associated type of the trait the impl implements.
+    // The substitution would turn it into `<Receiver>::Assoc`, which is
+    // ambiguous outside the impl.
+    if mentions_self_path(&needs.to_token_stream()) {
+        return None;
+    }
+    substitution.visit_type_mut(&mut needs);
+    let needs = &needs;
     let tokens = needs.to_token_stream();
     // `Self` that the substitution did not reach, as inside another macro, has
     // no meaning in an alias.
@@ -391,6 +402,28 @@ fn spell(generics: &Generics, head: &[&GenericParam], needs: &Type) -> Option<Sp
         needs: needs.clone(),
         generics: alias,
         used,
+    })
+}
+
+/// Whether `tokens` contain a path that starts with `Self` and goes on, as
+/// `Self::Assoc` or `<Self>::Assoc`.
+fn mentions_self_path(tokens: &TokenStream) -> bool {
+    use proc_macro2::TokenTree;
+    let tokens = tokens.clone().into_iter().collect::<Vec<_>>();
+    let punct = |token: Option<&TokenTree>, c: char| matches!(token, Some(TokenTree::Punct(p)) if p.as_char() == c);
+    tokens.iter().enumerate().any(|(index, token)| match token {
+        TokenTree::Group(group) => mentions_self_path(&group.stream()),
+        TokenTree::Ident(ident) if *ident == "Self" => {
+            let after = tokens.get(index + 1);
+            let leads_path = !(index > 0 && punct(tokens.get(index - 1), ':'));
+            leads_path
+                && (punct(after, ':')
+                    || (punct(after, '>')
+                        && punct(tokens.get(index + 2), ':')
+                        && index > 0
+                        && punct(tokens.get(index - 1), '<')))
+        }
+        _ => false,
     })
 }
 
@@ -723,4 +756,104 @@ fn rows_at<'a, T>(rows: &'a [KindItems<T>], kind: &Type) -> impl Iterator<Item =
 
 pub(super) fn at<'a, T>(rows: &'a [KindItems<T>], kind: &Type) -> Vec<&'a T> {
     rows_at(rows, kind).flat_map(|row| &row.items).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use syn::{ItemImpl, parse_quote};
+
+    /// `spell` for the impl `item` with the needs `needs`; the head is every
+    /// parameter that the receiver and trait arguments name.
+    fn spelled(item: ItemImpl, needs: Type) -> Option<Spelled> {
+        let receiver = (*item.self_ty).clone();
+        let head = head_parameters(&item.generics.params, &receiver, &[]).collect::<Vec<_>>();
+        let mut substitution = Substitution::with_self(&receiver);
+        let mut generics = item.generics.clone();
+        substitution.visit_generics_mut(&mut generics);
+        spell(&generics, &head, &mut substitution, needs)
+    }
+
+    fn alias_parameters(spelled: &Spelled) -> String {
+        spelled.generics.params.to_token_stream().to_string()
+    }
+
+    #[test]
+    fn a_parameter_only_the_where_clause_names_is_dropped() {
+        let item: ItemImpl = parse_quote! {
+            impl<O, A> Component<O> for Gauge
+            where
+                O: Part<Args = A>,
+                A: 'static,
+            {}
+        };
+        let spelled = spelled(item, parse_quote!(Mut<Self>)).expect("spells");
+        assert_eq!(alias_parameters(&spelled), "");
+        assert!(spelled.used.is_empty());
+    }
+
+    #[test]
+    fn the_head_parameters_the_needs_mention_are_kept() {
+        let item: ItemImpl = parse_quote! {
+            impl<O, L> Component<O, L> for Gauge<O> {}
+        };
+        let spelled = spelled(item, parse_quote!(Ref<Gauge<O>>)).expect("spells");
+        assert_eq!(alias_parameters(&spelled), "O");
+        assert_eq!(spelled.used, [0]);
+    }
+
+    #[test]
+    fn a_kept_parameter_bounded_by_a_dropped_one_projects() {
+        let item: ItemImpl = parse_quote! {
+            impl<O, L> Component<O, L> for Tally
+            where
+                O: Part<L> + Tagged<L>,
+            {}
+        };
+        assert!(spelled(item, parse_quote!(FromPart<O, Mut<Tally>>)).is_none());
+    }
+
+    #[test]
+    fn needs_that_name_a_parameter_outside_the_head_project() {
+        let item: ItemImpl = parse_quote! {
+            impl<O, A> Component<O> for Gauge
+            where
+                O: Part<Args = A>,
+            {}
+        };
+        assert!(spelled(item, parse_quote!(Ref<A>)).is_none());
+    }
+
+    #[test]
+    fn a_self_left_inside_another_macro_projects() {
+        let item: ItemImpl = parse_quote! {
+            impl<O> Component<O> for Gauge {}
+        };
+        assert!(spelled(item, parse_quote!(other::Wrapped![Self])).is_none());
+    }
+
+    #[test]
+    fn an_associated_type_of_self_projects() {
+        let item: ItemImpl = parse_quote! {
+            impl<O> Build<O> for Gauge {
+                type Output = Gauge;
+            }
+        };
+        for needs in [
+            parse_quote!(List![Ref<Self::Output>]),
+            parse_quote!(Ref<Self::Output>),
+            parse_quote!(Ref<<Self>::Output>),
+        ]
+        .map(|needs: Type| needs)
+        {
+            assert!(
+                spelled(item.clone(), needs.clone()).is_none(),
+                "{}",
+                needs.to_token_stream()
+            );
+        }
+        // A qualified path through `Self` names its trait, so it can be spelled.
+        let spelled = spelled(item, parse_quote!(Ref<<Self as Build>::Output>));
+        assert!(spelled.is_some());
+    }
 }

@@ -242,9 +242,9 @@ macro_rules! __compose_kind_tables {
 
         /// The namespace of the pack constructor of this composition; the
         /// pack itself is the type `ListPack` the constructor returns.
-        $vis struct $pack<P>(::core::marker::PhantomData<fn() -> P>);
+        $vis struct $pack;
 
-        impl $pack<()> {
+        impl $pack {
             #[allow(non_camel_case_types, clippy::too_many_arguments)]
             fn __from_kinds<$($g_decl_trail)* $first, $($field),*>(
                 _: ::core::marker::PhantomData<$q>,

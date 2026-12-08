@@ -182,20 +182,20 @@ macro_rules! __compose_registered {
         }
         node_views { $($views:tt)* }
         component_rows $layout_vis:vis $row_layout:ident { $($storages:tt)* }
-        kind_tables $table_vis:vis $named_pack:ident, $named_tables:ident { $($table_fields:tt)* }
+        kind_tables $table_vis:vis $pack:ident, $tables:ident { $($table_fields:tt)* }
         root_build [$root_plan:ty]
         $(view_scope [$scope:ident = $scope_ty:ty])?
         $(budget [$budget:ty])?
     ) => {
         $crate::__compose_kind_tables!(
             gen $gen;
-            $q; root [$root_plan]; $table_vis $named_pack, $named_tables { $($table_fields)* }
+            $q; root [$root_plan]; $table_vis $pack, $tables { $($table_fields)* }
         );
         $crate::__compose_registered!(@base
             $gen
             [$q; $root; $crate::structure::PartsWithRows<$parts, $row_layout<$q>>;
              $clock; $priority; $crate::__compose_registered!(@contributions [$($contributions)?])]
-            [$named_pack] [$root_plan] [$($budget)?]
+            [$pack] [$root_plan] [$($budget)?]
         );
         $crate::__compose_root_view!(
             @collect [$gen; $q; $root; $vis $view; $wakers; $root_storage; [$($scope = $scope_ty)?]] [];

@@ -1,6 +1,9 @@
 //! Match tree needs to kinds and prove that simultaneous borrows can be split.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 use proc_macro2::TokenStream;
 use quote::ToTokens;
@@ -12,7 +15,7 @@ use super::{
 };
 use crate::composition::{
     Component, NeedsFor, answer,
-    declarations::spelling,
+    declarations::{display_spelling, spelling},
     needs::{
         NeedType, Needs, check_from_part, component, diagnostic, items, part_spelling, type_word,
     },
@@ -44,6 +47,14 @@ pub(super) enum Selection<'a> {
         ty: TokenStream,
         need: Box<Selection<'a>>,
     },
+    /// The needs of a part's contribution to a family, expanded in place by
+    /// `PartNeeds`. The selection reads like `need`; the wrapper only keeps
+    /// where the needs come from for diagnostics.
+    Contribution {
+        family: Rc<str>,
+        part: Rc<str>,
+        need: Box<Selection<'a>>,
+    },
     Under {
         anchor: usize,
         member: usize,
@@ -60,9 +71,10 @@ impl Selection<'_> {
     pub fn is_exclusive(&self) -> bool {
         match self {
             Self::Component(_, Borrow::Exclusive) => true,
-            Self::Under { need, .. } | Self::At { need, .. } | Self::Capability { need, .. } => {
-                need.is_exclusive()
-            }
+            Self::Under { need, .. }
+            | Self::At { need, .. }
+            | Self::Capability { need, .. }
+            | Self::Contribution { need, .. } => need.is_exclusive(),
             Self::List(items) => items.iter().any(Self::is_exclusive),
             _ => false,
         }
@@ -340,7 +352,7 @@ impl<'a> Plan<'a> {
                             ));
                         }
                         self.has_contribution = true;
-                        self.expand(
+                        let need = self.expand(
                             model,
                             at,
                             &registered,
@@ -349,7 +361,12 @@ impl<'a> Plan<'a> {
                                 declared: Some(expected),
                             },
                             members,
-                        )
+                        )?;
+                        Ok(Selection::Contribution {
+                            family: display_spelling(&spelling(family)).into(),
+                            part: display_spelling(&spelling(part)).into(),
+                            need: Box::new(need),
+                        })
                     }
                     None => Ok(Selection::EmptyContribution(expected.empty_contribution(
                         ty,

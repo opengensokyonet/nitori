@@ -98,8 +98,9 @@ impl<X: 'static> Need for Ref<X> {
 /// - a row of the lend point's route below the member of an `Under` that
 ///   borrows exclusively;
 /// - a need inside the `Under` that reads a component of a kind other than
-///   the member's, which can happen only through a capability (`Cap`) whose
-///   needs read a component of an ancestor of the member.
+///   the member's, which can happen only in the needs that a capability
+///   (`Cap`) or a contribution (`PartNeeds`) expands to, when they read a
+///   component of an ancestor of the member.
 ///
 /// Request the unsupported parts in separate needs.
 pub struct Under<A, T>(PhantomData<fn() -> (A, T)>);

@@ -1,6 +1,7 @@
 use nitori_driver::{
     call::RootOf,
     capability::Capability,
+    component::{ArgsOf, Build, Component, Part, PartList},
     driver::{Driver, Lend, Lent, OperateError},
     export_needs,
     id::Numbered,
@@ -9,6 +10,7 @@ use nitori_driver::{
         Under, View,
     },
     nitori_hetero::{List, list_pat},
+    part,
     react::{Reaction, ReactionPoint},
     structure::{KeyAddress, NodeKind},
 };
@@ -125,4 +127,45 @@ where
     driver.lend::<K, LeafValues, _>(at, |view| {
         view.iter().map(|(&key, value)| (key, value.0)).collect()
     })
+}
+
+mod hidden {
+    use nitori_driver::id::Numbered;
+
+    #[derive(Numbered)]
+    pub struct Gauge(pub u32);
+}
+
+/// A component whose exported needs name it by a path that only this crate
+/// can resolve (`hidden` is private): a composition, in another crate or in
+/// this one under another name, has to read them through the exported aliases.
+pub use hidden::Gauge;
+
+#[derive(Numbered)]
+pub struct GaugePart;
+
+#[export_needs(export)]
+impl<O: Part<L, Args = ()>, L: PartList<L>> Build<O, L, Leaf> for Gauge {
+    type BuildNeeds = List![];
+
+    fn build<P: Pos>(
+        start: &mut u32,
+        _: &(),
+        _: &ArgsOf<L>,
+        _: View<'_, Self::BuildNeeds, P>,
+    ) -> Self {
+        Self(*start)
+    }
+}
+
+#[export_needs(export)]
+impl<O: Part<L, Args = ()>, L: PartList<L>> Component<O, L, Leaf> for Gauge {
+    type Needs = Mut<self::hidden::Gauge>;
+}
+
+part! {
+    pub impl<L> Part<L> for GaugePart {
+        type Args = ();
+        components [Leaf: [Gauge]];
+    }
 }

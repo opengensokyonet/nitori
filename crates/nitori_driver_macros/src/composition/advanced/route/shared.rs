@@ -11,13 +11,14 @@ use crate::composition::driver_crate::DriverCrate;
 use proc_macro2::{Ident, TokenStream};
 use quote::quote;
 
-use super::{Common, Refusal, field, key_value, parts, route_type, walk};
+use super::{Common, Refusal, Source, field, key_value, parts, route_type, walk};
 use crate::composition::{
     advanced::{
         emit::{assemble, emit_contexts, locator_label, needed_contexts},
         resolve::{Borrow, Plan, Selection},
         selector_name,
     },
+    declarations::display_spelling,
     list_value,
 };
 
@@ -297,10 +298,21 @@ impl<'m, 'a> Shared<'m, 'a> {
                 list_value(values)
             }
             Selection::Capability { ty, need } => {
-                let outer = self.c.capability.replace(ty.to_string().into());
+                let source = Source::Capability(display_spelling(&ty.to_string()).into());
+                let outer = self.c.enter(source);
                 let value = self.value(need, place, out);
-                self.c.capability = outer;
+                self.c.source = outer;
                 assemble(model, ty, need, value)
+            }
+            Selection::Contribution { family, part, need } => {
+                let source = Source::Contribution {
+                    family: family.clone(),
+                    part: part.clone(),
+                };
+                let outer = self.c.enter(source);
+                let value = self.value(need, place, out);
+                self.c.source = outer;
+                value
             }
             Selection::At {
                 target,
@@ -563,7 +575,7 @@ fn is_plain(need: &Selection<'_>) -> bool {
         | Selection::Wakes(_)
         | Selection::EmptyContribution(_) => true,
         Selection::List(items) => items.iter().all(is_plain),
-        Selection::Capability { need, .. } => is_plain(need),
+        Selection::Capability { need, .. } | Selection::Contribution { need, .. } => is_plain(need),
         Selection::Address(_) | Selection::Under { .. } | Selection::At { .. } => false,
     }
 }
@@ -589,7 +601,7 @@ pub(super) fn member_projection(
             marker: c.marker,
             reasons: Vec::new(),
             need: c.need,
-            capability: c.capability.clone(),
+            source: c.source.clone(),
             fresh: c.fresh,
         },
         usize::MAX,
