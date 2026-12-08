@@ -172,6 +172,9 @@ pub(super) struct Needs {
     pub(super) items: Vec<Need>,
     pub(super) list: bool,
     ty: NeedType,
+    /// The whole need as a concrete type through the part's export, when the
+    /// export allows it.
+    spelled: Option<TokenStream>,
 }
 
 pub(super) struct Need {
@@ -183,6 +186,7 @@ impl Needs {
     pub fn parse(ty: &Type, mut resolve: impl FnMut(&Type) -> Type) -> Result<Self> {
         Ok(Self {
             ty: NeedType::root(quote!(#ty)),
+            spelled: None,
             list: matches!(ty, Type::Macro(mac) if mac.mac.path.segments.last().is_some_and(|name| name.ident == "List")),
             items: items(ty)?
                 .into_iter()
@@ -197,6 +201,17 @@ impl Needs {
     pub fn with_type(mut self, ty: NeedType) -> Self {
         self.ty = ty;
         self
+    }
+
+    pub fn with_spelled(mut self, spelled: Option<TokenStream>) -> Self {
+        self.spelled = spelled;
+        self
+    }
+
+    /// The type to write in a signature in place of `projection`: the needs
+    /// spelled through the part's export, or else the projection from the part.
+    pub fn signature_type(&self, projection: &TokenStream) -> TokenStream {
+        self.spelled.clone().unwrap_or_else(|| projection.clone())
     }
 
     pub fn ty(&self) -> &NeedType {

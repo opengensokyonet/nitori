@@ -328,6 +328,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nitori_driver_renamed_fixture"
+version = "0.0.0"
+dependencies = [
+ "nitori_driver",
+ "nitori_driver_lend_fixture",
+]
+
+[[package]]
 name = "nitori_driver_timer"
 version = "0.0.0"
 dependencies = [

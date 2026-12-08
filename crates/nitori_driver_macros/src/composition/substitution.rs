@@ -65,6 +65,14 @@ impl<'p> Parameters<'p> {
             .copied()
     }
 
+    fn mentioned_in(&self, tokens: &TokenStream) -> bool {
+        let mut names = HashSet::new();
+        collect_names(tokens.clone(), &mut names);
+        names
+            .iter()
+            .any(|name| self.type_or_const(name).is_some() || self.lifetime(name).is_some())
+    }
+
     fn lifetime(&self, name: &Ident) -> Option<&'p GenericParam> {
         self.names
             .get(&ParameterName::Lifetime(name.clone()))
@@ -355,6 +363,98 @@ impl<'a> Substitution<'a> {
         self.visit_type_mut(&mut ty);
         ty
     }
+}
+
+/// Whether `actual` has the shape that `declared` says, by the spelling of the
+/// last path segments. A parameter of `parameters` in `declared` matches anything.
+/// With `qualified`, a path in `declared` that names no parameter at all must
+/// also be qualified the same way, so `Owner` does not match `right::Owner`.
+///
+/// Binding the parameters does not check the rest of the pattern, so an export
+/// for one part can be bound to a registration for another. Only a match lets
+/// the composition write the export's needs as a type: when the export does not
+/// apply, the registration's own needs differ and the projection says so.
+pub(super) fn matches_pattern(
+    parameters: &Punctuated<GenericParam, Token![,]>,
+    declared: &Type,
+    actual: &Type,
+    qualified: bool,
+) -> bool {
+    fn same(parameters: &Parameters<'_>, declared: &Type, actual: &Type, qualified: bool) -> bool {
+        match (peel_type(declared), peel_type(actual)) {
+            (Type::Tuple(declared), Type::Tuple(actual)) => {
+                declared.elems.len() == actual.elems.len()
+                    && declared
+                        .elems
+                        .iter()
+                        .zip(&actual.elems)
+                        .all(|(declared, actual)| same(parameters, declared, actual, qualified))
+            }
+            (Type::Reference(declared), Type::Reference(actual)) => {
+                declared.mutability.is_some() == actual.mutability.is_some()
+                    && same(parameters, &declared.elem, &actual.elem, qualified)
+            }
+            (Type::Array(declared), Type::Array(actual)) => {
+                same(parameters, &declared.elem, &actual.elem, qualified)
+            }
+            (Type::Slice(declared), Type::Slice(actual)) => {
+                same(parameters, &declared.elem, &actual.elem, qualified)
+            }
+            (Type::Ptr(declared), Type::Ptr(actual)) => {
+                same(parameters, &declared.elem, &actual.elem, qualified)
+            }
+            (Type::Path(declared), actual) if declared.qself.is_none() => {
+                // A parameter, or an associated type of one, can be any type.
+                if declared.qself.is_none()
+                    && let Some(first) = declared.path.segments.first()
+                    && (first.ident == "Self" || parameters.type_or_const(&first.ident).is_some())
+                    && first.arguments.is_empty()
+                {
+                    return true;
+                }
+                let (Some(segment), Type::Path(actual)) = (declared.path.segments.last(), actual)
+                else {
+                    return false;
+                };
+                let Some(actual_segment) = actual
+                    .path
+                    .segments
+                    .last()
+                    .filter(|_| actual.qself.is_none())
+                else {
+                    return false;
+                };
+                if actual_segment.ident != segment.ident
+                    || (qualified
+                        && declared.path.segments.len() != actual.path.segments.len()
+                        && !parameters.mentioned_in(&declared.to_token_stream()))
+                {
+                    return false;
+                }
+                match (&segment.arguments, &actual_segment.arguments) {
+                    (PathArguments::None, _) => true,
+                    (
+                        PathArguments::AngleBracketed(declared),
+                        PathArguments::AngleBracketed(actual),
+                    ) => declared
+                        .args
+                        .iter()
+                        .zip(&actual.args)
+                        .all(|pair| match pair {
+                            (GenericArgument::Type(declared), GenericArgument::Type(actual)) => {
+                                same(parameters, declared, actual, qualified)
+                            }
+                            _ => true,
+                        }),
+                    // A spelling such as a node alias can hide the arguments.
+                    (PathArguments::AngleBracketed(_), PathArguments::None) => true,
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+    same(&Parameters::new(parameters), declared, actual, qualified)
 }
 
 fn peel_type(mut ty: &Type) -> &Type {

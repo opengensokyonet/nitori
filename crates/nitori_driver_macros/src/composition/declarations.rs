@@ -10,7 +10,7 @@ use syn::{
     visit_mut::VisitMut,
 };
 
-use super::substitution::{Substitution, head_parameters};
+use super::substitution::{Substitution, head_parameters, parameter_name};
 
 pub(super) mod kw {
     syn::custom_keyword!(components);
@@ -171,10 +171,11 @@ pub(crate) fn export_needs(attr: TokenStream, item: ItemImpl) -> Result<TokenStr
             ));
         }
     };
-    let needs = match item.items.iter().find_map(|member| match member {
-        ImplItem::Type(member) if member.ident == assoc => Some(member.ty.to_token_stream()),
+    let declared_needs = item.items.iter().find_map(|member| match member {
+        ImplItem::Type(member) if member.ident == assoc => Some(member.ty.clone()),
         _ => None,
-    }) {
+    });
+    let needs = match declared_needs.as_ref().map(ToTokens::to_token_stream) {
         Some(needs) => needs,
         None if role == "Build" || role == "Component" => {
             quote!(::nitori_driver::nitori_hetero::List![])
@@ -200,7 +201,29 @@ pub(crate) fn export_needs(attr: TokenStream, item: ItemImpl) -> Result<TokenStr
         _ => Vec::new(),
     };
     let head = head_parameters(params, receiver, &trait_arguments).collect::<Vec<_>>();
-    let declaration = quote!([#(#head),*] [#receiver] [#(#trait_arguments),*] #needs);
+    let mut substitution = Substitution::with_self(receiver);
+    let mut generics = item.generics.clone();
+    let mut implemented = implemented.clone();
+    substitution.visit_generics_mut(&mut generics);
+    substitution.visit_path_mut(&mut implemented);
+    // The alias spells the needs themselves when it can, so a composition can
+    // write the needs as a concrete type in its own signatures instead of
+    // projecting them from the part's impl. Otherwise the alias is the projection.
+    let spelled = declared_needs.and_then(|mut declared| {
+        substitution.visit_type_mut(&mut declared);
+        spell(&generics, &head, &declared)
+    });
+    let form = match &spelled {
+        Some(spelled) => {
+            let used = spelled
+                .used
+                .iter()
+                .map(|&index| proc_macro2::Literal::usize_unsuffixed(index));
+            quote!(direct #(#used)*)
+        }
+        None => quote!(projected),
+    };
+    let declaration = quote!([#(#head),*] [#receiver] [#(#trait_arguments),*] [#form] #needs);
     let callback = callback_path(&item.self_ty, &role.to_string())?;
     let name = &callback
         .segments
@@ -213,15 +236,19 @@ pub(crate) fn export_needs(attr: TokenStream, item: ItemImpl) -> Result<TokenStr
         quote!(pub(crate))
     };
     let assoc = format_ident!("{assoc}");
-    let mut substitution = Substitution::with_self(receiver);
-    let mut generics = item.generics.clone();
-    let mut implemented = implemented.clone();
-    substitution.visit_generics_mut(&mut generics);
-    substitution.visit_path_mut(&mut implemented);
     let (all_generics, _, bounds) = generics.split_for_impl();
-    let mut needs_type = quote!(<#receiver as #implemented>::#assoc);
+    let mut needs_type = match &spelled {
+        Some(spelled) => {
+            let needs = &spelled.needs;
+            quote!(#needs)
+        }
+        None => quote!(<#receiver as #implemented>::#assoc),
+    };
     let mut projection = TokenStream::new();
-    let alias_generics = if head.len() < params.len() {
+    let alias_generics = if let Some(spelled) = &spelled {
+        let (generics, _, bounds) = spelled.generics.split_for_impl();
+        quote!(#generics #bounds)
+    } else if head.len() < params.len() {
         // The original bounds determine parameters that occur only in the
         // where clause. The caller only supplies the parameters in the head.
         let helper = format_ident!("{name}_Projection");
@@ -275,6 +302,152 @@ pub(crate) fn export_needs(attr: TokenStream, item: ItemImpl) -> Result<TokenStr
         #visibility type #name #alias_generics = #needs_type;
         #callback
     })
+}
+
+/// The needs of an impl written out as a type alias body.
+struct Spelled {
+    needs: Type,
+    /// The alias's parameters: the head parameters that the needs mention.
+    generics: Generics,
+    /// The positions of those parameters among the head parameters.
+    used: Vec<usize>,
+}
+
+/// Spell `needs` as an alias over the head parameters that it mentions.
+///
+/// A type alias may not leave a parameter unused, and a parameter that is not
+/// in the head is not supplied by a registration. So the needs may only
+/// mention head parameters, and every bound that involves a parameter the alias
+/// keeps may only involve other parameters the alias keeps. `None` when the
+/// needs cannot be spelled that way.
+fn spell(generics: &Generics, head: &[&GenericParam], needs: &Type) -> Option<Spelled> {
+    let tokens = needs.to_token_stream();
+    // `Self` that the substitution did not reach, as inside another macro, has
+    // no meaning in an alias.
+    if mentions_ident(&tokens, "Self") {
+        return None;
+    }
+    let is_head = |parameter: &GenericParam| {
+        head.iter()
+            .any(|head| parameter_name(head) == parameter_name(parameter))
+    };
+    let kept = |parameter: &GenericParam| is_head(parameter) && mentions(&tokens, parameter);
+    if generics
+        .params
+        .iter()
+        .any(|parameter| !is_head(parameter) && mentions(&tokens, parameter))
+    {
+        return None;
+    }
+    let (kept_params, dropped): (Vec<_>, Vec<_>) = generics.params.iter().partition(|p| kept(p));
+    let involves = |tokens: &TokenStream| -> (bool, bool) {
+        (
+            kept_params.iter().any(|p| mentions(tokens, p)),
+            dropped.iter().any(|p| mentions(tokens, p)),
+        )
+    };
+    let mut alias = Generics::default();
+    for parameter in &kept_params {
+        let (_, drops) = involves(&bounds_tokens(parameter));
+        if drops {
+            return None;
+        }
+        alias.params.push((*parameter).clone());
+    }
+    if let Some(clause) = &generics.where_clause {
+        let mut kept_clause = syn::WhereClause {
+            where_token: clause.where_token,
+            predicates: Punctuated::new(),
+        };
+        for predicate in &clause.predicates {
+            match involves(&predicate.to_token_stream()) {
+                (true, true) => {
+                    // A bound on a compound type cannot name an associated
+                    // type of a parameter, so the alias can do without it.
+                    // A bound on a parameter itself might, so give up.
+                    let subject = match predicate {
+                        syn::WherePredicate::Type(predicate) => {
+                            Some(predicate.bounded_ty.to_token_stream())
+                        }
+                        _ => None,
+                    };
+                    if subject.is_some_and(|subject| involves(&subject) == (true, false)) {
+                        return None;
+                    }
+                }
+                (true, false) => kept_clause.predicates.push(predicate.clone()),
+                (false, _) => {}
+            }
+        }
+        alias.where_clause = Some(kept_clause);
+    }
+    let used = head
+        .iter()
+        .enumerate()
+        .filter(|(_, parameter)| kept(parameter))
+        .map(|(index, _)| index)
+        .collect();
+    Some(Spelled {
+        needs: needs.clone(),
+        generics: alias,
+        used,
+    })
+}
+
+fn mentions_ident(tokens: &TokenStream, name: &str) -> bool {
+    tokens.clone().into_iter().any(|token| match token {
+        proc_macro2::TokenTree::Ident(ident) => ident == name,
+        proc_macro2::TokenTree::Group(group) => mentions_ident(&group.stream(), name),
+        _ => false,
+    })
+}
+
+/// What a parameter's declaration says besides its own name.
+fn bounds_tokens(parameter: &GenericParam) -> TokenStream {
+    match parameter {
+        GenericParam::Type(parameter) => {
+            let (bounds, default) = (&parameter.bounds, &parameter.default);
+            quote!(#bounds #default)
+        }
+        GenericParam::Lifetime(parameter) => parameter.bounds.to_token_stream(),
+        GenericParam::Const(parameter) => {
+            let (ty, default) = (&parameter.ty, &parameter.default);
+            quote!(#ty #default)
+        }
+    }
+}
+
+/// Whether `tokens` name the generic parameter, as a type, a const or a lifetime.
+///
+/// A path segment after `::` or a field after `.` is not the parameter.
+fn mentions(tokens: &TokenStream, parameter: &GenericParam) -> bool {
+    use proc_macro2::TokenTree;
+
+    fn scan(tokens: TokenStream, name: &Ident, lifetime: bool) -> bool {
+        let mut previous: Option<TokenTree> = None;
+        for token in tokens {
+            let found = match &token {
+                TokenTree::Group(group) => scan(group.stream(), name, lifetime),
+                TokenTree::Ident(ident) if *ident == *name => match &previous {
+                    Some(TokenTree::Punct(punct)) if punct.as_char() == '\'' => lifetime,
+                    Some(TokenTree::Punct(punct)) if matches!(punct.as_char(), ':' | '.') => false,
+                    _ => !lifetime,
+                },
+                _ => false,
+            };
+            if found {
+                return true;
+            }
+            previous = Some(token);
+        }
+        false
+    }
+
+    match parameter {
+        GenericParam::Type(parameter) => scan(tokens.clone(), &parameter.ident, false),
+        GenericParam::Const(parameter) => scan(tokens.clone(), &parameter.ident, false),
+        GenericParam::Lifetime(parameter) => scan(tokens.clone(), &parameter.lifetime.ident, true),
+    }
 }
 
 pub(super) struct KindItems<T> {

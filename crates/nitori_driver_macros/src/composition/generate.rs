@@ -587,6 +587,7 @@ fn binding(
     let branch = format_ident!("{prefix}Fields");
     let Fields { fields, checks } = needs.fields(model, index)?;
     helpers.extend(checks);
+    let base = needs.signature_type(&base);
     Ok(quote! {
         call [#marker] [#union] needs [#base]
             on [#kind] from [#view<'a #args_lead>] {

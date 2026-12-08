@@ -329,6 +329,10 @@ pub(super) fn binding(
     let decl_trail = model.composition.impl_decl_trail();
     let where_clause = model.composition.where_clause();
     let kind = &model.nodes[origin].view.kind;
+    // Compile cost: a spelled need keeps the impl header and `bind`'s signature
+    // from projecting the part's needs in every impl's own environment. The
+    // projection stays when the export cannot be spelled.
+    let base = &needs.signature_type(base);
     Ok(quote! {
         impl<#decl_trail> #DriverCrate::call::BindLoan<#q, #kind, #base> for #marker #where_clause {
             type Position = #position;

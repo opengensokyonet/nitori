@@ -11,6 +11,7 @@ members = [
     "crates/nitori_crypto_ring",
     "crates/nitori_driver",
     "crates/nitori_driver/tests/lend_cross",
+    "crates/nitori_driver/tests/renamed_cross",
     "crates/nitori_driver_macros",
     "crates/nitori_driver_timer",
     "crates/nitori_id",

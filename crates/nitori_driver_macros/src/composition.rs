@@ -28,14 +28,14 @@ use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
 use syn::{
     Error, GenericParam, Generics, Ident, Path, Result, Token, Type, Visibility, WhereClause,
-    braced,
+    braced, bracketed,
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
 };
 
 pub(crate) use collect::{collect_needs, collect_parts, collect_parts_with_driver, finish};
 pub(crate) use declarations::{export_needs, part};
-use substitution::{Substitution, parameters};
+use substitution::{Substitution, matches_pattern, parameters};
 
 struct Composition {
     generics: Generics,
@@ -727,13 +727,33 @@ impl<'a> Model<'a> {
 
 struct NeedDeclaration {
     trait_arguments: Vec<Type>,
+    /// The positions, among the export's parameters, of the arguments of its
+    /// type alias when the alias spells the needs themselves (`direct`); `None`
+    /// when the alias projects them from the part's impl (`projected`).
+    direct: Option<Vec<usize>>,
     needs: Type,
 }
 
 impl Parse for NeedDeclaration {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let trait_arguments = bracket_list(input)?;
+        let contents;
+        bracketed!(contents in input);
+        let form: Ident = contents.parse()?;
+        let direct = match form.to_string().as_str() {
+            "direct" => {
+                let mut used = Vec::new();
+                while !contents.is_empty() {
+                    used.push(contents.parse::<syn::LitInt>()?.base10_parse()?);
+                }
+                Some(used)
+            }
+            "projected" => None,
+            _ => return Err(Error::new_spanned(form, "expected `direct` or `projected`")),
+        };
         Ok(Self {
-            trait_arguments: bracket_list(input)?,
+            trait_arguments,
+            direct,
             needs: input.parse()?,
         })
     }
@@ -888,6 +908,54 @@ fn answer(
         needs::NeedType::root(quote!(<#ty as #DriverCrate::#module::#name #args>::#member))
     };
     let binding_checks = substitute.check_type_bindings(ty);
+    // The export's alias spells the needs when it is `direct`. An anonymous
+    // lifetime cannot be named in an impl header and signature, so those keep
+    // the projection.
+    // The arguments of the export's type alias: those the alias keeps when it
+    // spells the needs, otherwise all of the export's parameters.
+    let alias_arguments =
+        instantiated
+            .as_ref()
+            .and_then(|instantiated| match &export.declaration.direct {
+                Some(used) => used
+                    .iter()
+                    .map(|&index| instantiated.get(index).cloned())
+                    .collect::<Option<Vec<_>>>(),
+                None => Some(instantiated.clone()),
+            });
+    // The export's pattern has to fit this registration; if not, the
+    // registration's own needs differ from the export and are diagnosed through
+    // the projection.
+    // The part a registration belongs to is the one an export can be bound to
+    // by mistake, so a declared part that is a plain path must be qualified like
+    // the registration's.
+    let owner_position = matches!(binding, NeedsFor::Build { .. } | NeedsFor::Component { .. });
+    let applies = matches_pattern(&export.parameters, &export.receiver, ty, false)
+        && declared_args.iter().zip(&arguments).enumerate().all(
+            |(position, (declared, actual))| {
+                matches_pattern(
+                    &export.parameters,
+                    declared,
+                    actual,
+                    owner_position && position == 0,
+                )
+            },
+        );
+    let spelled = alias_arguments
+        .as_ref()
+        .filter(|arguments| {
+            export.declaration.direct.is_some()
+                && applies
+                && !matches!(binding, NeedsFor::Contribute { .. })
+                // An anonymous lifetime cannot be named in an impl header.
+                && !arguments.iter().any(|argument| {
+                    matches!(argument, syn::GenericArgument::Lifetime(lifetime) if lifetime.ident == "_")
+                })
+        })
+        .map(|arguments| {
+            let alias_args = (!arguments.is_empty()).then(|| quote!(<#(#arguments),*>));
+            quote!(#path #alias_args)
+        });
     if instantiated.is_some() || !binding_checks.is_empty() {
         let base = ty_base.project();
         answers
@@ -896,8 +964,8 @@ fn answer(
             .entry((key, base.to_string()))
             .or_insert_with(|| {
                 let span = needs::diagnostic_span(ty);
-                let check_needs = instantiated.map(|instantiated| {
-                    let alias_args = (!instantiated.is_empty()).then(|| quote!(<#(#instantiated),*>));
+                let check_needs = alias_arguments.map(|arguments| {
+                    let alias_args = (!arguments.is_empty()).then(|| quote!(<#(#arguments),*>));
                     let receiver = display_spelling(&spelling(ty))
                         .replace('{', "{{")
                         .replace('}', "}}");
@@ -934,5 +1002,5 @@ fn answer(
                 )
             });
     }
-    Ok(needs.with_type(ty_base))
+    Ok(needs.with_type(ty_base).with_spelled(spelled))
 }

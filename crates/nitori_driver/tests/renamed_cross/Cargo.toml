@@ -1,0 +1,11 @@
+[package]
+name = "nitori_driver_renamed_fixture"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dev-dependencies]
+nitori_driver = { path = "../.." }
+# The part crate under another name: the composition reaches it only through
+# this name, and its exported needs have to keep meaning what they mean there.
+renamed_part = { package = "nitori_driver_lend_fixture", path = "../lend_cross" }
