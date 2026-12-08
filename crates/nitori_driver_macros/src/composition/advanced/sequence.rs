@@ -131,7 +131,7 @@ fn build(
             #anchor_address
         };
         let scope = #DriverCrate::need::Scope::<#child_needs, #scope_position>::new(
-            #DriverCrate::need::ScopeState { root, context, anchor },
+            #DriverCrate::need::ScopeState::owned(root, context, anchor),
             |state, slot| #child_store.next_key(slot),
             |state, key| {
                 let children = #child_store;

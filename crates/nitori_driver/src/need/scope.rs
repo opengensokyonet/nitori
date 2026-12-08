@@ -1,5 +1,6 @@
 //! Short successive loans of the children kept under one anchor.
 
+use alloc::borrow::Cow;
 use core::{iter, marker::PhantomData};
 
 use crate::{
@@ -45,10 +46,27 @@ impl ScopeSource for EmptyPos {
 pub struct ScopeState<'t, Q: Composition, K: NodeKind> {
     /// The node tree.
     pub root: RootMut<'t, Q>,
-    /// The chosen anchor.
-    pub anchor: KeyAddress<RootOf<Q>, K>,
+    /// The chosen anchor. A reborrowed state shares its parent's anchor
+    /// instead of copying the keys.
+    pub anchor: Cow<'t, KeyAddress<RootOf<Q>, K>>,
     /// The context of the current loan.
     pub context: &'t mut ContextOf<Q>,
+}
+
+impl<'t, Q: Composition, K: NodeKind> ScopeState<'t, Q, K> {
+    /// A state that keeps an anchor built for it.
+    #[inline]
+    pub fn owned(
+        root: RootMut<'t, Q>,
+        context: &'t mut ContextOf<Q>,
+        anchor: KeyAddress<RootOf<Q>, K>,
+    ) -> Self {
+        Self {
+            root,
+            anchor: Cow::Owned(anchor),
+            context,
+        }
+    }
 }
 
 /// The generated position of a child scope.

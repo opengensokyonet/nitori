@@ -65,7 +65,7 @@ fn wrap(Projection { position, body }: Projection, list: bool) -> Projection {
         position,
         body: quote! {
             #DriverCrate::structure::resolve_node(&root, at.route())?;
-            let state = #DriverCrate::need::ScopeState { root, context, anchor: at.clone() };
+            let state = #DriverCrate::need::ScopeState::owned(root, context, at.clone());
             let loan = #body;
             Some(#DriverCrate::need::LoanValues::into_view(#values))
         },
@@ -75,7 +75,7 @@ fn wrap(Projection { position, body }: Projection, list: bool) -> Projection {
 fn reborrow() -> TokenStream {
     quote! {
         let root = state.root.reborrow();
-        let at = &state.anchor;
+        let at = &*state.anchor;
         let context = &mut *state.context;
     }
 }
@@ -407,7 +407,7 @@ fn fire_body(
     let kind = &model.nodes[origin].view.kind;
     let reborrow = quote! {
         let root = _state.root.reborrow();
-        let at = &_state.anchor;
+        let at = &*_state.anchor;
         let context = &mut *_state.context;
     };
     let mut run = Vec::new();

@@ -1,5 +1,6 @@
 //! Ordered short loans such that different branches can borrow the same fields.
 
+use alloc::borrow::Cow;
 use core::marker::{Freeze, PhantomData};
 
 use nitori_hetero::list::{FullList, List0, NonEmpty, for_list_shapes};
@@ -63,7 +64,7 @@ impl<Q: Composition, K: NodeKind, P: Pos> BranchSource for BranchPosition<Q, K, 
     fn reborrow<'s, 't>(state: &'s mut Self::State<'t>) -> Self::State<'s> {
         ScopeState {
             root: state.root.reborrow(),
-            anchor: state.anchor.clone(),
+            anchor: Cow::Borrowed(&*state.anchor),
             context: state.context,
         }
     }
