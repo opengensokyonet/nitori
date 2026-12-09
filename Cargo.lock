@@ -221,6 +221,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nitori_bytes"
+version = "0.0.0"
+dependencies = [
+ "bytes",
+]
+
+[[package]]
 name = "nitori_call"
 version = "0.0.0"
 dependencies = [
