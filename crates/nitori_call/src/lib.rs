@@ -405,6 +405,12 @@ pub use nitori_call_macros::call;
 /// parameters of the structs and of the convenience traits. A method whose
 /// arguments mention `Self` gives its struct a type parameter `Family`.
 ///
+/// Every by-value parameter of a `poll_name` method (that is, any parameter
+/// other than a top-level `&T` or `&mut T`) must implement `Clone` and is
+/// cloned once on every poll of the generated future; pass non-`Clone` or
+/// expensive-to-clone values as `&T` or `&mut T` (or `&mut Option<T>` when
+/// handing over ownership).
+///
 /// Any other method whose first parameter is a view is synchronous. It becomes
 /// a method of `{Trait}Ext` for each [`LentAccess`], which panics like
 /// [`with`](LentAccess::with) outside a poll, and of `{Trait}ViewExt` for the

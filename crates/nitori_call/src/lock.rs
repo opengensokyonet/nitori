@@ -26,6 +26,13 @@ use core::{
 /// `futures::lock::Mutex` with the `futures-lock` feature. `std::sync::Mutex`
 /// blocks the polling thread while another thread holds it, deadlocks when
 /// the polling thread already holds it, and a poisoned one panics.
+///
+/// When a lock that blocks the polling thread participates in a tuple or
+/// composed acquisition, waiting for a later lock in the same poll still holds
+/// any views acquired earlier in that poll; operations using the same set of
+/// blocking locks must therefore request them in a consistent order.
+/// Asynchronous locks whose acquisition returns `Pending` release previously
+/// acquired views at the end of the poll and have no such ordering constraint.
 pub trait Lock {
     type Value: ?Sized;
     type Guard<'a>: DerefMut<Target = Self::Value> + Unpin
@@ -159,6 +166,10 @@ macro_rules! lock_executor {
 /// The acquisition of a `std::sync::Mutex`: it locks when polled, and holds
 /// no guard before, so an acquisition waiting for it can move to another
 /// thread.
+///
+/// Because polling it blocks the polling thread while holding any views
+/// already acquired in the same poll, tuple or composed acquisitions over the
+/// same `std::sync::Mutex` locks must request them in a consistent order.
 #[cfg(feature = "std")]
 #[derive(Debug)]
 pub struct StdMutexAcquire<'a, T: ?Sized>(&'a std::sync::Mutex<T>);

@@ -24,6 +24,13 @@ type ChildState<A, Op> = State<(Op, A), Running<A, Op>, Output<A, Op>>;
 /// As a future it drops the items where they are emitted and completes with
 /// the final value; as a stream it delivers `Continue` for each item, then
 /// `Break` with the final value, then ends.
+///
+/// `Child` does not track panic poisoning of its inner operation: if a caller
+/// catches a panic from polling a `Child` (for instance with `catch_unwind`)
+/// and polls the same `Child` again, its subsequent behavior is unspecified
+/// (it may still deliver an item emitted before the panic or depend on the
+/// inner future's state), though it will not violate the outer `Call`'s
+/// view-borrowing safety.
 pub struct Child<A, Op>
 where
     A: Accesses,

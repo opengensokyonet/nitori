@@ -161,7 +161,7 @@ pub fn expand(input: DeriveInput) -> Result<Tokens> {
             format_ident!(
                 "__field_{}",
                 match m {
-                    Member::Named(i) => i.to_string(),
+                    Member::Named(i) => crate::raw_name(i),
                     Member::Unnamed(i) => i.index.to_string(),
                 }
             )

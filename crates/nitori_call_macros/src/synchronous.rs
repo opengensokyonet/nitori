@@ -89,7 +89,7 @@ pub(crate) fn methods(item: &ItemTrait) -> Result<Vec<SynchronousMethod>> {
         };
         let signature = &method.sig;
         let plain = signature.asyncness.is_none() && signature.unsafety.is_none();
-        if !plain || signature.ident.to_string().starts_with("poll_") {
+        if !plain || crate::raw_name(&signature.ident).starts_with("poll_") {
             continue;
         }
         let mut inputs = signature.inputs.iter();

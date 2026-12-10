@@ -9,7 +9,7 @@
 //! synchronous methods, on lent accesses and on views.
 use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as Tokens};
-use quote::{format_ident, quote};
+use quote::{format_ident, quote, quote_spanned};
 use syn::{
     Block, Error, Expr, FnArg, GenericArgument, GenericParam, Generics, Ident, ItemFn, ItemTrait,
     Lifetime, LifetimeParam, ParenthesizedGenericArguments, Pat, Path, PathArguments, Result,
@@ -25,6 +25,8 @@ use syn::{
 mod map_io;
 mod several;
 mod synchronous;
+#[cfg(test)]
+mod tests;
 
 fn runtime() -> Tokens {
     quote!(::nitori_call)
@@ -80,6 +82,10 @@ struct Options {
 }
 impl Options {
     fn parse(attribute: TokenStream) -> Result<Self> {
+        Self::parse2(attribute.into())
+    }
+
+    fn parse2(attribute: Tokens) -> Result<Self> {
         let mut options = Options {
             module: Module::Default,
             sync: false,
@@ -106,7 +112,7 @@ impl Options {
                     .error("expected `module = name`, `module = self`, `sync` or `yields = Type`"))
             }
         });
-        syn::parse::Parser::parse(parser, attribute)?;
+        syn::parse::Parser::parse2(parser, attribute)?;
         Ok(options)
     }
 }
@@ -589,8 +595,35 @@ fn convenience_trait(
     }
 }
 
+fn strip_raw(name: &str) -> &str {
+    name.strip_prefix("r#").unwrap_or(name)
+}
+
+pub(crate) fn raw_name(ident: &Ident) -> String {
+    strip_raw(&ident.to_string()).to_owned()
+}
+
+fn parse_ident(name: &str, span: Span, message: &str) -> Result<Ident> {
+    let mut ident = syn::parse_str::<Ident>(name).map_err(|_| Error::new(span, message))?;
+    ident.set_span(span);
+    Ok(ident)
+}
+
+pub(crate) fn operation_struct_name(ident: &Ident) -> Result<Ident> {
+    let camel = camel_case(&raw_name(ident));
+    parse_ident(
+        &camel,
+        ident.span(),
+        &format!(
+            "derived operation struct name `{camel}` from `{ident}` is not a valid identifier; \
+             rename it"
+        ),
+    )
+}
+
 fn camel_case(name: &str) -> String {
-    name.split('_')
+    strip_raw(name)
+        .split('_')
         .filter(|part| !part.is_empty())
         .map(|part| {
             let mut characters = part.chars();
@@ -602,7 +635,7 @@ fn camel_case(name: &str) -> String {
 
 fn snake_case(name: &str) -> String {
     let mut snake = String::new();
-    for (index, character) in name.chars().enumerate() {
+    for (index, character) in strip_raw(name).chars().enumerate() {
         if character.is_ascii_uppercase() {
             if index > 0 {
                 snake.push('_');
@@ -624,7 +657,18 @@ fn expand_capability(mut item: ItemTrait, options: Options) -> Result<Tokens> {
         ));
     }
     let module = match options.module {
-        Module::Default => Some(format_ident!("{}", snake_case(&item.ident.to_string()))),
+        Module::Default => {
+            let name = snake_case(&raw_name(&item.ident));
+            let ident = parse_ident(
+                &name,
+                item.ident.span(),
+                &format!(
+                    "derived module name `{name}` is not a valid identifier; \
+                     rename the trait or specify `module = ...`"
+                ),
+            )?;
+            Some(ident)
+        }
         Module::Current => None,
         Module::Named(module) => Some(module),
     };
@@ -652,16 +696,19 @@ fn expand_capability(mut item: ItemTrait, options: Options) -> Result<Tokens> {
         let TraitItem::Fn(method) = member else {
             continue;
         };
-        let Some(name) = method
-            .sig
-            .ident
-            .to_string()
-            .strip_prefix("poll_")
-            .map(String::from)
-        else {
+        let raw = raw_name(&method.sig.ident);
+        let Some(stripped) = raw.strip_prefix("poll_") else {
             continue;
         };
-        let name = format_ident!("{}", name, span = method.sig.ident.span());
+        let name = parse_ident(
+            stripped,
+            method.sig.ident.span(),
+            &format!(
+                "derived operation method name `{stripped}` from `{}` is not a valid identifier; \
+                 rename the method",
+                method.sig.ident
+            ),
+        )?;
         operations.push(primitive(
             &item,
             &capability,
@@ -793,7 +840,7 @@ fn primitive(
     }
     let operation = Operation {
         vis: item.vis.clone(),
-        struct_name: format_ident!("{}", camel_case(&name.to_string()), span = name.span()),
+        struct_name: operation_struct_name(&name)?,
         name,
         module: module.clone(),
         lifetimes,
@@ -831,7 +878,10 @@ fn primitive(
                 quote!(let #name = &mut *__this.#name;)
             }
             Type::Reference(_) => quote!(let #name = __this.#name;),
-            _ => quote!(let #name = ::core::clone::Clone::clone(&__this.#name);),
+            ty => quote_spanned!(ty.span() =>
+                #[allow(clippy::clone_on_copy)]
+                let #name = ::core::clone::Clone::clone(&__this.#name);
+            ),
         }
     });
     let mut definition = operation.struct_definition(true);
@@ -1004,24 +1054,18 @@ fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
         }
     }
     if let Some(access_name) = &access_name {
-        let mut replace = AccessAsSelf {
-            access: access_name,
-        };
-        replace.visit_type_mut(&mut output);
-        if let Some(item) = &mut yield_type {
-            replace.visit_type_mut(item);
-        }
-        if let Some(clause) = &mut generics.where_clause {
-            for predicate in clause.predicates.iter_mut() {
-                replace.visit_where_predicate_mut(predicate);
-            }
-        }
-        reject_access_mentions(
+        let self_ident = Ident::new("Self", Span::call_site());
+        replace_access_family_in_signature(
             access_name,
-            &output,
-            yield_type.as_ref(),
-            &generics.where_clause,
+            &self_ident,
+            &mut output,
+            &mut yield_type,
+            &mut generics.where_clause,
         )?;
+        let mut replace = ReplaceAccessFamily {
+            access: access_name,
+            target: &self_ident,
+        };
         for argument in &mut arguments {
             replace.visit_type_mut(&mut argument.ty);
             let ty = &argument.ty;
@@ -1059,11 +1103,7 @@ fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
     let operation = Operation {
         vis: item.vis.clone(),
         name: signature.ident.clone(),
-        struct_name: format_ident!(
-            "{}",
-            camel_case(&signature.ident.to_string()),
-            span = signature.ident.span()
-        ),
+        struct_name: operation_struct_name(&signature.ident)?,
         module,
         lifetimes,
         trait_generics,
@@ -1857,44 +1897,62 @@ fn bounds_self(predicate: &WherePredicate) -> bool {
     matches!(predicate, WherePredicate::Type(typed) if matches!(&typed.bounded_ty, Type::Path(path) if path.path.is_ident("Self")))
 }
 
-/// Replaces `A::Family` and `<A as ReceiverAccess>::Family` with `Self`.
-struct AccessAsSelf<'a> {
-    access: &'a Ident,
+/// Replaces `A::Family` and `<A as ReceiverAccess>::Family` with `target`,
+/// keeping any associated type that follows.
+pub(crate) struct ReplaceAccessFamily<'a> {
+    pub(crate) access: &'a Ident,
+    pub(crate) target: &'a Ident,
 }
-impl VisitMut for AccessAsSelf<'_> {
+impl VisitMut for ReplaceAccessFamily<'_> {
     fn visit_type_mut(&mut self, ty: &mut Type) {
         if let Type::Path(path) = ty {
-            let segments: Vec<_> = path.path.segments.iter().collect();
-            if path.qself.is_none()
+            let segments = &path.path.segments;
+            let suffix_start = if path.qself.is_none()
                 && segments.len() >= 2
                 && segments[0].ident == *self.access
                 && segments[0].arguments.is_empty()
                 && segments[1].ident == "Family"
             {
-                let rest: Vec<_> = segments[2..]
-                    .iter()
-                    .map(|segment| (*segment).clone())
-                    .collect();
-                *ty = if rest.is_empty() {
-                    parse_quote!(Self)
-                } else {
-                    parse_quote!(Self::#(#rest)::*)
-                };
-                return;
-            }
-            if let Some(qself) = &path.qself
+                Some(2)
+            } else if let Some(qself) = &path.qself
                 && is_ident(&qself.ty, self.access)
-                && qself.position + 1 == segments.len()
                 && segments
-                    .last()
+                    .get(qself.position)
                     .is_some_and(|segment| segment.ident == "Family")
             {
-                *ty = parse_quote!(Self);
+                Some(qself.position + 1)
+            } else {
+                None
+            };
+            if let Some(start) = suffix_start {
+                let target = self.target;
+                let rest = segments.iter().skip(start);
+                *ty = parse_quote!(#target #(::#rest)*);
                 return;
             }
         }
         visit_mut::visit_type_mut(self, ty);
     }
+}
+
+pub(crate) fn replace_access_family_in_signature(
+    access: &Ident,
+    target: &Ident,
+    output: &mut Type,
+    yield_type: &mut Option<Type>,
+    where_clause: &mut Option<WhereClause>,
+) -> Result<()> {
+    let mut replace = ReplaceAccessFamily { access, target };
+    replace.visit_type_mut(output);
+    if let Some(item) = yield_type {
+        replace.visit_type_mut(item);
+    }
+    if let Some(clause) = where_clause {
+        for predicate in clause.predicates.iter_mut() {
+            replace.visit_where_predicate_mut(predicate);
+        }
+    }
+    reject_access_mentions(access, output, yield_type.as_ref(), where_clause)
 }
 
 /// Replaces the named family `F`, and `F::Name`, with `Self`.

@@ -418,7 +418,10 @@ named after the trait in snake case, `module = name` or `module = self` choose
 another. Type and const parameters of the trait become parameters of the
 structs and of the traits; lifetime parameters are not supported. A poll method
 whose arguments mention `Self`, such as `item: &Self::Item`, gives its struct a
-`Family` parameter, as with `#[call]`.
+`Family` parameter, as with `#[call]`. Every by-value parameter of a `poll_`
+method (any parameter other than a top-level `&T` or `&mut T`) must implement
+`Clone` and is cloned once on each poll; pass non-`Clone` or expensive-to-clone
+values by `&T` or `&mut T` (or `&mut Option<T>` to transfer ownership).
 
 ```rust
 #![feature(impl_trait_in_assoc_type)]

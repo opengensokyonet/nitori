@@ -1238,9 +1238,11 @@ where
 /// with no acquired view, then with one acquired for each receiver whose slot
 /// asks, and without it again when it is released at a release point.
 /// Acquired views are released at the end of the poll, so none is held while
-/// the task waits for another. However the poll ends, the slots not asked
-/// for in it are advanced, so an acquisition left pending by an earlier
-/// request does not hold a resource it is granted.
+/// the task waits for another via `Pending`; an acquisition that blocks the
+/// polling thread instead of returning `Pending` (such as `std::sync::Mutex`)
+/// still blocks while views already acquired in that poll remain held. However
+/// the poll ends, the slots not asked for in it are advanced, so an acquisition
+/// left pending by an earlier request does not hold a resource it is granted.
 #[inline]
 fn poll_acquiring<'view, S, L, Op, const DISCARD: bool>(
     mut acquisition: Pin<&mut S>,
@@ -1315,6 +1317,13 @@ where
 /// value behind a lock guard. Use a [`ProjectionState`](crate::ProjectionState)
 /// with a [`ViewProjection`](crate::ViewProjection) to reach a part of the value,
 /// such as one stream of a connection.
+///
+/// When a tuple of acquisitions uses locks that return `Pending`, any views
+/// acquired earlier in the poll are released at the end of the poll, so those
+/// locks need no shared ordering. An acquisition that blocks the polling thread
+/// (such as `std::sync::Mutex`) blocks while earlier views acquired in the same
+/// poll remain held, so operations using the same set of blocking locks must
+/// request them in a consistent order.
 pub fn drive_composed<'view, S, C, Op>(
     acquisition: S,
     state: C,

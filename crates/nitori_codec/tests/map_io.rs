@@ -20,6 +20,13 @@ enum Event<S> {
 #[map_io(within = P)]
 struct Envelope<P>(u16, P);
 
+#[derive(Debug, PartialEq, Eq, MapIo)]
+#[map_io(S)]
+struct RawFields<S> {
+    r#type: u8,
+    r#loop: S,
+}
+
 #[test]
 fn extracting_io_keeps_the_other_fields() {
     let record = Record {
@@ -85,5 +92,22 @@ fn mapping_preserves_the_enum_variant_and_nested_fields() {
                 3
             )
         )
+    );
+}
+
+#[test]
+fn mapping_works_with_raw_identifier_fields() {
+    let raw = RawFields {
+        r#type: 42,
+        r#loop: b"hi".as_slice(),
+    };
+    let IoParts { value: vacant, io }: IoParts<RawFields<Vacant>, _> = take_io(raw);
+    assert_eq!(io, b"hi");
+    assert_eq!(
+        vacant.map_io(|_| 99_u16),
+        RawFields {
+            r#type: 42,
+            r#loop: 99_u16,
+        }
     );
 }

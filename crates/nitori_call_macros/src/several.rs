@@ -1,18 +1,16 @@
 //! `#[call]` for functions whose leading parameters are several accesses.
 use crate::{
-    AccessBounds, AccessKind, Module, Options, RewriteYield, access_trait, arguments, camel_case,
-    collect_names, name_impl_traits, name_lifetimes, reject_access_mentions, reject_hosted_lent,
-    reject_undeclared_yield, require_async, runtime, split_generics, take_access_bounds,
-    take_type_parameter,
+    AccessBounds, AccessKind, Module, Options, RewriteYield, access_trait, arguments,
+    collect_names, name_impl_traits, name_lifetimes, operation_struct_name, reject_hosted_lent,
+    reject_undeclared_yield, replace_access_family_in_signature, require_async, runtime,
+    split_generics, take_access_bounds, take_type_parameter,
 };
 use proc_macro2::{Span, TokenStream as Tokens};
 use quote::{format_ident, quote};
 use syn::{
     Error, FnArg, GenericParam, Generics, Ident, ItemFn, LifetimeParam, Result, ReturnType, Type,
     TypeGroup, TypeParamBound, TypeParen, TypeReference, WherePredicate, parse_quote,
-    punctuated::Punctuated,
-    spanned::Spanned,
-    visit_mut::{self, VisitMut},
+    punctuated::Punctuated, spanned::Spanned, visit_mut::VisitMut,
 };
 
 /// The leading parameters of `item` that are accesses, and its generics
@@ -60,42 +58,6 @@ fn bounded_as_access(ty: &Type, generics: &Generics) -> bool {
                 .is_some_and(|bounds| bounds.iter().any(|bound| access_trait(bound).is_some()))
         }),
         _ => false,
-    }
-}
-
-/// Replaces `A::Family` and `<A as ReceiverAccess>::Family` with a family
-/// parameter, keeping any associated type that follows.
-struct AccessAsFamily<'a> {
-    access: &'a Ident,
-    family: &'a Ident,
-}
-impl VisitMut for AccessAsFamily<'_> {
-    fn visit_type_mut(&mut self, ty: &mut Type) {
-        if let Type::Path(path) = ty {
-            let segments: Vec<_> = path.path.segments.iter().cloned().collect();
-            let family = self.family;
-            if path.qself.is_none()
-                && segments.len() >= 2
-                && segments[0].ident == *self.access
-                && segments[0].arguments.is_empty()
-                && segments[1].ident == "Family"
-            {
-                let rest = &segments[2..];
-                *ty = parse_quote!(#family #(::#rest)*);
-                return;
-            }
-            if let Some(qself) = &path.qself
-                && crate::is_ident(&qself.ty, self.access)
-                && qself.position + 1 == segments.len()
-                && segments
-                    .last()
-                    .is_some_and(|segment| segment.ident == "Family")
-            {
-                *ty = parse_quote!(#family);
-                return;
-            }
-        }
-        visit_mut::visit_type_mut(self, ty);
     }
 }
 
@@ -171,20 +133,13 @@ pub(crate) fn expand(
     // Name each access's family by its parameter.
     for access in &accesses {
         let Some(name) = &access.name else { continue };
-        let mut replace = AccessAsFamily {
-            access: name,
-            family: &access.family,
-        };
-        replace.visit_type_mut(&mut output);
-        if let Some(item) = &mut yield_type {
-            replace.visit_type_mut(item);
-        }
-        if let Some(clause) = &mut generics.where_clause {
-            for predicate in clause.predicates.iter_mut() {
-                replace.visit_where_predicate_mut(predicate);
-            }
-        }
-        reject_access_mentions(name, &output, yield_type.as_ref(), &generics.where_clause)?;
+        replace_access_family_in_signature(
+            name,
+            &access.family,
+            &mut output,
+            &mut yield_type,
+            &mut generics.where_clause,
+        )?;
     }
     for argument in &arguments {
         let ty = &argument.ty;
@@ -265,11 +220,7 @@ pub(crate) fn expand(
 
     let vis = &item.vis;
     let function = &signature.ident;
-    let name = format_ident!(
-        "{}",
-        camel_case(&function.to_string()),
-        span = signature.ident.span()
-    );
+    let name = operation_struct_name(function)?;
     let names: Vec<&Ident> = arguments.iter().map(|argument| &argument.name).collect();
     let types: Vec<&Type> = arguments.iter().map(|argument| &argument.ty).collect();
     let lifetime_names: Vec<_> = lifetimes
