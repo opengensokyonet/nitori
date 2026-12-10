@@ -8,6 +8,7 @@ mod driver_crate;
 mod external;
 mod generate;
 mod needs;
+mod reexport;
 mod scoped;
 mod substitution;
 
@@ -35,6 +36,7 @@ use syn::{
 
 pub(crate) use collect::{collect_needs, collect_parts, collect_parts_with_driver, finish};
 pub(crate) use declarations::{export_needs, part};
+pub(crate) use reexport::reexport_declarations;
 use substitution::{Substitution, matches_pattern, parameters};
 
 struct Composition {

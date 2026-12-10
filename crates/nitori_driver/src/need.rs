@@ -132,7 +132,10 @@ impl<A: 'static, T: MemberNeed> MemberNeed for Under<A, T> {
 /// `T` taken at the node the declared plan selects for the component `B`.
 ///
 /// The composition supplies one selector per `B` in its `locators` block.
-/// It must return a live node carrying `B`. The view follows [`AtTarget::Count`].
+/// The view follows [`AtTarget::Count`]. Nodes that may be absent must be
+/// declared as optional (`Optional`) rather than [`ExactlyOne`]; an
+/// `ExactlyOne` locator must return a live node carrying `B`, and violating
+/// this contract panics when lending.
 /// Inside an [`Under`], the plan runs the selector for each selected member.
 ///
 /// Some combinations of an `At` with other needs are rejected when the

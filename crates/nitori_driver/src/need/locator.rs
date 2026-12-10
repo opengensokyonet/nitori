@@ -21,6 +21,10 @@ impl Count for ExactlyOne {
 ///
 /// `#[derive(Numbered)]` supplies this marker for a component. A hand-written
 /// component type can declare it directly.
+///
+/// Nodes that may be absent must be declared as optional (`Optional`) rather
+/// than [`ExactlyOne`]. An `ExactlyOne` locator must return a live node
+/// carrying the target component; violating this contract panics when lending.
 pub trait AtTarget {
     /// The result shape of a view at this target.
     type Count: Count;

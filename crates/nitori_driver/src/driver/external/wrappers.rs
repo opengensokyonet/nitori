@@ -16,12 +16,20 @@ use super::{
     fields::{NoColumns, Simultaneous, Slots},
 };
 
-/// The composition's registered selector for an At target.
+/// The composition's registered selector for an [`At`] target.
+///
+/// When `B::Count` is [`ExactlyOne`], the selector must return a live node of
+/// [`Self::Target`] carrying `B`; violating this contract panics when lending.
+/// Nodes that may be absent must be declared as optional (`Optional`) rather
+/// than `ExactlyOne`.
 pub trait SelectAt<B>: Composition {
     /// The kind to which the selector points.
     type Target: NodeKind;
 
     /// Runs the selector at the given lend point.
+    ///
+    /// For an [`ExactlyOne`] target, the returned address must refer to a live
+    /// node of `Self::Target` carrying `B`.
     fn select(
         root: &RootMut<'_, Self>,
         from: &KeyRoute<RootOf<Self>>,

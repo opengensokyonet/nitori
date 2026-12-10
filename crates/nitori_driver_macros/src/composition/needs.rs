@@ -36,11 +36,66 @@ enum NeedStep {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ComponentNeedKind {
+    Mut,
+    Ref,
+    WakerOf,
+}
+
+impl ComponentNeedKind {
+    pub fn from_word(word: &str) -> Option<Self> {
+        match word {
+            "Mut" => Some(Self::Mut),
+            "Ref" => Some(Self::Ref),
+            "WakerOf" => Some(Self::WakerOf),
+            _ => None,
+        }
+    }
+
+    pub fn parse<'a>(word: &str, args: &[&'a Type]) -> Option<(Self, &'a Type)> {
+        let kind = Self::from_word(word)?;
+        let [component] = args else {
+            return None;
+        };
+        Some((kind, *component))
+    }
+
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Mut => "Mut",
+            Self::Ref => "Ref",
+            Self::WakerOf => "WakerOf",
+        }
+    }
+
+    pub const fn arg_trait(self) -> &'static str {
+        match self {
+            Self::Mut => "MutArg",
+            Self::Ref => "RefArg",
+            Self::WakerOf => "WakerOfArg",
+        }
+    }
+
+    pub const fn is_waker(self) -> bool {
+        matches!(self, Self::WakerOf)
+    }
+
+    pub const fn is_exclusive(self) -> bool {
+        matches!(self, Self::Mut)
+    }
+}
+
+pub(super) fn parse_component_need(ty: &Type) -> Option<(ComponentNeedKind, &Type)> {
+    let (word, args) = type_word(ty).ok()?;
+    ComponentNeedKind::parse(&word, &args)
+}
+
 fn need_arg_trait(word: &str, index: usize, len: usize) -> &'static str {
+    if let (Some(kind), 0, 1) = (ComponentNeedKind::from_word(word), index, len) {
+        return kind.arg_trait();
+    }
     match (word, index, len) {
-        ("Mut", 0, 1) => "MutArg",
-        ("Ref", 0, 1) => "RefArg",
-        ("WakerOf", 0, 1) => "WakerOfArg",
         ("FromPart", 1, 2) => "FromPartInner",
         ("Under", 0, 2) => "UnderAnchor",
         ("Under", 1, 2) => "UnderInner",
@@ -388,9 +443,7 @@ pub(super) fn type_word(ty: &Type) -> Result<(String, Vec<&Type>)> {
 }
 
 pub(super) fn check_from_part(inner: &Type) -> Result<()> {
-    if type_word(inner).is_ok_and(|(word, args)| {
-        matches!(word.as_str(), "Mut" | "Ref" | "WakerOf") && args.len() == 1
-    }) {
+    if parse_component_need(inner).is_some() {
         Ok(())
     } else {
         Err(Error::new_spanned(
@@ -627,8 +680,38 @@ fn field(
     expected: &NeedType,
 ) -> Result<Field> {
     let (word, args) = type_word(need)?;
-    let mut check = None;
-    let mut borrow = None;
+    if let Some((kind, ty)) = ComponentNeedKind::parse(&word, &args) {
+        let matched = component(model, at, ty, owner)?;
+        let check = matched.check(model, &expected.arg(kind.word(), 0, 1), ty);
+        let borrow = (!kind.is_waker()).then(|| FieldBorrow {
+            exclusive: kind.is_exclusive(),
+            fallback: matched.fallback_note(ty),
+        });
+        let ComponentMatch {
+            node, component, ..
+        } = matched;
+        let prefix = prefix(model, start, node);
+        let name = &component.field;
+        let component_type = component.ty;
+        let (mode, path, ty) = match kind {
+            ComponentNeedKind::Mut => (quote!(mut), quote!(#prefix #name), quote!(#component_type)),
+            ComponentNeedKind::Ref => (quote!(ref), quote!(#prefix #name), quote!(#component_type)),
+            ComponentNeedKind::WakerOf => (
+                quote!(copy),
+                quote!(#prefix wakers.#name),
+                quote!(#DriverCrate::need::ComponentWaker),
+            ),
+        };
+        return Ok(Field {
+            mode,
+            path,
+            ty,
+            check,
+            borrow,
+        });
+    }
+    let check = None;
+    let borrow = None;
     let (mode, path, ty) = match (word.as_str(), args.as_slice()) {
         ("FromPart", [part, inner]) if owner.is_none() => {
             check_from_part(inner)?;
@@ -640,36 +723,6 @@ fn field(
                 Some(part),
                 &expected.arg("FromPart", 1, 2),
             );
-        }
-        ("Mut" | "Ref" | "WakerOf", [ty]) => {
-            let matched = component(model, at, ty, owner)?;
-            let kind = match word.as_str() {
-                "Mut" => "Mut",
-                "Ref" => "Ref",
-                _ => "WakerOf",
-            };
-            check = matched.check(model, &expected.arg(kind, 0, 1), ty);
-            if kind != "WakerOf" {
-                borrow = Some(FieldBorrow {
-                    exclusive: kind == "Mut",
-                    fallback: matched.fallback_note(ty),
-                });
-            }
-            let ComponentMatch {
-                node, component, ..
-            } = matched;
-            let prefix = prefix(model, start, node);
-            let name = &component.field;
-            let component_type = component.ty;
-            match word.as_str() {
-                "Mut" => (quote!(mut), quote!(#prefix #name), quote!(#component_type)),
-                "Ref" => (quote!(ref), quote!(#prefix #name), quote!(#component_type)),
-                _ => (
-                    quote!(copy),
-                    quote!(#prefix wakers.#name),
-                    quote!(#DriverCrate::need::ComponentWaker),
-                ),
-            }
         }
         ("OwnKey", [ty])
             if owner.is_none()

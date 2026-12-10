@@ -80,7 +80,8 @@ impl<Q: Composition> Driver<Q> {
     /// # Panics
     ///
     /// A panic in the closure or in the work it starts unwinds through this
-    /// entry and leaves the driver unable to run further operations.
+    /// entry, wakes the outer waker registered on the last poll, and leaves
+    /// the driver unable to run further operations.
     pub fn operate<K: NodeKind, O>(
         &mut self,
         at: &KeyAddress<RootOf<Q>, K>,
@@ -106,31 +107,54 @@ impl<Q: Composition> Driver<Q> {
         if matches!(self.phase, Phase::Ended) {
             return Err(OperateError::Ended);
         }
-        let Some(core) = self.enter() else {
+        if self.enter().is_none() {
             return Err(match self.phase {
                 Phase::Ended => OperateError::Ended,
                 Phase::Live(_) | Phase::Panicked => OperateError::Panicked,
             });
+        }
+        let mut entry = OperateEntry {
+            driver: self,
+            armed: true,
+        };
+        let Phase::Live(core) = &mut entry.driver.phase else {
+            unreachable!("enter succeeded on a live driver");
         };
         let found =
             resolve_ident(&core.root, at.route()).filter(|&ident| core.nodes.has_ident(ident));
         let out = found.map(|_| f(core));
         core.after_lend();
-        if core.root_ended {
-            let outer = core.outer.take();
-            self.leave();
-            if let Some(outer) = outer {
-                outer.waker.wake_by_ref();
-            }
-            return Ok(out);
-        }
-        if !core.ready.is_empty()
-            && let Some(outer) = &core.outer
-        {
+        let outer = if core.root_ended {
+            core.outer.take()
+        } else if !core.ready.is_empty() {
+            core.outer.clone()
+        } else {
+            None
+        };
+        entry.armed = false;
+        entry.driver.leave();
+        if let Some(outer) = outer {
             outer.waker.wake_by_ref();
         }
-        self.leave();
         Ok(out)
+    }
+}
+
+struct OperateEntry<'a, Q: Composition> {
+    driver: &'a mut Driver<Q>,
+    armed: bool,
+}
+
+impl<Q: Composition> Drop for OperateEntry<'_, Q> {
+    fn drop(&mut self) {
+        if self.armed
+            && let Phase::Live(core) = &mut self.driver.phase
+        {
+            // Keep `core.running = true` so the next entry drops the tree.
+            if let Some(outer) = core.outer.take() {
+                outer.waker.wake_by_ref();
+            }
+        }
     }
 }
 

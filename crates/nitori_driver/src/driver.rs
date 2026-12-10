@@ -217,10 +217,12 @@ pub(crate) type Tables<Q> = <Q as Composition>::Tables;
 /// request to the root.
 ///
 /// If a driver entry unwinds, no component operations run afterwards.
-/// This includes a panic in the caller's closure of [`operate`](Driver::operate)
-/// or [`operate_named`](Driver::operate_named). If the panic is caught,
-/// the driver is ready on its next poll and further operations return
-/// [`OperateError::Panicked`]. Dropping it ends nothing.
+/// This includes a panic in the caller's closure of [`operate`](Driver::operate),
+/// [`lend`](Driver::lend), or [`operate_named`](Driver::operate_named). When
+/// an external operation unwinds, the driver also wakes the outer waker
+/// registered by the last poll. If the panic is caught, the driver is ready
+/// on its next poll and further operations return [`OperateError::Panicked`].
+/// Dropping it ends nothing.
 pub struct Driver<Q: Composition> {
     phase: Phase<Q>,
 }

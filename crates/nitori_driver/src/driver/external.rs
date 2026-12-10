@@ -86,7 +86,13 @@ impl<Q: Composition> Driver<Q> {
     /// # Panics
     ///
     /// A panic in the closure or in the work it starts unwinds through this
-    /// entry and leaves the driver unable to run further operations.
+    /// entry, wakes the outer waker registered on the last poll, and leaves
+    /// the driver unable to run further operations.
+    ///
+    /// Also panics when an [`ExactlyOne`](crate::need::ExactlyOne)
+    /// [`At`](crate::need::At) locator's [`SelectAt`] selector does not return
+    /// a live node carrying the target component; nodes that may be absent
+    /// must be declared as optional (`Optional`) rather than `ExactlyOne`.
     pub fn lend<K: NodeKind, N: Need, R>(
         &mut self,
         at: &KeyAddress<RootOf<Q>, K>,

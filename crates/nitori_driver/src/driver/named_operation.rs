@@ -123,6 +123,9 @@ impl<Q: Composition> Drop for NamedEntry<'_, Q> {
         {
             // As after a panic in a lending, the next entry drops the tree.
             core.running = true;
+            if let Some(outer) = core.outer.take() {
+                outer.waker.wake_by_ref();
+            }
         }
     }
 }

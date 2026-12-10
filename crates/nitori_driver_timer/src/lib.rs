@@ -110,16 +110,12 @@ mod fire;
 mod part;
 mod table;
 
-pub use fire::{FireTimers, TimerCallPriority};
+#[nitori_driver::reexport_declarations(CallKind)]
+pub use fire::FireTimers;
+pub use fire::TimerCallPriority;
+#[nitori_driver::reexport_declarations(part)]
 pub use part::Part;
-
-#[doc(hidden)]
-pub use fire::__nitori_CallKind_FireTimers;
-#[doc(hidden)]
-pub use part::__nitori_part_Part;
-#[doc(hidden)]
-pub use table::{__nitori_Build_TimerTable, __nitori_Component_TimerTable};
-
+#[nitori_driver::reexport_declarations(Build, Component)]
 pub use table::TimerTable;
 #[doc(hidden)]
 pub use table::TimerTableNumber;

@@ -34,7 +34,7 @@ pub mod __private;
 
 #[doc = include_str!("composition_diagnostics.md")]
 pub use nitori_driver_macros::composition;
-pub use nitori_driver_macros::{export_needs, part};
+pub use nitori_driver_macros::{export_needs, part, reexport_declarations};
 
 #[doc(hidden)]
 pub use nitori_driver_macros::{

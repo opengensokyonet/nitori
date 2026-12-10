@@ -72,6 +72,25 @@ pub fn export_needs(attr: TokenStream, item: TokenStream) -> TokenStream {
         .into()
 }
 
+/// Re-exports the hidden declaration callbacks alongside a `use` or `type`
+/// alias item so downstream modules or crates can refer to the target by its
+/// re-exported or aliased name in [`composition!`] and [`part!`].
+///
+/// List one or more declaration roles (`Build`, `Component`, `CallKind`,
+/// `Reaction`, `HandleRequest`, `Capability`, `Contribute`, `part`). An
+/// optional `from = <module_path>` overrides the module path from which the
+/// hidden callbacks are imported instead of deriving it from the item's path.
+///
+/// The original item is preserved with its visibility, documentation, and
+/// attributes, followed by one `#[doc(hidden)]` re-export per role with the
+/// same visibility.
+#[proc_macro_attribute]
+pub fn reexport_declarations(attr: TokenStream, item: TokenStream) -> TokenStream {
+    composition::reexport_declarations(attr.into(), item.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
 /// Declares a part, its construction arguments and the shares it contributes.
 ///
 /// Use an impl header, including any generic parameters and `where` clause.
@@ -145,7 +164,10 @@ pub fn part(input: TokenStream) -> TokenStream {
 /// between the handlers and scoped loans, for example
 /// `locators { [Hub] on [Root] => |_root, _from| KeyAddress::here(); }`.
 /// Each selector reads the root and the current key route and returns a
-/// typed key address for a live node of the declared kind carrying `B`.
+/// typed key address. Nodes that may be absent must be declared as
+/// optional (`Optional`) rather than `ExactlyOne`; when `B` uses
+/// `ExactlyOne`, the selector must return a live node of the declared kind
+/// carrying `B`, and violating this contract panics when lending.
 /// Every `At<Hub, _>` in the composition uses that selector.
 ///
 /// `Defer<P>` records the deferred point `P` at the lend point, or at the

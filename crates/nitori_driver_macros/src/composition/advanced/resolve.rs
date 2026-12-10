@@ -17,7 +17,8 @@ use crate::composition::{
     Component, NeedsFor, answer,
     declarations::{display_spelling, spelling},
     needs::{
-        NeedType, Needs, check_from_part, component, diagnostic, items, part_spelling, type_word,
+        ComponentNeedKind, NeedType, Needs, check_from_part, component, diagnostic, items,
+        part_spelling, type_word,
     },
 };
 
@@ -206,6 +207,57 @@ impl<'a> Plan<'a> {
             ));
         }
         let (word, args) = type_word(ty)?;
+        if let Some((kind, component_type)) = ComponentNeedKind::parse(&word, &args) {
+            let matched = component(model, at, component_type, owner)?;
+            let node = matched.node;
+            let field = matched.component;
+            let column = column(model, node, field);
+            self.checks.extend(matched.check(
+                model,
+                &expected.arg(kind.word(), 0, 1),
+                component_type,
+            ));
+            if kind.is_waker() {
+                self.wakers.insert(column);
+                return Ok(Selection::Waker(column));
+            }
+            let mode = if kind.is_exclusive() {
+                Borrow::Exclusive
+            } else {
+                Borrow::Shared
+            };
+            if mode == Borrow::Exclusive
+                && members.iter().any(|&member| !within(model, node, member))
+            {
+                return Err(Error::new_spanned(
+                    ty,
+                    "an Under member cannot borrow a component outside its subtree exclusively",
+                ));
+            }
+            if self
+                .fields
+                .get(&column)
+                .is_some_and(|&old| old == Borrow::Exclusive || mode == Borrow::Exclusive)
+            {
+                let note = matched
+                    .fallback_note(component_type)
+                    .or_else(|| self.fallbacks.get(&column).cloned())
+                    .map_or_else(String::new, |note| format!("; {note}"));
+                return Err(Error::new_spanned(
+                    ty,
+                    format!(
+                        "overlapping borrow of `{}` on `{}`{note}",
+                        spelling(component_type),
+                        spelling(&model.nodes[node].view.kind)
+                    ),
+                ));
+            }
+            if let Some(note) = matched.fallback_note(component_type) {
+                self.fallbacks.insert(column, note);
+            }
+            self.fields.insert(column, mode);
+            return Ok(Selection::Component(column, mode));
+        }
         match (word.as_str(), args.as_slice()) {
             ("FromPart", [owner, inner]) => {
                 check_from_part(inner)?;
@@ -218,59 +270,6 @@ impl<'a> Plan<'a> {
                     Some(owner),
                     &expected.arg("FromPart", 1, 2),
                 )
-            }
-            ("Ref" | "Mut" | "WakerOf", [component_type]) => {
-                let matched = component(model, at, component_type, owner)?;
-                let kind = matched.node;
-                let field = matched.component;
-                let column = column(model, kind, field);
-                let need = match word.as_str() {
-                    "Ref" => "Ref",
-                    "Mut" => "Mut",
-                    _ => "WakerOf",
-                };
-                self.checks
-                    .extend(matched.check(model, &expected.arg(need, 0, 1), component_type));
-                if word == "WakerOf" {
-                    self.wakers.insert(column);
-                    return Ok(Selection::Waker(column));
-                }
-                let mode = if word == "Mut" {
-                    Borrow::Exclusive
-                } else {
-                    Borrow::Shared
-                };
-                if mode == Borrow::Exclusive
-                    && members.iter().any(|&member| !within(model, kind, member))
-                {
-                    return Err(Error::new_spanned(
-                        ty,
-                        "an Under member cannot borrow a component outside its subtree exclusively",
-                    ));
-                }
-                if self
-                    .fields
-                    .get(&column)
-                    .is_some_and(|&old| old == Borrow::Exclusive || mode == Borrow::Exclusive)
-                {
-                    let note = matched
-                        .fallback_note(component_type)
-                        .or_else(|| self.fallbacks.get(&column).cloned())
-                        .map_or_else(String::new, |note| format!("; {note}"));
-                    return Err(Error::new_spanned(
-                        ty,
-                        format!(
-                            "overlapping borrow of `{}` on `{}`{note}",
-                            spelling(component_type),
-                            spelling(&model.nodes[kind].view.kind)
-                        ),
-                    ));
-                }
-                if let Some(note) = matched.fallback_note(component_type) {
-                    self.fallbacks.insert(column, note);
-                }
-                self.fields.insert(column, mode);
-                Ok(Selection::Component(column, mode))
             }
             ("Under", [anchor_type, inner]) => {
                 let matched = component(model, at, anchor_type, None)?;
@@ -518,10 +517,11 @@ fn subjects(
         return Ok(());
     }
     let (word, args) = type_word(ty)?;
+    if let Some((_, component)) = ComponentNeedKind::parse(&word, &args) {
+        direct.push((spelling(component), owner.map(spelling)));
+        return Ok(());
+    }
     match (word.as_str(), args.as_slice()) {
-        ("Mut" | "Ref" | "WakerOf", [component]) => {
-            direct.push((spelling(component), owner.map(spelling)));
-        }
         ("Under" | "At", [component, _]) => {
             nested.push((spelling(component), owner.map(spelling)));
         }
