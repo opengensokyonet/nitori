@@ -188,7 +188,11 @@ not take them; copy them with `calls::copy_buffered`.
 `adapters::Chunked<T>` adds copying `ReadChunk` to a host whose family implements `Read`, including a bridge,
 with an explicit nonzero chunk capacity. It caps each read by both that capacity
 and the requested maximum, retains empty allocated storage across Pending, and
-returns owned `Bytes` on success, with the metadata of the read that filled it. A larger subsequent request replaces scratch
+returns owned `Bytes` on success, with the metadata of the read that filled it.
+Even on a short read, the delivered `Bytes` still holds the whole underlying
+allocation (up to `min(maximum, chunk_capacity)`, or the larger capacity retained
+from an earlier pending request); callers retaining small chunks long-term
+should copy them or lower the requested `maximum`. A larger subsequent request replaces scratch
 storage if necessary instead of growing it geometrically beyond the limit. Ordinary Read and Write calls pass through to
 the same host. It does not prefetch, and cancellation cannot lose an unread tail.
 Allocation uses `BytesMut`'s infallible allocation policy; the allocator may round

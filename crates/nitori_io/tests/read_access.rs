@@ -265,3 +265,130 @@ fn a_futures_reader_merges_the_metadata_of_what_it_read_and_resets_on_take() {
     assert_eq!(first, (Mark(true), Mark(true), Mark(false)));
     assert_eq!(second, (Mark(false), Mark(false), Mark(false)));
 }
+
+#[cfg(feature = "tokio")]
+#[call(sync)]
+async fn tokio_read_all_bytes<
+    A: ReceiverAccess<Family: Read<Error: nitori_io::bridge::IntoIoError, Metadata = ()>>,
+>(
+    io: &mut A,
+) -> io::Result<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    let mut reader = ReadAccess::new(io);
+    let mut out = Vec::new();
+    reader.read_to_end(&mut out).await?;
+    Ok(out)
+}
+
+#[cfg(feature = "tokio")]
+#[call(sync)]
+async fn tokio_read_limited<
+    A: ReceiverAccess<Family: Read<Error: nitori_io::bridge::IntoIoError, Metadata = ()>>,
+>(
+    io: &mut A,
+    limit: usize,
+) -> io::Result<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    let mut limited = nitori_io::adapters::ReadLimit::new(io, limit);
+    let mut reader = ReadAccess::new(&mut limited);
+    let mut out = Vec::new();
+    reader.read_to_end(&mut out).await?;
+    Ok(out)
+}
+
+#[test]
+#[cfg(feature = "tokio")]
+fn a_tokio_read_access_supports_infallible_and_limited_sources() {
+    let mut slice = b"slice".as_slice();
+    assert_eq!(slice.sync_tokio_read_all_bytes_unpin().unwrap(), b"slice");
+
+    let mut bytes = bytes::Bytes::from_static(b"bytes");
+    assert_eq!(bytes.sync_tokio_read_all_bytes_unpin().unwrap(), b"bytes");
+
+    let mut cursor = io::Cursor::new(b"cursor".as_slice());
+    assert_eq!(cursor.sync_tokio_read_all_bytes_unpin().unwrap(), b"cursor");
+
+    let mut limited_input = b"abcdef".as_slice();
+    assert_eq!(
+        limited_input.sync_tokio_read_limited_unpin(3).unwrap(),
+        b"abc"
+    );
+    assert_eq!(limited_input, b"def");
+
+    let mut wrapped = nitori_io::adapters::ReadLimit::new(b"wxyz".as_slice(), 2usize);
+    assert_eq!(wrapped.sync_tokio_read_all_bytes_unpin().unwrap(), b"wx");
+    assert_eq!(*wrapped.get_ref(), b"yz");
+}
+
+#[cfg(feature = "futures")]
+#[call(sync)]
+async fn futures_read_all_bytes<
+    A: ReceiverAccess<Family: Read<Error: nitori_io::bridge::IntoIoError, Metadata = ()>>,
+>(
+    io: &mut A,
+) -> io::Result<Vec<u8>> {
+    let mut reader = ReadAccess::new(io);
+    let mut out = Vec::new();
+    let mut buffer = [0; 4];
+    loop {
+        let count = std::future::poll_fn(|cx| {
+            futures_io::AsyncRead::poll_read(Pin::new(&mut reader), cx, &mut buffer)
+        })
+        .await?;
+        if count == 0 {
+            return Ok(out);
+        }
+        out.extend_from_slice(&buffer[..count]);
+    }
+}
+
+#[cfg(feature = "futures")]
+#[call(sync)]
+async fn futures_read_limited<
+    A: ReceiverAccess<Family: Read<Error: nitori_io::bridge::IntoIoError, Metadata = ()>>,
+>(
+    io: &mut A,
+    limit: usize,
+) -> io::Result<Vec<u8>> {
+    let mut limited = nitori_io::adapters::ReadLimit::new(io, limit);
+    let mut reader = ReadAccess::new(&mut limited);
+    let mut out = Vec::new();
+    let mut buffer = [0; 4];
+    loop {
+        let count = std::future::poll_fn(|cx| {
+            futures_io::AsyncRead::poll_read(Pin::new(&mut reader), cx, &mut buffer)
+        })
+        .await?;
+        if count == 0 {
+            return Ok(out);
+        }
+        out.extend_from_slice(&buffer[..count]);
+    }
+}
+
+#[test]
+#[cfg(feature = "futures")]
+fn a_futures_read_access_supports_infallible_and_limited_sources() {
+    let mut slice = b"slice".as_slice();
+    assert_eq!(slice.sync_futures_read_all_bytes_unpin().unwrap(), b"slice");
+
+    let mut bytes = bytes::Bytes::from_static(b"bytes");
+    assert_eq!(bytes.sync_futures_read_all_bytes_unpin().unwrap(), b"bytes");
+
+    let mut cursor = io::Cursor::new(b"cursor".as_slice());
+    assert_eq!(
+        cursor.sync_futures_read_all_bytes_unpin().unwrap(),
+        b"cursor"
+    );
+
+    let mut limited_input = b"abcdef".as_slice();
+    assert_eq!(
+        limited_input.sync_futures_read_limited_unpin(3).unwrap(),
+        b"abc"
+    );
+    assert_eq!(limited_input, b"def");
+
+    let mut wrapped = nitori_io::adapters::ReadLimit::new(b"wxyz".as_slice(), 2usize);
+    assert_eq!(wrapped.sync_futures_read_all_bytes_unpin().unwrap(), b"wx");
+    assert_eq!(*wrapped.get_ref(), b"yz");
+}

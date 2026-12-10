@@ -258,12 +258,33 @@ nitori_call::direct_receiver!(impl [T] for Tokio<T>);
 #[cfg(feature = "futures")]
 nitori_call::direct_receiver!(impl [T] for Futures<T>);
 
+/// Error types that `ReadAccess` (available with the `tokio` or `futures`
+/// feature) can convert into [`io::Error`].
+pub trait IntoIoError {
+    /// Convert this error into a standard IO error.
+    fn into_io_error(self) -> io::Error;
+}
+
+impl IntoIoError for io::Error {
+    fn into_io_error(self) -> io::Error {
+        self
+    }
+}
+
+impl IntoIoError for ! {
+    fn into_io_error(self) -> io::Error {
+        match self {}
+    }
+}
+
 /// A receiver access read as `tokio::io::AsyncRead` or `futures_io::AsyncRead`,
 /// so that codecs written for those traits can run inside an operation.
 ///
 /// Each poll reads through the access, so the reader uses the view the
-/// operation's call holds on that poll; it buffers nothing. Errors of the
-/// family's [`Read`] are converted into `std::io::Error`. The async reader
+/// operation's call holds on that poll; it buffers nothing. Any [`Read`]
+/// source whose error implements [`IntoIoError`] can be adapted, including
+/// in-memory sources with `Error = !`, `std::io::Error` sources, and custom
+/// error types implementing [`IntoIoError`]. The async reader
 /// traits carry no metadata, so the reader keeps it: the metadata of every
 /// segment read is merged with [`Combine`](crate::Combine) into
 /// [`metadata`](ReadAccess::metadata), and [`take_metadata`](ReadAccess::take_metadata)
@@ -326,7 +347,7 @@ where
 #[cfg(any(feature = "tokio", feature = "futures"))]
 impl<A, M> ReadAccess<A, M>
 where
-    A: nitori_call::ReceiverAccess<Family: Read<Error: Into<io::Error>, Metadata = M>> + Unpin,
+    A: nitori_call::ReceiverAccess<Family: Read<Error: IntoIoError, Metadata = M>> + Unpin,
     M: crate::Combine,
 {
     fn poll_slice(&mut self, cx: &mut Context<'_>, buffer: &mut [u8]) -> Poll<io::Result<usize>> {
@@ -334,7 +355,7 @@ where
         let segment = ready!(self.access.poll_access(cx, |access, cx| {
             <A::Family as Read>::poll_read(access.into_pin(), cx, &mut destination)
         }))
-        .map_err(Into::into)?;
+        .map_err(IntoIoError::into_io_error)?;
         Poll::Ready(Ok(segment.map_or(0, |segment| {
             let metadata = core::mem::take(&mut self.metadata);
             self.metadata = metadata.combine(segment.metadata);
@@ -345,7 +366,7 @@ where
 #[cfg(feature = "tokio")]
 impl<A, M> tokio::io::AsyncRead for ReadAccess<A, M>
 where
-    A: nitori_call::ReceiverAccess<Family: Read<Error: Into<io::Error>, Metadata = M>> + Unpin,
+    A: nitori_call::ReceiverAccess<Family: Read<Error: IntoIoError, Metadata = M>> + Unpin,
     M: crate::Combine + Unpin,
 {
     fn poll_read(
@@ -363,7 +384,7 @@ where
 #[cfg(feature = "futures")]
 impl<A, M> futures_io::AsyncRead for ReadAccess<A, M>
 where
-    A: nitori_call::ReceiverAccess<Family: Read<Error: Into<io::Error>, Metadata = M>> + Unpin,
+    A: nitori_call::ReceiverAccess<Family: Read<Error: IntoIoError, Metadata = M>> + Unpin,
     M: crate::Combine + Unpin,
 {
     fn poll_read(

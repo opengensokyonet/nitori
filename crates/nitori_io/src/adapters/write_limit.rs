@@ -111,6 +111,8 @@ impl<IO, B: BorrowMut<usize>> WriteLimit<IO, B> {
         if remaining == 0 {
             return Poll::Ready(Ok(None));
         }
+        let before = input.remaining();
+        let offered = remaining.min(before);
         let segment = ready!(write(
             this.io,
             cx,
@@ -119,7 +121,12 @@ impl<IO, B: BorrowMut<usize>> WriteLimit<IO, B> {
         ))?;
         if let Some(segment) = &segment {
             let count = segment.count.get();
-            assert!(count <= remaining, "write exceeded the offered input");
+            assert!(count <= offered, "write exceeded the offered input");
+            assert_eq!(
+                before.checked_sub(input.remaining()),
+                Some(count),
+                "write count did not match consumed input"
+            );
             *budget -= count;
         }
         Poll::Ready(Ok(segment))

@@ -46,6 +46,45 @@ fn a_write_counted_beyond_the_limit_panics() {
     );
 }
 
+/// Reports more than the remaining input when `input.remaining() < budget`,
+/// even though the reported count is within the budget itself.
+struct OvercountingShortInput;
+nitori_call::family_receiver!(impl [] for OvercountingShortInput);
+impl Write<()> for OvercountingShortInput {
+    type Error = !;
+    type Report = ();
+    fn poll_write<'v, I: Buf + ?Sized>(
+        _: Pin<&mut Self::ReceiverView<'v>>,
+        _: &mut Context<'_>,
+        input: &mut I,
+        _: &(),
+    ) -> Poll<Result<Option<nitori_io::WriteSegment<Self::Report>>, !>>
+    where
+        Self: 'v,
+    {
+        let offered = input.remaining();
+        input.advance(offered);
+        Poll::Ready(Ok(written(offered + 2)))
+    }
+}
+
+#[test]
+#[should_panic = "write exceeded the offered input"]
+fn a_write_counted_beyond_short_input_within_budget_panics() {
+    let mut host = OvercountingShortInput;
+    let mut limit = 5;
+    let mut limited = pin!(WriteLimit::borrowing(
+        Pin::new(&mut host).view(),
+        &mut limit
+    ));
+    let _ = <WriteLimited<OvercountingShortInput> as Write<()>>::poll_write(
+        limited.as_mut(),
+        &mut Context::from_waker(Waker::noop()),
+        &mut &b"ab"[..],
+        &(),
+    );
+}
+
 fn written(count: usize) -> Option<nitori_io::WriteSegment<()>> {
     core::num::NonZeroUsize::new(count).map(|count| nitori_io::WriteSegment { count, report: () })
 }

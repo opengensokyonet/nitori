@@ -31,8 +31,13 @@ pin_project_lite::pin_project! {
     ///
     /// Each allocation requests at most `chunk_capacity` bytes (an allocator may
     /// round up). Pending retains empty storage, replacing it if a later larger
-    /// request needs more capacity. Successful reads transfer its ownership. EOF and
-    /// errors release it. Ordinary reads and writes pass through
+    /// request needs more capacity. Successful reads transfer its ownership;
+    /// even when a read delivers fewer bytes than the allocated capacity, the
+    /// returned `Bytes` chunk still holds the entire underlying allocation (up
+    /// to `min(maximum, chunk_capacity)`, or the larger capacity retained from
+    /// an earlier pending request). Callers keeping small chunks long-term
+    /// should copy their bytes or pass a smaller `maximum`. EOF and errors
+    /// release the scratch storage. Ordinary reads and writes pass through
     /// without prefetching, so alternating operations cannot hide an unread tail.
     /// Dropping the adapter releases scratch storage without consuming more input.
     /// Allocation uses the ordinary infallible `BytesMut` allocation policy.

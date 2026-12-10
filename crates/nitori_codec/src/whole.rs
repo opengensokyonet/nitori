@@ -128,9 +128,15 @@ enum Standing {
 /// The resource calls [`check`](Self::check) before each of its
 /// capabilities; this crate makes every change.
 ///
-/// A resource keeps one state while values may be midway on it. To start
-/// over, as for the next frame, replace it only while [`check`](Self::check)
-/// succeeds outside a capability call, when no value is midway.
+/// A resource keeps one state across the lifetime of the [`Whole`]
+/// operations issued against it. It is safe to replace the state with
+/// [`PoisonState::new`] only once every `Whole` operation whose identity came
+/// from the old state has completed, failed, or been dropped and will no longer
+/// invoke the resource with an old identity—for example, outside a capability
+/// call when [`check`](Self::check) succeeds and no value is midway, or when
+/// holding exclusive ownership of the resource while skipping remaining payload
+/// bytes to start the next frame and all `Whole` futures borrowing the resource
+/// have already been dropped.
 #[derive(Debug, Default)]
 pub struct PoisonState {
     standing: Standing,
