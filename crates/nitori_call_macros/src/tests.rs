@@ -151,3 +151,27 @@ fn call_handles_raw_identifiers_and_rejects_invalid_derived_struct() {
     .unwrap_err();
     assert!(error.to_string().contains("not a valid identifier"));
 }
+
+#[test]
+fn replace_access_family_rewrites_nested_generic_args_and_mentions_strips_raw() {
+    let access = format_ident!("A");
+    let target = format_ident!("Self");
+    let mut output: Type = parse_quote!(A::Family::Out<A::Family::Err>);
+    let mut yield_type = None;
+    let mut where_clause = None;
+    replace_access_family_in_signature(
+        &access,
+        &target,
+        &mut output,
+        &mut yield_type,
+        &mut where_clause,
+    )
+    .unwrap();
+    assert_eq!(
+        quote!(#output).to_string(),
+        quote!(Self::Out<Self::Err>).to_string()
+    );
+
+    assert!(mentions(quote!(r#A), "A"));
+    assert!(mentions(quote!(A), "r#A"));
+}

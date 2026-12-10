@@ -18,10 +18,13 @@ use super::{
 
 /// The composition's registered selector for an [`At`] target.
 ///
-/// When `B::Count` is [`ExactlyOne`], the selector must return a live node of
-/// [`Self::Target`] carrying `B`; violating this contract panics when lending.
-/// Nodes that may be absent must be declared as optional (`Optional`) rather
-/// than `ExactlyOne`.
+/// [`AtTarget::Count`] is a sealed trait currently implemented only for
+/// [`ExactlyOne`]: `SelectAt::select` must return a live node of
+/// [`Self::Target`] carrying `B`, and violating this contract panics when
+/// lending. Nodes that may be absent cannot be targeted with [`At`]; model
+/// them as [`AtMostOne`](crate::structure::AtMostOne) children in the tree
+/// and reach them via [`Under`](crate::need::Under) (whose view shape is
+/// [`Optional`](crate::need::Optional)).
 pub trait SelectAt<B>: Composition {
     /// The kind to which the selector points.
     type Target: NodeKind;

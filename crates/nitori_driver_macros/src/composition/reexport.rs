@@ -3,7 +3,7 @@
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 use syn::{
-    Error, Ident, Item, Path, Result, Token, Type, UseTree, Visibility,
+    Attribute, Error, Ident, Item, Path, Result, Token, Type, UseTree, Visibility,
     parse::{Parse, ParseStream},
 };
 
@@ -180,6 +180,7 @@ fn collect_type_target(ty: &Type, alias: &Ident, has_from: bool) -> Result<Reexp
 
 fn emit_reexports(
     vis: &Visibility,
+    cfgs: &[&Attribute],
     targets: &[ReexportTarget],
     args: &ReexportArgs,
 ) -> Result<TokenStream> {
@@ -211,6 +212,7 @@ fn emit_reexports(
                 quote!(#vis use #source_path as #dst_cb;)
             };
             out.extend(quote! {
+                #(#cfgs)*
                 #[doc(hidden)]
                 #[allow(unused_imports, reason = "a composition may use only some of the re-exported declarations")]
                 #import
@@ -224,7 +226,7 @@ pub(crate) fn reexport_declarations(attr: TokenStream, item: TokenStream) -> Res
     let args: ReexportArgs = syn::parse2(attr)?;
     let item: Item = syn::parse2(item)?;
 
-    let (vis, targets) = match &item {
+    let (vis, attrs, targets) = match &item {
         Item::Use(item_use) => {
             let mut targets = Vec::new();
             let mut prefix = Vec::new();
@@ -240,11 +242,11 @@ pub(crate) fn reexport_declarations(attr: TokenStream, item: TokenStream) -> Res
                     "expected at least one named item in `use`",
                 ));
             }
-            (&item_use.vis, targets)
+            (&item_use.vis, &item_use.attrs, targets)
         }
         Item::Type(item_type) => {
             let target = collect_type_target(&item_type.ty, &item_type.ident, args.from.is_some())?;
-            (&item_type.vis, vec![target])
+            (&item_type.vis, &item_type.attrs, vec![target])
         }
         other => {
             return Err(Error::new_spanned(
@@ -254,7 +256,11 @@ pub(crate) fn reexport_declarations(attr: TokenStream, item: TokenStream) -> Res
         }
     };
 
-    let reexports = emit_reexports(vis, &targets, &args)?;
+    let cfgs: Vec<&Attribute> = attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("cfg"))
+        .collect();
+    let reexports = emit_reexports(vis, &cfgs, &targets, &args)?;
     let original = item.into_token_stream();
     Ok(quote! {
         #original
@@ -438,5 +444,22 @@ mod tests {
                 "expected `{expected}` in `{err}`"
             );
         }
+    }
+
+    #[test]
+    fn forwards_cfg_attributes_to_generated_reexports() {
+        let out = reexport_declarations(
+            quote!(Component),
+            quote!(
+                #[cfg(feature = "x")]
+                pub use inner::Foo;
+            ),
+        )
+        .expect("valid cfg reexport");
+        let rendered = out.to_string();
+        assert!(rendered.contains(r#"# [cfg (feature = "x")] pub use inner :: Foo ;"#));
+        assert!(rendered.contains(
+            r#"# [cfg (feature = "x")] # [doc (hidden)] # [allow (unused_imports , reason = "a composition may use only some of the re-exported declarations")] pub use inner :: __nitori_Component_Foo ;"#
+        ));
     }
 }

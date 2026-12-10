@@ -164,10 +164,12 @@ pub fn part(input: TokenStream) -> TokenStream {
 /// between the handlers and scoped loans, for example
 /// `locators { [Hub] on [Root] => |_root, _from| KeyAddress::here(); }`.
 /// Each selector reads the root and the current key route and returns a
-/// typed key address. Nodes that may be absent must be declared as
-/// optional (`Optional`) rather than `ExactlyOne`; when `B` uses
-/// `ExactlyOne`, the selector must return a live node of the declared kind
-/// carrying `B`, and violating this contract panics when lending.
+/// typed key address. `AtTarget::Count` is sealed and currently supports only
+/// `ExactlyOne`: the selector must return a live node of the declared kind
+/// carrying `B`, and violating this contract panics when lending. Nodes that
+/// may be absent cannot be targeted with `At`; model them as `AtMostOne`
+/// children in the tree and reach them via `Under` (whose view shape is
+/// `Optional`).
 /// Every `At<Hub, _>` in the composition uses that selector.
 ///
 /// `Defer<P>` records the deferred point `P` at the lend point, or at the

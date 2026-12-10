@@ -1382,9 +1382,10 @@ fn reject_access_mentions(
 }
 
 fn mentions(tokens: Tokens, name: &str) -> bool {
+    let name = strip_raw(name);
     let mut names = Vec::new();
     collect_names(tokens, &mut names);
-    names.iter().any(|candidate| candidate == name)
+    names.iter().any(|candidate| strip_raw(candidate) == name)
 }
 
 /// Remove the access type from `generics`; return its name, if it has one,
@@ -1928,6 +1929,11 @@ impl VisitMut for ReplaceAccessFamily<'_> {
                 let target = self.target;
                 let rest = segments.iter().skip(start);
                 *ty = parse_quote!(#target #(::#rest)*);
+                if let Type::Path(path) = ty {
+                    for segment in &mut path.path.segments {
+                        self.visit_path_arguments_mut(&mut segment.arguments);
+                    }
+                }
                 return;
             }
         }

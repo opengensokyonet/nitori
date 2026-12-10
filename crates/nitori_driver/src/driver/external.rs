@@ -89,10 +89,14 @@ impl<Q: Composition> Driver<Q> {
     /// entry, wakes the outer waker registered on the last poll, and leaves
     /// the driver unable to run further operations.
     ///
-    /// Also panics when an [`ExactlyOne`](crate::need::ExactlyOne)
-    /// [`At`](crate::need::At) locator's [`SelectAt`] selector does not return
-    /// a live node carrying the target component; nodes that may be absent
-    /// must be declared as optional (`Optional`) rather than `ExactlyOne`.
+    /// Also panics when an [`At`](crate::need::At) locator's [`SelectAt`]
+    /// selector does not return a live node carrying the target component
+    /// ([`AtTarget::Count`](crate::need::AtTarget::Count) is sealed and
+    /// currently supports only [`ExactlyOne`](crate::need::ExactlyOne)).
+    /// Nodes that may be absent cannot be targeted with `At`; model them as
+    /// [`AtMostOne`](crate::structure::AtMostOne) children in the tree and
+    /// reach them via [`Under`](crate::need::Under) (whose view shape is
+    /// [`Optional`](crate::need::Optional)).
     pub fn lend<K: NodeKind, N: Need, R>(
         &mut self,
         at: &KeyAddress<RootOf<Q>, K>,

@@ -22,9 +22,13 @@ impl Count for ExactlyOne {
 /// `#[derive(Numbered)]` supplies this marker for a component. A hand-written
 /// component type can declare it directly.
 ///
-/// Nodes that may be absent must be declared as optional (`Optional`) rather
-/// than [`ExactlyOne`]. An `ExactlyOne` locator must return a live node
-/// carrying the target component; violating this contract panics when lending.
+/// [`Count`] is a sealed trait currently implemented only for [`ExactlyOne`]:
+/// the declared `At` selector must return a live node carrying the target
+/// component, and violating this contract panics when lending. Nodes that may
+/// be absent cannot be targeted with [`At`](super::At); model them as
+/// [`AtMostOne`](crate::structure::AtMostOne) children in the tree and reach
+/// them via [`Under`](super::Under) (whose view shape is
+/// [`Optional`](super::Optional)).
 pub trait AtTarget {
     /// The result shape of a view at this target.
     type Count: Count;

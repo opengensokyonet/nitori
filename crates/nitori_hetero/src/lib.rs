@@ -53,7 +53,10 @@ pub mod sum;
 ///                         let _ = $val;
 ///                         $idx
 ///                     })+
-///                     $ksum::sum::$sum::$next(rest) => $tail.select(rest) + 7,
+///                     $ksum::sum::$sum::$next(rest) => {
+///                         let offset = 0usize $(+ { let _ = $idx; 1 })+;
+///                         $tail.select(rest) + offset
+///                     }
 ///                 }
 ///             }
 ///         }

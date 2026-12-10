@@ -132,10 +132,12 @@ impl<A: 'static, T: MemberNeed> MemberNeed for Under<A, T> {
 /// `T` taken at the node the declared plan selects for the component `B`.
 ///
 /// The composition supplies one selector per `B` in its `locators` block.
-/// The view follows [`AtTarget::Count`]. Nodes that may be absent must be
-/// declared as optional (`Optional`) rather than [`ExactlyOne`]; an
-/// `ExactlyOne` locator must return a live node carrying `B`, and violating
-/// this contract panics when lending.
+/// [`AtTarget::Count`] is a sealed trait currently implemented only for
+/// [`ExactlyOne`]: the selector must return a live node carrying `B`, and
+/// violating this contract panics when lending. Nodes that may be absent
+/// cannot be targeted with `At`; model them as
+/// [`AtMostOne`](crate::structure::AtMostOne) children in the tree and reach
+/// them via [`Under`] (whose view shape is [`Optional`]).
 /// Inside an [`Under`], the plan runs the selector for each selected member.
 ///
 /// Some combinations of an `At` with other needs are rejected when the
