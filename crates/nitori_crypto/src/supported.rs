@@ -6,9 +6,18 @@ use core::{fmt, hash, marker::PhantomData};
 /// `Token` is the proof that a [`Supported`] value comes from the
 /// implementation: [`Supported::new`] requires one. An implementation keeps
 /// its token type out of reach of other crates, so that it alone issues
-/// values for its type. Support is a property of the type: when one value of
-/// the type issues a `Supported` for an algorithm, every value of the type
-/// accepts it.
+/// values for its type.
+///
+/// # Invariant for implementors
+///
+/// Support is a property of the type, not of an individual instance: every
+/// instance of a type `C` implementing `Issuer` must support the exact same
+/// set of algorithms, independent of runtime configuration or per-instance
+/// state. Because [`Supported<C, A>`] carries no value of `C`, composite
+/// delegating backends rely on this type-level invariant. A backend whose
+/// algorithm support varies with configuration must be split into distinct
+/// types; otherwise cross-instance calls or calls through a delegating
+/// backend will panic.
 pub trait Issuer {
     /// A value only the implementing crate can create.
     type Token;
@@ -21,6 +30,10 @@ pub trait Issuer {
 /// support. The value holds the algorithm and marks `C` by type alone: it
 /// holds no value of `C`, and a value issued by one type is not accepted by
 /// another.
+///
+/// Because `Supported` carries no instance of `C`, [`Issuer`] requires every
+/// instance of `C` to support the same algorithm set, and composite delegating
+/// backends depend on that guarantee.
 pub struct Supported<C: ?Sized, A> {
     algorithm: A,
     backend: PhantomData<fn() -> C>,
@@ -30,7 +43,10 @@ impl<C: Issuer + ?Sized, A> Supported<C, A> {
     /// Record that `C` supports `algorithm`.
     ///
     /// Requires the token of `C`, so only the implementation of `C` calls
-    /// this, and only for an algorithm it supports.
+    /// this. Implementors must call this only for an algorithm supported by
+    /// every instance of `C` regardless of runtime configuration or instance
+    /// state; backends whose support depends on configuration must be separate
+    /// types, or cross-instance and delegating calls will panic.
     #[must_use]
     pub fn new(token: C::Token, algorithm: A) -> Self {
         // The token only proves who the caller is.

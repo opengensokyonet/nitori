@@ -297,6 +297,7 @@ dependencies = [
  "ring",
  "rustls-pki-types",
  "snafu",
+ "zeroize",
 ]
 
 [[package]]

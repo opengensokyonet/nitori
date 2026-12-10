@@ -9,6 +9,7 @@
 
 mod aead;
 mod hash;
+mod header_protection;
 mod hkdf;
 mod hmac;
 mod key_exchange;
@@ -22,6 +23,10 @@ pub use aead::{
     AeadKeyLengthMismatchError, AeadOpenError,
 };
 pub use hash::{Digest, DigestLengthMismatchError, Hash, HashAlgorithm, RunningHash};
+pub use header_protection::{
+    HEADER_PROTECTION_MASK_LEN, HEADER_PROTECTION_SAMPLE_LEN, HeaderProtection,
+    HeaderProtectionCipher,
+};
 pub use hkdf::{ExpandLength, ExpandLengthOutOfRangeError, Hkdf};
 pub use hmac::{Hmac, TagMismatchError};
 pub use key_exchange::{

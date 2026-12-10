@@ -70,9 +70,11 @@ pub trait AeadKey {
     ///
     /// Fails without writing `in_out` when it is longer than the
     /// implementation's limit. That limit is at most
-    /// [`AeadInputTooLongError::max_len`], the limit of the algorithm itself,
-    /// and may be lower; it is more than 64 GiB for every algorithm here. The
-    /// error carries the limit the implementation applied.
+    /// [`AeadInputTooLongError::max_len`], the limit of the algorithm itself
+    /// (2<sup>36</sup> − 32 bytes for AES-GCM, 32 bytes less than 64 GiB;
+    /// 2<sup>38</sup> − 64 bytes for ChaCha20-Poly1305), and may be lower. The
+    /// error carries the limit the implementation applied via
+    /// [`AeadInputTooLongError::limit`].
     fn seal_in_place(
         &self,
         nonce: &[u8; AeadAlgorithm::NONCE_LEN],
@@ -216,6 +218,13 @@ impl AeadInputTooLongError {
     #[must_use]
     pub fn requested_len(&self) -> usize {
         self.len
+    }
+
+    /// The input length limit the implementation applied, at most
+    /// [`Self::max_len`] for [`Self::algorithm`].
+    #[must_use]
+    pub const fn limit(&self) -> u64 {
+        self.max_len
     }
 }
 

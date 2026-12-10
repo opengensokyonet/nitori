@@ -133,15 +133,16 @@ mod tests {
     fn chacha20_poly1305_limit_is_one_byte_below_rfc() {
         let algorithm = AeadAlgorithm::ChaCha20Poly1305;
         let limit: u64 = (1 << 38) - 65;
-        if let Ok(limit) = usize::try_from(limit) {
-            assert!(check_len(algorithm, limit).is_ok());
-            let error = check_len(algorithm, limit + 1).unwrap_err();
+        if let Ok(limit_usize) = usize::try_from(limit) {
+            assert!(check_len(algorithm, limit_usize).is_ok());
+            let error = check_len(algorithm, limit_usize + 1).unwrap_err();
             assert_eq!(error.algorithm(), algorithm);
-            assert_eq!(error.requested_len(), limit + 1);
+            assert_eq!(error.requested_len(), limit_usize + 1);
+            assert_eq!(error.limit(), limit);
             assert!(
                 error
                     .to_string()
-                    .contains(&format!("the {limit} byte limit"))
+                    .contains(&format!("the {limit_usize} byte limit"))
             );
         }
     }
@@ -150,11 +151,16 @@ mod tests {
     fn aes_gcm_limit_is_the_algorithm_limit() {
         for algorithm in [AeadAlgorithm::Aes128Gcm, AeadAlgorithm::Aes256Gcm] {
             let max = AeadInputTooLongError::max_len(algorithm);
-            if let Ok(max) = usize::try_from(max) {
-                assert!(check_len(algorithm, max).is_ok());
-                let error = check_len(algorithm, max + 1).unwrap_err();
-                assert_eq!(error.requested_len(), max + 1);
-                assert!(error.to_string().contains(&format!("the {max} byte limit")));
+            if let Ok(max_usize) = usize::try_from(max) {
+                assert!(check_len(algorithm, max_usize).is_ok());
+                let error = check_len(algorithm, max_usize + 1).unwrap_err();
+                assert_eq!(error.requested_len(), max_usize + 1);
+                assert_eq!(error.limit(), max);
+                assert!(
+                    error
+                        .to_string()
+                        .contains(&format!("the {max_usize} byte limit"))
+                );
             }
         }
     }

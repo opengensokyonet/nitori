@@ -1,4 +1,6 @@
-use nitori_crypto::{Aead, AeadAlgorithm, AeadKey, AeadOpenError};
+use nitori_crypto::{
+    Aead, AeadAlgorithm, AeadKey, AeadOpenError, HeaderProtection, HeaderProtectionCipher,
+};
 use nitori_crypto_ring::RingBackend;
 
 fn hex(text: &str) -> Vec<u8> {
@@ -115,4 +117,65 @@ fn quic_retry_integrity_tag_matches_rfc_9001_a_4() {
     let tag = key.seal_in_place(&nonce, &aad, &mut []).unwrap();
     assert_eq!(tag.to_vec(), hex("04a265ba2eff4d829058fb3f0f2496ba"));
     key.open_in_place(&nonce, &aad, &mut [], &tag).unwrap();
+}
+
+#[test]
+fn header_protection_masks_match_known_vectors() {
+    let backend = RingBackend;
+    let cases = [
+        (
+            AeadAlgorithm::Aes128Gcm,
+            "9f50449e04a0e810283a1e9933adedd2",
+            "d1b1c98dd7689fb8ec11d242b123dc9b",
+            "437b9aec36",
+        ),
+        (
+            AeadAlgorithm::Aes256Gcm,
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            "00112233445566778899aabbccddeeff",
+            "8ea2b7ca51",
+        ),
+        (
+            AeadAlgorithm::ChaCha20Poly1305,
+            "25a282b9e82f06f21f488917a4fc8f1b73573685608597d0efcb076b0ab7a7a4",
+            "5e5cd55c41f69080575d7999c25a5bfb",
+            "aefefe7d03",
+        ),
+    ];
+
+    for (algorithm, key_hex, sample_hex, expected_mask_hex) in cases {
+        let supported = backend.aead_algorithm(algorithm).unwrap();
+        let cipher = backend
+            .header_protection_cipher(supported, &hex(key_hex))
+            .unwrap();
+        let sample: [u8; 16] = hex(sample_hex).try_into().unwrap();
+        assert_eq!(cipher.mask(&sample).to_vec(), hex(expected_mask_hex));
+    }
+}
+
+#[test]
+fn header_protection_wrong_key_length_is_rejected() {
+    let backend = RingBackend;
+    for algorithm in ALGORITHMS {
+        let supported = backend.aead_algorithm(algorithm).unwrap();
+        for len in [0, algorithm.key_len() - 1, algorithm.key_len() + 1] {
+            let error = backend
+                .header_protection_cipher(supported, &vec![0; len])
+                .unwrap_err();
+            assert_eq!(error.algorithm(), algorithm);
+            assert_eq!(error.requested_len(), len);
+        }
+    }
+}
+
+#[test]
+fn header_protection_debug_does_not_print_the_key() {
+    let backend = RingBackend;
+    let supported = backend.aead_algorithm(AeadAlgorithm::Aes128Gcm).unwrap();
+    let cipher = backend
+        .header_protection_cipher(supported, &[0x42; 16])
+        .unwrap();
+    let text = format!("{cipher:?}");
+    assert!(text.contains("RingHeaderProtectionCipher"));
+    assert!(!text.contains("42"));
 }

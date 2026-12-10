@@ -66,10 +66,21 @@ impl EcdsaSigningKey {
     /// The key in a PKCS#8 or a SEC1 document, as a PEM file gives it under
     /// the label PRIVATE KEY or EC PRIVATE KEY.
     ///
+    /// This backend supports P-256, P-384 and P-521. `PrivateKeyDer::Sec1`
+    /// accepts RFC 5915 `ECPrivateKey` documents with or without the optional
+    /// `publicKey` field, with or without explicit curve parameters, and also
+    /// accepts `Sec1` bytes that are actually a PKCS#8 `PrivateKeyInfo`. By
+    /// contrast, `nitori_crypto_ring` only supports P-256 and P-384, wraps
+    /// `Sec1` as an RFC 5915 `ECPrivateKey` inside PKCS#8, and rejects missing
+    /// `publicKey`, explicit curve parameters, and PKCS#8 bytes in its `Sec1`
+    /// branch.
+    ///
     /// # Errors
     ///
-    /// Fails when the document is in another format, or is not an ECDSA
-    /// private key over a supported curve.
+    /// Fails with [`EcdsaKeyDerError::UnsupportedFormat`] when `key` is another
+    /// [`PrivateKeyDer`] variant (such as `PrivateKeyDer::Pkcs1`), or with
+    /// [`EcdsaKeyDerError::Pkcs8`] / [`EcdsaKeyDerError::Sec1`] when the
+    /// document is not an ECDSA private key over P-256, P-384 or P-521.
     pub fn from_der(key: &PrivateKeyDer<'_>) -> Result<Self, EcdsaKeyDerError> {
         match key {
             PrivateKeyDer::Pkcs8(key) => Ok(Self::from_pkcs8(key.secret_pkcs8_der())?),
@@ -111,7 +122,13 @@ pub enum EcdsaKeyDerError {
         /// The failure.
         source: EcdsaKeyRejectedError,
     },
-    /// The SEC1 document is not a key over a supported curve.
+    /// The SEC1 document is not an ECDSA private key over P-256, P-384 or
+    /// P-521.
+    ///
+    /// Note that the `PrivateKeyDer::Sec1` branch accepts RFC 5915
+    /// `ECPrivateKey` documents with or without the optional `publicKey` field
+    /// or explicit curve parameters, as well as bytes that are actually a
+    /// PKCS#8 `PrivateKeyInfo`.
     #[snafu(display("sec1 document is not an ecdsa p-256, p-384 or p-521 private key"))]
     Sec1,
 }
@@ -246,6 +263,10 @@ impl SigningKey for Ed25519SigningKey {
 }
 
 /// A local RSA private key with a modulus of 2048 to 8192 bits.
+///
+/// Unlike `nitori_crypto_ring::RsaSigningKey`, this implementation accepts
+/// moduli of 2048 to 8192 bits (not just 2048 to 4096 bits) and does not
+/// require a public exponent of at least 65537.
 ///
 /// It signs with RSASSA-PSS, the only RSA signature TLS 1.3 allows in
 /// handshake messages (RFC 8446 §4.4.3): rsa_pss_rsae_sha256,

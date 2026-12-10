@@ -9,6 +9,7 @@ use ring::{
 };
 use rustls_pki_types::PrivateKeyDer;
 use snafu::{OptionExt, ResultExt, Snafu, ensure};
+use zeroize::Zeroizing;
 
 fn check_scheme(
     schemes: &[SignatureScheme],
@@ -44,18 +45,40 @@ const ECDSA_CURVES: [(&signature::EcdsaSigningAlgorithm, &[SignatureScheme], &[u
 
 /// A PKCS#8 document (RFC 5958 §2) holding `sec1`, an ECPrivateKey,
 /// under `algorithm`, the DER AlgorithmIdentifier of its curve.
-fn sec1_in_pkcs8(algorithm: &[u8], sec1: &[u8]) -> Vec<u8> {
+///
+/// The returned `Zeroizing<Vec<u8>>` zeroizes this temporary PKCS#8 buffer
+/// when dropped (allocated with exact capacity so `len == capacity` leaves no
+/// unzeroed spare capacity). The caller-provided `sec1` slice and `ring`'s
+/// internal key structures are outside this buffer's zeroization scope.
+fn sec1_in_pkcs8(algorithm: &[u8], sec1: &[u8]) -> Zeroizing<Vec<u8>> {
     const VERSION_1: &[u8] = &[0x02, 0x01, 0x00];
-    let mut private_key = Vec::new();
-    push_der(&mut private_key, 0x04, &[sec1]);
-    let mut pkcs8 = Vec::new();
-    push_der(&mut pkcs8, 0x30, &[VERSION_1, algorithm, &private_key]);
-    pkcs8
+    let private_key_len = 1 + der_length_len(sec1.len()) + sec1.len();
+    let pkcs8_content_len = VERSION_1.len() + algorithm.len() + private_key_len;
+    let exact_len = 1 + der_length_len(pkcs8_content_len) + pkcs8_content_len;
+    let mut pkcs8 = Vec::with_capacity(exact_len);
+    push_der_header(&mut pkcs8, 0x30, pkcs8_content_len);
+    pkcs8.extend_from_slice(VERSION_1);
+    pkcs8.extend_from_slice(algorithm);
+    push_der_header(&mut pkcs8, 0x04, sec1.len());
+    pkcs8.extend_from_slice(sec1);
+    debug_assert_eq!(pkcs8.len(), exact_len);
+    debug_assert_eq!(pkcs8.capacity(), exact_len);
+    Zeroizing::new(pkcs8)
 }
 
-/// Appends the DER element of `tag` whose contents are `parts` in order.
-fn push_der(out: &mut Vec<u8>, tag: u8, parts: &[&[u8]]) {
-    let len: usize = parts.iter().map(|part| part.len()).sum();
+/// Number of DER length bytes needed to encode `len`.
+fn der_length_len(len: usize) -> usize {
+    if len < 0x80 {
+        1
+    } else {
+        let bytes = len.to_be_bytes();
+        let skip = bytes.iter().take_while(|&&byte| byte == 0).count();
+        1 + (bytes.len() - skip)
+    }
+}
+
+/// Appends the DER tag and shortest-form length header for `len` content bytes.
+fn push_der_header(out: &mut Vec<u8>, tag: u8, len: usize) {
     out.push(tag);
     if len < 0x80 {
         // Short form: the length itself.
@@ -65,9 +88,6 @@ fn push_der(out: &mut Vec<u8>, tag: u8, parts: &[&[u8]]) {
         let skip = bytes.iter().take_while(|&&byte| byte == 0).count();
         out.push(0x80 | (bytes.len() - skip) as u8);
         out.extend_from_slice(&bytes[skip..]);
-    }
-    for part in parts {
-        out.extend_from_slice(part);
     }
 }
 
@@ -106,14 +126,22 @@ impl EcdsaSigningKey {
     /// The key in a PKCS#8 or a SEC1 document, as a PEM file gives it under
     /// the label PRIVATE KEY or EC PRIVATE KEY.
     ///
-    /// ring needs the public key in the document, in either format: an
-    /// ECPrivateKey without its optional publicKey field (RFC 5915 §3) is
-    /// rejected.
+    /// This backend supports P-256 and P-384 only, and `PrivateKeyDer::Sec1`
+    /// wraps the bytes as an RFC 5915 `ECPrivateKey` inside PKCS#8. As a
+    /// result, `ring` requires the optional `publicKey` field (RFC 5915 §3) in
+    /// either format and rejects missing `publicKey`, explicit curve
+    /// parameters, and `Sec1` bytes that are actually a PKCS#8
+    /// `PrivateKeyInfo`. By contrast, `nitori_crypto_aws_lc` also supports
+    /// P-521 and accepts missing `publicKey`, explicit curve parameters, and
+    /// PKCS#8 bytes in its `Sec1` branch.
     ///
     /// # Errors
     ///
-    /// Fails when the document is in another format, or is not an ECDSA
-    /// private key over a supported curve with its public key.
+    /// Fails with [`EcdsaKeyDerError::UnsupportedFormat`] when `key` is another
+    /// [`PrivateKeyDer`] variant (such as `PrivateKeyDer::Pkcs1`), or with
+    /// [`EcdsaKeyDerError::Pkcs8`] / [`EcdsaKeyDerError::Sec1`] when the
+    /// document is not an ECDSA private key over P-256 or P-384 with its
+    /// public key in that format.
     pub fn from_der(key: &PrivateKeyDer<'_>) -> Result<Self, EcdsaKeyDerError> {
         match key {
             PrivateKeyDer::Pkcs8(key) => Ok(Self::from_pkcs8(key.secret_pkcs8_der())?),
@@ -161,8 +189,11 @@ pub enum EcdsaKeyDerError {
         /// The failure.
         source: EcdsaKeyRejectedError,
     },
-    /// The SEC1 document is not a key over a supported curve with its
-    /// public key.
+    /// The SEC1 document is not an RFC 5915 `ECPrivateKey` over P-256 or P-384
+    /// with its public key.
+    ///
+    /// Rejects missing `publicKey`, explicit curve parameters, and PKCS#8 bytes
+    /// passed in `PrivateKeyDer::Sec1`.
     #[snafu(display(
         "sec1 document is not an ecdsa p-256 or p-384 private key with its public key"
     ))]
@@ -299,12 +330,18 @@ impl SigningKey for Ed25519SigningKey {
     }
 }
 
-/// A local RSA private key with a modulus of 2048 to 8192 bits.
+/// A local RSA private key with a modulus of 2048 to 4096 bits and a public
+/// exponent of at least 65537.
 ///
 /// It signs with RSASSA-PSS, the only RSA signature TLS 1.3 allows in
 /// handshake messages (RFC 8446 §4.4.3): rsa_pss_rsae_sha256,
 /// rsa_pss_rsae_sha384 and rsa_pss_rsae_sha512. Signing completes
 /// immediately.
+///
+/// Note that [`SignatureVerify`](nitori_crypto::SignatureVerify) on
+/// [`RingBackend`](crate::RingBackend) verifies RSA moduli of 2048 to 8192
+/// bits, and `nitori_crypto_aws_lc::RsaSigningKey` accepts 2048 to 8192 bits
+/// without requiring a public exponent of at least 65537.
 #[derive(Debug)]
 pub struct RsaSigningKey {
     key: signature::RsaKeyPair,
@@ -331,8 +368,8 @@ impl RsaSigningKey {
     ///
     /// # Errors
     ///
-    /// Fails when the document is not an RSA private key of a supported
-    /// size.
+    /// Fails when the document is not an RSA private key with a modulus of
+    /// 2048 to 4096 bits and a public exponent of at least 65537.
     pub fn from_pkcs8(pkcs8: &[u8]) -> Result<Self, RsaKeyRejectedError> {
         let key = signature::RsaKeyPair::from_pkcs8(pkcs8).context(RsaKeyRejectedSnafu)?;
         Ok(Self { key })
@@ -343,8 +380,9 @@ impl RsaSigningKey {
     ///
     /// # Errors
     ///
-    /// Fails when the document is in another format, or is not an RSA
-    /// private key of a supported size.
+    /// Fails when the document is another [`PrivateKeyDer`] variant, or is not
+    /// an RSA private key with a modulus of 2048 to 4096 bits and a public
+    /// exponent of at least 65537.
     pub fn from_der(key: &PrivateKeyDer<'_>) -> Result<Self, RsaKeyDerError> {
         match key {
             PrivateKeyDer::Pkcs8(key) => Ok(Self::from_pkcs8(key.secret_pkcs8_der())?),
@@ -374,13 +412,15 @@ pub enum RsaKeyDerError {
     /// `PrivateKeyDer` may gain formats.
     #[snafu(display("private key document is neither pkcs#8 nor pkcs#1"))]
     UnsupportedFormat,
-    /// The PKCS#8 document is not an RSA key of a supported size.
+    /// The PKCS#8 document is not an RSA key with a modulus of 2048 to 4096
+    /// bits and a public exponent of at least 65537.
     #[snafu(transparent)]
     Pkcs8 {
         /// The failure.
         source: RsaKeyRejectedError,
     },
-    /// The PKCS#1 document is not an RSA key of a supported size.
+    /// The PKCS#1 document is not an RSA key with a modulus of 2048 to 4096
+    /// bits and a public exponent of at least 65537.
     #[snafu(display("pkcs#1 document is not a supported rsa private key"))]
     Pkcs1 {
         /// ring's failure.
@@ -388,7 +428,8 @@ pub enum RsaKeyDerError {
     },
 }
 
-/// A PKCS#8 document is not an RSA private key of a supported size.
+/// A PKCS#8 document is not an RSA private key with a modulus of 2048 to 4096
+/// bits and a public exponent of at least 65537.
 #[derive(Debug, Snafu)]
 #[snafu(display("pkcs#8 document is not a supported rsa private key"))]
 pub struct RsaKeyRejectedError {
@@ -434,7 +475,7 @@ impl SigningKey for RsaSigningKey {
 
 #[cfg(test)]
 mod tests {
-    use super::push_der;
+    use super::{der_length_len, push_der_header, sec1_in_pkcs8};
 
     #[test]
     fn der_lengths_use_the_shortest_form() {
@@ -445,11 +486,22 @@ mod tests {
             (0x100, &[0x04, 0x82, 0x01, 0x00]),
             (0x1_0000, &[0x04, 0x83, 0x01, 0x00, 0x00]),
         ] {
-            let contents = vec![0xaa; len];
             let mut out = Vec::new();
-            push_der(&mut out, 0x04, &[&contents[..1], &contents[1..]]);
-            assert_eq!(&out[..header.len()], header, "{len:#x}");
-            assert_eq!(&out[header.len()..], &contents[..]);
+            push_der_header(&mut out, 0x04, len);
+            assert_eq!(out, header, "{len:#x}");
+            assert_eq!(der_length_len(len), header.len() - 1, "{len:#x}");
+        }
+    }
+
+    #[test]
+    fn sec1_in_pkcs8_packs_exact_capacity_der() {
+        let alg = &[0x30, 0x03, 0x06, 0x01, 0x00];
+        for sec1_len in [10usize, 0x80] {
+            let sec1 = vec![0xaa; sec1_len];
+            let pkcs8 = sec1_in_pkcs8(alg, &sec1);
+            assert_eq!(pkcs8.len(), pkcs8.capacity());
+            assert_eq!(pkcs8[0], 0x30);
+            assert!(pkcs8.ends_with(&sec1));
         }
     }
 }

@@ -17,6 +17,8 @@ crates. The crate has no implementations: `nitori_crypto_ring` and
   ChaCha20-Poly1305. A key seals and opens in place and keeps the tag apart
   from the text. The caller chooses the nonce, and a nonce must not be used
   twice with one key.
+- `HeaderProtection` makes a `HeaderProtectionCipher` for QUIC packet header
+  protection with AES-128-GCM, AES-256-GCM or ChaCha20-Poly1305.
 - `KeyExchange` exchanges keys by `NamedGroup`: the server in one step, the
   client in two, where completing consumes the started exchange.
 - `SignatureVerify` verifies signatures by `SignatureScheme`.
@@ -33,13 +35,22 @@ delegating to the one that provides it.
 ## Support is answered once
 
 Which algorithms a capability supports is answered when the algorithm is
-chosen. `Hash::hash_algorithm`, `KeyExchange::named_group` and
-`SignatureVerify::signature_scheme` return a `Supported<Self, A>` for an
-algorithm the implementation supports and `None` otherwise. The operations
-take that value and do not fail for lack of support. Only the
-implementation issues these values, by the token of its `Issuer`
-implementation, and a value issued for one type is not accepted by another.
-A `Supported` hash algorithm is accepted by `Hmac` and `Hkdf` as well.
+chosen. `Hash::hash_algorithm`, `Aead::aead_algorithm`,
+`KeyExchange::named_group` and `SignatureVerify::signature_scheme` return a
+`Supported<Self, A>` for an algorithm the implementation supports and `None`
+otherwise. The operations take that value and do not fail for lack of
+support. Only the implementation issues these values, by the token of its
+`Issuer` implementation, and a value issued for one type is not accepted by
+another. A `Supported` hash algorithm is accepted by `Hmac` and `Hkdf` as
+well; a `Supported` AEAD algorithm is accepted by `HeaderProtection` as well.
+
+This rests on an invariant of `Issuer`: every instance of a type `C` must
+support the exact same set of algorithms, independent of runtime
+configuration or per-instance state. Because `Supported<C, A>` carries no
+instance value, composite delegating backends rely on this type-level
+invariant. A backend whose algorithm support varies with configuration must
+be modeled as distinct types; otherwise calls across instances or through a
+delegating backend will panic.
 
 ```rust
 use nitori_crypto::{ExpandLength, Hash, HashAlgorithm, Hkdf, Hmac, RunningHash, Secret};

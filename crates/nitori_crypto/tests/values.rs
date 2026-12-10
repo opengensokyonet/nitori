@@ -122,11 +122,12 @@ fn aead_input_limit_is_inclusive() {
         AeadAlgorithm::ChaCha20Poly1305,
     ] {
         let max = AeadInputTooLongError::max_len(algorithm);
-        if let Ok(max) = usize::try_from(max) {
-            assert!(AeadInputTooLongError::check(algorithm, max).is_ok());
-            let error = AeadInputTooLongError::check(algorithm, max + 1).unwrap_err();
+        if let Ok(max_usize) = usize::try_from(max) {
+            assert!(AeadInputTooLongError::check(algorithm, max_usize).is_ok());
+            let error = AeadInputTooLongError::check(algorithm, max_usize + 1).unwrap_err();
             assert_eq!(error.algorithm(), algorithm);
-            assert_eq!(error.requested_len(), max + 1);
+            assert_eq!(error.requested_len(), max_usize + 1);
+            assert_eq!(error.limit(), max);
         }
     }
 }
@@ -139,14 +140,21 @@ fn aead_input_limit_within_is_inclusive_and_capped() {
     let error = AeadInputTooLongError::check_within(algorithm, 101, 100).unwrap_err();
     assert_eq!(error.algorithm(), algorithm);
     assert_eq!(error.requested_len(), 101);
+    assert_eq!(error.limit(), 100);
     assert!(error.to_string().contains("the 100 byte limit"));
 
     // A limit above the algorithm's own is lowered to it.
     let max = AeadInputTooLongError::max_len(algorithm);
-    if let Ok(max) = usize::try_from(max) {
-        assert!(AeadInputTooLongError::check_within(algorithm, max, u64::MAX).is_ok());
-        let error = AeadInputTooLongError::check_within(algorithm, max + 1, u64::MAX).unwrap_err();
-        assert_eq!(error.requested_len(), max + 1);
-        assert!(error.to_string().contains(&format!("the {max} byte limit")));
+    if let Ok(max_usize) = usize::try_from(max) {
+        assert!(AeadInputTooLongError::check_within(algorithm, max_usize, u64::MAX).is_ok());
+        let error =
+            AeadInputTooLongError::check_within(algorithm, max_usize + 1, u64::MAX).unwrap_err();
+        assert_eq!(error.requested_len(), max_usize + 1);
+        assert_eq!(error.limit(), max);
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("the {max_usize} byte limit"))
+        );
     }
 }

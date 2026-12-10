@@ -3,6 +3,7 @@
 
 mod aead;
 mod hash;
+mod header_protection;
 mod key_exchange;
 mod signing;
 mod verify;
@@ -12,6 +13,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 
 pub use aead::RingAeadKey;
 pub use hash::RingRunningHash;
+pub use header_protection::RingHeaderProtectionCipher;
 pub use key_exchange::RingStartedExchange;
 pub use signing::{
     EcdsaKeyDerError, EcdsaKeyRejectedError, EcdsaSigningError, EcdsaSigningKey,
@@ -22,7 +24,8 @@ pub use signing::{
 /// The capabilities of `nitori_crypto` that ring provides.
 ///
 /// - `Hash`, `Hmac` and `Hkdf` with SHA-256 and SHA-384.
-/// - `Aead` with AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305.
+/// - `Aead` and `HeaderProtection` with AES-128-GCM, AES-256-GCM and
+///   ChaCha20-Poly1305.
 /// - `KeyExchange` with X25519, P-256 and P-384.
 /// - `SignatureVerify` with ECDSA over P-256 and P-384, Ed25519, RSA-PSS
 ///   and RSASSA-PKCS1-v1_5, for RSA moduli of 2048 to 8192 bits.
