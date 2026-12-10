@@ -3,10 +3,9 @@
 use core::marker::PhantomData;
 
 use nitori_hetero::{
-    list::{
-        FullList, List, List0, List1, List2, List3, List4, List5, List6, List7, for_list_shapes,
-    },
-    sum::{FullSum, Sum, Sum0, Sum1, Sum2, Sum3, Sum4, Sum5, Sum6, Sum7},
+    for_list_sum_shapes,
+    list::{FullList, List, for_list_shapes},
+    sum::{FullSum, Sum, Sum0},
 };
 
 /// Runs the contribution of one part using a short borrow of the operation.
@@ -126,12 +125,6 @@ macro_rules! each_segment {
 
 for_list_shapes!(each_segment);
 
-impl<Loan, Arg, Out> DispatchByPart<Loan, Sum0, Arg, Out> for List0 {
-    fn dispatch(_: &mut Loan, item: Sum0, _: Arg) -> Out {
-        match item {}
-    }
-}
-
 impl<Loan, Arg, Out> DispatchBranch<Loan, Sum0, Arg, Out> for () {
     fn run(_: &mut Loan, item: Sum0, _: Arg) -> Out {
         match item {}
@@ -139,32 +132,36 @@ impl<Loan, Arg, Out> DispatchBranch<Loan, Sum0, Arg, Out> for () {
 }
 
 macro_rules! dispatch_segment {
-    ($list:ident, $sum:ident; $(($branch:ident, $item:ident, $variant:ident)),+ $(,)?) => {
-        impl<Loan, Arg, Out, $($branch, $item,)+ BranchTail, SumTail>
-            DispatchByPart<Loan, $sum<$($item,)+ SumTail>, Arg, Out>
-            for $list<$($branch,)+ BranchTail>
+    (empty $empty_list:path, $empty_sum:path) => {
+        impl<Loan, Arg, Out> DispatchByPart<Loan, $empty_sum, Arg, Out> for $empty_list {
+            fn dispatch(_: &mut Loan, item: $empty_sum, _: Arg) -> Out {
+                match item {}
+            }
+        }
+    };
+    (segment $klist:ident::list::$list:ident, $ksum:ident::sum::$sum:ident;
+        $r:ident $tail:ident, $s:ident $next:ident;
+        $(($branch:ident $item:ident $row:ident $variant:ident $index:literal))+
+    ) => {
+        impl<Loan, Arg, Out, $($branch, $item,)+ $r, $s>
+            DispatchByPart<Loan, $ksum::sum::$sum<$($item,)+ $s>, Arg, Out>
+            for $klist::list::$list<$($branch,)+ $r>
         where
             $($branch: DispatchBranch<Loan, $item, Arg, Out>,)+
-            BranchTail: FullList + DispatchByPart<Loan, SumTail, Arg, Out>,
-            SumTail: FullSum,
+            $r: FullList + DispatchByPart<Loan, $s, Arg, Out>,
+            $s: FullSum,
         {
-            fn dispatch(loan: &mut Loan, item: $sum<$($item,)+ SumTail>, arg: Arg) -> Out {
+            fn dispatch(loan: &mut Loan, item: $ksum::sum::$sum<$($item,)+ $s>, arg: Arg) -> Out {
                 match item {
-                    $($sum::$variant(value) => $branch::run(loan, value, arg),)+
-                    $sum::Next(tail) => BranchTail::dispatch(loan, tail, arg),
+                    $($ksum::sum::$sum::$variant(value) => $branch::run(loan, value, arg),)+
+                    $ksum::sum::$sum::$next(tail) => $r::dispatch(loan, tail, arg),
                 }
             }
         }
     };
 }
 
-dispatch_segment!(List1, Sum1; (A, X, V0));
-dispatch_segment!(List2, Sum2; (A, X, V0), (B, Y, V1));
-dispatch_segment!(List3, Sum3; (A, X, V0), (B, Y, V1), (C, Z, V2));
-dispatch_segment!(List4, Sum4; (A, X, V0), (B, Y, V1), (C, Z, V2), (D, U, V3));
-dispatch_segment!(List5, Sum5; (A, X, V0), (B, Y, V1), (C, Z, V2), (D, U, V3), (E, V, V4));
-dispatch_segment!(List6, Sum6; (A, X, V0), (B, Y, V1), (C, Z, V2), (D, U, V3), (E, V, V4), (F, W, V5));
-dispatch_segment!(List7, Sum7; (A, X, V0), (B, Y, V1), (C, Z, V2), (D, U, V3), (E, V, V4), (F, W, V5), (G, T, V6));
+for_list_sum_shapes!(dispatch_segment);
 
 #[cfg(test)]
 mod tests {

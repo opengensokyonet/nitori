@@ -1,9 +1,10 @@
 //! Child positions and addresses in a segmented list.
 
 use nitori_hetero::{
-    list::{FullList, List0, List1, List2, List3, List4, List5, List6, List7, NonEmpty},
+    for_list_sum_shapes,
+    list::{FullList, List0, NonEmpty},
     position::{In, Next},
-    sum::{FullSum, Sum0, Sum1, Sum2, Sum3, Sum4, Sum5, Sum6, Sum7},
+    sum::{FullSum, Sum0},
 };
 
 use super::{
@@ -35,138 +36,138 @@ type EntryHandle<E> = <<E as ChildEntry>::Storage as ChildStorage>::Handle;
 type EntryKey<E> = <<E as ChildEntry>::Storage as ChildStorage>::Key;
 
 macro_rules! child_segment {
-    ($list:ident, $sum:ident;
-        ($head:ident $first:ident $zero:literal) $($slot:tt)*
+    (empty $empty_list:path, $empty_sum:path) => {};
+    (segment $klist:ident::list::$list:ident, $ksum:ident::sum::$sum:ident;
+        $r:ident $tail:ident, $s:ident $next:ident;
+        ($head:ident $first_sum:ident $first_row:ident $first_variant:ident $zero:literal)
+        $(($entry:ident $sum_ty:ident $row:ident $variant:ident $index:literal))*
     ) => {
-        child_segment!(@list $list, $sum [$head];
-            ($head $first $zero) $($slot)*);
-        child_segment!(@indices $list, $sum [($head $first $zero) $($slot)*];
-            ($head $first $zero) $($slot)*);
+        child_segment!(@list $klist, $list, $ksum, $sum, $r, $next [$head];
+            ($head $first_variant $zero) $(($entry $variant $index))*);
+        child_segment!(@indices $klist, $list, $ksum, $sum, $r [($head $first_variant $zero) $(($entry $variant $index))*];
+            ($head $first_variant $zero) $(($entry $variant $index))*);
     };
-    (@list $list:ident, $sum:ident [$head:ident];
+    (@list $klist:ident, $list:ident, $ksum:ident, $sum:ident, $r:ident, $next:ident [$head:ident];
         $(($entry:ident $variant:ident $index:literal))+
     ) => {
-        impl<$($entry: ChildEntry,)+ R: FullChildList>
-            ChildList for $list<$($entry,)+ R>
+        impl<$($entry: ChildEntry,)+ $r: FullChildList>
+            ChildList for $klist::list::$list<$($entry,)+ $r>
         {
-            type Addr = $sum<$((EntryHandle<$entry>, Address<$entry::Kind>),)+ R::Addr>;
-            type KeyAddr = $sum<$((EntryKey<$entry>, KeyRoute<$entry::Kind>),)+ R::KeyAddr>;
+            type Addr = $ksum::sum::$sum<$((EntryHandle<$entry>, Address<$entry::Kind>),)+ $r::Addr>;
+            type KeyAddr = $ksum::sum::$sum<$((EntryKey<$entry>, KeyRoute<$entry::Kind>),)+ $r::KeyAddr>;
             type HeadKind = $head::Kind;
             type HeadStorage = $head::Storage;
             type Tail = <Self as NonEmpty>::Tail;
-            type SegmentTail = R;
+            type SegmentTail = $r;
 
             fn splice(addr: &Self::Addr, prefix: &Self::Addr, levels: usize) -> Option<Self::Addr> {
                 match (addr, prefix) {
                     $(
-                        ($sum::$variant((_, below)), $sum::$variant((handle, from))) => {
-                            Some($sum::$variant((*handle, if levels <= 1 {
+                        ($ksum::sum::$sum::$variant((_, below)), $ksum::sum::$sum::$variant((handle, from))) => {
+                            Some($ksum::sum::$sum::$variant((*handle, if levels <= 1 {
                                 *below
                             } else {
                                 below.splice(from, levels - 1)?
                             })))
                         }
                     )+
-                    ($sum::Next(addr), $sum::Next(prefix)) => {
-                        R::splice(addr, prefix, levels).map($sum::Next)
+                    ($ksum::sum::$sum::$next(addr), $ksum::sum::$sum::$next(prefix)) => {
+                        $r::splice(addr, prefix, levels).map($ksum::sum::$sum::$next)
                     }
                     _ => None,
                 }
             }
         }
 
-        impl<I, $($entry: ChildEntry,)+ R: FullChildList + ChildIndex<I>>
-            ChildIndex<Next<I>> for $list<$($entry,)+ R>
+        impl<I, $($entry: ChildEntry,)+ $r: FullChildList + ChildIndex<I>>
+            ChildIndex<Next<I>> for $klist::list::$list<$($entry,)+ $r>
         {
-            type Kind = R::Kind;
-            type Storage = R::Storage;
+            type Kind = $r::Kind;
+            type Storage = $r::Storage;
 
-            fn inject(handle: <R::Storage as ChildStorage>::Handle, below: Address<R::Kind>) -> Self::Addr {
-                $sum::Next(R::inject(handle, below))
+            fn inject(handle: <$r::Storage as ChildStorage>::Handle, below: Address<$r::Kind>) -> Self::Addr {
+                $ksum::sum::$sum::$next($r::inject(handle, below))
             }
 
-            fn project(addr: &Self::Addr) -> Option<(<R::Storage as ChildStorage>::Handle, Address<R::Kind>)> {
+            fn project(addr: &Self::Addr) -> Option<(<$r::Storage as ChildStorage>::Handle, Address<$r::Kind>)> {
                 match addr {
-                    $sum::Next(tail) => R::project(tail),
+                    $ksum::sum::$sum::$next(tail) => $r::project(tail),
                     _ => None,
                 }
             }
 
-            fn inject_key(key: <R::Storage as ChildStorage>::Key, below: KeyRoute<R::Kind>) -> Self::KeyAddr {
-                $sum::Next(R::inject_key(key, below))
+            fn inject_key(key: <$r::Storage as ChildStorage>::Key, below: KeyRoute<$r::Kind>) -> Self::KeyAddr {
+                $ksum::sum::$sum::$next($r::inject_key(key, below))
             }
 
-            fn project_key(addr: &Self::KeyAddr) -> Option<(&<R::Storage as ChildStorage>::Key, &KeyRoute<R::Kind>)> {
+            fn project_key(addr: &Self::KeyAddr) -> Option<(&<$r::Storage as ChildStorage>::Key, &KeyRoute<$r::Kind>)> {
                 match addr {
-                    $sum::Next(tail) => R::project_key(tail),
+                    $ksum::sum::$sum::$next(tail) => $r::project_key(tail),
                     _ => None,
                 }
             }
         }
 
-        impl<CK, I, $($entry: ChildEntry,)+ R: FullChildList + ChildOfKind<CK, I>>
-            ChildOfKind<CK, Next<I>> for $list<$($entry,)+ R> {}
+        impl<CK, I, $($entry: ChildEntry,)+ $r: FullChildList + ChildOfKind<CK, I>>
+            ChildOfKind<CK, Next<I>> for $klist::list::$list<$($entry,)+ $r> {}
 
-        child_segment!(@full $list; $(($entry))+);
+        child_segment!(@full $klist, $list, $r; $(($entry))+);
     };
-    (@full List7; $(($entry:ident))+) => {
-        impl<$($entry: ChildEntry,)+ R: FullChildList> FullChildList
-            for List7<$($entry,)+ R> {}
+    (@full $klist:ident, List7, $r:ident; $(($entry:ident))+) => {
+        impl<$($entry: ChildEntry,)+ $r: FullChildList> FullChildList
+            for $klist::list::List7<$($entry,)+ $r> {}
     };
-    (@full $list:ident; $($slot:tt)+) => {};
-    (@indices $list:ident, $sum:ident $all:tt; $($slot:tt)+) => {
-        $(child_segment!(@index $list, $sum $all; $slot);)+
+    (@full $klist:ident, $list:ident, $r:ident; $($slot:tt)+) => {};
+    (@indices $klist:ident, $list:ident, $ksum:ident, $sum:ident, $r:ident $all:tt; $($slot:tt)+) => {
+        $(child_segment!(@index $klist, $list, $ksum, $sum, $r $all; $slot);)+
     };
-    (@index $list:ident, $sum:ident
+    (@index $klist:ident, $list:ident, $ksum:ident, $sum:ident, $r:ident
         [$(($entry:ident $variant:ident $index:literal))+];
         ($target:ident $selected:ident $position:literal)
     ) => {
-        impl<$($entry: ChildEntry,)+ R: FullChildList>
-            ChildIndex<In<$position>> for $list<$($entry,)+ R>
+        impl<$($entry: ChildEntry,)+ $r: FullChildList>
+            ChildIndex<In<$position>> for $klist::list::$list<$($entry,)+ $r>
         {
             type Kind = $target::Kind;
             type Storage = $target::Storage;
 
             fn inject(handle: EntryHandle<$target>, below: Address<$target::Kind>) -> Self::Addr {
-                $sum::$selected((handle, below))
+                $ksum::sum::$sum::$selected((handle, below))
             }
 
             fn project(addr: &Self::Addr) -> Option<(EntryHandle<$target>, Address<$target::Kind>)> {
                 match addr {
-                    $sum::$selected(entry) => Some(*entry),
+                    $ksum::sum::$sum::$selected(entry) => Some(*entry),
                     _ => None,
                 }
             }
 
             fn inject_key(key: EntryKey<$target>, below: KeyRoute<$target::Kind>) -> Self::KeyAddr {
-                $sum::$selected((key, below))
+                $ksum::sum::$sum::$selected((key, below))
             }
 
             fn project_key(addr: &Self::KeyAddr) -> Option<(&EntryKey<$target>, &KeyRoute<$target::Kind>)> {
                 match addr {
-                    $sum::$selected((key, below)) => Some((key, below)),
+                    $ksum::sum::$sum::$selected((key, below)) => Some((key, below)),
                     _ => None,
                 }
             }
         }
 
-        impl<$($entry: ChildEntry,)+ R: FullChildList>
-            ChildOfKind<$target::Kind, In<$position>> for $list<$($entry,)+ R> {}
+        impl<$($entry: ChildEntry,)+ $r: FullChildList>
+            ChildOfKind<$target::Kind, In<$position>> for $klist::list::$list<$($entry,)+ $r> {}
     };
 }
 
-child_segment!(List1, Sum1; (A V0 0));
-child_segment!(List2, Sum2; (A V0 0) (B V1 1));
-child_segment!(List3, Sum3; (A V0 0) (B V1 1) (C V2 2));
-child_segment!(List4, Sum4; (A V0 0) (B V1 1) (C V2 2) (D V3 3));
-child_segment!(List5, Sum5; (A V0 0) (B V1 1) (C V2 2) (D V3 3) (E V4 4));
-child_segment!(List6, Sum6; (A V0 0) (B V1 1) (C V2 2) (D V3 3) (E V4 4) (F V5 5));
-child_segment!(List7, Sum7; (A V0 0) (B V1 1) (C V2 2) (D V3 3) (E V4 4) (F V5 5) (G V6 6));
+for_list_sum_shapes!(child_segment);
 
 #[cfg(test)]
 mod tests {
     use alloc::string::String;
-    use nitori_hetero::list::List;
+    use nitori_hetero::{
+        list::List,
+        sum::{Sum2, Sum7},
+    };
 
     use super::*;
     use crate::structure::{AtMostOne, End, KeyAddress, NodeKind, PathFrom, SlotVec, Step};

@@ -1,9 +1,10 @@
 //! Stores and route lookup for a node kind's segmented list of children.
 
 use nitori_hetero::{
-    list::{At, FullList, List0, List1, List2, List3, List4, List5, List6, List7},
+    for_list_sum_shapes,
+    list::{At, FullList, List0, List7},
     position::{In, Next},
-    sum::{Sum0, Sum1, Sum2, Sum3, Sum4, Sum5, Sum6, Sum7},
+    sum::Sum0,
 };
 
 use super::{
@@ -50,68 +51,66 @@ impl<P> ChildAddresses<P> for List0 {
 }
 
 macro_rules! store_segment {
-    ($list:ident, $sum:ident; $(($entry:ident $row:ident $variant:ident)),+) => {
-        impl<P, $($entry: ChildEntry<Kind: KindFor<P>>,)+ R: FullChildStores<P>> ChildStores<P>
-            for $list<$($entry,)+ R>
+    (empty $empty_list:path, $empty_sum:path) => {};
+    (segment $klist:ident::list::$list:ident, $ksum:ident::sum::$sum:ident;
+        $r:ident $tail:ident, $s:ident $next:ident;
+        $(($entry:ident $sum_ty:ident $row:ident $variant:ident $index:literal))+
+    ) => {
+        impl<P, $($entry: ChildEntry<Kind: KindFor<P>>,)+ $r: FullChildStores<P>> ChildStores<P>
+            for $klist::list::$list<$($entry,)+ $r>
         {
-            type Stores = $list<$(StoreOf<$entry::Storage, Node<$entry::Kind, P>>,)+ R::Stores>;
+            type Stores = $klist::list::$list<$(StoreOf<$entry::Storage, Node<$entry::Kind, P>>,)+ $r::Stores>;
         }
 
-        impl<'a, P, $($entry: ChildEntry<Kind: KindFor<P>>,)+ R: FullChildViews<'a, P>>
-            ChildViews<'a, P> for $list<$($entry,)+ R>
+        impl<'a, P, $($entry: ChildEntry<Kind: KindFor<P>>,)+ $r: FullChildViews<'a, P>>
+            ChildViews<'a, P> for $klist::list::$list<$($entry,)+ $r>
         where
             $(StoreOf<$entry::Storage, Node<$entry::Kind, P>>: 'a,)+
-            R::Stores: 'a,
+            $r::Stores: 'a,
         {
-            type Read = $list<$(ChildRef<'a, $entry::Storage, $entry::Kind, P>,)+ R::Read>;
-            type Write = $list<$(ChildMut<'a, $entry::Storage, $entry::Kind, P>,)+ R::Write>;
+            type Read = $klist::list::$list<$(ChildRef<'a, $entry::Storage, $entry::Kind, P>,)+ $r::Read>;
+            type Write = $klist::list::$list<$(ChildMut<'a, $entry::Storage, $entry::Kind, P>,)+ $r::Write>;
 
             fn read(stores: &'a Self::Stores) -> Self::Read {
-                let $list($($row,)+ tail) = stores;
-                $list($(ChildRef { store: $row },)+ R::read(tail))
+                let $klist::list::$list($($row,)+ $tail) = stores;
+                $klist::list::$list($(ChildRef { store: $row },)+ $r::read($tail))
             }
 
             fn write(stores: &'a mut Self::Stores) -> Self::Write {
-                let $list($($row,)+ tail) = stores;
-                $list($(ChildMut { store: $row },)+ R::write(tail))
+                let $klist::list::$list($($row,)+ $tail) = stores;
+                $klist::list::$list($(ChildMut { store: $row },)+ $r::write($tail))
             }
         }
 
-        impl<P, $($entry,)+ R> ChildAddresses<P> for $list<$($entry,)+ R>
+        impl<P, $($entry,)+ $r> ChildAddresses<P> for $klist::list::$list<$($entry,)+ $r>
         where
             $($entry: ChildEntry<Kind: KindFor<P, Children: ChildAddresses<P>>>,)+
-            R: FullChildStores<P> + ChildAddresses<P>,
+            $r: FullChildStores<P> + ChildAddresses<P>,
         {
             fn resolve(stores: &Self::Stores, key: &Self::KeyAddr) -> Option<Self::Addr> {
-                let $list($($row,)+ tail) = stores;
+                let $klist::list::$list($($row,)+ $tail) = stores;
                 match key {
-                    $($sum::$variant((key, route)) => {
+                    $($ksum::sum::$sum::$variant((key, route)) => {
                         let handle = $row.find(key)?;
                         let below = resolve_node($row.get(handle)?, route)?;
-                        Some($sum::$variant((handle, below)))
+                        Some($ksum::sum::$sum::$variant((handle, below)))
                     },)+
-                    $sum::Next(route) => R::resolve(tail, route).map($sum::Next),
+                    $ksum::sum::$sum::$next(route) => $r::resolve($tail, route).map($ksum::sum::$sum::$next),
                 }
             }
 
             fn ident(stores: &Self::Stores, key: &Self::KeyAddr) -> Option<NodeIdent> {
-                let $list($($row,)+ tail) = stores;
+                let $klist::list::$list($($row,)+ $tail) = stores;
                 match key {
-                    $($sum::$variant((key, route)) => resolve_ident($row.get($row.find(key)?)?, route),)+
-                    $sum::Next(route) => R::ident(tail, route),
+                    $($ksum::sum::$sum::$variant((key, route)) => resolve_ident($row.get($row.find(key)?)?, route),)+
+                    $ksum::sum::$sum::$next(route) => $r::ident($tail, route),
                 }
             }
         }
     };
 }
 
-store_segment!(List1, Sum1; (A a V0));
-store_segment!(List2, Sum2; (A a V0), (B b V1));
-store_segment!(List3, Sum3; (A a V0), (B b V1), (C c V2));
-store_segment!(List4, Sum4; (A a V0), (B b V1), (C c V2), (D d V3));
-store_segment!(List5, Sum5; (A a V0), (B b V1), (C c V2), (D d V3), (E e V4));
-store_segment!(List6, Sum6; (A a V0), (B b V1), (C c V2), (D d V3), (E e V4), (F f V5));
-store_segment!(List7, Sum7; (A a V0), (B b V1), (C c V2), (D d V3), (E e V4), (F f V5), (G g V6));
+for_list_sum_shapes!(store_segment);
 
 impl<P, A, B, C, D, E, F, G, R> FullChildStores<P> for List7<A, B, C, D, E, F, G, R>
 where
@@ -157,8 +156,10 @@ child_at!([I] [Next<I>]);
 
 #[cfg(test)]
 mod tests {
-    use nitori_hetero::list::List;
-    use nitori_hetero::list::List0;
+    use nitori_hetero::{
+        list::{List, List0},
+        sum::{Sum1, Sum7},
+    };
 
     use crate::structure::{AtMostOne, KeyAddress, NodeKind, SlotVec};
 
