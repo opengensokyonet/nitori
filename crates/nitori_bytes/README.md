@@ -1,7 +1,28 @@
 # nitori_bytes
 
-Byte buffers that need a step safe Rust cannot take, kept in one small crate
-so that the crates using them can forbid unsafe code.
+Borrow independent read cursors over byte sequences and reuse initialized
+receive buffers.
+
+## Read the same bytes more than once
+
+[`AsBuf`] lets a parser inspect a sequence while another cursor reads it
+from the same starting point. The implementations here borrow the bytes,
+including both segments of a [`Chain`](bytes::buf::Chain).
+
+```rust
+use bytes::Buf;
+use nitori_bytes::AsBuf;
+
+let data = b"ab".as_slice().chain(b"cd".as_slice());
+let mut first = data.as_buf();
+let mut second = data.as_buf();
+first.advance(2);
+assert_eq!(first.chunk(), b"cd");
+assert_eq!(second.get_u8(), b'a');
+assert_eq!(data.remaining(), 4);
+```
+
+## Reuse a receive buffer
 
 `ReclaimableBlock` is a block of bytes to read into again and again, such as
 the buffer a socket is read into. Each read is split off the front of the

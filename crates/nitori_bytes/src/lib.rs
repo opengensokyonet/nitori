@@ -8,6 +8,12 @@
 )]
 #![doc = include_str!("../README.md")]
 
+extern crate alloc;
+
+mod as_buf;
+
+pub use as_buf::AsBuf;
+
 use core::{
     fmt,
     ops::{Deref, DerefMut},
