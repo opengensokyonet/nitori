@@ -16,6 +16,7 @@ members = [
     "crates/nitori_driver_macros",
     "crates/nitori_driver_timer",
     "crates/nitori_id",
+    "crates/nitori_iter",
     "crates/nitori_io",
     "crates/nitori_sync",
     "crates/nitori_hetero",
