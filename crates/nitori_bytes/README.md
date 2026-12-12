@@ -22,6 +22,30 @@ assert_eq!(second.get_u8(), b'a');
 assert_eq!(data.remaining(), 4);
 ```
 
+For [`bytes::Bytes`], [`AsBuf::as_buf`] returns a [`BytesCursor`]. Reading
+borrows the source. Taking a non-empty range with
+[`copy_to_bytes`](bytes::Buf::copy_to_bytes) shares the source bytes.
+References forward this cursor, and a chain can share a range that falls
+entirely within one such segment. A range spanning both segments is copied.
+
+Code that previously required the cursor to be exactly `&[u8]` can instead
+require `D::Buf<'a>: Into<&'a [u8]>` when it needs a contiguous slice.
+The conversion borrows the unconsumed bytes for the source lifetime.
+
+```rust
+use bytes::{Buf, Bytes};
+use nitori_bytes::AsBuf;
+
+let source = Bytes::from_static(b"abcdef");
+let mut cursor = source.as_buf();
+cursor.advance(1);
+let part = cursor.copy_to_bytes(2);
+let rest: &[u8] = cursor.into();
+assert_eq!(&part[..], b"bc");
+assert_eq!(rest, b"def");
+assert_eq!(&source[..], b"abcdef");
+```
+
 ## Join byte sequences
 
 [`Join`] consumes a first sequence and the remaining sequences in order.
