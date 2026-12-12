@@ -1,6 +1,6 @@
 # nitori_bytes
 
-Borrow independent read cursors over byte sequences and reuse initialized
+Borrow independent read cursors, join byte sequences, and reuse initialized
 receive buffers.
 
 ## Read the same bytes more than once
@@ -20,6 +20,24 @@ first.advance(2);
 assert_eq!(first.chunk(), b"cd");
 assert_eq!(second.get_u8(), b'a');
 assert_eq!(data.remaining(), 4);
+```
+
+## Join byte sequences
+
+[`Join`] consumes a first sequence and the remaining sequences in order.
+The result has the same storage type. Both [`bytes::Bytes`] and
+[`Vec<u8>`](alloc::vec::Vec) copy the separator, so it can be local to
+the call. A segmented type can implement [`Join`] for separators that
+live long enough to borrow in the result.
+
+```rust
+use bytes::Bytes;
+use nitori_bytes::Join;
+
+let first = Bytes::from_static(b"red");
+let rest = [Bytes::new(), Bytes::from_static(b"blue")];
+let joined = first.join(b", ", rest);
+assert_eq!(&joined[..], b"red, , blue");
 ```
 
 ## Reuse a receive buffer

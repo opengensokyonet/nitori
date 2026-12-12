@@ -11,8 +11,10 @@
 extern crate alloc;
 
 mod as_buf;
+mod join;
 
 pub use as_buf::AsBuf;
+pub use join::Join;
 
 use core::{
     fmt,
