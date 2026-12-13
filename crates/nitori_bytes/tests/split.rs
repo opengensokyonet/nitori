@@ -1,5 +1,5 @@
 use bytes::{Bytes, BytesMut};
-use nitori_io::{SplitTo, SplitToError};
+use nitori_bytes::{SplitTo, SplitToError};
 
 fn pieces<P: SplitTo + AsRef<[u8]>>(mut buffer: P, lengths: &[usize]) -> (Vec<Vec<u8>>, Vec<u8>) {
     let mut out = Vec::new();

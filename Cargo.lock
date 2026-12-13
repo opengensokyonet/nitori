@@ -225,6 +225,7 @@ name = "nitori_buffer"
 version = "0.0.0"
 dependencies = [
  "bytes",
+ "nitori_bytes",
  "snafu",
 ]
 
@@ -233,6 +234,7 @@ name = "nitori_bytes"
 version = "0.0.0"
 dependencies = [
  "bytes",
+ "snafu",
 ]
 
 [[package]]

@@ -32,6 +32,7 @@ futures-core = { version = "0.3.32", default-features = false }
 futures-io = "0.3.32"
 futures-sink = "0.3.32"
 futures-util = { version = "0.3.32", default-features = false }
+nitori_bytes = { path = "crates/nitori_bytes" }
 nitori_call = { path = "crates/nitori_call", default-features = false }
 nitori_call_macros = { path = "crates/nitori_call_macros" }
 nitori_clock = { path = "crates/nitori_clock" }

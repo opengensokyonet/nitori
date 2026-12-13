@@ -1,7 +1,7 @@
 # nitori_bytes
 
-Borrow independent read cursors, join byte sequences, and reuse initialized
-receive buffers.
+Borrow independent read cursors, join byte sequences, and cut the first
+bytes off a buffer as a piece of their own.
 
 ## Read the same bytes more than once
 
@@ -64,33 +64,22 @@ let joined = first.join(b", ", rest);
 assert_eq!(&joined[..], b"red, , blue");
 ```
 
-## Reuse a receive buffer
+## Cut a prefix off a buffer
 
-`ReclaimableBlock` is a block of bytes to read into again and again, such as
-the buffer a socket is read into. Each read is split off the front of the
-block as a `ReclaimableSlice`, and the block is reused whole once nothing
-non-empty split off it is left. The block initializes all of its memory once,
-when it is created, and `ReclaimableSlice` exposes only initialized `[u8]`
-views (never spare capacity, shrinking methods, or the underlying
-`bytes::BytesMut`), so a reused block is handed out without being zeroed
-again: `bytes::BytesMut` treats the capacity it reclaims as uninitialized, and
-only this crate's guarantee that callers can never uninitialize those bytes
-makes the reclaimed memory readable again. A zero-length split (`split_to(0)`)
-returns an empty `ReclaimableSlice` without sharing the block's allocation and
-does not block reclamation.
+[`SplitTo`] cuts the first bytes of a buffer off as a piece of their own and
+leaves the rest in the buffer, without copying. It is implemented for
+[`bytes::Bytes`], whose pieces are read-only, for [`bytes::BytesMut`], whose
+pieces are writable independently, and for `&[u8]`, whose pieces are
+subslices. The trait does not require `AsRef<[u8]>` or `AsMut<[u8]>`; code
+that reads the bytes or rewrites them in place adds the bound it needs.
+Cutting more bytes than the buffer holds returns a [`SplitToError`] that
+carries both numbers and leaves the buffer unchanged. A piece is one
+contiguous buffer, which is what in-place header unprotection and AEAD need.
 
 ```rust
-use nitori_bytes::ReclaimableBlock;
+use nitori_bytes::SplitTo;
 
-let mut block = ReclaimableBlock::zeroed(4096);
-block[..5].copy_from_slice(b"hello");
-let read = block.split_to(5);
-assert_eq!(&read[..], b"hello");
-assert_eq!(block.len(), 4096 - 5);
-
-// The block is not reused while a part of it is still held.
-assert!(!block.try_reclaim());
-drop(read);
-assert!(block.try_reclaim());
-assert_eq!(block.len(), block.size());
+let mut datagram = &b"headbody"[..];
+let head = datagram.split_to(4).unwrap();
+assert_eq!((head, datagram), (&b"head"[..], &b"body"[..]));
 ```

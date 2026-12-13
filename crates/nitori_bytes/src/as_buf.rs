@@ -1,8 +1,6 @@
 use alloc::vec::Vec;
 use bytes::{Buf, Bytes, BytesMut, buf::Chain};
 
-use crate::ReclaimableSlice;
-
 /// A byte sequence that can lend independent read cursors.
 ///
 /// Each call to [`as_buf`](Self::as_buf) starts at the beginning of the
@@ -38,7 +36,6 @@ macro_rules! as_slice {
 as_slice!([u8]);
 as_slice!(Vec<u8>);
 as_slice!(BytesMut);
-as_slice!(ReclaimableSlice);
 
 /// A read cursor borrowed from [`Bytes`]. Advancing it leaves the source
 /// unchanged. [`Buf::copy_to_bytes`] shares non-empty ranges with

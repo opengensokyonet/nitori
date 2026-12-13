@@ -60,7 +60,6 @@ pub mod calls;
 pub mod error;
 pub mod helpers;
 pub mod prelude;
-mod split;
 
 /// Tell whether this source layer has reached normal EOF at its cursor.
 ///
@@ -293,6 +292,5 @@ mod segment;
 mod spare_capacity;
 pub use segment::{ChunkSegment, LentSegment, ReadSegment, WriteSegment};
 pub use spare_capacity::VecSpareCapacity;
-pub use split::{SplitTo, SplitToError};
 mod value;
 pub use value::Value;

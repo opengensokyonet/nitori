@@ -1,5 +1,5 @@
 use bytes::{Buf, Bytes, BytesMut};
-use nitori_bytes::{AsBuf, BytesCursor, ReclaimableBlock};
+use nitori_bytes::{AsBuf, BytesCursor};
 
 fn check_cursors<T: AsBuf + ?Sized>(data: &T, expected: &[u8]) {
     let mut first = data.as_buf();
@@ -63,18 +63,6 @@ fn nested_chains_allow_empty_segments() {
         .chain(empty);
     check_cursors(&data, b"abcd");
     check_cursors(&empty.chain(empty), b"");
-}
-
-#[test]
-fn a_reclaimable_slice_lends_its_initialized_bytes() {
-    let mut block = ReclaimableBlock::zeroed(16);
-    block[..3].copy_from_slice(b"abc");
-    let slice = block.split_to(3);
-    check_cursors(&slice, b"abc");
-    assert_eq!(slice.as_buf().as_ptr(), slice.as_ptr());
-    assert!(!block.try_reclaim());
-    drop(slice);
-    assert!(block.try_reclaim());
 }
 
 #[test]
