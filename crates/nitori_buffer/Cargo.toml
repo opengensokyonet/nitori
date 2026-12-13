@@ -1,0 +1,11 @@
+[package]
+name = "nitori_buffer"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0 OR MIT"
+description = "Byte storage that holds records without keeping the buffers they arrived in, bounded by bytes"
+
+[dependencies]
+bytes.workspace = true
+snafu.workspace = true

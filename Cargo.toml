@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "benches/call-bench",
+    "crates/nitori_buffer",
     "crates/nitori_bytes",
     "crates/nitori_call",
     "crates/nitori_call_macros",

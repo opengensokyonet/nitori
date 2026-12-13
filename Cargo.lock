@@ -221,6 +221,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nitori_buffer"
+version = "0.0.0"
+dependencies = [
+ "bytes",
+ "snafu",
+]
+
+[[package]]
 name = "nitori_bytes"
 version = "0.0.0"
 dependencies = [
