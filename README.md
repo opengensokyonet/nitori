@@ -26,7 +26,7 @@ Each package documents itself in its own README or crate documentation. Dependen
 
 ### Buffers
 
-- [`crates/nitori_buffer`](crates/nitori_buffer/src/lib.rs): first-in first-out storage for byte records, bounded by bytes, in blocks, in exact-size allocations or in a ring, and a byte quota shared by several holders; no dependencies on other packages in this repository.
+- [`crates/nitori_buffer`](crates/nitori_buffer/src/lib.rs): first-in first-out storage for byte records, bounded by bytes, in blocks, in exact-size allocations or in a ring, storage that reassembles data written at any offset into pages, and a byte quota shared by several holders; no dependencies on other packages in this repository.
 
 ### Synchronization
 

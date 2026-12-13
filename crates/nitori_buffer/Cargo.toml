@@ -4,7 +4,7 @@ version = "0.0.0"
 edition = "2024"
 publish = false
 license = "Apache-2.0 OR MIT"
-description = "Byte storage that holds records without keeping the buffers they arrived in, bounded by bytes"
+description = "Byte storage that holds records without keeping the buffers they arrived in, bounded by bytes, and that reassembles data written at any offset"
 
 [dependencies]
 bytes.workspace = true
