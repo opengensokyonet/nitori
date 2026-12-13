@@ -183,6 +183,14 @@ impl<M> RecordQueue for RingRecordQueue<M> {
         self.take_front().map(|entry| entry.meta)
     }
 
+    fn fits_after_discard_front(&self, count: usize, len: usize) -> bool {
+        let discarded: usize = self.entries.iter().take(count).map(|entry| entry.len).sum();
+        // as in `push_with`, with what the records left hold
+        (self.live - discarded)
+            .checked_add(len)
+            .is_some_and(|needed| needed <= self.byte_capacity)
+    }
+
     fn len(&self) -> usize {
         self.entries.len()
     }

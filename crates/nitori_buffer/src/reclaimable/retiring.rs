@@ -21,11 +21,13 @@ pub struct RoomExceedsBlockSizeError {
 
 impl RoomExceedsBlockSizeError {
     /// The minimum room that was asked for.
+    #[must_use]
     pub fn min_room(&self) -> usize {
         self.min_room
     }
 
     /// The size of a block, which is below [`min_room`](Self::min_room).
+    #[must_use]
     pub fn block_size(&self) -> usize {
         self.block_size
     }

@@ -329,3 +329,63 @@ fn debug_shows_counts_and_not_bytes() {
     );
     assert!(!text.contains("secret"));
 }
+
+#[test]
+fn discarding_too_few_records_to_free_a_block_frees_no_room() {
+    use crate::record_queue::tests::check_fits_after_discard_front_matches as check;
+
+    let build = || {
+        let mut queue = BlockRecordQueue::<u32, 64>::new(128);
+        queue.push(1, &[1; 30]).unwrap();
+        queue.push(2, &[2; 30]).unwrap();
+        // the first block has 4 bytes left, and the 50 bytes go in a new one
+        queue.push(3, &[3; 50]).unwrap();
+        queue
+    };
+    let queue = build();
+    assert_eq!((queue.blocks.len(), queue.held_bytes()), (2, 128));
+    // the newest block has 14 bytes of room, whatever is discarded
+    for count in 0..=4 {
+        assert!(check(&queue, build, count, 14), "count {count}");
+    }
+    assert!(!check(&queue, build, 0, 15));
+    assert!(!check(&queue, build, 1, 15));
+    assert!(check(&queue, build, 2, 15));
+    // a new block of 64 bytes needs the first block freed, which takes both
+    // of its records
+    assert!(!check(&queue, build, 0, 50));
+    assert!(!check(&queue, build, 1, 50));
+    assert!(check(&queue, build, 2, 50));
+    assert!(check(&queue, build, 3, 50));
+    // a record longer than a block gets a block of its own length
+    assert!(!check(&queue, build, 2, 100));
+    assert!(check(&queue, build, 3, 100));
+    assert!(check(&queue, build, usize::MAX, 128));
+    assert!(!check(&queue, build, usize::MAX, 129));
+}
+
+#[test]
+fn a_queue_over_its_capacity_after_a_prepend_takes_a_block_only_when_enough_is_freed() {
+    use crate::record_queue::tests::check_fits_after_discard_front_matches as check;
+
+    let build = || {
+        let mut front = BlockRecordQueue::<u32, 64>::new(200);
+        front.push(1, &[1; 64]).unwrap();
+        front.push(2, &[2; 64]).unwrap();
+        let mut queue = BlockRecordQueue::<u32, 64>::new(64);
+        queue.push(3, &[3; 10]).unwrap();
+        queue.prepend(front);
+        queue
+    };
+    let queue = build();
+    assert_eq!((queue.held_bytes(), queue.byte_capacity()), (192, 64));
+    // the newest block has room for a small record, whatever is discarded
+    assert!(check(&queue, build, 0, 54));
+    // a new block needs the capacity, which the first two blocks still use
+    // after one record is discarded
+    assert!(!check(&queue, build, 0, 55));
+    assert!(!check(&queue, build, 1, 55));
+    assert!(!check(&queue, build, 2, 55));
+    assert!(check(&queue, build, 3, 55));
+    assert!(!check(&queue, build, 3, 65));
+}

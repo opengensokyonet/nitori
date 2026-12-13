@@ -249,6 +249,32 @@ impl<M, const BLOCK_SIZE: usize> RecordQueue for BlockRecordQueue<M, BLOCK_SIZE>
         self.advance().map(|entry| entry.meta)
     }
 
+    fn fits_after_discard_front(&self, count: usize, len: usize) -> bool {
+        // As the records are taken out in order, a block is freed when the
+        // `count` covers all its records, and only the blocks at the front
+        // are freed. The newest block is freed only with all the others;
+        // while it stays, `push_with` writes into it when it has room, since
+        // taking records out does not give room back to a block.
+        let mut left = count;
+        let mut held = self.held_bytes;
+        let mut freed = 0;
+        for block in &self.blocks {
+            if left < block.records {
+                break;
+            }
+            left -= block.records;
+            held -= block.size;
+            freed += 1;
+        }
+        if freed < self.blocks.len() && self.blocks.back().is_some_and(|block| block.room() >= len)
+        {
+            return true;
+        }
+        // as in `push_with`, for a block of its own, with what the blocks
+        // left hold
+        len.max(BLOCK_SIZE) <= self.byte_capacity.saturating_sub(held)
+    }
+
     fn len(&self) -> usize {
         self.records.len()
     }

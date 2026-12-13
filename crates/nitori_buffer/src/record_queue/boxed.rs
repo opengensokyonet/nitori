@@ -91,6 +91,19 @@ impl<M> RecordQueue for BoxedRecordQueue<M> {
         Some(record.meta)
     }
 
+    fn fits_after_discard_front(&self, count: usize, len: usize) -> bool {
+        let discarded: usize = self
+            .records
+            .iter()
+            .take(count)
+            .map(|record| record.bytes.len())
+            .sum();
+        // as in `push_with`, with what the records left hold
+        len <= self
+            .byte_capacity
+            .saturating_sub(self.held_bytes - discarded)
+    }
+
     fn len(&self) -> usize {
         self.records.len()
     }

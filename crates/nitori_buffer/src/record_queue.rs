@@ -156,6 +156,12 @@ impl RecordOverflowError {
 /// record fits against the memory it holds
 /// ([`held_bytes`](Self::held_bytes)), which can exceed the sum of the record
 /// lengths.
+///
+/// A holder that makes room for a new record by discarding the oldest ones
+/// can ask first, with
+/// [`fits_after_discard_front`](Self::fits_after_discard_front), whether
+/// discarding that many would be enough, and discard nothing when it would
+/// not.
 pub trait RecordQueue {
     /// What the holder keeps with each record besides its bytes.
     type Meta;
@@ -231,6 +237,17 @@ pub trait RecordQueue {
     /// Drops the oldest record's bytes and gives back its metadata, or
     /// `None` when the queue is empty.
     fn discard_front(&mut self) -> Option<Self::Meta>;
+
+    /// Whether a record of `len` bytes would be taken after the first `count`
+    /// records were discarded: [`push_with`](Self::push_with) would not fail
+    /// with [`RecordPushError::Full`]. A `count` above [`len`](Self::len)
+    /// counts as all of them. Changes nothing.
+    ///
+    /// The answer is the one [`push_with`](Self::push_with) would give after
+    /// [`discard_front`](Self::discard_front) was called that many times, for
+    /// any state of the queue. [`RecordPushError::Incomplete`] is a matter of
+    /// the closure and does not enter into it.
+    fn fits_after_discard_front(&self, count: usize, len: usize) -> bool;
 
     /// The number of records in the queue.
     fn len(&self) -> usize;

@@ -4,7 +4,7 @@ Foundational Rust tools for Open Gensokyo Network, administratively supported by
 
 Source: [opengensokyonet/nitori](https://github.com/opengensokyonet/nitori).
 
-This repository contains the experimental `nitori_call` mechanism, `nitori_io` byte IO capabilities and operations, `nitori_codec` the encoding and decoding of values on them, `nitori_crypto` cryptographic capabilities with ring and aws-lc-rs implementations, `nitori_driver` a driver for the state of one connection and its calls, `nitori_driver_timer` its timer component, `nitori_clock` a monotonic clock, `nitori_buffer` byte queues that copy records in instead of keeping the buffers they arrived in, and a DATA frame codec prototype. The TLS 1.3 handshake package has moved to the kasen repository as `kasen_handshake`. The current APIs are experimental and are not stable production APIs.
+This repository contains the experimental `nitori_call` mechanism, `nitori_io` byte IO capabilities and operations, `nitori_codec` the encoding and decoding of values on them, `nitori_crypto` cryptographic capabilities with ring and aws-lc-rs implementations, `nitori_driver` a driver for the state of one connection and its calls, `nitori_driver_timer` its timer component, `nitori_clock` a monotonic clock, `nitori_buffer` first-in first-out queues of byte records that copy them in instead of keeping the buffers they arrived in, reassembly of data written at any offset, blocks to read into again and again with a pool, and a byte quota, and a DATA frame codec prototype. The TLS 1.3 handshake package has moved to the kasen repository as `kasen_handshake`. The current APIs are experimental and are not stable production APIs.
 
 ## Layout
 

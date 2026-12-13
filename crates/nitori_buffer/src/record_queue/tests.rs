@@ -307,6 +307,106 @@ fn check_contiguous_front_mut_changes_are_seen<Q: ContiguousRecordQueue<Meta = u
     assert_eq!((*front.meta, &*front.bytes), (2, &[4, 5][..]));
 }
 
+/// One step of the script that brings a queue to a state under test.
+#[derive(Clone, Copy)]
+enum Step {
+    Push(usize),
+    Pop,
+}
+
+/// A queue built by `new`, taken through `steps`, with each pushed record
+/// filled with the number of its step and given that number as metadata.
+fn in_state<Q: RecordQueue<Meta = u32>>(new: &impl Fn() -> Q, steps: &[Step]) -> Q {
+    let mut queue = new();
+    for (index, step) in steps.iter().enumerate() {
+        match *step {
+            Step::Push(len) => {
+                let number = u32::try_from(index).unwrap();
+                queue
+                    .push(number, &vec![u8::try_from(index).unwrap(); len])
+                    .unwrap();
+            }
+            Step::Pop => {
+                queue.pop_front().unwrap();
+            }
+        }
+    }
+    queue
+}
+
+/// Asks `queue` whether a record of `len` bytes fits after `count` records
+/// were discarded, checks that the answer is the one a copy of the queue
+/// gives when it really discards and pushes, and that asking changed nothing.
+/// `copy` builds a queue with the same content as `queue`.
+pub(super) fn check_fits_after_discard_front_matches<Q: IndexedRecordQueue<Meta = u32>>(
+    queue: &Q,
+    copy: impl FnOnce() -> Q,
+    count: usize,
+    len: usize,
+) -> bool {
+    let (records, held) = (all(queue), queue.held_bytes());
+    let answer = queue.fits_after_discard_front(count, len);
+    assert_eq!(
+        (all(queue), queue.held_bytes()),
+        (records, held),
+        "asking changed the queue"
+    );
+    let mut copy = copy();
+    for _ in 0..count.min(copy.len()) {
+        copy.discard_front().unwrap();
+    }
+    // the closure runs only for a record the queue takes
+    let pushed = copy.push_with(u32::MAX, len, |writer| {
+        writer.put(Bytes::from(vec![0; len])).unwrap();
+    });
+    let taken = match pushed {
+        Ok(()) => true,
+        Err(RecordPushError::Full { .. }) => false,
+        Err(error @ RecordPushError::Incomplete { .. }) => panic!("{error:?}"),
+    };
+    assert_eq!(answer, taken, "count {count}, len {len}");
+    answer
+}
+
+fn check_fits_after_discard_front_matches_discarding<Q: IndexedRecordQueue<Meta = u32>>(
+    new: impl Fn() -> Q,
+) {
+    use Step::{Pop, Push};
+    // for a byte capacity of 200 and blocks of 64 bytes
+    let states: [&[Step]; 12] = [
+        &[],
+        &[Push(10)],
+        &[Push(0), Push(5), Push(0)],
+        &[Push(10), Push(20), Push(30)],
+        &[Push(15); 10],
+        // a queue that holds all its capacity in one record
+        &[Push(200)],
+        &[Push(100), Push(100)],
+        // blocks with space left in them
+        &[Push(40), Push(40), Push(30)],
+        &[Push(40), Push(40), Push(40), Pop],
+        // records that wrapped around the end of the ring
+        &[Push(60), Push(60), Pop, Push(60)],
+        &[Push(60), Push(60), Pop, Push(60), Pop, Push(60), Push(50)],
+        &[Push(64), Push(64), Push(64), Pop, Pop],
+    ];
+    let lens = (0..=202).chain([usize::MAX - 1, usize::MAX]);
+    for steps in states {
+        let queue = in_state(&new, steps);
+        let counts = (0..=queue.len() + 2).chain([usize::MAX]);
+        for count in counts {
+            for len in lens.clone() {
+                check_fits_after_discard_front_matches(
+                    &queue,
+                    || in_state(&new, steps),
+                    count,
+                    len,
+                );
+            }
+        }
+    }
+}
+
 macro_rules! generic_tests {
     ($module:ident, $queue:ty) => {
         mod $module {
@@ -369,6 +469,13 @@ macro_rules! generic_tests {
             #[test]
             fn the_queue_matches_a_model() {
                 check_matches_a_model(<$queue>::with_byte_capacity(300), 300);
+            }
+
+            #[test]
+            fn fits_after_discard_front_matches_discarding() {
+                check_fits_after_discard_front_matches_discarding(|| {
+                    <$queue>::with_byte_capacity(200)
+                });
             }
 
             #[test]
