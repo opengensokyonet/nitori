@@ -385,6 +385,25 @@ let mut reader = ReadSkip::new(Std::new(Cursor::new(b"abcdef")));
 assert_eq!(reader.sync_skip_unpin(4u8).unwrap(), Some(4usize));
 ```
 
+## Reading across segments
+
+A source whose reads stop at the end of each segment, such as the payload of
+one frame, reads as one stream when its family implements
+`nitori_call::Segmented`: an operation moves it into its next segment,
+skipping what does not belong to the stream, or records the end or a failure
+in the source's state. `adapters::SegmentJoin` runs that operation when the
+current segment is used up, before each read, chunk read, skip and end query,
+and then lets the source answer. The errors are the source's, which take the
+error of moving into the next segment with `From`. Exact remaining lengths
+and writes are not offered.
+
+The running operation stays in a `nitori_call::CallSlot` across cancellation.
+`SegmentJoin::new(io)` holds the slot inline, which makes the wrapper
+`!Unpin`: pin it with `pin!` or `Box::pin`. `SegmentJoin::borrowing(io,
+slot)` uses a slot already pinned by its holder, such as a field of a pinned
+reader, so that an operation cut short continues when the reader lends the
+stream again. Neither allocates.
+
 ## Metadata and reports
 
 Each `poll_read` reports one `ReadSegment { count, metadata }`: the bytes it

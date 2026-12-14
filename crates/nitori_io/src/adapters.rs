@@ -1,5 +1,5 @@
 //! IO wrappers for chunk allocation, byte budgets, skipping, metadata
-//! accumulation, and write options mapping.
+//! accumulation, write options mapping, and joining segments into one stream.
 use crate::{
     ChunkResult, Filled, LentBuffer, PollReadExt as _, PollWriteExt as _, Read, ReadChunk,
     ReadResult, Skip, Write, WriteLent, WriteLentResult, WriteResult,
@@ -18,11 +18,13 @@ mod forward;
 mod merged_metadata;
 mod options;
 mod read_limit;
+mod segment_join;
 mod skip;
 mod write_limit;
 pub use merged_metadata::{MergedMetadata, MergedMetadataParts, Merging};
 pub use options::{FixedOptions, MapOptions, MappedOptions, MappedOptionsParts, OptionsMapping};
 pub use read_limit::{Limited, ReadLimit, ReadLimitParts};
+pub use segment_join::{Joined, SegmentJoin};
 pub use skip::{ReadChunkSkip, ReadSkip, Skippable};
 pub use write_limit::{WriteLimit, WriteLimitParts, WriteLimited};
 

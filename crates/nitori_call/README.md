@@ -689,6 +689,19 @@ resources. With the `std` feature, a call is `Send` when everything its operatio
 apart from the access is `Send`, even if the resource is not. `DynCall` is its dyn-compatible
 form. `is_terminated` tells whether the call has delivered its final value.
 
+`CallSlot<F, Op>` keeps at most one running call across polls, inline: its
+holder pins it, as a field of a pinned value or with `pin!`, so it is
+`!Unpin`, and it allocates nothing. `poll_with` advances the running call with
+a fixed view, or, when none runs, asks a closure for an operation to start;
+`|_| None` only advances a running call. Since the slot outlives each view, a
+call cut short when the operation polling it is dropped continues with the
+next view. A family that implements `Segmented` reads one segment at a time,
+such as the payload of one frame, and names the operation that moves it into
+its next segment or records that it has ended.
+`Segmented::next_segment` answers from the view's state, without polling,
+whether that operation is due, and `Segmented::poll_ready` runs the due ones
+in a slot. `nitori_io::adapters::SegmentJoin` calls it before each read.
+
 A call over several receivers, `Call<(F1, F2), Op>`, gives its operation a
 tuple of slots, one for each family, and runs operations implementing
 `Start<'s, (A1, A2)>`. `poll_with_views` takes a view for each slot, lent as a

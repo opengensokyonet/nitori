@@ -200,6 +200,10 @@ mod receivers;
 pub use receivers::{Accesses, Receivers};
 mod call;
 pub use call::{Call, CallPoll, DynCall, Emitter, Lend, Operation, RootOperation, Start};
+mod call_slot;
+pub use call_slot::CallSlot;
+mod segmented;
+pub use segmented::Segmented;
 mod child;
 pub use child::Child;
 #[cfg(feature = "fn-operation")]
