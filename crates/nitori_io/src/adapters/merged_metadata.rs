@@ -203,4 +203,5 @@ crate::declare_capabilities!(for [F, M] Merging<F, M>, inner F {
     ExactLen: pass,
     Write: pass,
     WriteLent: pass,
+    Flush: pass,
 });

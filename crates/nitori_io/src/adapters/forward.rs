@@ -116,6 +116,21 @@ macro_rules! forward {
             }
         }
     };
+    (Flush for [$($g:tt)*] $fam:ty, inner $F:ty, $how:ident $($h:ident)? $(, where [$($w:tt)*])?) => {
+        impl<$($g)*> $crate::Flush for $fam $(where $($w)*)? {
+            type Error = <$F as $crate::Flush>::Error;
+            fn poll_flush<'v>(
+                host: ::core::pin::Pin<&mut Self::ReceiverView<'v>>,
+                cx: &mut ::core::task::Context<'_>,
+            ) -> ::core::task::Poll<::core::result::Result<(), Self::Error>>
+            where
+                Self: 'v,
+            {
+                $crate::forward!(@call $how $($h)?; host, cx, (),
+                    |io, cx| <$F as $crate::Flush>::poll_flush(io, cx))
+            }
+        }
+    };
     // Only for a family that lends the inner storage with the same options:
     // the fill goes to the inner sink as it is.
     (WriteLent<$O:ty> for [$($g:tt)*] $fam:ty, inner $F:ty, $how:ident $($h:ident)? $(, where [$($w:tt)*])?) => {
@@ -169,10 +184,11 @@ macro_rules! forward {
 ///     ExactLen: own,
 ///     Write: none,
 ///     WriteLent: none,
+///     Flush: none,
 /// });
 /// ```
 ///
-/// Without `WriteLent`:
+/// Without `Flush`:
 ///
 /// ```compile_fail,E0277
 /// # use core::marker::PhantomData;
@@ -188,6 +204,7 @@ macro_rules! forward {
 ///     AtEnd: own,
 ///     ExactLen: own,
 ///     Write: none,
+///     WriteLent: none,
 /// });
 /// ```
 ///

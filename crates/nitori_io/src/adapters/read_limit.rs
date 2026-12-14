@@ -210,7 +210,7 @@ where
     }
 }
 
-// The limit counts what is read; writes pass through.
+// The limit counts what is read; writes and flushes pass through.
 crate::declare_capabilities!(for [F, L] Limited<F, L>, inner F {
     Read: with(poll_read_with)
         where [L: Clone + Min<usize, Output = usize> + SubAssign<<usize as Min<L>>::Output>, usize: Min<L>],
@@ -221,6 +221,7 @@ crate::declare_capabilities!(for [F, L] Limited<F, L>, inner F {
     ExactLen: own,
     Write: pass,
     WriteLent: pass,
+    Flush: pass,
 });
 
 impl<F: AtEnd, L: Clone + Min<usize, Output = usize>> AtEnd for Limited<F, L> {

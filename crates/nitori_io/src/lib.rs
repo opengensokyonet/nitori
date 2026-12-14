@@ -47,7 +47,9 @@ pub mod __private {
         }
         // Every capability of this crate. A new one goes here, and gets a
         // rule in `declare_capabilities!` if it takes parameters.
-        capabilities!(Read, ReadChunk, Skip, AtEnd, ExactLen, Write, WriteLent);
+        capabilities!(
+            Read, ReadChunk, Skip, AtEnd, ExactLen, Write, WriteLent, Flush
+        );
     }
 }
 #[cfg(feature = "std")]
@@ -214,7 +216,8 @@ pub trait Skip: Read {
 /// such as [`adapters::WriteLimit`] at its boundary, which
 /// [`calls::write_all`] reports as zero progress. Waiting is `Pending`. `Pending` and `Err` leave
 /// the cursor and accepted byte count unchanged. Acceptance does not imply
-/// flushing or remote delivery. Empty requests reach the host. The buffer
+/// flushing or remote delivery; a sink that keeps accepted bytes hands them
+/// on with [`Flush`]. Empty requests reach the host. The buffer
 /// and options borrows last only for this poll.
 #[nitori_call::capability(sync)]
 pub trait Write<O>: nitori_call::ReceiverFamily {
@@ -229,6 +232,30 @@ pub trait Write<O>: nitori_call::ReceiverFamily {
         input: &mut Input,
         options: &O,
     ) -> Poll<WriteResult<Self, O>>
+    where
+        Self: 'visit;
+}
+
+/// Hand every byte this sink layer accepted on to the layer below it, and
+/// flush that layer too.
+///
+/// [`Write`] accepts bytes without implying that they were flushed or
+/// delivered; a layer may keep accepted bytes, as
+/// [`adapters::UnitWriteBuffer`] keeps them until a unit is full. `Ready(Ok(()))`
+/// means every byte accepted before this poll left this layer and every
+/// layer below it was flushed in turn, as `std::io::Write::flush` does. It
+/// says nothing about remote delivery. A layer that keeps nothing flushes
+/// the layer below it, and a layer with nothing below answers when its own
+/// bytes are handed on. `Pending` waits, and the bytes handed on so far stay
+/// handed on; `Err` reports why they could not be. Register the waker before
+/// returning `Pending`.
+#[nitori_call::capability(sync)]
+pub trait Flush: nitori_call::ReceiverFamily {
+    type Error;
+    fn poll_flush<'visit>(
+        host: Pin<&mut Self::ReceiverView<'visit>>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<(), Self::Error>>
     where
         Self: 'visit;
 }
@@ -294,3 +321,5 @@ pub use segment::{ChunkSegment, LentSegment, ReadSegment, WriteSegment};
 pub use spare_capacity::VecSpareCapacity;
 mod value;
 pub use value::Value;
+mod write_unit;
+pub use write_unit::{WithPayload, WithPayloadView, WriteUnit};

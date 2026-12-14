@@ -615,6 +615,7 @@ nitori_io::declare_capabilities!(for [F: Poison] Tracked<F>, inner F {
     ExactLen: with(track_query_with),
     Write: with(track_write_with),
     WriteLent: with(track_lent_with),
+    Flush: with(track_query_with),
 });
 
 /// A tracked view passes the visit on; around the visitor, `scope` holds

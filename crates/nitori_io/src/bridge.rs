@@ -5,7 +5,10 @@
 //! `BufMut` destinations without unsafe code. No data is prefetched or retained
 //! across polls. Writes offer the input's first contiguous chunk and advance it
 //! only after success; the adapted writers take no write options, so they
-//! are sinks of `Write<()>`. The original `std::io::Error` is preserved.
+//! are sinks of `Write<()>`. The Tokio and futures writers also flush with
+//! [`Flush`]. The original `std::io::Error` is preserved.
+#[cfg(any(feature = "tokio", feature = "futures"))]
+use crate::Flush;
 use crate::{Read, ReadSegment, Write, WriteSegment};
 use bytes::{Buf, BufMut};
 use core::{
@@ -107,7 +110,8 @@ pin_project_lite::pin_project! {
     /// Adapt `tokio::io` IO without requiring the host to be `Unpin`.
     ///
     /// Available with the `tokio` feature. Pending and wakeups are delegated to
-    /// the host; no runtime, background task, flush, or shutdown is introduced.
+    /// the host; no runtime, background task, or shutdown is introduced.
+    /// [`Flush`] calls the writer's `poll_flush`.
     #[derive(Debug, Default)]
     pub struct Tokio<T> {
         #[pin]
@@ -178,12 +182,27 @@ impl<T: tokio::io::AsyncWrite> Write<()> for Direct<Tokio<T>> {
     }
 }
 
+#[cfg(feature = "tokio")]
+impl<T: tokio::io::AsyncWrite> Flush for Direct<Tokio<T>> {
+    type Error = io::Error;
+    fn poll_flush<'visit>(
+        host: Pin<&mut Self::ReceiverView<'visit>>,
+        cx: &mut Context<'_>,
+    ) -> Poll<io::Result<()>>
+    where
+        Self: 'visit,
+    {
+        host.get_pin_mut().project().inner.poll_flush(cx)
+    }
+}
+
 #[cfg(feature = "futures")]
 pin_project_lite::pin_project! {
     /// Adapt `futures_io` IO without requiring the host to be `Unpin`.
     ///
     /// Available with the `futures` feature. Pending and wakeups are delegated to
-    /// the host; no runtime, background task, flush, or shutdown is introduced.
+    /// the host; no runtime, background task, or shutdown is introduced.
+    /// [`Flush`] calls the writer's `poll_flush`.
     #[derive(Debug, Default)]
     pub struct Futures<T> {
         #[pin]
@@ -249,6 +268,20 @@ impl<T: futures_io::AsyncWrite> Write<()> for Direct<Futures<T>> {
         let count = ready!(this.project().inner.poll_write(cx, input.chunk()))?;
         input.advance(count);
         Poll::Ready(Ok(written(count)))
+    }
+}
+
+#[cfg(feature = "futures")]
+impl<T: futures_io::AsyncWrite> Flush for Direct<Futures<T>> {
+    type Error = io::Error;
+    fn poll_flush<'visit>(
+        host: Pin<&mut Self::ReceiverView<'visit>>,
+        cx: &mut Context<'_>,
+    ) -> Poll<io::Result<()>>
+    where
+        Self: 'visit,
+    {
+        host.get_pin_mut().project().inner.poll_flush(cx)
     }
 }
 

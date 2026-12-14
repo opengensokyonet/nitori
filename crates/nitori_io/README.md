@@ -5,7 +5,7 @@ verified with 1.100.0-nightly, 2026-09-19).
 
 ## Capabilities and operations
 
-`Read`, `ReadChunk`, `Skip`, `Write`, and `WriteLent` are capabilities on `ReceiverFamily` types.
+`Read`, `ReadChunk`, `Skip`, `Write`, `WriteLent`, and `Flush` are capabilities on `ReceiverFamily` types.
 Each method accepts a pinned `Self::ReceiverView<'visit>` for any valid visit lifetime;
 errors and chunks are stable associated types independent of that visit.
 `Read` fills any `BufMut`; `ReadChunk: Read` additionally returns owned `Buf`
@@ -15,21 +15,23 @@ query the source cursor without consuming bytes (see [Source end](#source-end)
 and [Exact remaining length](#exact-remaining-length)). `Write<O>` accepts any `Buf`
 and writes it with the write options `O`, `()` for a sink that takes none;
 `WriteLent<O>: Write<O>` lends the sink's own storage to be filled in place (see
-[Lending storage](#lending-storage)). Reads report their bytes in segments with
+[Lending storage](#lending-storage)). Acceptance does not imply flushing:
+`Flush` hands every byte a sink layer accepted on to the layer below it and
+flushes that layer too (see [Writing in units](#writing-in-units)). Reads report their bytes in segments with
 metadata and writes with a report (see [Metadata and reports](#metadata-and-reports)),
 and each segment is written with its options (see [Write options](#write-options)). Buffer generics belong
 to the methods. Neither hosts nor buffers require `Send`, `Sync`, `Unpin`, or
 `'static`. These traits are not dyn-compatible; buffer arguments can be unsized.
 
 `#[capability]` generates a primitive operation for each poll method: `read::Read`,
-`read_chunk::ReadChunk`, `skip::Skip` and `write::Write`. Each borrows its buffer and completes
+`read_chunk::ReadChunk`, `skip::Skip`, `write::Write` and `flush::Flush`. Each borrows its buffer and completes
 with the poll's result. `WriteLent` has none: its fill runs within one poll and
 is dropped on `Pending`, so an operation that lends calls `poll_write_lent`
 inside the sink access's `poll_access`, as `calls::copy_into_lent` does. The operations derived from them live in `calls`,
 together with their errors. Import the generated extension traits to call them:
-`ReadExt`, `ReadChunkExt`, `SkipExt`, `WriteExt` and `calls::{Name}Ext` on receiver
+`ReadExt`, `ReadChunkExt`, `SkipExt`, `WriteExt`, `FlushExt` and `calls::{Name}Ext` on receiver
 accesses inside operations, and `ReadHostExt`, `ReadChunkHostExt`, `SkipHostExt`,
-`WriteHostExt` and
+`WriteHostExt`, `FlushHostExt` and
 `calls::{Name}HostExt` on executors such as memory buffers and bridges.
 `use nitori_io::prelude::*` imports all of them anonymously, together with the
 capabilities.
@@ -165,7 +167,7 @@ and converts the family's read errors into `std::io::Error`. The async reader
 traits carry no metadata, so it keeps the family's: `metadata()` is the
 metadata of every segment read, merged with `Combine`, and `take_metadata()`
 hands it over, for example once per decoded message. Writing is not yet
-adapted, since flush and close are not part of `Write`.
+adapted, since close is not a capability.
 
 The default feature is `std`, which adds the `bridge` module and the
 `std::io::Cursor` hosts; `tokio` and `futures` enable it. Without it the crate
@@ -180,8 +182,10 @@ successful bytes to the caller's arbitrary `BufMut`. This preserves the buffer
 on Pending and errors without unsafe code. They retain no unread bytes or
 per-poll buffer pointers. Writes pass one contiguous input segment directly to
 the host; the adapted writers take no options, so the bridges write with
-`Write<()>`. Empty requests still reach the host. Flush, close, and seek remain
-explicit operations on the underlying object; dropping a bridge adds no flush.
+`Write<()>`. Empty requests still reach the host. The Tokio and futures
+bridges implement `Flush` with the writer's `poll_flush`; `bridge::Std` does
+not. Close and seek remain explicit operations on the underlying object, and
+no bridge flushes implicitly, not even when dropped.
 The bridged sources do not implement `AtEnd`, so `calls::copy_into_lent` does
 not take them; copy them with `calls::copy_buffered`.
 
@@ -403,6 +407,34 @@ The running operation stays in a `nitori_call::CallSlot` across cancellation.
 slot)` uses a slot already pinned by its holder, such as a field of a pinned
 reader, so that an operation cut short continues when the reader lends the
 stream again. Neither allocates.
+
+## Writing in units
+
+A sink that writes a payload as one unit, such as one frame whose length is
+the payload's, implements `WriteUnit`: its operation `WritePayload` writes the
+payload that each poll lends it in the view of the family `WithPayload<F>`,
+next to the sink's own view. The operation reads the payload's length on its
+first poll and the bytes on each poll, since an operation kept across polls
+cannot hold a borrow of them.
+
+`adapters::UnitWriteBuffer::new(sink, storage)` collects writes into storage
+the application gives, any `B: AsRef<[u8]> + AsMut<[u8]>` such as `[u8; N]`
+or `Box<[u8]>`, and refuses empty storage with `ZeroCapacityError`, which
+hands both back. The storage's length is the most a unit holds, and the
+buffer never allocates. It is a sink of `Write<()>` and `Flush`, with the
+errors of the sink's `Flush`. A write copies what fits into the free room;
+when the storage is full, the write first writes it out as one unit. A flush
+writes out what the storage holds, if anything, and then flushes the sink.
+
+The unit being written runs in a `nitori_call::CallSlot` held inline, so the
+buffer is `!Unpin`: pin it with `pin!` or `Box::pin`. A write or flush cut
+short leaves the unit running, and the next write or flush finishes it
+before anything else; the storage does not change meanwhile. A failed unit
+write returns its error and leaves the storage as it was, so the next write
+or flush writes the same bytes again as a new unit, which the sink may
+refuse after a failure. Dropping the buffer discards what the storage holds,
+so flush first; a unit still being written is dropped with it, which cancels
+it as the sink's operation defines.
 
 ## Metadata and reports
 

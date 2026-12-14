@@ -184,6 +184,8 @@ crate::declare_capabilities!(for [F, P] OptionsMapping<F, P>, inner F {
     // Writes map their options: below and above.
     Write: own,
     WriteLent: own,
+    // A flush takes no options.
+    Flush: pass,
     Read: pass,
     ReadChunk: pass,
     Skip: pass,

@@ -288,3 +288,94 @@ fn pinned_pointer_forwards_to_non_unpin_host() {
     let host = nitori_io::bridge::Futures::new(Receiver::new(action.clone()));
     check(Box::pin(host), action);
 }
+
+/// Counts its flushes; waits once before each, and fails them when told.
+#[derive(Default)]
+struct Flushing {
+    flushes: usize,
+    waited: bool,
+    fail: bool,
+}
+impl Flushing {
+    fn flush(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        if !self.waited {
+            self.waited = true;
+            cx.waker().wake_by_ref();
+            return Poll::Pending;
+        }
+        self.waited = false;
+        if self.fail {
+            return Poll::Ready(Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "flush detail",
+            )));
+        }
+        self.flushes += 1;
+        Poll::Ready(Ok(()))
+    }
+}
+#[cfg(feature = "tokio")]
+impl tokio::io::AsyncWrite for Flushing {
+    fn poll_write(self: Pin<&mut Self>, _: &mut Context<'_>, _: &[u8]) -> Poll<io::Result<usize>> {
+        panic!("write")
+    }
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.get_mut().flush(cx)
+    }
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        panic!("implicit shutdown")
+    }
+}
+#[cfg(feature = "futures")]
+impl futures_io::AsyncWrite for Flushing {
+    fn poll_write(self: Pin<&mut Self>, _: &mut Context<'_>, _: &[u8]) -> Poll<io::Result<usize>> {
+        panic!("write")
+    }
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.get_mut().flush(cx)
+    }
+    fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        panic!("implicit close")
+    }
+}
+/// Flushing a bridge calls the writer's `poll_flush`, with its waiting and
+/// its error.
+fn check_flush<T>(host: T, writer: impl Fn(Pin<&mut T>) -> &mut Flushing)
+where
+    T: nitori_call::Receiver<Family: nitori_io::Flush<Error = io::Error>>,
+{
+    use nitori_io::Flush;
+    let wakes = Arc::new(Wakes::default());
+    let waker = Waker::from(wakes.clone());
+    let mut cx = Context::from_waker(&waker);
+    let mut host = pin!(host);
+    let flush = |host: Pin<&mut T>, cx: &mut Context<'_>| {
+        <T::Family as Flush>::poll_flush(pin!(host.view()), cx)
+    };
+    assert!(flush(host.as_mut(), &mut cx).is_pending());
+    assert_eq!(wakes.0.load(Ordering::Relaxed), 1);
+    assert!(matches!(flush(host.as_mut(), &mut cx), Poll::Ready(Ok(()))));
+    assert_eq!(writer(host.as_mut()).flushes, 1);
+    writer(host.as_mut()).fail = true;
+    assert!(flush(host.as_mut(), &mut cx).is_pending());
+    let Poll::Ready(Err(error)) = flush(host.as_mut(), &mut cx) else {
+        panic!()
+    };
+    assert_eq!(error.to_string(), "flush detail");
+    assert_eq!(writer(host.as_mut()).flushes, 1);
+}
+#[test]
+#[cfg(feature = "tokio")]
+fn tokio_flushes_the_writer() {
+    check_flush(nitori_io::bridge::Tokio::new(Flushing::default()), |host| {
+        host.get_pin_mut().get_mut()
+    });
+}
+#[test]
+#[cfg(feature = "futures")]
+fn futures_flushes_the_writer() {
+    check_flush(
+        nitori_io::bridge::Futures::new(Flushing::default()),
+        |host| host.get_pin_mut().get_mut(),
+    );
+}

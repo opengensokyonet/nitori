@@ -167,7 +167,7 @@ impl<'v, G: Segmented + 'v>
 
 // Every reading capability first moves into the next segment when due. The
 // source's remaining length covers its current segment only, and nothing is
-// written.
+// written or flushed.
 crate::declare_capabilities!(for [G: Segmented] Joined<G>, inner G {
     Read: with(poll_joined)
         where [<G as crate::Read>::Error: From<<G as Segmented>::NextSegmentError>],
@@ -180,4 +180,5 @@ crate::declare_capabilities!(for [G: Segmented] Joined<G>, inner G {
     ExactLen: none,
     Write: none,
     WriteLent: none,
+    Flush: none,
 });

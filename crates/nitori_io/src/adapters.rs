@@ -1,7 +1,8 @@
 //! IO wrappers for chunk allocation, byte budgets, skipping, metadata
-//! accumulation, write options mapping, and joining segments into one stream.
+//! accumulation, write options mapping, joining segments into one stream,
+//! and buffering writes into units.
 use crate::{
-    ChunkResult, Filled, LentBuffer, PollReadExt as _, PollWriteExt as _, Read, ReadChunk,
+    ChunkResult, Filled, Flush, LentBuffer, PollReadExt as _, PollWriteExt as _, Read, ReadChunk,
     ReadResult, Skip, Write, WriteLent, WriteLentResult, WriteResult,
     helpers::poll_chunk_from_read,
 };
@@ -20,12 +21,14 @@ mod options;
 mod read_limit;
 mod segment_join;
 mod skip;
+mod unit_write_buffer;
 mod write_limit;
 pub use merged_metadata::{MergedMetadata, MergedMetadataParts, Merging};
 pub use options::{FixedOptions, MapOptions, MappedOptions, MappedOptionsParts, OptionsMapping};
 pub use read_limit::{Limited, ReadLimit, ReadLimitParts};
 pub use segment_join::{Joined, SegmentJoin};
 pub use skip::{ReadChunkSkip, ReadSkip, Skippable};
+pub use unit_write_buffer::{UnitWriteBuffer, UnitWriteBufferParts, ZeroCapacityError};
 pub use write_limit::{WriteLimit, WriteLimitParts, WriteLimited};
 
 pin_project_lite::pin_project! {
@@ -218,6 +221,24 @@ where
     }
 }
 
+/// Flushes the inner sink: chunk storage holds no written bytes.
+impl<T: Receiver> Flush for Direct<Chunked<T>>
+where
+    T::Family: Flush,
+{
+    type Error = <T::Family as Flush>::Error;
+    fn poll_flush<'visit>(
+        host: Pin<&mut Self::ReceiverView<'visit>>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<(), Self::Error>>
+    where
+        Self: 'visit,
+    {
+        let inner = host.get_pin_mut().project().inner;
+        <T::Family as Flush>::poll_flush(core::pin::pin!(inner.view()), cx)
+    }
+}
+
 nitori_call::direct_receiver!(impl [T] for Chunked<T>);
 
 // Implemented above, each through the inner receiver.
@@ -229,6 +250,7 @@ crate::declare_capabilities!(for [T: Receiver] Direct<Chunked<T>>, inner T::Fami
     ExactLen: own,
     Write: own,
     WriteLent: own,
+    Flush: own,
 });
 
 // A loan forwards the capabilities of the view it lends, through the loan
@@ -241,6 +263,7 @@ crate::declare_capabilities!(for [F] Lent<F>, inner F {
     ExactLen: own,
     Write: own,
     WriteLent: own,
+    Flush: own,
 });
 
 /// Reads from the lent view.
@@ -306,6 +329,20 @@ impl<F: WriteLent<O>, O> WriteLent<O> for Lent<F> {
     {
         host.get_mut()
             .with(|parent| F::poll_write_lent(parent.into_pin(), cx, wanted, fill))
+    }
+}
+/// Flushes the lent view.
+impl<F: Flush> Flush for Lent<F> {
+    type Error = F::Error;
+    fn poll_flush<'v>(
+        host: Pin<&mut Self::ReceiverView<'v>>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<(), F::Error>>
+    where
+        Self: 'v,
+    {
+        host.get_mut()
+            .with(|parent| F::poll_flush(parent.into_pin(), cx))
     }
 }
 /// Skips on the lent view.

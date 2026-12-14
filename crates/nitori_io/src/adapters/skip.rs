@@ -109,6 +109,7 @@ macro_rules! skip_wrapper {
             ExactLen: pass,
             Write: pass,
             WriteLent: pass,
+            Flush: pass,
         });
     };
 }
