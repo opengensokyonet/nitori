@@ -295,7 +295,10 @@ fn route(model: &Model<'_>, anchor: usize, member: usize) -> TokenStream {
                 _own: __nitori_lending::BranchMatch<'_, #anchor_kind>,
                 project: impl Fn(&'a mut <#member_kind as
                     __nitori_structure::KindFor<__nitori_call::PartsOf<Self>>>::Data) -> V + Copy,
-            ) -> <<Self::Route as __nitori_need::MemberRoute>::Shape as __nitori_need::Shape>::Out<'a, V> {
+            ) -> <<Self::Route as __nitori_need::MemberRoute>::Shape as __nitori_need::Shape>::Out<'a, V>
+            where
+                V: 'a,
+            {
                 #body
             }
         }

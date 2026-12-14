@@ -2,6 +2,7 @@
 
 use nitori_driver::{
     driver::ViewField,
+    need::OwnSplit,
     nitori_hetero::{list, list_pat},
 };
 
@@ -40,7 +41,7 @@ fn a_nested_under_above_its_member_takes_the_member_as_the_lend_point() {
             paths
                 .iter_mut()
                 .map(|(_, list_pat![path, _, links])| {
-                    let (own, other) = links.split_own();
+                    let OwnSplit { own, others: other } = links.split_own();
                     (*path, own.len(), other.len())
                 })
                 .collect::<Vec<_>>()
@@ -99,7 +100,7 @@ fn a_nested_under_above_a_written_member_reads_every_member() {
                 .iter_mut()
                 .map(|(_, list_pat![path, mark, links])| {
                     mark.0 = 10 * *path;
-                    let (own, other) = links.split_own();
+                    let OwnSplit { own, others: other } = links.split_own();
                     (
                         *path,
                         own.len(),
@@ -228,7 +229,7 @@ fn a_nested_under_above_the_anchor_of_its_enclosing_under() {
             links
                 .iter_mut()
                 .map(|(_, list_pat![key, note, paths])| {
-                    let (own, other) = paths.split_own();
+                    let OwnSplit { own, others: other } = paths.split_own();
                     let own = own
                         .iter()
                         .map(|(_, list_pat![path, _])| *path)

@@ -154,14 +154,19 @@ pub trait Shape: 'static {
     /// What tells the members apart.
     type Key: Clone + PartialEq + 'static;
     /// The result, made of one `V` for each member.
-    type Out<'t, V>: Members<V, Key = Self::Key>;
+    type Out<'t, V>: Members<V, Key = Self::Key>
+    where
+        V: 't;
 }
 
 /// The members are the anchor itself: the result is a [`SingleView`].
 pub struct Single;
 impl Shape for Single {
     type Key = ();
-    type Out<'t, V> = SingleView<V>;
+    type Out<'t, V>
+        = SingleView<V>
+    where
+        V: 't;
 }
 
 /// The result of a [`Single`] shape: the one member's own value.
@@ -197,14 +202,20 @@ impl<V> core::ops::DerefMut for SingleView<V> {
 pub struct Optional;
 impl Shape for Optional {
     type Key = ();
-    type Out<'t, V> = Option<V>;
+    type Out<'t, V>
+        = Option<V>
+    where
+        V: 't;
 }
 
 /// At least one level between the anchor and members keeps keyed children.
 pub struct Keyed<K>(PhantomData<fn() -> K>);
 impl<K: Clone + PartialEq + 'static> Shape for Keyed<K> {
     type Key = K;
-    type Out<'t, V> = KeyedView<'t, K, V>;
+    type Out<'t, V>
+        = KeyedView<'t, K, V>
+    where
+        V: 't;
 }
 
 /// The members of a result, one by one, whatever its shape: a single
@@ -301,11 +312,31 @@ impl<V> Members<V> for Option<V> {
 /// ```
 pub struct KeyedView<'t, K, V> {
     // The flag marks the lend point's own branch.
-    members: ProjectionVec<(K, V, bool)>,
-    loan: PhantomData<&'t ()>,
+    members: Store<'t, K, V>,
 }
 // The view does not structurally pin its keys or member values.
 impl<K, V> Unpin for KeyedView<'_, K, V> {}
+
+/// The members of a [`KeyedView`], in the order the driver keeps them.
+enum Store<'t, K, V> {
+    /// Kept by the view itself, as a walk collected them.
+    Owned(ProjectionVec<(K, V, bool)>),
+    /// Borrowed from the storage of the view it was split from: the first
+    /// segment, then the second, which is where the members of the two parts
+    /// of [`KeyedView::split_own`] lie.
+    Borrowed([&'t mut [(K, V, bool)]; 2]),
+}
+
+/// The two parts [`KeyedView::split_own`] cuts a view into, both writable.
+///
+/// Both are views of the same type as the one they came from, so each can be
+/// indexed by key and split again.
+pub struct OwnSplit<'s, K, V> {
+    /// The members of the lend point's own branch.
+    pub own: KeyedView<'s, K, V>,
+    /// The other members, in their order without the own branch.
+    pub others: KeyedView<'s, K, V>,
+}
 
 impl<K, V> KeyedView<'_, K, V> {
     fn from_members(members: impl IntoIterator<Item = (K, V, bool)>) -> Self {
@@ -314,85 +345,166 @@ impl<K, V> KeyedView<'_, K, V> {
             stored.push(member);
         }
         Self {
-            members: stored,
-            loan: PhantomData,
+            members: Store::Owned(stored),
         }
     }
     /// The members a walk collected, kept as they are.
     fn from_walk(members: ProjectionVec<(K, V, bool)>) -> Self {
         Self {
-            members,
-            loan: PhantomData,
+            members: Store::Owned(members),
+        }
+    }
+    /// The members in order, as at most two slices.
+    fn segments(&self) -> [&[(K, V, bool)]; 2] {
+        match &self.members {
+            Store::Owned(members) => [&**members, &[]],
+            Store::Borrowed([first, second]) => [&**first, &**second],
+        }
+    }
+    /// The members in order, as at most two slices, exclusive.
+    fn segments_mut(&mut self) -> [&mut [(K, V, bool)]; 2] {
+        match &mut self.members {
+            Store::Owned(members) => [&mut **members, &mut []],
+            Store::Borrowed([first, second]) => [&mut **first, &mut **second],
         }
     }
     /// The keys of the members.
     pub fn keys(&self) -> impl Iterator<Item = &K> {
-        self.members.iter().map(|(k, _, _)| k)
+        self.segments().into_iter().flatten().map(|(k, _, _)| k)
     }
     /// How many members there are.
     pub fn len(&self) -> usize {
-        self.members.len()
+        self.segments().iter().map(|segment| segment.len()).sum()
     }
     /// Whether there are no members.
     pub fn is_empty(&self) -> bool {
-        self.members.is_empty()
+        self.segments().iter().all(|segment| segment.is_empty())
     }
     /// Every member with its key.
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        self.members.iter().map(|(k, v, _)| (k, v))
+        self.segments()
+            .into_iter()
+            .flatten()
+            .map(|(k, v, _)| (k, v))
     }
     /// Every member with its key, exclusive.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (&K, &mut V)> {
-        self.members.iter_mut().map(|(k, v, _)| (&*k, v))
+        self.segments_mut()
+            .into_iter()
+            .flatten()
+            .map(|(k, v, _)| (&*k, v))
     }
 
-    /// The members of the lend point's own branch, exclusive, and the
-    /// others, shared.
+    /// Cuts the view into the members of the lend point's own branch and
+    /// the others, both exclusive.
     ///
     /// A member is in the own branch when it is the lend point, above it or
     /// below it: its kind is the lend point's, or one on the way up or
     /// down from it, and their full keys agree as far as the shorter goes.
     /// The members of a kind beside the lend point's, which is neither, are
     /// none of them in the own branch, whatever their keys.
-    #[allow(clippy::type_complexity)]
-    pub fn split_own(&mut self) -> (KeyedView<'_, K, &mut V>, KeyedView<'_, K, &V>)
-    where
-        K: Clone,
-    {
-        let (mut own, mut rest) = (ProjectionVec::new(), ProjectionVec::new());
-        for (k, v, branch) in self.members.iter_mut() {
-            if *branch {
-                own.push((k.clone(), v, true));
-            } else {
-                rest.push((k.clone(), &*v, false));
-            }
+    ///
+    /// The parts borrow the members where they are: nothing is allocated or
+    /// copied, and each part keeps the order its members have in this view.
+    /// While they live, this view cannot be used. Each part can be split
+    /// again; the own part has no others to split off, and the others have
+    /// no own branch.
+    pub fn split_own(&mut self) -> OwnSplit<'_, K, V> {
+        let [first, second] = self.segments_mut();
+        let first_len = first.len();
+        let total = first_len + second.len();
+        let members = || first.iter().chain(second.iter());
+        // The own branch is one run of the members in the order they are
+        // kept: a walk visits a node's subtree depth first, and the own
+        // branch is the subtree of the lend point together with the nodes
+        // above it, which `BranchMatch` (`driver/external/tree.rs`) tells
+        // apart from the rest. The run is where it starts (`start`) up to
+        // the first member that is not in it (`end`).
+        let start = members().position(|m| m.2).unwrap_or(total);
+        let end = start + members().skip(start).take_while(|m| m.2).count();
+        debug_assert!(
+            members().skip(end).all(|m| !m.2),
+            "the own branch of a keyed view is not one run of its members",
+        );
+        // Each segment keeps the part of the run it holds. The others are
+        // what lies before and after it, and fit in two segments unless the
+        // members are not in one run.
+        let cut_at = |offset: usize, len: usize| {
+            (
+                start.saturating_sub(offset).min(len),
+                end.saturating_sub(offset).min(len),
+            )
+        };
+        let (first_from, first_to) = cut_at(0, first_len);
+        let (second_from, second_to) = cut_at(first_len, total - first_len);
+        let leftovers = [
+            first_from,
+            first_len - first_to,
+            second_from,
+            total - first_len - second_to,
+        ];
+        let fits = leftovers.into_iter().filter(|&n| n > 0).count() <= 2;
+        debug_assert!(
+            fits,
+            "the others of a keyed view do not fit in two segments"
+        );
+        let (first_range, second_range) = if fits {
+            ((first_from, first_to), (second_from, second_to))
+        } else {
+            // Not reachable: a view borrowed from another one is made only
+            // by this method, with every member in the own branch or none.
+            // Keep the members together and treat none as own.
+            (
+                (first_len, first_len),
+                (total - first_len, total - first_len),
+            )
+        };
+        let (first_before, first_own, first_after) = cut(first, first_range);
+        let (second_before, second_own, second_after) = cut(second, second_range);
+        OwnSplit {
+            own: KeyedView {
+                members: Store::Borrowed([first_own, second_own]),
+            },
+            others: KeyedView {
+                members: Store::Borrowed(gather([
+                    first_before,
+                    first_after,
+                    second_before,
+                    second_after,
+                ])),
+            },
         }
-        (
-            KeyedView {
-                members: own,
-                loan: PhantomData,
-            },
-            KeyedView {
-                members: rest,
-                loan: PhantomData,
-            },
-        )
     }
+}
+
+/// Cuts a slice into what lies before `from`, from `from` to `to`, and
+/// after `to`.
+fn cut<T>(members: &mut [T], (from, to): (usize, usize)) -> (&mut [T], &mut [T], &mut [T]) {
+    let (before, rest) = members.split_at_mut(from);
+    let (inside, after) = rest.split_at_mut(to - from);
+    (before, inside, after)
+}
+
+/// The non-empty slices of `pieces` in two slots, in order.
+///
+/// At most two of them are non-empty: the caller counted them.
+fn gather<T>(pieces: [&mut [T]; 4]) -> [&mut [T]; 2] {
+    let mut gathered = [<&mut [T]>::default(), <&mut [T]>::default()];
+    let mut slots = gathered.iter_mut();
+    for piece in pieces.into_iter().filter(|piece| !piece.is_empty()) {
+        // Internal invariant: `split_own` checked the count beforehand.
+        *slots.next().expect("at most two non-empty pieces") = piece;
+    }
+    gathered
 }
 impl<K: PartialEq, V> KeyedView<'_, K, V> {
     /// The member under `key`.
     pub fn get(&self, key: &K) -> Option<&V> {
-        self.members
-            .iter()
-            .find(|(k, _, _)| k == key)
-            .map(|(_, v, _)| v)
+        self.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
     }
     /// The member under `key`, exclusive.
     pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
-        self.members
-            .iter_mut()
-            .find(|(k, _, _)| k == key)
-            .map(|(_, v, _)| v)
+        self.iter_mut().find(|(k, _)| *k == key).map(|(_, v)| v)
     }
 }
 impl<K: PartialEq, V> Members<V> for KeyedView<'_, K, V> {
@@ -450,7 +562,9 @@ pub struct Below<S, Tail>(PhantomData<fn() -> (S, Tail)>);
 #[doc(hidden)]
 pub trait MemberRoute {
     /// Forms the output of a fixed path with at most one member.
-    fn from_single<'t, V>(value: Option<V>) -> <Self::Shape as Shape>::Out<'t, V>;
+    fn from_single<'t, V>(value: Option<V>) -> <Self::Shape as Shape>::Out<'t, V>
+    where
+        V: 't;
     /// The keys of the route in anchor-to-member order, skipping unkeyed edges.
     type Keys: MemberKeys;
     /// The shape of the resulting view.
@@ -458,18 +572,26 @@ pub trait MemberRoute {
     /// Wraps the traversed members in the route's output shape.
     fn collect<'t, V>(
         values: impl IntoIterator<Item = (Self::Keys, V, bool)>,
-    ) -> <Self::Shape as Shape>::Out<'t, V>;
+    ) -> <Self::Shape as Shape>::Out<'t, V>
+    where
+        V: 't;
     /// Wraps the members a walk collected in the route's output shape,
     /// reusing their collection where the shape keeps one.
     fn collect_walked<'t, V>(
         values: ProjectionVec<(Self::Keys, V, bool)>,
-    ) -> <Self::Shape as Shape>::Out<'t, V> {
+    ) -> <Self::Shape as Shape>::Out<'t, V>
+    where
+        V: 't,
+    {
         Self::collect(values)
     }
 }
 
 impl MemberRoute for Here {
-    fn from_single<'t, V>(value: Option<V>) -> <Self::Shape as Shape>::Out<'t, V> {
+    fn from_single<'t, V>(value: Option<V>) -> <Self::Shape as Shape>::Out<'t, V>
+    where
+        V: 't,
+    {
         SingleView::new(value.expect("the zero-edge route selects its anchor"))
     }
 
@@ -478,7 +600,10 @@ impl MemberRoute for Here {
 
     fn collect<'t, V>(
         values: impl IntoIterator<Item = (List0, V, bool)>,
-    ) -> <Self::Shape as Shape>::Out<'t, V> {
+    ) -> <Self::Shape as Shape>::Out<'t, V>
+    where
+        V: 't,
+    {
         let mut values = values.into_iter();
         // An empty route selects its live anchor.
         let (_, value, _) = values
@@ -490,7 +615,10 @@ impl MemberRoute for Here {
 
     fn collect_walked<'t, V>(
         values: ProjectionVec<(List0, V, bool)>,
-    ) -> <Self::Shape as Shape>::Out<'t, V> {
+    ) -> <Self::Shape as Shape>::Out<'t, V>
+    where
+        V: 't,
+    {
         debug_assert!(values.len() <= 1);
         // An empty route selects its live anchor.
         let (_, value, _) = values
@@ -501,7 +629,10 @@ impl MemberRoute for Here {
 }
 
 impl<S: MemberEdge<Tail>, Tail: MemberRoute> MemberRoute for Below<S, Tail> {
-    fn from_single<'t, V>(value: Option<V>) -> <Self::Shape as Shape>::Out<'t, V> {
+    fn from_single<'t, V>(value: Option<V>) -> <Self::Shape as Shape>::Out<'t, V>
+    where
+        V: 't,
+    {
         Self::Keys::from_single(value)
     }
 
@@ -510,13 +641,19 @@ impl<S: MemberEdge<Tail>, Tail: MemberRoute> MemberRoute for Below<S, Tail> {
 
     fn collect<'t, V>(
         values: impl IntoIterator<Item = (Self::Keys, V, bool)>,
-    ) -> <Self::Shape as Shape>::Out<'t, V> {
+    ) -> <Self::Shape as Shape>::Out<'t, V>
+    where
+        V: 't,
+    {
         Self::Keys::collect(values)
     }
 
     fn collect_walked<'t, V>(
         values: ProjectionVec<(Self::Keys, V, bool)>,
-    ) -> <Self::Shape as Shape>::Out<'t, V> {
+    ) -> <Self::Shape as Shape>::Out<'t, V>
+    where
+        V: 't,
+    {
         Self::Keys::collect_walked(values)
     }
 }
@@ -560,7 +697,10 @@ where
 #[doc(hidden)]
 pub trait MemberKeys: List {
     /// Forms the output of a fixed path, after the generated plan checks the shape.
-    fn from_single<'t, V>(_: Option<V>) -> <Self::Shape as Shape>::Out<'t, V> {
+    fn from_single<'t, V>(_: Option<V>) -> <Self::Shape as Shape>::Out<'t, V>
+    where
+        V: 't,
+    {
         unreachable!("a keyed path must use its keyed projection")
     }
 
@@ -569,11 +709,16 @@ pub trait MemberKeys: List {
     /// Wraps the traversed members, using a bare key for a single keyed edge.
     fn collect<'t, V>(
         values: impl IntoIterator<Item = (Self, V, bool)>,
-    ) -> <Self::Shape as Shape>::Out<'t, V>;
+    ) -> <Self::Shape as Shape>::Out<'t, V>
+    where
+        V: 't;
     /// Wraps the members a walk collected, reusing their collection.
     fn collect_walked<'t, V>(
         values: ProjectionVec<(Self, V, bool)>,
-    ) -> <Self::Shape as Shape>::Out<'t, V> {
+    ) -> <Self::Shape as Shape>::Out<'t, V>
+    where
+        V: 't,
+    {
         Self::collect(values)
     }
 }
@@ -581,13 +726,19 @@ pub trait MemberKeys: List {
 impl MemberKeys for List0 {
     type Shape = Optional;
 
-    fn from_single<'t, V>(value: Option<V>) -> <Self::Shape as Shape>::Out<'t, V> {
+    fn from_single<'t, V>(value: Option<V>) -> <Self::Shape as Shape>::Out<'t, V>
+    where
+        V: 't,
+    {
         value
     }
 
     fn collect<'t, V>(
         values: impl IntoIterator<Item = (Self, V, bool)>,
-    ) -> <Self::Shape as Shape>::Out<'t, V> {
+    ) -> <Self::Shape as Shape>::Out<'t, V>
+    where
+        V: 't,
+    {
         let mut values = values.into_iter();
         let value = values.next().map(|(_, value, _)| value);
         debug_assert!(values.next().is_none());
@@ -596,7 +747,10 @@ impl MemberKeys for List0 {
 
     fn collect_walked<'t, V>(
         values: ProjectionVec<(Self, V, bool)>,
-    ) -> <Self::Shape as Shape>::Out<'t, V> {
+    ) -> <Self::Shape as Shape>::Out<'t, V>
+    where
+        V: 't,
+    {
         debug_assert!(values.len() <= 1);
         values.into_first().map(|(_, value, _)| value)
     }
@@ -605,7 +759,10 @@ impl MemberKeys for List0 {
 impl<K: Clone + PartialEq + 'static> MemberKeys for List1<K> {
     type Shape = Keyed<K>;
 
-    fn collect<'t, V>(values: impl IntoIterator<Item = (Self, V, bool)>) -> KeyedView<'t, K, V> {
+    fn collect<'t, V>(values: impl IntoIterator<Item = (Self, V, bool)>) -> KeyedView<'t, K, V>
+    where
+        V: 't,
+    {
         KeyedView::from_members(
             values
                 .into_iter()
@@ -613,7 +770,10 @@ impl<K: Clone + PartialEq + 'static> MemberKeys for List1<K> {
         )
     }
 
-    fn collect_walked<'t, V>(values: ProjectionVec<(Self, V, bool)>) -> KeyedView<'t, K, V> {
+    fn collect_walked<'t, V>(values: ProjectionVec<(Self, V, bool)>) -> KeyedView<'t, K, V>
+    where
+        V: 't,
+    {
         KeyedView::from_walk(values.map(|(List1(key, List0), value, own)| (key, value, own)))
     }
 }
@@ -638,11 +798,11 @@ macro_rules! multiple_member_keys {
         {
             type Shape = Keyed<Self>;
 
-            fn collect<'t, V>(values: impl IntoIterator<Item = (Self, V, bool)>) -> KeyedView<'t, Self, V> {
+            fn collect<'t, V>(values: impl IntoIterator<Item = (Self, V, bool)>) -> KeyedView<'t, Self, V> where V: 't {
                 KeyedView::from_members(values)
             }
 
-            fn collect_walked<'t, V>(values: ProjectionVec<(Self, V, bool)>) -> KeyedView<'t, Self, V> {
+            fn collect_walked<'t, V>(values: ProjectionVec<(Self, V, bool)>) -> KeyedView<'t, Self, V> where V: 't {
                 KeyedView::from_walk(values)
             }
         }
@@ -728,13 +888,152 @@ mod list_tests {
 
 #[cfg(test)]
 mod tests {
+    use alloc::{vec, vec::Vec};
     use core::marker::PhantomPinned;
 
-    use super::KeyedView;
+    use super::{KeyedView, OwnSplit, Store};
 
     #[test]
     fn keyed_view_does_not_pin_its_members() {
         fn assert_unpin<T: Unpin>() {}
         assert_unpin::<KeyedView<'_, PhantomPinned, PhantomPinned>>();
+    }
+
+    fn view(members: &[(u8, u32, bool)]) -> KeyedView<'static, u8, u32> {
+        KeyedView::from_members(members.iter().copied())
+    }
+
+    fn keys(view: &KeyedView<'_, u8, u32>) -> Vec<u8> {
+        view.keys().copied().collect()
+    }
+
+    fn values(view: &KeyedView<'_, u8, u32>) -> Vec<u32> {
+        view.iter().map(|(_, value)| *value).collect()
+    }
+
+    #[test]
+    fn split_own_cuts_the_run_and_keeps_the_order_of_the_others() {
+        let mut view = view(&[
+            (1, 10, false),
+            (2, 20, false),
+            (3, 30, true),
+            (4, 40, true),
+            (5, 50, false),
+        ]);
+        let OwnSplit { own, others } = view.split_own();
+        assert_eq!((keys(&own), own.len()), (vec![3, 4], 2));
+        assert_eq!((keys(&others), others.len()), (vec![1, 2, 5], 3));
+        assert_eq!(values(&others), [10, 20, 50]);
+        assert_eq!(others.get(&5), Some(&50));
+        assert_eq!(others.get(&3), None);
+        // The view is whole again once the parts are done.
+        assert_eq!(keys(&view), [1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn split_own_at_the_ends_and_with_no_own_member() {
+        let mut at_start = view(&[(1, 10, true), (2, 20, false)]);
+        let OwnSplit { own, others } = at_start.split_own();
+        assert_eq!((keys(&own), keys(&others)), (vec![1], vec![2]));
+        let mut at_end = view(&[(1, 10, false), (2, 20, true)]);
+        let OwnSplit { own, others } = at_end.split_own();
+        assert_eq!((keys(&own), keys(&others)), (vec![2], vec![1]));
+        let mut none = view(&[(1, 10, false), (2, 20, false)]);
+        let OwnSplit { own, others } = none.split_own();
+        assert_eq!((own.is_empty(), keys(&others)), (true, vec![1, 2]));
+        let mut all = view(&[(1, 10, true), (2, 20, true)]);
+        let OwnSplit { own, others } = all.split_own();
+        assert_eq!((keys(&own), others.is_empty()), (vec![1, 2], true));
+        let mut empty = view(&[]);
+        let OwnSplit { own, others } = empty.split_own();
+        assert!(own.is_empty() && others.is_empty());
+    }
+
+    #[test]
+    fn both_parts_are_writable() {
+        let mut view = view(&[
+            (1, 10, false),
+            (2, 20, true),
+            (3, 30, false),
+            (4, 40, false),
+        ]);
+        {
+            let OwnSplit {
+                mut own,
+                mut others,
+            } = view.split_own();
+            *own.get_mut(&2).unwrap() += 1;
+            *others.get_mut(&1).unwrap() += 2;
+            *others.get_mut(&4).unwrap() += 3;
+            for (_, value) in others.iter_mut() {
+                *value += 100;
+            }
+            assert!(own.get_mut(&1).is_none());
+        }
+        assert_eq!(values(&view), [112, 21, 130, 143]);
+    }
+
+    #[test]
+    fn the_parts_split_again() {
+        let mut view = view(&[(1, 10, false), (2, 20, true), (3, 30, true), (4, 40, false)]);
+        let OwnSplit {
+            mut own,
+            mut others,
+        } = view.split_own();
+        {
+            let again = own.split_own();
+            assert_eq!(keys(&again.own), [2, 3]);
+            assert!(again.others.is_empty());
+        }
+        {
+            let again = others.split_own();
+            assert!(again.own.is_empty());
+            assert_eq!(keys(&again.others), [1, 4]);
+        }
+        // A part split into two segments splits again into the same.
+        let OwnSplit {
+            own: inner,
+            others: rest,
+        } = others.split_own();
+        assert_eq!((keys(&inner), keys(&rest)), (vec![], vec![1, 4]));
+        let OwnSplit {
+            own: again,
+            others: nothing,
+        } = own.split_own();
+        assert_eq!((keys(&again), nothing.len()), (vec![2, 3], 0));
+    }
+
+    #[test]
+    fn a_run_across_the_two_segments_is_cut_in_two_and_two() {
+        let mut members = [
+            (1u8, 10u32, false),
+            (2, 20, true),
+            (3, 30, true),
+            (4, 40, false),
+        ];
+        let (head, tail) = members.split_at_mut(2);
+        let mut view = KeyedView {
+            members: Store::Borrowed([head, tail]),
+        };
+        let OwnSplit {
+            mut own,
+            mut others,
+        } = view.split_own();
+        assert_eq!((keys(&own), keys(&others)), (vec![2, 3], vec![1, 4]));
+        *own.get_mut(&3).unwrap() += 1;
+        *others.get_mut(&4).unwrap() += 1;
+        assert_eq!(others.get(&1), Some(&10));
+        assert_eq!(
+            (values(&own), values(&others)),
+            (vec![20, 31], vec![10, 41])
+        );
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "not one run")]
+    fn a_member_of_the_own_branch_after_the_run_is_caught_in_debug() {
+        let mut view = view(&[(1, 10, true), (2, 20, false), (3, 30, true)]);
+        let _ = view.split_own();
     }
 }

@@ -25,7 +25,7 @@ use nitori_driver::{
     export_needs,
     id::Numbered,
     need::{
-        At, Cap, EachChild, Members, Mut, OwnAddress, OwnKey, Pos, Ref, SequentialNeeds,
+        At, Cap, EachChild, Members, Mut, OwnAddress, OwnKey, OwnSplit, Pos, Ref, SequentialNeeds,
         SingleView, Under, View,
     },
     nitori_hetero::{List, list, list_pat},
@@ -360,7 +360,10 @@ fn keyed_members_split_own_branch_and_share_a_reused_at_target() {
     );
     let split = driver.operate_named().leaves(&at, |mut leaves| {
         assert_eq!(leaves.keys().copied().collect::<Vec<_>>(), [9, 3]);
-        let (mut own, other) = leaves.split_own();
+        let OwnSplit {
+            mut own,
+            others: other,
+        } = leaves.split_own();
         own.get_mut(&3).unwrap().0 += 5;
         (own.len(), other.len(), other.get(&9).unwrap().0)
     });
@@ -378,6 +381,41 @@ fn keyed_members_split_own_branch_and_share_a_reused_at_target() {
                 (first.0, core::ptr::eq(first, second))
             })),
         Ok(Some((41, true)))
+    );
+}
+
+#[test]
+fn splitting_the_own_branch_does_not_allocate_and_writes_both_parts() {
+    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
+    for (key, value) in [(9, 90), (3, 30), (5, 50), (7, 70)] {
+        add(&mut driver, Add::Leaf(key, value));
+    }
+    let at = KeyAddress::<Root, Root>::child::<Leaf, _>(3);
+
+    // Lending the members allocates once for the collection; the split of
+    // the four members into one own and three others does not.
+    let split = driver.operate_named().leaves(&at, |mut leaves| {
+        without_allocations(|| {
+            let OwnSplit {
+                mut own,
+                mut others,
+            } = leaves.split_own();
+            own.get_mut(&3).unwrap().0 += 1;
+            others.get_mut(&5).unwrap().0 += 2;
+            others.iter_mut().for_each(|(_, value)| value.0 += 100);
+            let again = others.split_own();
+            (own.len(), again.own.len(), again.others.len())
+        })
+    });
+    assert_eq!(split, Ok(Some((1, 0, 3))));
+    assert_eq!(
+        driver.operate_named().leaves(&at, |leaves| {
+            leaves
+                .iter()
+                .map(|(key, value)| (*key, value.0))
+                .collect::<Vec<_>>()
+        }),
+        Ok(Some(vec![(9, 190), (3, 31), (5, 152), (7, 170)])),
     );
 }
 

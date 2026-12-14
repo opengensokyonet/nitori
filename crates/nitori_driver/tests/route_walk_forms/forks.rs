@@ -4,6 +4,7 @@
 
 use nitori_driver::{
     driver::ViewField,
+    need::OwnSplit,
     nitori_hetero::{list, list_pat},
 };
 
@@ -140,9 +141,9 @@ fn a_fork_on_the_route_of_another_path_leaves_the_first_path_alone() {
                 assert_eq!((links.len(), stamps.len()), (3, 3));
                 // The lend point's link is the only own member below the
                 // paths; no stamp is on its route.
-                let (own, other) = links.split_own();
+                let OwnSplit { own, others: other } = links.split_own();
                 assert_eq!((own.len(), other.len()), (1, 2));
-                let (own, other) = stamps.split_own();
+                let OwnSplit { own, others: other } = stamps.split_own();
                 assert_eq!((own.len(), other.len()), (0, 3));
             },
         )

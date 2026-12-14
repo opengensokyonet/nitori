@@ -15,7 +15,7 @@ use crate::{
     composition,
     driver::{Driver, ViewField, child_key_step, child_storage_ref, test_core},
     id::Numbered,
-    need::{At, EachChild, Mut, OwnKey, Ref, SequentialNeeds, Under, WakerOf},
+    need::{At, EachChild, Mut, OwnKey, OwnSplit, Ref, SequentialNeeds, Under, WakerOf},
     structure::{KeyAddress, NodeKind, SlotVec},
 };
 
@@ -459,7 +459,10 @@ fn names_separate_own_ancestors_and_descendants_from_other_branches() {
     let below = driver
         .operate_named()
         .descend_to_links(&own_path, |mut links| {
-            let (mut own, other) = links.split_own();
+            let OwnSplit {
+                mut own,
+                others: other,
+            } = links.split_own();
             for (_, core) in own.iter_mut() {
                 core.rx += 1;
             }
@@ -483,7 +486,10 @@ fn names_separate_own_ancestors_and_descendants_from_other_branches() {
     let above = driver
         .operate_named()
         .ascend_to_paths(&link_at(20, 1), |mut paths| {
-            let (mut own, other) = paths.split_own();
+            let OwnSplit {
+                mut own,
+                others: other,
+            } = paths.split_own();
             own.get_mut(&PathKey(20)).unwrap().acked = 7;
             assert_eq!(own.keys().copied().collect::<Vec<_>>(), [PathKey(20)]);
             assert_eq!(other.keys().copied().collect::<Vec<_>>(), [PathKey(10)]);
@@ -596,7 +602,7 @@ fn nested_singleton_under_uses_its_enclosing_member_as_lend_point() {
         .operate_named()
         .entry_and_recovery(&KeyAddress::here(), |mut entries| {
             let (_, list_pat![_, recoveries]) = entries.iter_mut().next().unwrap();
-            let (own, other) = recoveries.split_own();
+            let OwnSplit { own, others: other } = recoveries.split_own();
             (own.len(), other.keys().copied().collect::<Vec<_>>())
         })
         .unwrap();

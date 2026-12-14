@@ -6,7 +6,7 @@ use nitori_driver::{
     driver::{Driver, Edit, HandlerFor},
     export_needs,
     id::Numbered,
-    need::{Mut, Pos, Ref, Requests, Under, View},
+    need::{Mut, OwnSplit, Pos, Ref, Requests, Under, View},
     nitori_hetero::{List, list},
     part,
     request::{HandleRequest, NodeRequest, UndeliveredReason},
@@ -234,7 +234,10 @@ fn each_child_reborrows_an_ancestor_and_under_preserves_branch_keys() {
     type Members = Under<Counter, Mut<LeafValue>>;
     assert_eq!(
         driver.lend::<Leaf, Members, _>(&child, |mut view| {
-            let (mut own, other) = view.split_own();
+            let OwnSplit {
+                mut own,
+                others: other,
+            } = view.split_own();
             assert_eq!(own.keys().copied().collect::<Vec<_>>(), [4]);
             assert_eq!(other.get(&9).unwrap().0, 33);
             let own = own.get_mut(&4).unwrap();

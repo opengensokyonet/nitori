@@ -9,6 +9,7 @@
 #![allow(dead_code, reason = "the test exercises selected generated views")]
 
 mod addresses;
+mod allocations;
 mod at_holds_under;
 mod at_in_under;
 mod exclusive;

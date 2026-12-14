@@ -714,6 +714,7 @@ where
     R: RouteWalk<P>,
     T: Track,
     P: 'a,
+    V: 'a,
 {
     let mut values = ProjectionVec::new();
     R::walk_node_ref::<_, T, _>(anchor, &(), own, &mut |keys, member, key, own, addr| {
@@ -874,7 +875,10 @@ where
 #[inline]
 pub fn finish<'t, R: MemberRoute, V>(
     values: ProjectionVec<(R::Keys, V, bool)>,
-) -> <R::Shape as Shape>::Out<'t, V> {
+) -> <R::Shape as Shape>::Out<'t, V>
+where
+    V: 't,
+{
     R::collect_walked(values)
 }
 
@@ -904,6 +908,9 @@ where
 /// The anchor itself as its only member.
 #[doc(hidden)]
 #[inline]
-pub fn single<'t, V>(value: V) -> <<Here as MemberRoute>::Shape as Shape>::Out<'t, V> {
+pub fn single<'t, V>(value: V) -> <<Here as MemberRoute>::Shape as Shape>::Out<'t, V>
+where
+    V: 't,
+{
     Here::collect([(List0, value, true)])
 }

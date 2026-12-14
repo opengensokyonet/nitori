@@ -44,7 +44,8 @@ pub use sequential::{Fire, Firing, Sequential, SequentialNeeds};
 #[doc(hidden)]
 pub use view::{Below, Here, MemberEdge, MemberKeys, MemberRoute, MemberStorage};
 pub use view::{
-    EmptyPos, Keyed, KeyedView, Members, Need, Optional, Pos, Shape, Single, SingleView, View,
+    EmptyPos, Keyed, KeyedView, Members, Need, Optional, OwnSplit, Pos, Shape, Single, SingleView,
+    View,
 };
 pub use waker::{ComponentWaker, WakerOf};
 
@@ -86,7 +87,8 @@ impl<X: 'static> Need for Ref<X> {
 /// An exclusive member need stays within that member's subtree.
 ///
 /// The keyed view keeps one member inline and can allocate for additional
-/// members. [`KeyedView::split_own`] uses the same storage for each group.
+/// members. [`KeyedView::split_own`] borrows the members where they are: it
+/// does not allocate, and both of its parts are writable.
 ///
 /// Not every combination of an `Under` with other needs is supported,
 /// whether or not they borrow exclusively. Some forms are rejected when the

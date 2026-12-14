@@ -140,7 +140,9 @@ pub trait MemberPath<A: KindFor<PartsOf<Self>>, M: KindFor<PartsOf<Self>>>: Comp
         node: NodeMut<'a, A, PartsOf<Self>>,
         own: BranchMatch<'_, A>,
         project: impl Fn(&'a mut M::Data) -> V + Copy,
-    ) -> <<Self::Route as MemberRoute>::Shape as Shape>::Out<'a, V>;
+    ) -> <<Self::Route as MemberRoute>::Shape as Shape>::Out<'a, V>
+    where
+        V: 'a;
 }
 
 /// Borrows one child store from a split node.
