@@ -45,12 +45,8 @@ impl<G: ReceiverFamily, Op: RootOperation<G>> CallSlot<G, Op> {
     /// When the call finishes, the slot is emptied and its final value is
     /// returned in `Some`. Items the operation emits are dropped. `start` is
     /// not called while a call is running, so passing `|_| None` only
-    /// advances a running call.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the operation asks for a view or offers it back: it is
-    /// always lent one, as [`Lend::Fixed`].
+    /// advances a running call. The call is lent `view` for the whole poll
+    /// ([`Lend::Fixed`]), so it never waits for a view.
     pub fn poll_with<'v>(
         self: Pin<&mut Self>,
         view: Pin<&mut G::ReceiverView<'v>>,

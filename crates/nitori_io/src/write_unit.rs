@@ -69,10 +69,12 @@ impl<V> fmt::Debug for WithPayloadView<'_, V> {
 /// them all as one unit and completes with `Ok(())`. Whoever runs it lends
 /// the same payload on every poll until it completes.
 ///
-/// A failed write reports the sink's [`Flush::Error`]. Whether the payload
-/// can be written again after a failure, or after the operation is dropped
-/// halfway, is the sink's: a sink whose unit cannot be resumed may refuse
-/// later writes.
+/// A failed write reports the sink's [`Flush::Error`]. A unit is written
+/// whole or not at all as far as the reader can tell: once a write that
+/// failed, or was dropped halfway, has put out part of its unit, every later
+/// write must fail, since a new unit after the part would be read as the
+/// rest of it. A sink may accept later writes only after a failure that put
+/// nothing out.
 pub trait WriteUnit: Flush {
     /// The operation that writes the payload lent in the view as one unit.
     type WritePayload: Operation<WithPayload<Self>, Output = Result<(), <Self as Flush>::Error>>

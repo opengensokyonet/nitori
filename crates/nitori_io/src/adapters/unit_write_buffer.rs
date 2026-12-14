@@ -65,7 +65,8 @@ pin_project_lite::pin_project! {
     /// flush finishes it before anything else; the storage does not change
     /// meanwhile. When the unit write fails, its error is returned and the
     /// storage keeps its bytes: the next write or flush writes them again as
-    /// a new unit, which `W` may refuse after a failure.
+    /// a new unit, which `W` accepts only if the failed write put nothing
+    /// out ([`WriteUnit`]).
     ///
     /// Dropping the buffer discards the bytes the storage holds: flush
     /// first to write them. A unit write still running is dropped with it,

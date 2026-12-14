@@ -51,7 +51,10 @@ where
 impl<'s, IO, G: Segmented> SegmentJoin<IO, Pin<&'s mut CallSlot<G, G::NextSegment>>> {
     /// Wrap `io`, running its moves into the next segment in the caller's
     /// pinned `slot`. A move running in the slot continues before the next
-    /// operation, so the slot must belong to the same source as `io`.
+    /// operation, so the slot must belong to the same source as `io`. A slot
+    /// of another source runs that source's move on `io`: no undefined
+    /// behavior and no panic, but the segment bounds of both sources go
+    /// wrong.
     pub const fn borrowing(io: IO, slot: Pin<&'s mut CallSlot<G, G::NextSegment>>) -> Self {
         Self { io, slot }
     }
