@@ -187,8 +187,8 @@ mod loan;
 pub use loan::{Lent, ViewLoan, ViewOperation};
 mod access;
 pub use access::{
-    Access, AccessPlan, AtHand, Lentness, OnPoll, ProvideAccess, ReceiverAccess, ReceiverSlot,
-    ReleaseView,
+    Access, AccessPlan, AtHand, DirectAccess, Lentness, OnPoll, ProvideAccess, ReceiverAccess,
+    ReceiverSlot, ReleaseView,
 };
 mod access_operation;
 pub use access_operation::{AccessMode, AccessOperation, OnAccess, OnReceiver};

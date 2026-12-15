@@ -1,7 +1,8 @@
 //! The byte values: arrays, slices and `Bytes`.
 use crate::{DecodeOn, EncodeOn, KnownLen};
-use bytes::Bytes;
-use nitori_call::ReceiverAccess;
+use alloc::vec::Vec;
+use bytes::{Bytes, BytesMut};
+use nitori_call::{DirectAccess, ReceiverAccess};
 use nitori_io::{
     Combine, Read, Write,
     calls::{
@@ -61,6 +62,58 @@ where
     type EncodingOn = impl Future<Output = Result<Self::Output, Self::Error>>;
     fn encode_on(self, sink: &'x mut S) -> Self::EncodingOn {
         async move { sink.write_all(self, ()).await }
+    }
+}
+
+/// Writes the bytes a value in memory holds, whole, with the write options
+/// `()` and returns the merged report: the same bytes its access counts as
+/// its exact remaining length.
+macro_rules! encode_bytes {
+    ($([$($g:tt)*] $ty:ty => |$this:ident| $buf:expr;)+) => {$(
+        impl<'x, S, $($g)*> EncodeOn<&'x mut S> for $ty
+        where
+            S: ReceiverAccess<Family: Write<(), Report: Combine>>,
+        {
+            type Output = <S::Family as Write<()>>::Report;
+            type Error = WriteAllError<<S::Family as Write<()>>::Error>;
+            type EncodingOn = impl Future<Output = Result<Self::Output, Self::Error>>;
+            fn encode_on(self, sink: &'x mut S) -> Self::EncodingOn {
+                let $this = self;
+                async move { sink.write_all($buf, ()).await }
+            }
+        }
+    )+};
+}
+encode_bytes! {
+    [] BytesMut => |this| this;
+    [] Vec<u8> => |this| Bytes::from(this);
+    [] &mut [u8] => |this| &*this;
+}
+// Writes the bytes from the cursor's position on.
+#[cfg(feature = "std")]
+encode_bytes! {
+    [T: AsRef<[u8]>] std::io::Cursor<T> => |this| this;
+}
+
+/// A value in memory wrapped as its own access encodes as the value does.
+impl<'x, S, V> EncodeOn<&'x mut S> for DirectAccess<V>
+where
+    V: EncodeOn<&'x mut S>,
+{
+    type Output = V::Output;
+    type Error = V::Error;
+    type Encoded = V::Encoded;
+    type EncodingOn = V::EncodingOn;
+    fn encode_on(self, sink: &'x mut S) -> Self::EncodingOn {
+        self.0.encode_on(sink)
+    }
+}
+
+/// A value in memory wrapped as its own access has the length the value has.
+impl<V: KnownLen> KnownLen for DirectAccess<V> {
+    type Length = V::Length;
+    fn known_len(&self) -> V::Length {
+        self.0.known_len()
     }
 }
 

@@ -65,6 +65,7 @@ direct_receiver!(impl [T] for alloc::collections::VecDeque<T>);
 direct_receiver!(impl [T] for std::io::Cursor<T>);
 direct_receiver!(impl ['data, T] for &'data [T]);
 direct_receiver!(impl ['data, T] for &'data mut [T]);
+direct_receiver!(impl [T, const N: usize] for [T; N]);
 direct_receiver!(impl [] for ());
 #[cfg(feature = "bytes")]
 direct_receiver!(impl [] for bytes::Bytes);

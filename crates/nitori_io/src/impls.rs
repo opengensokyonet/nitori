@@ -408,6 +408,42 @@ macro_rules! memory_len {
 }
 memory_len!(&[u8], Bytes, BytesMut, VecDeque<u8>);
 
+/// The bytes the value holds now, at once: a vector's contents, the rest of
+/// a slice that writes from its front, or an array whole. Their reads, if
+/// any, and writes move the same length.
+macro_rules! content_len {
+    ($([$($g:tt)*] $ty:ty;)+) => {$(
+        impl<$($g)*> crate::AtEnd for Direct<$ty> {
+            type RemainderError = !;
+
+            fn poll_at_end<'v>(
+                host: Pin<&mut Self::ReceiverView<'v>>,
+                _: &mut Context<'_>,
+            ) -> Poll<Result<bool, !>>
+            where Self: 'v {
+                Poll::Ready(Ok(host.get_pin_mut().is_empty()))
+            }
+        }
+
+        impl<$($g)*> crate::ExactLen for Direct<$ty> {
+            type Length = usize;
+
+            fn poll_remaining_len<'v>(
+                host: Pin<&mut Self::ReceiverView<'v>>,
+                _: &mut Context<'_>,
+            ) -> Poll<Result<usize, !>>
+            where Self: 'v {
+                Poll::Ready(Ok(host.get_pin_mut().len()))
+            }
+        }
+    )+};
+}
+content_len! {
+    [] Vec<u8>;
+    [] &mut [u8];
+    [const N: usize] [u8; N];
+}
+
 #[cfg(feature = "std")]
 mod cursor_length {
     use super::*;

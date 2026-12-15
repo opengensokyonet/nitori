@@ -1,12 +1,12 @@
 //! Access to the view a call lends for the current poll.
-use crate::{ReceiverFamily, ViewOperation, loan::RawViewLoan};
+use crate::{Direct, DirectView, ReceiverFamily, ViewOperation, loan::RawViewLoan};
 use alloc::{boxed::Box, vec::Vec};
 use core::{
     cell::Cell,
     fmt,
     future::Future,
     marker::PhantomData,
-    pin::Pin,
+    pin::{Pin, pin},
     ptr,
     task::{Context, Poll, Waker},
 };
@@ -95,14 +95,14 @@ impl<F: ReceiverFamily> ViewCell<F> {
         }
     }
     fn release_point(&self) -> ReleasePoint<'_> {
-        ReleasePoint(Offer {
+        ReleasePoint(Some(Offer {
             lent: self.view.get().is_some(),
             releasable: self.releasable.get(),
             kept: self.kept.get(),
             release: &self.release,
             branches: &self.branches,
             root: self.root.get(),
-        })
+        }))
     }
 }
 
@@ -205,8 +205,9 @@ impl ViewRequest<'_> {
     }
 }
 
-/// Where an operation offers back the view of the current poll.
-pub struct ReleasePoint<'a>(Offer<'a>);
+/// Where an operation offers back the view of the current poll: `None`
+/// for a view that no call lends, which has nothing to offer back.
+pub struct ReleasePoint<'a>(Option<Offer<'a>>);
 /// The state of a slot's cell that answers a release point.
 struct Offer<'a> {
     lent: bool,
@@ -223,7 +224,9 @@ impl ReleasePoint<'_> {
     /// executor between the call and this point is woken before the call
     /// is polled with the answer.
     fn poll(self, offered: &mut bool, cx: &mut Context<'_>) -> Poll<()> {
-        let offer = self.0;
+        let Some(offer) = self.0 else {
+            return Poll::Ready(());
+        };
         if !offer.lent || !offer.releasable || (*offered && offer.kept) {
             return Poll::Ready(());
         }
@@ -374,6 +377,79 @@ impl<'a, A: RawAccess> AccessPlan<'a> for RawPlan<'a, A> {
 
     fn release(self) -> ReleasePoint<'a> {
         self.0.raw_release()
+    }
+}
+
+/// The plan of a value that is its own view: no call lends it, so it is
+/// always at hand and has nothing to offer back.
+pub(crate) struct ValuePlan<'a, T>(&'a mut T);
+
+impl<T: Unpin> PlanSealed for ValuePlan<'_, T> {}
+
+impl<'a, T: Unpin> AccessPlan<'a> for ValuePlan<'a, T> {
+    type Family = Direct<T>;
+    type Lentness = AtHand;
+
+    fn visit<V: ViewVisitor<Direct<T>>>(self, visitor: V) -> V::Output {
+        visitor.run(pin!(DirectView(Pin::new(self.0))))
+    }
+
+    fn release(self) -> ReleasePoint<'a> {
+        ReleasePoint(None)
+    }
+}
+
+/// The access of a value that is its own view: the receiver wrapped in it
+/// is of the [`Direct`] family, and its view is always at hand.
+///
+/// A byte slice, a `Vec<u8>`, `Bytes` or a `Cursor` is a receiver, so a
+/// call can run on it. `DirectAccess` makes one an access as well, with no
+/// call: the operations of the capabilities the value has (`remaining_len`,
+/// `read_array`, `write_all`, and the like) run on the wrapper, and the
+/// view they find is the wrapped value itself, always at hand and with
+/// nothing to offer back.
+///
+/// The value itself is not an access, because it is already a receiver.
+/// If it were both, an operation generic over how its IO is taken
+/// ([`AccessMode`](crate::AccessMode): [`OnAccess`](crate::OnAccess) or
+/// [`OnReceiver`](crate::OnReceiver)) could not infer which, and the caller
+/// would have to name it. The wrapper keeps the two apart: the value is a
+/// receiver, `DirectAccess(value)` is an access, and the modes are inferred
+/// from which one is passed.
+///
+/// ```
+/// use bytes::Bytes;
+/// use nitori_call::DirectAccess;
+/// use nitori_io::{calls::ReadArrayExt as _, prelude::*};
+/// # use std::{future::Future, pin::pin, task::{Context, Poll, Waker}};
+/// # fn ready<T>(future: impl Future<Output = T>) -> T {
+/// #     match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+/// #         Poll::Ready(value) => value,
+/// #         Poll::Pending => panic!("pending"),
+/// #     }
+/// # }
+/// let mut payload = DirectAccess(Bytes::from_static(b"abc"));
+/// assert_eq!(ready(payload.remaining_len()), Ok(3));
+/// assert_eq!(ready(payload.read_array::<1>()).unwrap().value, *b"a");
+/// assert_eq!(ready(payload.remaining_len()), Ok(2));
+/// assert_eq!(payload.into_inner(), b"bc".as_slice());
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct DirectAccess<T>(pub T);
+
+impl<T> DirectAccess<T> {
+    /// The wrapped value, with what was read or written through the access.
+    pub fn into_inner(self) -> T {
+        self.0
+    }
+}
+
+impl<T: Unpin> ProvideAccess for DirectAccess<T> {
+    type AccessFamily = Direct<T>;
+    type Lentness = AtHand;
+
+    fn access_plan<'a>(&'a mut self) -> impl AccessPlan<'a, Family = Direct<T>, Lentness = AtHand> {
+        ValuePlan(&mut self.0)
     }
 }
 

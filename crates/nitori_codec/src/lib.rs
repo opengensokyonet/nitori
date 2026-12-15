@@ -3,6 +3,10 @@
 #![feature(impl_trait_in_assoc_type, associated_type_defaults)]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+#[cfg(all(feature = "std", not(test)))]
+extern crate std;
+
 use core::future::Future;
 use nitori_call::{AccessMode, OnAccess, ReceiverAccess};
 use staged::AttachIo;
