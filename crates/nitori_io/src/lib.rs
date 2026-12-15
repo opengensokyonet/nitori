@@ -56,7 +56,7 @@ pub mod __private {
 pub mod bridge;
 mod impls;
 mod length;
-pub use length::{Infinite, Min};
+pub use length::{Infinite, KnownLen, Min};
 
 pub mod calls;
 pub mod error;

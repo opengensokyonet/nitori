@@ -226,6 +226,15 @@ the next byte is available or the source has ended. A QUIC stream can
 answer before the peer sends FIN, while its exact remaining length is
 still unknown. Inside an operation, `at_end()` awaits `poll_at_end`.
 
+## Known encoded length
+
+`KnownLen` gives the encoded byte count of a value without waiting.
+A `DirectAccess<T>` makes it available through `remaining_len()` when
+`T: Unpin + KnownLen` and `T::Length: From<u8> + PartialEq`.
+The query keeps the value's length type and cannot fail. The access
+answers `at_end()` by comparing the count to zero. Neither query needs
+a read capability.
+
 ## Exact remaining length
 
 `ExactLen` extends `AtEnd` and reports the exact byte length from the

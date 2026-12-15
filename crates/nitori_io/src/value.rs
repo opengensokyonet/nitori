@@ -1,4 +1,5 @@
 //! A value with the metadata or write options of its bytes.
+use crate::KnownLen;
 
 /// A value with the attributes of its bytes.
 ///
@@ -14,4 +15,12 @@ pub struct Value<V, M> {
     /// The metadata of its bytes when read, or their write options when
     /// written.
     pub metadata: M,
+}
+
+/// The value's encoded length, known at once when the value knows it.
+impl<V: KnownLen, M> KnownLen for Value<V, M> {
+    type Length = V::Length;
+    fn known_len(&self) -> V::Length {
+        self.value.known_len()
+    }
 }

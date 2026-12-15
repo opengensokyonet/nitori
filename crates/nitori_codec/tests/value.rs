@@ -15,7 +15,7 @@ use nitori_codec::{
     staged::{KeepsIo, MapIo},
 };
 use nitori_io::{
-    Combine, ExactLen, Read, ReadChunk, ReadSegment, Value, Write,
+    Combine, ExactLen, KnownLen as _, Read, ReadChunk, ReadSegment, Value, Write,
     adapters::{Limited, ReadLimit},
     calls::ReadArrayError,
     prelude::*,

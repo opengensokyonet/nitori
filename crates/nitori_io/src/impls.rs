@@ -1,7 +1,7 @@
 //! In-memory hosts and transparent pointer forwarding.
 use crate::{
-    ChunkSegment, Filled, LentBuffer, LentOutcome, LentSegment, Read, ReadChunk, ReadSegment, Skip,
-    VecSpareCapacity, Write, WriteLent, WriteSegment,
+    ChunkSegment, Filled, KnownLen, LentBuffer, LentOutcome, LentSegment, Read, ReadChunk,
+    ReadSegment, Skip, VecSpareCapacity, Write, WriteLent, WriteSegment,
 };
 use alloc::{collections::VecDeque, vec::Vec};
 use bytes::{Buf, BufMut, Bytes, BytesMut};
@@ -10,7 +10,7 @@ use core::{
     pin::Pin,
     task::{Context, Poll},
 };
-use nitori_call::Direct;
+use nitori_call::{Direct, DirectAccess};
 #[cfg(feature = "std")]
 use std::io::Cursor;
 
@@ -406,7 +406,7 @@ macro_rules! memory_len {
         }
     )*};
 }
-memory_len!(&[u8], Bytes, BytesMut, VecDeque<u8>);
+memory_len!(BytesMut, VecDeque<u8>);
 
 /// The bytes the value holds now, at once: a vector's contents, the rest of
 /// a slice that writes from its front, or an array whole. Their reads, if
@@ -441,7 +441,6 @@ macro_rules! content_len {
 content_len! {
     [] Vec<u8>;
     [] &mut [u8];
-    [const N: usize] [u8; N];
 }
 
 #[cfg(feature = "std")]
@@ -474,4 +473,58 @@ mod cursor_length {
     impl StableBytes for BytesMut {}
     impl<T: StableBytes + ?Sized> StableBytes for &T {}
     impl<T: StableBytes + ?Sized> StableBytes for &mut T {}
+}
+
+/// A value in memory wrapped as its own access has the length the value has.
+impl<V: KnownLen> KnownLen for DirectAccess<V> {
+    type Length = V::Length;
+    fn known_len(&self) -> V::Length {
+        self.0.known_len()
+    }
+}
+
+/// Byte values in memory know their length at once.
+macro_rules! known_len {
+    ($([$($g:tt)*] $ty:ty => |$this:ident| $len:expr;)+) => {$(
+        impl<$($g)*> KnownLen for $ty {
+            type Length = usize;
+            fn known_len(&self) -> usize {
+                let $this = self;
+                $len
+            }
+        }
+    )+};
+}
+known_len! {
+    [const N: usize] [u8; N] => |_this| N;
+    [] &[u8] => |this| this.len();
+    [] Bytes => |this| this.len();
+}
+
+// A direct view borrows the value at its current position. In particular,
+// the known length of a byte slice shrinks as the reader advances it.
+impl<T: KnownLen<Length: From<u8> + PartialEq>> crate::AtEnd for Direct<T> {
+    type RemainderError = !;
+    fn poll_at_end<'v>(
+        host: Pin<&mut Self::ReceiverView<'v>>,
+        _: &mut Context<'_>,
+    ) -> Poll<Result<bool, !>>
+    where
+        Self: 'v,
+    {
+        Poll::Ready(Ok(host.get_pin_mut().known_len() == T::Length::from(0)))
+    }
+}
+
+impl<T: KnownLen<Length: From<u8> + PartialEq>> crate::ExactLen for Direct<T> {
+    type Length = T::Length;
+    fn poll_remaining_len<'v>(
+        host: Pin<&mut Self::ReceiverView<'v>>,
+        _: &mut Context<'_>,
+    ) -> Poll<Result<Self::Length, !>>
+    where
+        Self: 'v,
+    {
+        Poll::Ready(Ok(host.get_pin_mut().known_len()))
+    }
 }

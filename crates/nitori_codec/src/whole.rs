@@ -59,7 +59,7 @@
 //! Between two `Whole` values the resource is in line, so a structure whose
 //! fields are each `Whole` can stop between them; one that must not is
 //! itself `Whole`.
-use crate::{DecodeFrom, DecodeOn, EncodeInto, EncodeOn, KnownLen};
+use crate::{DecodeFrom, DecodeOn, EncodeInto, EncodeOn};
 use core::{
     future::{Future, poll_fn},
     marker::PhantomData,
@@ -71,7 +71,7 @@ use nitori_call::{
     ViewOperation, ViewProjection, project_access,
 };
 use nitori_io::{
-    LentOutcome, Min, Skip,
+    KnownLen, LentOutcome, Min, Skip,
     adapters::{
         Chunked, Limited, Merging, OptionsMapping, ReadChunkSkip, ReadSkip, Skippable, WriteLimited,
     },

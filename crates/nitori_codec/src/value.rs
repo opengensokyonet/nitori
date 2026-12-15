@@ -1,6 +1,6 @@
 //! Values with the merged metadata of their bytes when read, or the write
 //! options of their bytes when written.
-use crate::{DecodeFrom, DecodeOn, EncodeInto, EncodeOn, KnownLen};
+use crate::{DecodeFrom, DecodeOn, EncodeInto, EncodeOn};
 use nitori_call::ReceiverAccess;
 use nitori_io::{
     Combine, Read, Value, Write,
@@ -66,13 +66,5 @@ where
                 .encode_into(MappedOptions::new(sink, FixedOptions(metadata)))
                 .await
         }
-    }
-}
-
-/// The value's encoded length, known at once when the value knows it.
-impl<V: KnownLen, M> KnownLen for Value<V, M> {
-    type Length = V::Length;
-    fn known_len(&self) -> V::Length {
-        self.value.known_len()
     }
 }

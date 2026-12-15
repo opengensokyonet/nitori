@@ -160,27 +160,6 @@ pub trait EncodeInto<S, How: AccessMode = OnAccess> {
     fn __framework(_: entry::Framework);
 }
 
-/// The number of bytes a value encodes to, known at once: what a value in
-/// memory, such as a byte array or a literal, tells without waiting.
-///
-/// A value that wraps a source, such as [`payload::Chunks`], does not
-/// implement it: its length is the source's exact remaining length, which
-/// can wait and can fail, and the wrapper tells it through the access it
-/// provides ([`ExactLen`](nitori_io::ExactLen)). A constructor that needs a
-/// length comes in a pair: the synchronous one under the plain name takes a
-/// `KnownLen` value, the one suffixed `_async` takes an access whose family
-/// implements [`ExactLen`](nitori_io::ExactLen) and waits for its
-/// remaining length.
-pub trait KnownLen {
-    /// The type of the length: `usize` for a value in memory, a wider type
-    /// where a length can exceed `usize`, such as `u64` for QUIC lengths on
-    /// a 32-bit target. A value made of fields chooses its own and widens
-    /// the fields' lengths into it with [`Widen`].
-    type Length;
-    /// Return the encoded byte length.
-    fn known_len(&self) -> Self::Length;
-}
-
 /// Convert a length into a wider integer type without losing its value,
 /// to add the lengths of fields of different types.
 ///

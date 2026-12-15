@@ -10,7 +10,7 @@ use core::{
 use nitori_call::{ReceiverAccess, call};
 use nitori_codec::prelude::*;
 use nitori_io::{
-    Combine, Read, Write, WriteSegment,
+    Combine, KnownLen, Read, Write, WriteSegment,
     adapters::WriteLimit,
     calls::{ReadArrayError, WriteAllError, WriteArrayError},
 };

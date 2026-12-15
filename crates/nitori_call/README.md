@@ -588,6 +588,12 @@ the view is at hand (`AtHand`) or lent on demand (`OnPoll`). The framework
 gives `LentAccess` to types that provide `AtHand` plans. A wrapper can
 expose its adapted access while keeping its parent and state private.
 
+An entry that consumes its input can take `P: IntoReceiverAccess` and
+require the capabilities it uses on the family of `P::Access`. Calling
+`into_receiver_access()` returns an existing access unchanged. For a byte
+slice, it returns a `DirectAccess` that borrows the slice in place on
+each visit. The slice itself remains a receiver.
+
 Hand-written leaf operations call `poll_access`, which lends the current view
 to a callback:
 

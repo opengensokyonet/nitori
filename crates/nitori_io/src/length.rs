@@ -1,4 +1,4 @@
-//! Arithmetic used when bounding one byte length by another.
+//! Known byte lengths and arithmetic for bounding one length by another.
 
 /// A source that never reaches normal EOF, or a budget with no upper bound.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -49,4 +49,19 @@ impl Min for Infinite {
     fn min(self, _: Self) -> Self {
         self
     }
+}
+
+/// The byte length of the encoding of a value, known without waiting.
+///
+/// The length must match the bytes the value would write in its current
+/// state. When the length can be compared to zero (`From<u8> + PartialEq`),
+/// [`Direct<T>`](nitori_call::Direct) uses it for both [`AtEnd`](crate::AtEnd)
+/// and [`ExactLen`](crate::ExactLen). A source whose length can require a
+/// wait or fail reports it through `ExactLen` on its own family.
+pub trait KnownLen {
+    /// The byte count type, such as `usize` for a byte array or `u64` for a
+    /// format whose lengths can exceed `usize` on a 32-bit target.
+    type Length;
+    /// Return the encoded byte count without consuming the value.
+    fn known_len(&self) -> Self::Length;
 }

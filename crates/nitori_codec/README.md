@@ -339,7 +339,7 @@ assert_eq!(output.into_parts().io, b"\x01\x00\x05");
 
 ## Encoded length
 
-`KnownLen` reports the byte length of a value at once, as its associated
+`nitori_io::KnownLen` reports the byte length of a value at once, as its associated
 type `Length`. Byte arrays, byte slices and `Bytes` use `usize`.
 `Value<V, M>` and `Whole<T>` use their inner value's length and implement
 `KnownLen` when it does.
@@ -356,6 +356,12 @@ such as `new` or `raw` for the synchronous constructor taking a
 access whose family implements `ExactLen`; it waits for the access's
 `remaining_len`.
 
+An entry that accepts both sources wrapped as payloads and values in
+memory can take `P: nitori_call::IntoReceiverAccess`. Convert the input once
+with `into_receiver_access()`, then ask that access for its length and
+encode it. A byte slice becomes a `DirectAccess`. A `Chunks` payload is
+already an access and keeps its source's length query and error type.
+
 For a composite value, choose a length type that covers the format's range
 and use `Widen` to convert field lengths into it without losing bits.
 For example, `usize` field lengths can widen to `u64` on a 32-bit target
@@ -364,7 +370,8 @@ lengths with saturation so the enclosing constructor can reject a result
 above its format's limit.
 
 ```rust
-use nitori_codec::{KnownLen, Widen};
+use nitori_codec::Widen;
+use nitori_io::KnownLen;
 
 let value = b"abc".as_slice();
 let len: u64 = Widen::widen(value.known_len());

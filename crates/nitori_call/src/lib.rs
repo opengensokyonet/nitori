@@ -190,6 +190,8 @@ pub use access::{
     Access, AccessPlan, AtHand, DirectAccess, Lentness, OnPoll, ProvideAccess, ReceiverAccess,
     ReceiverSlot, ReleaseView,
 };
+mod into_access;
+pub use into_access::IntoReceiverAccess;
 mod access_operation;
 pub use access_operation::{AccessMode, AccessOperation, OnAccess, OnReceiver};
 mod lent;

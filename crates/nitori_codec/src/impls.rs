@@ -1,5 +1,5 @@
 //! The byte values: arrays, slices and `Bytes`.
-use crate::{DecodeOn, EncodeOn, KnownLen};
+use crate::{DecodeOn, EncodeOn};
 use alloc::vec::Vec;
 use bytes::{Bytes, BytesMut};
 use nitori_call::{DirectAccess, ReceiverAccess};
@@ -107,30 +107,4 @@ where
     fn encode_on(self, sink: &'x mut S) -> Self::EncodingOn {
         self.0.encode_on(sink)
     }
-}
-
-/// A value in memory wrapped as its own access has the length the value has.
-impl<V: KnownLen> KnownLen for DirectAccess<V> {
-    type Length = V::Length;
-    fn known_len(&self) -> V::Length {
-        self.0.known_len()
-    }
-}
-
-/// Byte values in memory know their length at once.
-macro_rules! known_len {
-    ($([$($g:tt)*] $ty:ty => |$this:ident| $len:expr;)+) => {$(
-        impl<$($g)*> KnownLen for $ty {
-            type Length = usize;
-            fn known_len(&self) -> usize {
-                let $this = self;
-                $len
-            }
-        }
-    )+};
-}
-known_len! {
-    [const N: usize] [u8; N] => |_this| N;
-    [] &[u8] => |this| this.len();
-    [] Bytes => |this| this.len();
 }

@@ -54,13 +54,13 @@ use nitori_io::{
 /// reach the sink without being copied.
 ///
 /// Ask the payload length through the access it provides ([`Measurable`]);
-/// it is not a [`KnownLen`](crate::KnownLen) value.
+/// it is not a [`KnownLen`](nitori_io::KnownLen) value.
 ///
 /// ```compile_fail,E0277
 /// use core::num::NonZeroUsize;
 /// use nitori_call::ReceiverAccess;
-/// use nitori_codec::{KnownLen, payload::Chunks};
-/// use nitori_io::{ExactLen, ExactLenExt as _};
+/// use nitori_codec::payload::Chunks;
+/// use nitori_io::{ExactLen, ExactLenExt as _, KnownLen};
 ///
 /// fn require_known(_: &impl KnownLen) {}
 /// fn check<A: ReceiverAccess<Family: ExactLen>>(source: A) {
@@ -84,13 +84,13 @@ pub struct Chunks<A> {
 /// ([`AtEnd`]) without consuming bytes.
 ///
 /// Ask the payload length through the access it provides ([`Measurable`]);
-/// it is not a [`KnownLen`](crate::KnownLen) value.
+/// it is not a [`KnownLen`](nitori_io::KnownLen) value.
 ///
 /// ```compile_fail,E0277
 /// use core::num::NonZeroUsize;
 /// use nitori_call::ReceiverAccess;
-/// use nitori_codec::{KnownLen, payload::Fill};
-/// use nitori_io::{ExactLen, ExactLenExt as _};
+/// use nitori_codec::payload::Fill;
+/// use nitori_io::{ExactLen, ExactLenExt as _, KnownLen};
 ///
 /// fn require_known(_: &impl KnownLen) {}
 /// fn check<A: ReceiverAccess<Family: ExactLen>>(source: A) {
@@ -112,12 +112,12 @@ pub struct Fill<A> {
 /// out chunks. An empty buffer fails with no progress possible.
 ///
 /// Ask the payload length through the access it provides ([`Measurable`]);
-/// it is not a [`KnownLen`](crate::KnownLen) value.
+/// it is not a [`KnownLen`](nitori_io::KnownLen) value.
 ///
 /// ```compile_fail,E0277
 /// use nitori_call::ReceiverAccess;
-/// use nitori_codec::{KnownLen, payload::Buffered};
-/// use nitori_io::{ExactLen, ExactLenExt as _};
+/// use nitori_codec::payload::Buffered;
+/// use nitori_io::{ExactLen, ExactLenExt as _, KnownLen};
 ///
 /// fn require_known(_: &impl KnownLen) {}
 /// fn check<A: ReceiverAccess<Family: ExactLen>>(source: A) {

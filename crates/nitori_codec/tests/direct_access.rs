@@ -1,11 +1,11 @@
 //! A payload taken through one entry, as a protocol writer that frames it
 //! does: the length from the access the payload provides, then the payload
-//! encoded into the sink. A byte value in memory is wrapped as its own access
-//! ([`DirectAccess`]); a source is wrapped first ([`Chunks`]).
+//! encoded into the sink. The entry converts byte values to [`DirectAccess`]
+//! and uses accesses such as [`Chunks`] unchanged.
 #![feature(impl_trait_in_assoc_type)]
 use bytes::{Bytes, BytesMut};
 use core::num::NonZeroUsize;
-use nitori_call::{DirectAccess, ProvideAccess, ReceiverAccess, call};
+use nitori_call::{DirectAccess, IntoReceiverAccess, ProvideAccess, ReceiverAccess, call};
 use nitori_codec::{EncodeInto, payload::Chunks};
 use nitori_io::{
     AtEnd, AtEndExt as _, ExactLen, ExactLenExt as _, ReadChunk, Write, calls::ReadArrayExt as _,
@@ -19,10 +19,12 @@ fn send<T: Future + Send>(future: T) -> T::Output {
 
 /// The one entry: ask the payload's exact remaining length through the
 /// access it provides, then encode it into `sink`.
-async fn single_entry<P, S>(mut payload: P, sink: S) -> usize
+async fn single_entry<P, S>(payload: P, sink: S) -> usize
 where
-    P: ProvideAccess<AccessFamily: ExactLen<Length = usize>> + EncodeInto<S>,
+    P: IntoReceiverAccess,
+    P::Access: ReceiverAccess<Family: ExactLen<Length = usize>> + EncodeInto<S>,
 {
+    let mut payload = payload.into_receiver_access();
     let Ok(length) = payload.remaining_len().await else {
         panic!("the payload cannot tell its length");
     };
@@ -40,13 +42,13 @@ async fn each_value<F: Write<(), Report = (), Error = !>>(
     let mut cursor = Cursor::new(&b"xcursor"[..]);
     cursor.set_position(1);
     vec![
-        single_entry(DirectAccess(Bytes::from_static(b"bytes")), &mut *io).await,
-        single_entry(DirectAccess(&b"slice"[..]), &mut *io).await,
-        single_entry(DirectAccess(*b"array"), &mut *io).await,
-        single_entry(DirectAccess(BytesMut::from(&b"bytesmut"[..])), &mut *io).await,
-        single_entry(DirectAccess(b"vec".to_vec()), &mut *io).await,
-        single_entry(DirectAccess(&mut slice[..]), &mut *io).await,
-        single_entry(DirectAccess(cursor), &mut *io).await,
+        single_entry(Bytes::from_static(b"bytes"), &mut *io).await,
+        single_entry(&b"slice"[..], &mut *io).await,
+        single_entry(*b"array", &mut *io).await,
+        single_entry(BytesMut::from(&b"bytesmut"[..]), &mut *io).await,
+        single_entry(b"vec".to_vec(), &mut *io).await,
+        single_entry(&mut slice[..], &mut *io).await,
+        single_entry(cursor, &mut *io).await,
     ]
 }
 
@@ -124,7 +126,20 @@ fn an_empty_array_is_at_its_end() {
 
 #[test]
 fn the_wrapper_has_the_known_length_of_its_value() {
-    use nitori_codec::KnownLen as _;
+    use nitori_io::KnownLen as _;
     assert_eq!(DirectAccess(*b"ab").known_len(), 2);
     assert_eq!(DirectAccess(Bytes::from_static(b"abc")).known_len(), 3);
+}
+
+#[test]
+fn direct_access_is_empty_iff_the_encoding_is_empty() {
+    let mut empty = DirectAccess(&b""[..]);
+    assert_eq!(send(empty.at_end()), Ok(true));
+    assert_eq!(send(empty.remaining_len()), Ok(0));
+    let mut output = DirectAccess(Vec::new());
+    let mut full = DirectAccess(*b"xyz");
+    assert_eq!(send(full.at_end()), Ok(false));
+    assert_eq!(send(full.remaining_len()), Ok(3));
+    assert_eq!(send(single_entry(full, &mut output)), 3);
+    assert_eq!(output.into_inner(), b"xyz");
 }
