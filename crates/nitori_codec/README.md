@@ -339,18 +339,22 @@ assert_eq!(output.into_parts().io, b"\x01\x00\x05");
 
 ## Encoded length
 
-`EncodedLen` reports the byte length as its associated type `Length`.
-Its future, the associated type `Measuring`, can wait for a source to learn
-its final size or return an error if the source cannot tell. `KnownLen`
-extends `EncodedLen<LengthError = !>` and reports the same length
-synchronously. Byte arrays, byte slices and `Bytes` use `usize` and
-implement both traits. `Value<V, M>` uses its inner value's length and
-implements the length traits available on `V`.
+`KnownLen` reports the byte length of a value at once, as its associated
+type `Length`. Byte arrays, byte slices and `Bytes` use `usize`.
+`Value<V, M>` and `Whole<T>` use their inner value's length and implement
+`KnownLen` when it does.
+
+A length that can wait or fail is the exact remaining length of a source,
+`nitori_io::ExactLen`, asked through an access: a source can wait to learn
+its final size, or return an error when it cannot tell. A value that
+writes a source out, such as `payload::Chunks`, tells it through the
+access it provides (see below); it does not implement `KnownLen`.
 
 When a pair of constructors needs an encoded length, use the plain name
 such as `new` or `raw` for the synchronous constructor taking a
 `KnownLen` value. Use the `_async` suffix for the constructor taking an
-`EncodedLen` value.
+access whose family implements `ExactLen`; it waits for the access's
+`remaining_len`.
 
 For a composite value, choose a length type that covers the format's range
 and use `Widen` to convert field lengths into it without losing bits.
@@ -389,11 +393,14 @@ other options in `MappedOptions` with a `MapOptions` mapping or `FixedOptions`. 
 copy's total: the count,
 the merged metadata of what it read and the merged report of what the sink
 accepted. Bound the source to the bytes it is to contribute, such as with
-`ReadLimit`. A wrapper over a source with `ExactLen` implements
-`EncodedLen` using the source's own length type and `RemainderError`.
-Query these wrappers through `EncodedLen`, even when the source is in
-memory. Choose an explicit wrapper to encode a bare source using the
-capabilities of the source and sink.
+`ReadLimit`. Each wrapper also provides an access to its source, of the
+family `payload::Measurable`, that tells only the source's end (`AtEnd`)
+and exact remaining length (`ExactLen`), in the source's own length type
+and with its `RemainderError`; asking consumes no bytes. The access reads
+nothing, so a wrapper is not a source. Ask a wrapper its length through
+`remaining_len`, even when the source is in memory. Choose an explicit
+wrapper to encode a bare source using the capabilities of the source and
+sink.
 
 ```compile_fail,E0277
 #![feature(impl_trait_in_assoc_type)]

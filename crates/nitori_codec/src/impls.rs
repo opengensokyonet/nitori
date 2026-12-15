@@ -1,5 +1,5 @@
 //! The byte values: arrays, slices and `Bytes`.
-use crate::{DecodeOn, EncodeOn, EncodedLen, KnownLen};
+use crate::{DecodeOn, EncodeOn, KnownLen};
 use bytes::Bytes;
 use nitori_call::ReceiverAccess;
 use nitori_io::{
@@ -67,18 +67,8 @@ where
 /// Byte values in memory know their length at once.
 macro_rules! known_len {
     ($([$($g:tt)*] $ty:ty => |$this:ident| $len:expr;)+) => {$(
-        impl<$($g)*> EncodedLen for $ty {
-            type Length = usize;
-            type LengthError = !;
-            type Measuring<'a>
-                = core::future::Ready<Result<usize, !>>
-            where
-                Self: 'a;
-            fn encoded_len(&mut self) -> Self::Measuring<'_> {
-                core::future::ready(Ok(self.known_len()))
-            }
-        }
         impl<$($g)*> KnownLen for $ty {
+            type Length = usize;
             fn known_len(&self) -> usize {
                 let $this = self;
                 $len

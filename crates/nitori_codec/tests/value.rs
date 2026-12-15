@@ -305,13 +305,11 @@ fn a_value_without_write_options_encodes_into_memory() {
         })
         .unwrap();
     assert_eq!(output, b"abc");
-    let mut value = Value {
+    let value = Value {
         value: *b"abcd",
         metadata: ZeroRtt(false),
     };
-    let Ok(length) = nitori_call::__private::run_sync(value.encoded_len());
-    assert_eq!(length, 4);
-    assert_eq!(value.known_len(), length);
+    assert_eq!(value.known_len(), 4);
 }
 
 #[call(sync)]
@@ -332,7 +330,7 @@ where
         source: &mut frame.payload,
         chunk_maximum: NonZeroUsize::MIN,
     };
-    let Ok(length) = payload.encoded_len().await else {
+    let Ok(length) = payload.remaining_len().await else {
         panic!("a payload knows its length");
     };
     sink.encode(frame.kind).await.unwrap();

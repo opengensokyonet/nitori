@@ -14,7 +14,8 @@ use nitori_codec::{
     prelude::*,
 };
 use nitori_io::{
-    AtEnd, Combine, ExactLen, Read, ReadChunk, ReadSegment, Write, WriteLent,
+    AtEnd, AtEndExt as _, Combine, ExactLen, ExactLenExt as _, Read, ReadChunk, ReadSegment, Write,
+    WriteLent,
     adapters::{FixedOptions, MappedOptions, ReadLimit},
     calls::{CopyBufferedError, CopyTotal},
 };
@@ -103,8 +104,40 @@ where
         source: ReadLimit::new(&mut *source, 4u8),
         chunk_maximum: nz(8),
     };
-    assert_eq!(payload.encoded_len().await.unwrap(), 4);
+    assert_eq!(payload.remaining_len().await.unwrap(), 4);
     sink.encode(payload).await.unwrap().count
+}
+
+#[call(sync)]
+async fn ask_then_write<F, G>(
+    source: &mut impl ReceiverAccess<Family = F>,
+    sink: &mut impl ReceiverAccess<Family = G>,
+) -> (usize, usize, bool, u64)
+where
+    F: ReadChunk<Metadata = (), Error = !> + ExactLen<Length = usize, RemainderError = !>,
+    G: Write<(), Report = (), Error = !>,
+{
+    let Ok(source_len) = source.remaining_len().await;
+    let mut payload = Chunks {
+        source: &mut *source,
+        chunk_maximum: nz(2),
+    };
+    let Ok(payload_len) = payload.remaining_len().await;
+    let Ok(at_end) = payload.at_end().await;
+    let count = sink.encode(payload).await.unwrap().count;
+    (source_len, payload_len, at_end, count)
+}
+
+#[test]
+fn a_payload_tells_the_source_length_without_consuming_bytes() {
+    let mut source = &b"abcde"[..];
+    let mut output = Vec::new();
+    assert_eq!(
+        (&mut source, &mut output).sync_ask_then_write_unpin(),
+        (5, 5, false, 5)
+    );
+    assert_eq!(output, b"abcde");
+    assert!(source.is_empty());
 }
 
 #[test]
@@ -273,7 +306,7 @@ async fn chunks_len<F: ExactLen>(
         source,
         chunk_maximum: nz(1),
     }
-    .encoded_len()
+    .remaining_len()
     .await
 }
 
@@ -285,7 +318,7 @@ async fn fill_len<F: ExactLen>(
         source,
         chunk_maximum: nz(1),
     }
-    .encoded_len()
+    .remaining_len()
     .await
 }
 
@@ -341,7 +374,7 @@ async fn buffered_len<F: ExactLen<Length = usize, RemainderError = !>>(
         source,
         buffer: [0u8; 1],
     }
-    .encoded_len()
+    .remaining_len()
     .await
 }
 

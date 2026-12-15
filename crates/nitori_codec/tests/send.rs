@@ -11,9 +11,9 @@ use core::{
     task::{Context, Poll},
 };
 use nitori_call::{AccessPlan, ProvideAccess, ReceiverAccess, call};
-use nitori_codec::prelude::*;
+use nitori_codec::{payload::Chunks, prelude::*};
 use nitori_io::{
-    Combine, Read, ReadSegment, Value, Write, WriteSegment,
+    Combine, ExactLen, ExactLenExt as _, Read, ReadSegment, Value, Write, WriteSegment,
     adapters::{Limited, ReadLimit},
     calls::ReadArrayError,
 };
@@ -218,6 +218,41 @@ fn encoding_into_a_borrowed_sink_is_send() {
     let mut io = Vec::new();
     send(io.encode_bytes_unpin());
     assert_eq!(io, b"xyabcdabcd");
+}
+
+async fn payload_len_through<I: ReceiverAccess<Family: ExactLen<RemainderError = !>>>(
+    io: &mut I,
+) -> <I::Family as ExactLen>::Length {
+    let Ok(length) = Chunks {
+        source: io,
+        chunk_maximum: NonZeroUsize::MIN,
+    }
+    .remaining_len()
+    .await;
+    length
+}
+
+#[call]
+async fn payload_lengths<F: ExactLen<Length = usize, RemainderError = !>>(
+    io: &mut impl ReceiverAccess<Family = F>,
+) -> (usize, usize, usize) {
+    let Ok(direct) = Chunks {
+        source: &mut *io,
+        chunk_maximum: NonZeroUsize::MIN,
+    }
+    .remaining_len()
+    .await;
+    (
+        direct,
+        payload_len_through(io).await,
+        payload_len_through(&mut &mut *io).await,
+    )
+}
+
+#[test]
+fn a_payload_length_through_a_generic_access_is_send() {
+    let mut io = &b"abc"[..];
+    assert_eq!(send(io.payload_lengths_unpin()), (3, 3, 3));
 }
 
 /// How urgently a segment is to be sent.

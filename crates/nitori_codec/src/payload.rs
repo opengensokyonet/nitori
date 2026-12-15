@@ -14,9 +14,14 @@
 //!
 //! Each wrapper copies until the source ends, so bound the source to the
 //! bytes it is to contribute first, such as with
-//! [`ReadLimit`](nitori_io::adapters::ReadLimit); [`EncodedLen`] is the
-//! source's exact remaining length ([`ExactLen`]), returned in the source's
-//! length type and with its remainder error.
+//! [`ReadLimit`](nitori_io::adapters::ReadLimit). The payload's length is
+//! the source's exact remaining length: each wrapper provides an access of
+//! the family [`Measurable`], which tells the source's end ([`AtEnd`]) and
+//! exact remaining length ([`ExactLen`]), in the source's length type and
+//! with its remainder error, and reads nothing, so the wrapper is not a
+//! source. Ask it with
+//! [`remaining_len`](nitori_io::ExactLenExt::remaining_len); the question
+//! consumes no bytes.
 //!
 //! As in the copies, the bytes are written with the metadata they were read
 //! with as their write options: the sink takes the source's metadata
@@ -24,11 +29,19 @@
 //! options in [`MappedOptions`](nitori_io::adapters::MappedOptions) with a
 //! [`MapOptions`](nitori_io::adapters::MapOptions) mapping or
 //! [`FixedOptions`](nitori_io::adapters::FixedOptions).
-use crate::{EncodeOn, EncodedLen};
-use core::{future::Future, num::NonZeroUsize};
-use nitori_call::ReceiverAccess;
+use crate::EncodeOn;
+use core::{
+    future::Future,
+    marker::PhantomData,
+    num::NonZeroUsize,
+    pin::Pin,
+    task::{Context, Poll},
+};
+use nitori_call::{
+    AccessPlan, Lent, ProvideAccess, ReceiverAccess, ReceiverFamily, ViewProjection, project_access,
+};
 use nitori_io::{
-    AtEnd, Combine, ExactLen, ExactLenExt as _, Read, ReadChunk, Write, WriteLent,
+    AtEnd, Combine, ExactLen, Read, ReadChunk, Write, WriteLent,
     calls::{
         CopyBufferedError, CopyChunksError, CopyIntoLentError, CopyTotal, copy_buffered,
         copy_chunks, copy_into_lent,
@@ -40,18 +53,19 @@ use nitori_io::{
 /// sink that accepts bytes ([`Write`]). Shared chunks, such as `Bytes`,
 /// reach the sink without being copied.
 ///
-/// Query the payload length through [`EncodedLen`].
+/// Ask the payload length through the access it provides ([`Measurable`]);
+/// it is not a [`KnownLen`](crate::KnownLen) value.
 ///
 /// ```compile_fail,E0277
 /// use core::num::NonZeroUsize;
 /// use nitori_call::ReceiverAccess;
-/// use nitori_codec::{EncodedLen, KnownLen, payload::Chunks};
-/// use nitori_io::ExactLen;
+/// use nitori_codec::{KnownLen, payload::Chunks};
+/// use nitori_io::{ExactLen, ExactLenExt as _};
 ///
 /// fn require_known(_: &impl KnownLen) {}
 /// fn check<A: ReceiverAccess<Family: ExactLen>>(source: A) {
 ///     let mut payload: Chunks<A> = Chunks { source, chunk_maximum: NonZeroUsize::MIN };
-///     drop(payload.encoded_len());
+///     drop(payload.remaining_len());
 ///     require_known(&payload);
 /// }
 /// ```
@@ -69,18 +83,19 @@ pub struct Chunks<A> {
 /// If the sink fills up, the source reports whether it has reached EOF
 /// ([`AtEnd`]) without consuming bytes.
 ///
-/// Query the payload length through [`EncodedLen`].
+/// Ask the payload length through the access it provides ([`Measurable`]);
+/// it is not a [`KnownLen`](crate::KnownLen) value.
 ///
 /// ```compile_fail,E0277
 /// use core::num::NonZeroUsize;
 /// use nitori_call::ReceiverAccess;
-/// use nitori_codec::{EncodedLen, KnownLen, payload::Fill};
-/// use nitori_io::ExactLen;
+/// use nitori_codec::{KnownLen, payload::Fill};
+/// use nitori_io::{ExactLen, ExactLenExt as _};
 ///
 /// fn require_known(_: &impl KnownLen) {}
 /// fn check<A: ReceiverAccess<Family: ExactLen>>(source: A) {
 ///     let mut payload: Fill<A> = Fill { source, chunk_maximum: NonZeroUsize::MIN };
-///     drop(payload.encoded_len());
+///     drop(payload.remaining_len());
 ///     require_known(&payload);
 /// }
 /// ```
@@ -96,17 +111,18 @@ pub struct Fill<A> {
 /// into a sink that accepts bytes ([`Write`]), when neither lends nor hands
 /// out chunks. An empty buffer fails with no progress possible.
 ///
-/// Query the payload length through [`EncodedLen`].
+/// Ask the payload length through the access it provides ([`Measurable`]);
+/// it is not a [`KnownLen`](crate::KnownLen) value.
 ///
 /// ```compile_fail,E0277
 /// use nitori_call::ReceiverAccess;
-/// use nitori_codec::{EncodedLen, KnownLen, payload::Buffered};
-/// use nitori_io::ExactLen;
+/// use nitori_codec::{KnownLen, payload::Buffered};
+/// use nitori_io::{ExactLen, ExactLenExt as _};
 ///
 /// fn require_known(_: &impl KnownLen) {}
 /// fn check<A: ReceiverAccess<Family: ExactLen>>(source: A) {
 ///     let mut payload: Buffered<A, [u8; 8]> = Buffered { source, buffer: [0u8; 8] };
-///     drop(payload.encoded_len());
+///     drop(payload.remaining_len());
 ///     require_known(&payload);
 /// }
 /// ```
@@ -166,26 +182,98 @@ where
     }
 }
 
+/// The family of the access a payload wrapper provides: the views of its
+/// source's family `F`, which tell only the source's end ([`AtEnd`]) and
+/// exact remaining length ([`ExactLen`]). It has no capability to read, so
+/// the wrapper is not a source.
+///
+/// ```compile_fail,E0277
+/// use core::num::NonZeroUsize;
+/// use nitori_call::ReceiverAccess;
+/// use nitori_codec::{Decode as _, payload::Chunks};
+/// use nitori_io::Read;
+///
+/// async fn read<A: ReceiverAccess<Family: Read<Metadata = ()>>>(source: A) {
+///     let mut payload = Chunks { source, chunk_maximum: NonZeroUsize::MIN };
+///     let _ = payload.decode::<[u8; 1]>().await;
+/// }
+/// ```
+pub struct Measurable<F>(PhantomData<fn(F) -> F>);
+
+impl<F: ReceiverFamily> ReceiverFamily for Measurable<F> {
+    type ReceiverView<'v>
+        = F::ReceiverView<'v>
+    where
+        Self: 'v;
+}
+
+/// The source's end.
+impl<F: AtEnd> AtEnd for Measurable<F> {
+    type RemainderError = F::RemainderError;
+    fn poll_at_end<'v>(
+        source: Pin<&mut Self::ReceiverView<'v>>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<bool, F::RemainderError>>
+    where
+        Self: 'v,
+    {
+        F::poll_at_end(source, cx)
+    }
+}
+
 /// The source's exact remaining length, in the source's own length type.
-macro_rules! source_len {
+impl<F: ExactLen> ExactLen for Measurable<F> {
+    type Length = F::Length;
+    fn poll_remaining_len<'v>(
+        source: Pin<&mut Self::ReceiverView<'v>>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<F::Length, F::RemainderError>>
+    where
+        Self: 'v,
+    {
+        F::poll_remaining_len(source, cx)
+    }
+}
+
+/// The source's view, as a view of [`Measurable`].
+struct AsSource;
+
+impl<F: ReceiverFamily> ViewProjection<F> for AsSource {
+    /// No state: the projection keeps the view as it is.
+    type State = [(); 0];
+    type Family = Measurable<F>;
+    fn project<'v>(
+        view: F::ReceiverView<'v>,
+        _: &'v mut [(); 0],
+    ) -> <Self::Family as ReceiverFamily>::ReceiverView<'v>
+    where
+        F: 'v,
+        Self::Family: 'v,
+    {
+        view
+    }
+}
+
+/// The access to the source, which tells only its end and length.
+macro_rules! provide_source {
     ($([$($g:tt)*] $ty:ty;)+) => {$(
-        impl<$($g)*> EncodedLen for $ty
+        impl<$($g)*> ProvideAccess for $ty
         where
-            A: ReceiverAccess<Family: ExactLen>,
+            A: ReceiverAccess,
         {
-            type Length = <A::Family as ExactLen>::Length;
-            type LengthError = <A::Family as AtEnd>::RemainderError;
-            type Measuring<'b>
-                = impl Future<Output = Result<Self::Length, Self::LengthError>>
-            where
-                Self: 'b;
-            fn encoded_len(&mut self) -> Self::Measuring<'_> {
-                self.source.remaining_len()
+            type AccessFamily = Measurable<Lent<A::Family>>;
+            type Lentness = <A as ProvideAccess>::Lentness;
+            fn access_plan<'a>(
+                &'a mut self,
+            ) -> impl AccessPlan<'a, Family = Self::AccessFamily, Lentness = Self::Lentness> {
+                // `&mut []` borrows an empty array for `'static`: the
+                // projection has no state to borrow.
+                project_access::<_, AsSource>(&mut self.source, &mut [])
             }
         }
     )+};
 }
-source_len! {
+provide_source! {
     [A] Chunks<A>;
     [A] Fill<A>;
     [A, B] Buffered<A, B>;

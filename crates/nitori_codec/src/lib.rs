@@ -156,39 +156,23 @@ pub trait EncodeInto<S, How: AccessMode = OnAccess> {
     fn __framework(_: entry::Framework);
 }
 
-/// The number of bytes a value encodes to.
+/// The number of bytes a value encodes to, known at once: what a value in
+/// memory, such as a byte array or a literal, tells without waiting.
 ///
-/// Telling it can wait, as for a value whose bytes come from a source that
-/// learns its length later, and can fail, as for such a source after a
-/// reset; `&mut self` lets such a value query its source. A value that
-/// always knows its length at once also implements [`KnownLen`].
-pub trait EncodedLen {
+/// A value that wraps a source, such as [`payload::Chunks`], does not
+/// implement it: its length is the source's exact remaining length, which
+/// can wait and can fail, and the wrapper tells it through the access it
+/// provides ([`ExactLen`](nitori_io::ExactLen)). A constructor that needs a
+/// length comes in a pair: the synchronous one under the plain name takes a
+/// `KnownLen` value, the one suffixed `_async` takes an access whose family
+/// implements [`ExactLen`](nitori_io::ExactLen) and waits for its
+/// remaining length.
+pub trait KnownLen {
     /// The type of the length: `usize` for a value in memory, a wider type
     /// where a length can exceed `usize`, such as `u64` for QUIC lengths on
     /// a 32-bit target. A value made of fields chooses its own and widens
     /// the fields' lengths into it with [`Widen`].
     type Length;
-    /// Why the length cannot be known; `!` for a value that always knows
-    /// it.
-    type LengthError;
-    /// The future of [`encoded_len`](Self::encoded_len): it borrows the value
-    /// for `'a`. A value that always knows its length at once can use
-    /// [`core::future::Ready`].
-    type Measuring<'a>: Future<Output = Result<Self::Length, Self::LengthError>>
-    where
-        Self: 'a;
-    /// Return the encoded byte length.
-    fn encoded_len(&mut self) -> Self::Measuring<'_>;
-}
-
-/// The number of bytes a value encodes to, known at once: what a value in
-/// memory, such as a byte array or a literal, tells without waiting.
-///
-/// A value that wraps a source, such as [`payload::Chunks`], implements
-/// only [`EncodedLen`]. A constructor that needs a length comes in a pair:
-/// the synchronous one under the plain name takes a `KnownLen` value, the
-/// one suffixed `_async` takes an [`EncodedLen`] value.
-pub trait KnownLen: EncodedLen<LengthError = !> {
     /// Return the encoded byte length.
     fn known_len(&self) -> Self::Length;
 }

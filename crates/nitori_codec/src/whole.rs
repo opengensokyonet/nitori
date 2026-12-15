@@ -59,7 +59,7 @@
 //! Between two `Whole` values the resource is in line, so a structure whose
 //! fields are each `Whole` can stop between them; one that must not is
 //! itself `Whole`.
-use crate::{DecodeFrom, DecodeOn, EncodeInto, EncodeOn, EncodedLen, KnownLen};
+use crate::{DecodeFrom, DecodeOn, EncodeInto, EncodeOn, KnownLen};
 use core::{
     future::{Future, poll_fn},
     marker::PhantomData,
@@ -709,18 +709,8 @@ where
 }
 
 /// As long as the value.
-impl<T: EncodedLen> EncodedLen for Whole<T> {
-    type Length = T::Length;
-    type LengthError = T::LengthError;
-    type Measuring<'a>
-        = T::Measuring<'a>
-    where
-        Self: 'a;
-    fn encoded_len(&mut self) -> Self::Measuring<'_> {
-        self.0.encoded_len()
-    }
-}
 impl<T: KnownLen> KnownLen for Whole<T> {
+    type Length = T::Length;
     fn known_len(&self) -> T::Length {
         self.0.known_len()
     }

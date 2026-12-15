@@ -1,6 +1,6 @@
 //! Values with the merged metadata of their bytes when read, or the write
 //! options of their bytes when written.
-use crate::{DecodeFrom, DecodeOn, EncodeInto, EncodeOn, EncodedLen, KnownLen};
+use crate::{DecodeFrom, DecodeOn, EncodeInto, EncodeOn, KnownLen};
 use nitori_call::ReceiverAccess;
 use nitori_io::{
     Combine, Read, Value, Write,
@@ -69,21 +69,9 @@ where
     }
 }
 
-/// The value's encoded length.
-impl<V: EncodedLen, M> EncodedLen for Value<V, M> {
-    type Length = V::Length;
-    type LengthError = V::LengthError;
-    type Measuring<'a>
-        = V::Measuring<'a>
-    where
-        Self: 'a;
-    fn encoded_len(&mut self) -> Self::Measuring<'_> {
-        self.value.encoded_len()
-    }
-}
-
 /// The value's encoded length, known at once when the value knows it.
 impl<V: KnownLen, M> KnownLen for Value<V, M> {
+    type Length = V::Length;
     fn known_len(&self) -> V::Length {
         self.value.known_len()
     }
