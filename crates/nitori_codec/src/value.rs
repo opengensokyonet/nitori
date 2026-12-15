@@ -74,11 +74,11 @@ impl<V: EncodedLen, M> EncodedLen for Value<V, M> {
     type Length = V::Length;
     type LengthError = V::LengthError;
     type Measuring<'a>
-        = impl Future<Output = Result<V::Length, V::LengthError>>
+        = V::Measuring<'a>
     where
         Self: 'a;
     fn encoded_len(&mut self) -> Self::Measuring<'_> {
-        async move { self.value.encoded_len().await }
+        self.value.encoded_len()
     }
 }
 

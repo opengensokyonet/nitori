@@ -69,8 +69,9 @@ pub trait DecodeOn<A: BorrowedIo>: Sized {
     /// ([`KeepsIo<Self>`](staged::KeepsIo)).
     type Decoded: AttachIo<A::Owner, Self> = Self;
     /// The future of [`decode_on`](Self::decode_on): it holds the borrowed
-    /// access, so it does not name the borrow's lifetime. Implement it as
-    /// `impl Future<…>` (`impl_trait_in_assoc_type`).
+    /// access. It has no lifetime parameter of its own: the borrow's lifetime
+    /// is in `A`. Implement it as `impl Future<…>`
+    /// (`impl_trait_in_assoc_type`).
     type DecodingOn: Future<Output = Result<Self::Decoded, Self::Error>>;
     /// Read the value from `io`, the access borrowed for the decoding.
     fn decode_on(io: A) -> Self::DecodingOn;
@@ -88,10 +89,11 @@ pub trait DecodeOn<A: BorrowedIo>: Sized {
 /// `'x`.
 ///
 /// The value chooses its output: usually the sink's reports of the bytes
-/// written, merged; for a source written out as a payload, also the count and the merged metadata
-/// of what was read; for a value written in stages, a value that keeps the
-/// sink to write the rest, returned as [`KeepsIo<Self::Output>`](staged::KeepsIo)
-/// in [`Encoded`](Self::Encoded).
+/// written, merged; for a source written out as a payload, also the count
+/// and the merged metadata of what was read; for a value written in stages,
+/// a value that keeps the sink to write the rest, returned as
+/// [`KeepsIo<Self::Output>`](staged::KeepsIo) in
+/// [`Encoded`](Self::Encoded).
 pub trait EncodeOn<A: BorrowedIo> {
     /// What encoding produced.
     type Output;
@@ -101,7 +103,9 @@ pub trait EncodeOn<A: BorrowedIo> {
     /// output that keeps the sink, the output waiting for it.
     type Encoded: AttachIo<A::Owner, Self::Output> = Self::Output;
     /// The future of [`encode_on`](Self::encode_on): it holds the borrowed
-    /// access, so it does not name the borrow's lifetime.
+    /// access. It has no lifetime parameter of its own: the borrow's lifetime
+    /// is in `A`. Implement it as `impl Future<…>`
+    /// (`impl_trait_in_assoc_type`).
     type EncodingOn: Future<Output = Result<Self::Encoded, Self::Error>>;
     /// Write the value into `io`, the access borrowed for the encoding.
     fn encode_on(self, io: A) -> Self::EncodingOn;
@@ -114,7 +118,7 @@ pub trait EncodeOn<A: BorrowedIo> {
 /// The framework implements it for every [`DecodeOn`] value; values do not
 /// implement it themselves.
 #[diagnostic::on_unimplemented(
-    note = "the framework gives `DecodeFrom` for each `DecodeOn` implementation: check the bounds of the value's `DecodeOn` for this source, such as the metadata the source must give"
+    note = "the framework gives `DecodeFrom` for each `DecodeOn` implementation: check the bounds of the value's `DecodeOn` for this source, such as the metadata the source must give; and that its `Error` and `Decoded` do not depend on the lifetime of the borrow"
 )]
 pub trait DecodeFrom<S, How: AccessMode = OnAccess>: Sized {
     /// Why decoding failed.
@@ -133,6 +137,9 @@ pub trait DecodeFrom<S, How: AccessMode = OnAccess>: Sized {
 ///
 /// The framework implements it for every [`EncodeOn`] value; values do not
 /// implement it themselves.
+#[diagnostic::on_unimplemented(
+    note = "the framework gives `EncodeInto` for each `EncodeOn` implementation: check the bounds of the value's `EncodeOn` for this sink; a bare source is written through `payload::Chunks`, `Fill` or `Buffered`; and that its `Error`, `Output` and `Encoded` do not depend on the lifetime of the borrow"
+)]
 pub trait EncodeInto<S, How: AccessMode = OnAccess> {
     /// What encoding produced.
     type Output;

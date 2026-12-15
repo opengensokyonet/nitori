@@ -25,13 +25,16 @@ type Slot<'a, R> = ReceiverSlot<'a, <R as Receiver>::Family>;
 /// framework provides for every operation on the call's slot.
 ///
 /// The access `S` is given by value: the caller passes `&mut a` to borrow
-/// an access it keeps, so an operation on an access borrowed for `'x` is
-/// written `impl<'x, A: …> AccessOperation<&'x mut A> for Op`, and a caller
-/// that runs it on a local borrow bounds it `for<'x> Op:
-/// AccessOperation<&'x mut A, …>`. [`Output`](Self::Output) does not depend
-/// on that lifetime. Inside the operation, wrap the access given by value
-/// instead of borrowing it again under a higher-ranked bound, which can run
-/// into [rust#100013](https://github.com/rust-lang/rust/issues/100013).
+/// an access it keeps, and a call gives its slot by value. The implementor
+/// therefore writes it for every access, `impl<A: ReceiverAccess<…>>
+/// AccessOperation<A> for Op`, which covers both. A caller that keeps its
+/// access bounds `Op: AccessOperation<&'a mut I, …>`, and one that runs it
+/// on a local borrow bounds it `for<'x> Op: AccessOperation<&'x mut I, …>`.
+/// The framework requires `for<'s> Output = T` on the call's slot, so
+/// [`Output`](Self::Output) does not depend on a borrow's lifetime. Inside
+/// the operation, wrap the access given by value instead of borrowing it
+/// again under a higher-ranked bound, which can run into
+/// [rust#100013](https://github.com/rust-lang/rust/issues/100013).
 ///
 /// To open a call on a receiver that is pinned, pass its pinned pointer.
 /// A receiver passed directly must be `Unpin`.
@@ -59,9 +62,9 @@ type Slot<'a, R> = ReceiverSlot<'a, <R as Receiver>::Family>;
 pub trait AccessOperation<S, How: AccessMode = OnAccess> {
     /// What the operation gives.
     type Output;
-    /// The future of [`run_on`](Self::run_on): it holds the access `io`, so
-    /// it does not name a borrow's lifetime. Implement it as `impl Future<…>`
-    /// (`impl_trait_in_assoc_type`).
+    /// The future of [`run_on`](Self::run_on): it holds the access `io`. It
+    /// has no lifetime parameter of its own: a borrow's lifetime is in `S`.
+    /// Implement it as `impl Future<…>` (`impl_trait_in_assoc_type`).
     type RunningOn: Future<Output = Self::Output>;
     /// Run the operation on `io`: the access by value, usually a borrow
     /// (`&mut a`) of one the caller keeps.

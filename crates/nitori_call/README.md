@@ -622,10 +622,13 @@ through the same method inside and outside a call. The compiler infers
 
 `run_on` takes the access by value and returns the future `RunningOn`,
 written as `impl Future` with `impl_trait_in_assoc_type`. A caller that
-keeps its access passes `&mut a`, and the operation is then written for
-`&'x mut A`. An operation that borrows the access again for a nested step
-can hit [rust#100013](https://github.com/rust-lang/rust/issues/100013);
-wrap the access it was given instead.
+keeps its access passes `&mut a`, and a call gives its slot by value, so
+the operation is written for every access, `impl<A: ReceiverAccess<…>>
+AccessOperation<A> for Op`. A caller bounds it `Op: AccessOperation<&'a mut
+I, …>`, or `for<'x> Op: AccessOperation<&'x mut I, …>` when it borrows a
+local. An operation that borrows the access again for a nested step can hit
+[rust#100013](https://github.com/rust-lang/rust/issues/100013); wrap the
+access it was given instead.
 
 ```rust
 #![feature(impl_trait_in_assoc_type)]

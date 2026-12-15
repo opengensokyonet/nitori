@@ -13,9 +13,9 @@ for any `S: nitori_call::ReceiverAccess` whose family has the required IO
 capabilities. This includes call slots and types that offer access through
 `ProvideAccess`. The methods return the associated future types
 `DecodingOn` and `EncodingOn`, written as `impl Future` with
-`impl_trait_in_assoc_type`; the future does not name the lifetime of the
-borrow, so `Error`, `Decoded`, `Output` and `Encoded` must not depend on
-it.
+`impl_trait_in_assoc_type`. The framework requires the implementation for
+every lifetime of the borrow, so `Error`, `Decoded`, `Output` and `Encoded`
+must not depend on it.
 
 The framework supplies `DecodeFrom<S, How>` and `EncodeInto<S, How>` as
 the entry points. Decode and encode fields through `decode` and `encode`
@@ -247,7 +247,7 @@ assert_eq!((header.kind.value, header.length.value), ([1], [0, 5]));
 A base value does not decode from a source with metadata, which would drop
 it:
 
-```compile_fail,E0271
+```compile_fail,E0277
 #![feature(impl_trait_in_assoc_type)]
 use nitori_call::{ReceiverAccess, call};
 use nitori_codec::prelude::*;
@@ -341,10 +341,11 @@ assert_eq!(output.into_parts().io, b"\x01\x00\x05");
 
 `EncodedLen` reports the byte length as its associated type `Length`.
 Its future, the associated type `Measuring`, can wait for a source to learn
-its final size or return an error if the source cannot tell. `KnownLen` extends `EncodedLen<LengthError = !>`
-and reports the same length synchronously. Byte arrays, byte slices and
-`Bytes` use `usize` and implement both traits. `Value<V, M>` uses its
-inner value's length and implements the length traits available on `V`.
+its final size or return an error if the source cannot tell. `KnownLen`
+extends `EncodedLen<LengthError = !>` and reports the same length
+synchronously. Byte arrays, byte slices and `Bytes` use `usize` and
+implement both traits. `Value<V, M>` uses its inner value's length and
+implements the length traits available on `V`.
 
 When a pair of constructors needs an encoded length, use the plain name
 such as `new` or `raw` for the synchronous constructor taking a
@@ -394,7 +395,7 @@ Query these wrappers through `EncodedLen`, even when the source is in
 memory. Choose an explicit wrapper to encode a bare source using the
 capabilities of the source and sink.
 
-```compile_fail,E0271
+```compile_fail,E0277
 #![feature(impl_trait_in_assoc_type)]
 use nitori_call::{ReceiverAccess, call};
 use nitori_codec::prelude::*;

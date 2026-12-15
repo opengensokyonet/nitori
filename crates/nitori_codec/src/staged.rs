@@ -214,6 +214,7 @@ type Slot<'a, R> = ReceiverSlot<'a, <R as Receiver>::Family>;
 
 /// A value that keeps the receiver it is decoded from, decoded by a call on
 /// the receiver held by value.
+#[diagnostic::do_not_recommend]
 impl<R, V, E> DecodeFrom<R, OnReceiver> for V
 where
     R: Receiver + Unpin,
@@ -259,6 +260,7 @@ where
 
 /// A value whose output keeps the sink it is encoded into, encoded by a
 /// call on the receiver held by value.
+#[diagnostic::do_not_recommend]
 impl<R, V, D, O, E> EncodeInto<R, OnReceiver> for V
 where
     R: Receiver + Unpin,

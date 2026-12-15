@@ -16,6 +16,7 @@ pub struct Framework(());
 /// The future is the one `DecodeDetached` gives for the value named
 /// without the source, so that a value that keeps a borrowed source is
 /// decoded in a `Send` future in a generic call (rust#100013).
+#[diagnostic::do_not_recommend]
 impl<S, V, D, E> DecodeFrom<S> for V
 where
     S: ReceiverAccess,
@@ -108,6 +109,7 @@ where
 }
 
 /// A value encoded on the access it is given, as [`DecodeFrom`] decodes.
+#[diagnostic::do_not_recommend]
 impl<S, V, O, D, E> EncodeInto<S> for V
 where
     S: ReceiverAccess,
