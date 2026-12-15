@@ -26,6 +26,7 @@ mod grouped_build;
 mod numbers;
 mod operate;
 mod panics;
+mod part_order;
 mod peers;
 mod priority;
 mod react;
