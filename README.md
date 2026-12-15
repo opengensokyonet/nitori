@@ -55,7 +55,7 @@ Each package documents itself in its own README or crate documentation. Dependen
 
 ## Development
 
-Install [rustup](https://rustup.rs/) and Python 3; `nitori_crypto_aws_lc` also needs a C compiler and CMake. The repository pins `nightly-2026-11-25` with rustfmt, Clippy and the `x86_64-unknown-none` target in `rust-toolchain.toml` (rustc 1.102.0-nightly, 739adecd4). Run commands from the repository root so rustup selects this toolchain. Nightly language features are required. Packages remain unpublished (`publish = false`). `nitori_id`, `nitori_clock`, `nitori_crypto`, `nitori_call`, `nitori_driver`, `nitori_driver_timer`, `nitori_io`, `nitori_codec`, `nitori_sync` and `nitori_buffer` build without the standard library, with `alloc`; the parts of `nitori_call`, `nitori_io` and `nitori_sync` that need it are behind their default `std` feature, and `nitori_driver`'s default `std` feature turns on `nitori_call`'s, so that a driver can be `Send`; `nitori_driver_timer`'s turns on `nitori_driver`'s and `nitori_codec`'s those of `nitori_call` and `nitori_io`. `nitori_hetero` and `nitori_iter` build with `core` alone. These crates are checked on `x86_64-unknown-none`, a target without the standard library that has 64-bit atomics, one package at a time, since a workspace build unifies the `std` features of all packages.
+Install [rustup](https://rustup.rs/) and Python 3; `nitori_crypto_aws_lc` also needs a C compiler and CMake. The repository pins `nightly-2026-11-25` with rustfmt, Clippy and the `x86_64-unknown-none` target in `rust-toolchain.toml` (rustc 1.102.0-nightly, 739adecd4). Run commands from the repository root so rustup selects this toolchain. Nightly language features are required. Packages remain unpublished (`publish = false`). `nitori_id`, `nitori_clock`, `nitori_crypto`, `nitori_call`, `nitori_driver`, `nitori_driver_timer`, `nitori_io`, `nitori_codec`, `nitori_sync`, `nitori_bytes` and `nitori_buffer` build without the standard library, with `alloc`; the parts of `nitori_call`, `nitori_io` and `nitori_sync` that need it are behind their default `std` feature, and `nitori_driver`'s default `std` feature turns on `nitori_call`'s, so that a driver can be `Send`; `nitori_driver_timer`'s turns on `nitori_driver`'s and `nitori_codec`'s those of `nitori_call` and `nitori_io`. `nitori_hetero` and `nitori_iter` build with `core` alone. These crates are checked on `x86_64-unknown-none`, a target without the standard library that has 64-bit atomics, one package at a time, since a workspace build unifies the `std` features of all packages.
 
 SNAFU is pinned to commit `03cb8d2e52a3b0b33a39cc3d4ce8a7075fa4ab58` in the public [Open Gensokyo Network fork](https://github.com/opengensokyonet/snafu), pending [upstream PR #565](https://github.com/shepmaster/snafu/pull/565). Its conditional diagnostic trait implementations and decoupled error construction are required. Cargo fetches this source automatically; no sibling checkout is needed.
 
@@ -68,26 +68,10 @@ cargo fetch --locked
 From the repository root:
 
 ```sh
-cargo fmt --all --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-for package in nitori_id nitori_clock nitori_crypto nitori_call nitori_driver nitori_driver_timer nitori_io nitori_codec nitori_sync nitori_buffer nitori_hetero nitori_iter; do
-  cargo clippy --locked -p "$package" --target x86_64-unknown-none --no-default-features -- -D warnings
-done
-cargo clippy --locked -p nitori_call --target x86_64-unknown-none --no-default-features --features bytes -- -D warnings
-cargo test --locked --workspace --all-targets
-cargo test --locked --workspace --all-targets --all-features
-cargo test --locked --workspace --doc
-cargo test --locked --workspace --doc --all-features
-cargo test --locked -p nitori_io --features tokio
-cargo test --locked -p nitori_io --features futures
-python3 examples/data-frame-codec/scripts/check_boundaries.py
-cargo run --locked --example macro_demo
-cargo run --locked --example expansion_demo
-cargo run --locked -p nitori_call --example call_composition
-cargo run --locked -p nitori_io --example limited_read
-python3 examples/data-frame-codec/scripts/expand_example.py
+scripts/check.sh
 ```
+
+It checks that the git dependencies are locked at the sources `Cargo.toml` declares, formatting, Clippy on the workspace with default and all features, Clippy on `x86_64-unknown-none` without default features for every package whose `lib.rs` declares `no_std`, the tests and doctests of the workspace with default and all features, the `nitori_io` tests with `tokio` and with `futures`, the compiler boundary probes, and the examples. It runs every item even after a failure and exits 1 at the end if any failed. Cargo reads the usual environment variables, for example `CARGO_NET_OFFLINE=true`, `CARGO_BUILD_JOBS`, `RUST_TEST_THREADS` and `CARGO_TARGET_DIR`.
 
 The boundary probes run offline after Cargo has fetched workspace dependencies. Consumers of `#[call]` do not need a direct pin-projection dependency.
 
