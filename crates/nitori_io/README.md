@@ -1,7 +1,7 @@
 # nitori_io
 
-Experimental byte IO built on `nitori_call`. Requires Rust nightly (currently
-verified with 1.100.0-nightly, 2026-09-19).
+Experimental byte IO built on `nitori_call`. Requires Rust nightly; the toolchain this
+repository builds and tests with is pinned in the root `rust-toolchain.toml`.
 
 ## Capabilities and operations
 

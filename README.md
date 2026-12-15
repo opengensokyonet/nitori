@@ -14,7 +14,7 @@ Each package documents itself in its own README or crate documentation. Dependen
 
 - [`crates/nitori_call`](crates/nitori_call/README.md): operations written as ordinary async functions that run on a resource their caller lends one poll at a time. `AccessOperation` runs the same operation on an existing access or in a call on a receiver. Depends on `nitori_call_macros`.
 - `crates/nitori_call_macros`: the `#[call]` and `#[capability]` macros of `nitori_call` and the `MapIo` derive of `nitori_codec`.
-- [`crates/nitori_driver`](crates/nitori_driver/README.md): a driver for the state of one connection: the structure of nodes, the needs lent to calls and components, capabilities, reaction points, requests and their handlers, and the driver that runs the calls by priority; depends on `nitori_call` and `nitori_clock`.
+- [`crates/nitori_driver`](crates/nitori_driver/README.md): a driver for the state of one connection: the structure of nodes, the needs lent to calls and components, capabilities, reaction points, requests and their handlers, and the driver that runs the calls by priority; depends on `nitori_call`, `nitori_clock`, `nitori_hetero` and `nitori_driver_macros`.
 - [`crates/nitori_iter`](crates/nitori_iter/src/lib.rs) lets an iterator lend an item for a single step and adapts ordinary iterators. It uses only `core`.
 - [`crates/nitori_hetero`](crates/nitori_hetero/src/lib.rs): canonical heterogeneous lists, sums and short indices, using only `core`.
 - [`crates/nitori_driver_timer`](crates/nitori_driver_timer/README.md): the timer component of `nitori_driver`, which wakes components at the instants they set, and the part that keeps it at the root; depends on `nitori_driver`, `nitori_call` and `nitori_clock`.
