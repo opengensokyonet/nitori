@@ -10,12 +10,15 @@ use nitori_codec::{EncodeInto, payload::Chunks};
 use nitori_io::{
     AtEnd, AtEndExt as _, ExactLen, ExactLenExt as _, ReadChunk, Write, calls::ReadArrayExt as _,
 };
-use std::io::Cursor;
 
-/// Checks that `future` is `Send`, then runs it.
-fn send<T: Future + Send>(future: T) -> T::Output {
+// Calls hold receiver slots, which are Send only with the std feature.
+#[cfg(feature = "std")]
+fn run<T: Future + Send>(future: T) -> T::Output {
     nitori_call::__private::run_sync(future)
 }
+
+#[cfg(not(feature = "std"))]
+use nitori_call::__private::run_sync as run;
 
 /// The one entry: ask the payload's exact remaining length through the
 /// access it provides, then encode it into `sink`.
@@ -39,8 +42,6 @@ async fn each_value<F: Write<(), Report = (), Error = !>>(
     io: &mut impl ReceiverAccess<Family = F>,
 ) -> Vec<usize> {
     let mut slice = *b"mut";
-    let mut cursor = Cursor::new(&b"xcursor"[..]);
-    cursor.set_position(1);
     vec![
         single_entry(Bytes::from_static(b"bytes"), &mut *io).await,
         single_entry(&b"slice"[..], &mut *io).await,
@@ -48,16 +49,25 @@ async fn each_value<F: Write<(), Report = (), Error = !>>(
         single_entry(BytesMut::from(&b"bytesmut"[..]), &mut *io).await,
         single_entry(b"vec".to_vec(), &mut *io).await,
         single_entry(&mut slice[..], &mut *io).await,
-        single_entry(cursor, &mut *io).await,
     ]
 }
 
 #[test]
 fn each_byte_value_tells_the_length_it_writes() {
     let mut output = Vec::new();
-    let lengths = send(output.each_value_unpin());
-    assert_eq!(lengths, [5, 5, 5, 8, 3, 3, 6]);
-    assert_eq!(output, b"bytesslicearraybytesmutvecmutcursor");
+    let lengths = run(output.each_value_unpin());
+    assert_eq!(lengths, [5, 5, 5, 8, 3, 3]);
+    assert_eq!(output, b"bytesslicearraybytesmutvecmut");
+}
+
+#[cfg(feature = "std")]
+#[test]
+fn a_cursor_writes_only_the_bytes_after_its_position() {
+    let mut cursor = std::io::Cursor::new(&b"xcursor"[..]);
+    cursor.set_position(1);
+    let mut output = DirectAccess(Vec::new());
+    assert_eq!(run(single_entry(cursor, &mut output)), 6);
+    assert_eq!(output.into_inner(), b"cursor");
 }
 
 #[call]
@@ -80,7 +90,7 @@ where
 fn a_wrapped_source_tells_the_length_it_writes() {
     let mut source = Bytes::from_static(b"chunks");
     let mut output = Vec::new();
-    assert_eq!(send((&mut source, &mut output).through_chunks_unpin()), 6);
+    assert_eq!(run((&mut source, &mut output).through_chunks_unpin()), 6);
     assert_eq!(output, b"chunks");
     assert!(source.is_empty());
 }
@@ -106,22 +116,19 @@ fn the_remainder_error_is_the_values_or_the_sources() {
 #[test]
 fn a_value_read_through_its_access_writes_the_rest() {
     let mut payload = DirectAccess(Bytes::from_static(b"abc"));
-    let first = nitori_call::__private::run_sync(payload.read_array::<1>()).unwrap();
+    let first = run(payload.read_array::<1>()).unwrap();
     assert_eq!(first.value, *b"a");
     let mut output = DirectAccess(Vec::new());
-    assert_eq!(
-        nitori_call::__private::run_sync(single_entry(payload, &mut output)),
-        2
-    );
+    assert_eq!(run(single_entry(payload, &mut output)), 2);
     assert_eq!(output.into_inner(), b"bc");
 }
 
 #[test]
 fn an_empty_array_is_at_its_end() {
     let mut empty = DirectAccess([0u8; 0]);
-    assert_eq!(nitori_call::__private::run_sync(empty.at_end()), Ok(true));
+    assert_eq!(run(empty.at_end()), Ok(true));
     let mut full = DirectAccess([0u8; 1]);
-    assert_eq!(nitori_call::__private::run_sync(full.at_end()), Ok(false));
+    assert_eq!(run(full.at_end()), Ok(false));
 }
 
 #[test]
@@ -134,12 +141,12 @@ fn the_wrapper_has_the_known_length_of_its_value() {
 #[test]
 fn direct_access_is_empty_iff_the_encoding_is_empty() {
     let mut empty = DirectAccess(&b""[..]);
-    assert_eq!(send(empty.at_end()), Ok(true));
-    assert_eq!(send(empty.remaining_len()), Ok(0));
+    assert_eq!(run(empty.at_end()), Ok(true));
+    assert_eq!(run(empty.remaining_len()), Ok(0));
     let mut output = DirectAccess(Vec::new());
     let mut full = DirectAccess(*b"xyz");
-    assert_eq!(send(full.at_end()), Ok(false));
-    assert_eq!(send(full.remaining_len()), Ok(3));
-    assert_eq!(send(single_entry(full, &mut output)), 3);
+    assert_eq!(run(full.at_end()), Ok(false));
+    assert_eq!(run(full.remaining_len()), Ok(3));
+    assert_eq!(run(single_entry(full, &mut output)), 3);
     assert_eq!(output.into_inner(), b"xyz");
 }
