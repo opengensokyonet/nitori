@@ -620,6 +620,13 @@ its IO separately from its parsing state. The operation borrows both
 through the same method inside and outside a call. The compiler infers
 `OnAccess` or `OnReceiver`, the two forms of `AccessMode`.
 
+`run_on` takes the access by value and returns the future `RunningOn`,
+written as `impl Future` with `impl_trait_in_assoc_type`. A caller that
+keeps its access passes `&mut a`, and the operation is then written for
+`&'x mut A`. An operation that borrows the access again for a nested step
+can hit [rust#100013](https://github.com/rust-lang/rust/issues/100013);
+wrap the access it was given instead.
+
 ```rust
 #![feature(impl_trait_in_assoc_type)]
 use nitori_call::{AccessMode, AccessOperation, ReceiverAccess, call};
@@ -641,18 +648,21 @@ struct NextByte<'a>(&'a mut usize);
 
 impl<A: ReceiverAccess<Family: Read<Metadata = ()>>> AccessOperation<A> for NextByte<'_> {
     type Output = Option<u8>;
+    type RunningOn = impl Future<Output = Option<u8>>;
 
-    async fn run_on(self, io: &mut A) -> Option<u8> {
-        let [byte] = io.read_array::<1>().await.ok()?.value;
-        *self.0 += 1;
-        Some(byte)
+    fn run_on(self, mut io: A) -> Self::RunningOn {
+        async move {
+            let [byte] = io.read_array::<1>().await.ok()?.value;
+            *self.0 += 1;
+            Some(byte)
+        }
     }
 }
 
 impl<I> Counting<I> {
     fn next_byte<'a, How: AccessMode>(&'a mut self) -> impl Future<Output = Option<u8>>
     where
-        NextByte<'a>: AccessOperation<I, How, Output = Option<u8>>,
+        NextByte<'a>: AccessOperation<&'a mut I, How, Output = Option<u8>>,
     {
         NextByte(&mut self.count).run_on(&mut self.io)
     }

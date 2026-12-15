@@ -55,9 +55,10 @@ struct ReadHead;
 
 impl<A: ReceiverAccess<Family: Read>> AccessOperation<A> for ReadHead {
     type Output = Result<Option<u8>, ReadError<A>>;
+    type RunningOn = impl Future<Output = Self::Output>;
 
-    fn run_on(self, io: &mut A) -> impl Future<Output = Self::Output> {
-        read_length(io)
+    fn run_on(self, mut io: A) -> Self::RunningOn {
+        async move { read_length(&mut io).await }
     }
 }
 
@@ -65,28 +66,31 @@ struct NextRecord<'a>(&'a mut RecordState);
 
 impl<A: ReceiverAccess<Family: Read>> AccessOperation<A> for NextRecord<'_> {
     type Output = Result<bool, NextError<ReadError<A>>>;
+    type RunningOn = impl Future<Output = Self::Output>;
 
-    async fn run_on(self, io: &mut A) -> Self::Output {
-        let state = self.0;
-        match state.phase {
-            Phase::Ended => return Ok(false),
-            Phase::Interrupted => return Err(NextError::Interrupted),
-            Phase::InRecord => {}
-        }
-        drain(&mut ReadLimit::borrowing(&mut *io, &mut state.payload))
-            .await
-            .map_err(NextError::Read)?;
-        state.phase = Phase::Interrupted;
-        match read_length(io).await.map_err(NextError::Read)? {
-            None => {
-                state.phase = Phase::Ended;
-                Ok(false)
+    fn run_on(self, mut io: A) -> Self::RunningOn {
+        async move {
+            let state = self.0;
+            match state.phase {
+                Phase::Ended => return Ok(false),
+                Phase::Interrupted => return Err(NextError::Interrupted),
+                Phase::InRecord => {}
             }
-            Some(length) => {
-                state.payload = usize::from(length);
-                state.length = length;
-                state.phase = Phase::InRecord;
-                Ok(true)
+            drain(&mut ReadLimit::borrowing(&mut io, &mut state.payload))
+                .await
+                .map_err(NextError::Read)?;
+            state.phase = Phase::Interrupted;
+            match read_length(&mut io).await.map_err(NextError::Read)? {
+                None => {
+                    state.phase = Phase::Ended;
+                    Ok(false)
+                }
+                Some(length) => {
+                    state.payload = usize::from(length);
+                    state.length = length;
+                    state.phase = Phase::InRecord;
+                    Ok(true)
+                }
             }
         }
     }
@@ -99,20 +103,23 @@ where
     A: ReceiverAccess<Family: Read<Metadata: nitori_io::Combine>>,
 {
     type Output = Option<[u8; N]>;
+    type RunningOn = impl Future<Output = Self::Output>;
 
-    async fn run_on(self, io: &mut A) -> Self::Output {
-        ReadLimit::borrowing(io, self.0)
-            .read_array::<N>()
-            .await
-            .ok()
-            .map(|read| read.value)
+    fn run_on(self, mut io: A) -> Self::RunningOn {
+        async move {
+            ReadLimit::borrowing(&mut io, self.0)
+                .read_array::<N>()
+                .await
+                .ok()
+                .map(|read| read.value)
+        }
     }
 }
 
 impl<I> RecordStream<I> {
     async fn read<How: AccessMode, E>(mut io: I) -> Result<Option<Self>, E>
     where
-        ReadHead: AccessOperation<I, How, Output = Result<Option<u8>, E>>,
+        for<'x> ReadHead: AccessOperation<&'x mut I, How, Output = Result<Option<u8>, E>>,
     {
         Ok(ReadHead.run_on(&mut io).await?.map(|length| Self {
             io,
@@ -126,16 +133,16 @@ impl<I> RecordStream<I> {
 
     fn next_record<'a, How: AccessMode>(
         &'a mut self,
-    ) -> impl Future<Output = <NextRecord<'a> as AccessOperation<I, How>>::Output>
+    ) -> impl Future<Output = <NextRecord<'a> as AccessOperation<&'a mut I, How>>::Output>
     where
-        NextRecord<'a>: AccessOperation<I, How>,
+        NextRecord<'a>: AccessOperation<&'a mut I, How>,
     {
         NextRecord(&mut self.state).run_on(&mut self.io)
     }
 
     async fn read_word<'a, How: AccessMode>(&'a mut self) -> Option<u16>
     where
-        ReadPayload<'a, 2>: AccessOperation<I, How, Output = Option<[u8; 2]>>,
+        ReadPayload<'a, 2>: AccessOperation<&'a mut I, How, Output = Option<[u8; 2]>>,
     {
         ReadPayload(&mut self.state.payload)
             .run_on(&mut self.io)
@@ -145,7 +152,7 @@ impl<I> RecordStream<I> {
 
     async fn read_byte<'a, How: AccessMode>(&'a mut self) -> Option<u8>
     where
-        ReadPayload<'a, 1>: AccessOperation<I, How, Output = Option<[u8; 1]>>,
+        ReadPayload<'a, 1>: AccessOperation<&'a mut I, How, Output = Option<[u8; 1]>>,
     {
         let [byte] = ReadPayload(&mut self.state.payload)
             .run_on(&mut self.io)

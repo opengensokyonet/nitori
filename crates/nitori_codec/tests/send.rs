@@ -68,17 +68,20 @@ struct Pair<M = ()> {
     first: Value<[u8; 1], M>,
     second: Value<[u8; 1], M>,
 }
-impl<S, M> DecodeOn<S> for Pair<M>
+impl<'x, S, M> DecodeOn<&'x mut S> for Pair<M>
 where
     S: ReceiverAccess<Family: Read<Metadata = M>>,
     M: Combine + Unpin,
 {
     type Error = ReadArrayError<<S::Family as Read>::Error>;
-    async fn decode_on(io: &mut S) -> Result<Self, Self::Error> {
-        Ok(Pair {
-            first: io.decode::<Value<[u8; 1], M>>().await?,
-            second: io.decode::<Value<[u8; 1], M>>().await?,
-        })
+    type DecodingOn = impl Future<Output = Result<Self, Self::Error>>;
+    fn decode_on(io: &'x mut S) -> Self::DecodingOn {
+        async move {
+            Ok(Pair {
+                first: io.decode::<Value<[u8; 1], M>>().await?,
+                second: io.decode::<Value<[u8; 1], M>>().await?,
+            })
+        }
     }
 }
 

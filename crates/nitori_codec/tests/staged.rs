@@ -20,22 +20,25 @@ struct Held<I> {
     io: I,
 }
 
-impl<A> DecodeOn<A> for Held<A>
+impl<'x, A> DecodeOn<&'x mut A> for Held<A>
 where
     A: ReceiverAccess<Family: Read<Metadata = ()>>,
 {
     type Error = ReadArrayError<<A::Family as Read>::Error>;
     type Decoded = KeepsIo<Self>;
 
-    async fn decode_on(io: &mut A) -> Result<KeepsIo<Self>, Self::Error> {
-        let [tag] = io.decode::<[u8; 1]>().await?;
-        Ok(KeepsIo::new(|io| Held { tag, io }))
+    type DecodingOn = impl Future<Output = Result<KeepsIo<Self>, Self::Error>>;
+    fn decode_on(io: &'x mut A) -> Self::DecodingOn {
+        async move {
+            let [tag] = io.decode::<[u8; 1]>().await?;
+            Ok(KeepsIo::new(|io| Held { tag, io }))
+        }
     }
 }
 
 struct Tag(u8);
 
-impl<A> EncodeOn<A> for Tag
+impl<'x, A> EncodeOn<&'x mut A> for Tag
 where
     A: ReceiverAccess<Family: Write<(), Report = ()>>,
 {
@@ -43,9 +46,12 @@ where
     type Error = WriteArrayError<<A::Family as Write<()>>::Error>;
     type Encoded = KeepsIo<Held<A>>;
 
-    async fn encode_on(self, io: &mut A) -> Result<KeepsIo<Held<A>>, Self::Error> {
-        io.encode([self.0]).await?;
-        Ok(KeepsIo::new(|io| Held { tag: self.0, io }))
+    type EncodingOn = impl Future<Output = Result<KeepsIo<Held<A>>, Self::Error>>;
+    fn encode_on(self, io: &'x mut A) -> Self::EncodingOn {
+        async move {
+            io.encode([self.0]).await?;
+            Ok(KeepsIo::new(|io| Held { tag: self.0, io }))
+        }
     }
 }
 
@@ -127,23 +133,24 @@ fn the_same_entry_points_on_a_slot_and_on_a_receiver() {
 
 struct DecodeHeld<'b, D>(&'b mut usize, PhantomData<fn() -> D>);
 
-type Bounded<'a, 'b, A> = ReadLimit<&'a mut A, usize, &'b mut usize>;
+type Bounded<'b, A> = ReadLimit<A, usize, &'b mut usize>;
 
 impl<'b, A, D, E> AccessOperation<A> for DecodeHeld<'b, D>
 where
     A: ReceiverAccess<Family: Read<Metadata = ()>>,
     D: MapIo<Io = Vacant>,
-    for<'a> D::With<Bounded<'a, 'b, A>>:
-        DecodeFrom<Bounded<'a, 'b, A>, Error = E> + MapIo<With<Vacant> = D>,
+    D::With<Bounded<'b, A>>: DecodeFrom<Bounded<'b, A>, Error = E> + MapIo<With<Vacant> = D>,
 {
     type Output = Result<(D, &'b mut usize), E>;
 
-    fn run_on(self, io: &mut A) -> impl Future<Output = Self::Output> {
-        let future = <D::With<Bounded<'_, 'b, A>> as DecodeFrom<_>>::decode_from(
-            ReadLimit::borrowing(io, self.0),
-        );
+    type RunningOn = impl Future<Output = Self::Output>;
+
+    fn run_on(self, io: A) -> Self::RunningOn {
+        let future = <D::With<Bounded<'b, A>> as DecodeFrom<_>>::decode_from(ReadLimit::borrowing(
+            io, self.0,
+        ));
         // Store the projected decode future in MapOk so rustc can prove Send.
-        MapOk::new(future, |value: D::With<Bounded<'_, 'b, A>>| {
+        MapOk::new(future, |value: D::With<Bounded<'b, A>>| {
             let IoParts { value, io: payload } = take_io(value);
             (value, payload.into_parts().quota)
         })

@@ -20,12 +20,15 @@ struct Held<I> {
     io: I,
 }
 
-impl<A: ReceiverAccess<Family: Read<Metadata = ()>>> DecodeOn<A> for Held<A> {
+impl<'x, A: ReceiverAccess<Family: Read<Metadata = ()>>> DecodeOn<&'x mut A> for Held<A> {
     type Error = ReadArrayError<<A::Family as Read>::Error>;
     type Decoded = KeepsIo<Self>;
-    async fn decode_on(io: &mut A) -> Result<KeepsIo<Self>, Self::Error> {
-        let [tag] = io.decode::<[u8; 1]>().await?;
-        Ok(KeepsIo::new(|io| Held { tag, io }))
+    type DecodingOn = impl Future<Output = Result<KeepsIo<Self>, Self::Error>>;
+    fn decode_on(io: &'x mut A) -> Self::DecodingOn {
+        async move {
+            let [tag] = io.decode::<[u8; 1]>().await?;
+            Ok(KeepsIo::new(|io| Held { tag, io }))
+        }
     }
 }
 
@@ -109,11 +112,12 @@ impl AtEnd for Reset {
 
 struct Marker;
 
-impl<A: ReceiverAccess> DecodeOn<A> for Marker {
+impl<'x, A: ReceiverAccess> DecodeOn<&'x mut A> for Marker {
     type Error = !;
 
-    async fn decode_on(_: &mut A) -> Result<Self, !> {
-        panic!("the decoder must not be called when the end query fails")
+    type DecodingOn = impl Future<Output = Result<Self, !>>;
+    fn decode_on(_: &'x mut A) -> Self::DecodingOn {
+        async move { panic!("the decoder must not be called when the end query fails") }
     }
 }
 

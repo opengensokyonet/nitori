@@ -671,22 +671,25 @@ async fn settle<S: ReceiverAccess<Family: Poison>>(io: &mut S, record: Record, f
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Whole<T>(pub T);
 
-impl<S, T, E> DecodeOn<S> for Whole<T>
+impl<'x, S, T, E> DecodeOn<&'x mut S> for Whole<T>
 where
     S: ReceiverAccess<Family: Poison>,
     for<'t, 'a> T: DecodeFrom<&'t mut TrackedAccess<'a, S>, Error = E>,
 {
     type Error = E;
 
-    async fn decode_on(io: &mut S) -> Result<Self, E> {
-        let mut tracked = TrackedAccess::new(io);
-        let value = T::decode_from(&mut tracked).await;
-        settle(tracked.io, tracked.record, value.is_ok()).await;
-        value.map(Whole)
+    type DecodingOn = impl Future<Output = Result<Self, E>>;
+    fn decode_on(io: &'x mut S) -> Self::DecodingOn {
+        async move {
+            let mut tracked = TrackedAccess::new(io);
+            let value = T::decode_from(&mut tracked).await;
+            settle(tracked.io, tracked.record, value.is_ok()).await;
+            value.map(Whole)
+        }
     }
 }
 
-impl<S, T, O, E> EncodeOn<S> for Whole<T>
+impl<'x, S, T, O, E> EncodeOn<&'x mut S> for Whole<T>
 where
     S: ReceiverAccess<Family: Poison>,
     for<'t, 'a> T: EncodeInto<&'t mut TrackedAccess<'a, S>, Output = O, Error = E>,
@@ -694,11 +697,14 @@ where
     type Output = O;
     type Error = E;
 
-    async fn encode_on(self, io: &mut S) -> Result<O, E> {
-        let mut tracked = TrackedAccess::new(io);
-        let output = self.0.encode_into(&mut tracked).await;
-        settle(tracked.io, tracked.record, output.is_ok()).await;
-        output
+    type EncodingOn = impl Future<Output = Result<O, E>>;
+    fn encode_on(self, io: &'x mut S) -> Self::EncodingOn {
+        async move {
+            let mut tracked = TrackedAccess::new(io);
+            let output = self.0.encode_into(&mut tracked).await;
+            settle(tracked.io, tracked.record, output.is_ok()).await;
+            output
+        }
     }
 }
 
@@ -706,7 +712,11 @@ where
 impl<T: EncodedLen> EncodedLen for Whole<T> {
     type Length = T::Length;
     type LengthError = T::LengthError;
-    fn encoded_len(&mut self) -> impl Future<Output = Result<T::Length, T::LengthError>> {
+    type Measuring<'a>
+        = T::Measuring<'a>
+    where
+        Self: 'a;
+    fn encoded_len(&mut self) -> Self::Measuring<'_> {
         self.0.encoded_len()
     }
 }

@@ -130,7 +130,7 @@ struct Frame<P, M = ()> {
 type FrameError<S> = ReadArrayError<<<S as ReceiverAccess>::Family as Read>::Error>;
 
 /// In stages: the header now, the payload from the source it keeps.
-impl<S, M> DecodeOn<S> for Frame<Payload<S>, M>
+impl<'x, S, M> DecodeOn<&'x mut S> for Frame<Payload<S>, M>
 where
     S: ReceiverAccess<Family: Read<Metadata = M>>,
     M: Combine + Unpin,
@@ -138,42 +138,48 @@ where
     type Error = FrameError<S>;
     type Decoded = KeepsIo<Self>;
 
-    async fn decode_on(io: &mut S) -> Result<KeepsIo<Self>, Self::Error> {
-        let kind = io.decode::<Value<[u8; 1], M>>().await?;
-        let length = io.decode::<Value<[u8; 1], M>>().await?;
-        let [left] = length.value;
-        Ok(KeepsIo::new(|io| Frame {
-            kind,
-            length,
-            payload: Payload {
-                io: ReadLimit::new(io, u64::from(left)),
-            },
-        }))
+    type DecodingOn = impl Future<Output = Result<KeepsIo<Self>, Self::Error>>;
+    fn decode_on(io: &'x mut S) -> Self::DecodingOn {
+        async move {
+            let kind = io.decode::<Value<[u8; 1], M>>().await?;
+            let length = io.decode::<Value<[u8; 1], M>>().await?;
+            let [left] = length.value;
+            Ok(KeepsIo::new(|io| Frame {
+                kind,
+                length,
+                payload: Payload {
+                    io: ReadLimit::new(io, u64::from(left)),
+                },
+            }))
+        }
     }
 }
 
 /// A frame with its payload already decoded.
 struct WholeFrame<P, M = ()>(Frame<P, M>);
 
-impl<S, M, P> DecodeOn<S> for WholeFrame<P, M>
+impl<'x, S, M, P> DecodeOn<&'x mut S> for WholeFrame<P, M>
 where
     S: ReceiverAccess<Family: Read<Metadata = M>>,
     M: Combine + Unpin,
     P: for<'a, 'b> DecodeFrom<&'a mut Payload<&'b mut S>, Error = FrameError<S>>,
 {
     type Error = FrameError<S>;
-    async fn decode_on(io: &mut S) -> Result<Self, Self::Error> {
-        let Frame {
-            kind,
-            length,
-            payload: mut staged,
-        } = Frame::<Payload<&mut S>, M>::decode_from(io).await?;
-        let payload = P::decode_from(&mut staged).await?;
-        Ok(WholeFrame(Frame {
-            kind,
-            length,
-            payload,
-        }))
+    type DecodingOn = impl Future<Output = Result<Self, Self::Error>>;
+    fn decode_on(io: &'x mut S) -> Self::DecodingOn {
+        async move {
+            let Frame {
+                kind,
+                length,
+                payload: mut staged,
+            } = Frame::<Payload<&mut S>, M>::decode_from(io).await?;
+            let payload = P::decode_from(&mut staged).await?;
+            Ok(WholeFrame(Frame {
+                kind,
+                length,
+                payload,
+            }))
+        }
     }
 }
 
@@ -183,17 +189,20 @@ struct Pair<M = ()> {
     first: Value<[u8; 1], M>,
     second: Value<[u8; 1], M>,
 }
-impl<S, M> DecodeOn<S> for Pair<M>
+impl<'x, S, M> DecodeOn<&'x mut S> for Pair<M>
 where
     S: ReceiverAccess<Family: Read<Metadata = M>>,
     M: Combine + Unpin,
 {
     type Error = FrameError<S>;
-    async fn decode_on(io: &mut S) -> Result<Self, Self::Error> {
-        Ok(Pair {
-            first: io.decode::<Value<[u8; 1], M>>().await?,
-            second: io.decode::<Value<[u8; 1], M>>().await?,
-        })
+    type DecodingOn = impl Future<Output = Result<Self, Self::Error>>;
+    fn decode_on(io: &'x mut S) -> Self::DecodingOn {
+        async move {
+            Ok(Pair {
+                first: io.decode::<Value<[u8; 1], M>>().await?,
+                second: io.decode::<Value<[u8; 1], M>>().await?,
+            })
+        }
     }
 }
 

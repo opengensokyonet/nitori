@@ -118,7 +118,7 @@ pub struct Buffered<A, B> {
     pub buffer: B,
 }
 
-impl<A, S, M> EncodeOn<S> for Chunks<A>
+impl<'x, A, S, M> EncodeOn<&'x mut S> for Chunks<A>
 where
     A: ReceiverAccess<Family: ReadChunk<Metadata = M>>,
     M: Combine,
@@ -126,12 +126,13 @@ where
 {
     type Output = CopyTotal<M, <S::Family as Write<M>>::Report>;
     type Error = CopyChunksError<<A::Family as Read>::Error, <S::Family as Write<M>>::Error>;
-    async fn encode_on(mut self, sink: &mut S) -> Result<Self::Output, Self::Error> {
-        copy_chunks(&mut self.source, sink, self.chunk_maximum).await
+    type EncodingOn = impl Future<Output = Result<Self::Output, Self::Error>>;
+    fn encode_on(mut self, sink: &'x mut S) -> Self::EncodingOn {
+        async move { copy_chunks(&mut self.source, sink, self.chunk_maximum).await }
     }
 }
 
-impl<A, S, M> EncodeOn<S> for Fill<A>
+impl<'x, A, S, M> EncodeOn<&'x mut S> for Fill<A>
 where
     A: ReceiverAccess<Family: Read<Metadata = M> + AtEnd>,
     M: Combine + Clone,
@@ -144,12 +145,13 @@ where
         <S::Family as Write<M>>::Error,
         <A::Family as AtEnd>::RemainderError,
     >;
-    async fn encode_on(mut self, sink: &mut S) -> Result<Self::Output, Self::Error> {
-        copy_into_lent(&mut self.source, sink, self.chunk_maximum).await
+    type EncodingOn = impl Future<Output = Result<Self::Output, Self::Error>>;
+    fn encode_on(mut self, sink: &'x mut S) -> Self::EncodingOn {
+        async move { copy_into_lent(&mut self.source, sink, self.chunk_maximum).await }
     }
 }
 
-impl<A, B, S, M> EncodeOn<S> for Buffered<A, B>
+impl<'x, A, B, S, M> EncodeOn<&'x mut S> for Buffered<A, B>
 where
     A: ReceiverAccess<Family: Read<Metadata = M>>,
     M: Combine,
@@ -158,8 +160,9 @@ where
 {
     type Output = CopyTotal<M, <S::Family as Write<M>>::Report>;
     type Error = CopyBufferedError<<A::Family as Read>::Error, <S::Family as Write<M>>::Error>;
-    async fn encode_on(mut self, sink: &mut S) -> Result<Self::Output, Self::Error> {
-        copy_buffered(&mut self.source, sink, self.buffer.as_mut()).await
+    type EncodingOn = impl Future<Output = Result<Self::Output, Self::Error>>;
+    fn encode_on(mut self, sink: &'x mut S) -> Self::EncodingOn {
+        async move { copy_buffered(&mut self.source, sink, self.buffer.as_mut()).await }
     }
 }
 
@@ -172,9 +175,11 @@ macro_rules! source_len {
         {
             type Length = <A::Family as ExactLen>::Length;
             type LengthError = <A::Family as AtEnd>::RemainderError;
-            fn encoded_len(
-                &mut self,
-            ) -> impl Future<Output = Result<Self::Length, Self::LengthError>> {
+            type Measuring<'b>
+                = impl Future<Output = Result<Self::Length, Self::LengthError>>
+            where
+                Self: 'b;
+            fn encoded_len(&mut self) -> Self::Measuring<'_> {
                 self.source.remaining_len()
             }
         }

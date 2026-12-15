@@ -20,20 +20,23 @@ use nitori_io::{
 ///
 /// A failure or cancellation does not return the metadata of the bytes read
 /// before it, as a failed read of an array does not return its bytes.
-impl<S, V, M, E> DecodeOn<S> for Value<V, M>
+impl<'x, S, V, M, E> DecodeOn<&'x mut S> for Value<V, M>
 where
     S: ReceiverAccess<Family: Read<Metadata = M>>,
     M: Combine,
-    V: for<'x> DecodeFrom<MergedMetadata<&'x mut S, M, &'x mut M>, Error = E>,
+    V: for<'y> DecodeFrom<MergedMetadata<&'y mut S, M, &'y mut M>, Error = E>,
 {
     type Error = E;
-    async fn decode_on(source: &mut S) -> Result<Self, E> {
-        let mut merged = M::default();
-        let value = V::decode_from(MergedMetadata::borrowing(source, &mut merged)).await?;
-        Ok(Value {
-            value,
-            metadata: merged,
-        })
+    type DecodingOn = impl Future<Output = Result<Self, E>>;
+    fn decode_on(source: &'x mut S) -> Self::DecodingOn {
+        async move {
+            let mut merged = M::default();
+            let value = V::decode_from(MergedMetadata::borrowing(source, &mut merged)).await?;
+            Ok(Value {
+                value,
+                metadata: merged,
+            })
+        }
     }
 }
 
@@ -48,18 +51,21 @@ where
 /// options. A value decoded from a source with metadata `M` is written
 /// into a sink that takes other options through [`MappedOptions`] with a
 /// [`MapOptions`](nitori_io::adapters::MapOptions) mapping.
-impl<S, V, O, R, E> EncodeOn<S> for Value<V, O>
+impl<'x, S, V, O, R, E> EncodeOn<&'x mut S> for Value<V, O>
 where
     S: ReceiverAccess<Family: Write<O>>,
-    V: for<'x> EncodeInto<MappedOptions<&'x mut S, FixedOptions<O>>, Output = R, Error = E>,
+    V: for<'y> EncodeInto<MappedOptions<&'y mut S, FixedOptions<O>>, Output = R, Error = E>,
 {
     type Output = R;
     type Error = E;
-    async fn encode_on(self, sink: &mut S) -> Result<R, E> {
-        let Value { value, metadata } = self;
-        value
-            .encode_into(MappedOptions::new(sink, FixedOptions(metadata)))
-            .await
+    type EncodingOn = impl Future<Output = Result<R, E>>;
+    fn encode_on(self, sink: &'x mut S) -> Self::EncodingOn {
+        async move {
+            let Value { value, metadata } = self;
+            value
+                .encode_into(MappedOptions::new(sink, FixedOptions(metadata)))
+                .await
+        }
     }
 }
 
@@ -67,8 +73,12 @@ where
 impl<V: EncodedLen, M> EncodedLen for Value<V, M> {
     type Length = V::Length;
     type LengthError = V::LengthError;
-    async fn encoded_len(&mut self) -> Result<V::Length, V::LengthError> {
-        self.value.encoded_len().await
+    type Measuring<'a>
+        = impl Future<Output = Result<V::Length, V::LengthError>>
+    where
+        Self: 'a;
+    fn encoded_len(&mut self) -> Self::Measuring<'_> {
+        async move { self.value.encoded_len().await }
     }
 }
 

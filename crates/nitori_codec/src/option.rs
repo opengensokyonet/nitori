@@ -10,22 +10,25 @@ use snafu::{ResultExt as _, Snafu};
 /// The source answers whether it has ended without giving up a byte
 /// ([`AtEnd`]). A `T` that keeps the source keeps it in `Some`; at the end,
 /// a source given by value is dropped with the `None`.
-impl<S, T> DecodeOn<S> for Option<T>
+impl<'x, S, T> DecodeOn<&'x mut S> for Option<T>
 where
     S: ReceiverAccess<Family: AtEnd>,
-    T: DecodeOn<S>,
+    T: DecodeOn<&'x mut S>,
     Option<T::Decoded>: AttachIo<S, Option<T>>,
 {
     type Error = DecodeOptionError<<S::Family as AtEnd>::RemainderError, T::Error>;
     type Decoded = Option<T::Decoded>;
-    async fn decode_on(io: &mut S) -> Result<Option<T::Decoded>, Self::Error> {
-        if io.at_end().await.context(decode_option_error::AtEndSnafu)? {
-            return Ok(None);
+    type DecodingOn = impl Future<Output = Result<Option<T::Decoded>, Self::Error>>;
+    fn decode_on(io: &'x mut S) -> Self::DecodingOn {
+        async move {
+            if io.at_end().await.context(decode_option_error::AtEndSnafu)? {
+                return Ok(None);
+            }
+            T::decode_on(io)
+                .await
+                .map(Some)
+                .context(decode_option_error::ValueSnafu)
         }
-        T::decode_on(io)
-            .await
-            .map(Some)
-            .context(decode_option_error::ValueSnafu)
     }
 }
 

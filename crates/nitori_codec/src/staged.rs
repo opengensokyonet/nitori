@@ -61,12 +61,15 @@ pub struct IoParts<V, IO> {
 ///     io: I,
 /// }
 ///
-/// impl<A: ReceiverAccess<Family: Read<Metadata = ()>>> DecodeOn<A> for Tagged<A> {
+/// impl<'x, A: ReceiverAccess<Family: Read<Metadata = ()>>> DecodeOn<&'x mut A> for Tagged<A> {
 ///     type Error = ReadArrayError<<A::Family as Read>::Error>;
 ///     type Decoded = KeepsIo<Self>;
-///     async fn decode_on(io: &mut A) -> Result<KeepsIo<Self>, Self::Error> {
-///         let [tag] = io.decode::<[u8; 1]>().await?;
-///         Ok(KeepsIo::new(|io| Tagged { tag, io }))
+///     type DecodingOn = impl Future<Output = Result<KeepsIo<Self>, Self::Error>>;
+///     fn decode_on(io: &'x mut A) -> Self::DecodingOn {
+///         async move {
+///             let [tag] = io.decode::<[u8; 1]>().await?;
+///             Ok(KeepsIo::new(|io| Tagged { tag, io }))
+///         }
 ///     }
 /// }
 /// ```
@@ -183,20 +186,23 @@ impl<Fut: Future<Output = Result<T, E>>, T, U, E, M: FnOnce(T) -> U> Future for 
 }
 
 /// A value that keeps the slot it is decoded on, with the slot taken out.
-impl<'a, F, V, E> DecodeOn<ReceiverSlot<'a, F>> for Detached<V>
+impl<'x, 'a, F, V, E> DecodeOn<&'x mut ReceiverSlot<'a, F>> for Detached<V>
 where
     F: ReceiverFamily,
     V: MapIo,
     V::With<ReceiverSlot<'a, F>>:
-        DecodeOn<ReceiverSlot<'a, F>, Error = E> + MapIo<With<Vacant> = V::With<Vacant>>,
-    <V::With<ReceiverSlot<'a, F>> as DecodeOn<ReceiverSlot<'a, F>>>::Decoded:
+        DecodeOn<&'x mut ReceiverSlot<'a, F>, Error = E> + MapIo<With<Vacant> = V::With<Vacant>>,
+    <V::With<ReceiverSlot<'a, F>> as DecodeOn<&'x mut ReceiverSlot<'a, F>>>::Decoded:
         Into<KeepsIo<V::With<ReceiverSlot<'a, F>>>>,
 {
     type Error = E;
-    fn decode_on(slot: &mut ReceiverSlot<'a, F>) -> impl Future<Output = Result<Self, E>> {
+    type DecodingOn = impl Future<Output = Result<Self, E>>;
+    fn decode_on(slot: &'x mut ReceiverSlot<'a, F>) -> Self::DecodingOn {
         MapOk::new(
             <V::With<ReceiverSlot<'a, F>> as DecodeOn<_>>::decode_on(slot),
-            |decoded: <V::With<ReceiverSlot<'a, F>> as DecodeOn<_>>::Decoded| {
+            |decoded: <V::With<ReceiverSlot<'a, F>> as DecodeOn<
+                &'x mut ReceiverSlot<'a, F>,
+            >>::Decoded| {
                 let KeepsIo(value) = decoded.into();
                 Detached::<V>(value)
             },
@@ -213,9 +219,9 @@ where
     R: Receiver + Unpin,
     V: MapIo<Io = R>,
     V::With<Vacant>: MapIo<With<R> = V>,
-    for<'a> V::With<Slot<'a, R>>:
-        DecodeOn<Slot<'a, R>, Error = E> + MapIo<With<Vacant> = V::With<Vacant>>,
-    for<'a> <V::With<Slot<'a, R>> as DecodeOn<Slot<'a, R>>>::Decoded:
+    for<'a, 'x> V::With<Slot<'a, R>>:
+        DecodeOn<&'x mut Slot<'a, R>, Error = E> + MapIo<With<Vacant> = V::With<Vacant>>,
+    for<'a, 'x> <V::With<Slot<'a, R>> as DecodeOn<&'x mut Slot<'a, R>>>::Decoded:
         Into<KeepsIo<V::With<Slot<'a, R>>>>,
 {
     type Error = E;
@@ -233,16 +239,17 @@ where
 /// taken out of it.
 struct Detaching<V, D>(V, PhantomData<fn() -> D>);
 
-impl<'a, F, V, D, E> EncodeOn<ReceiverSlot<'a, F>> for Detaching<V, D>
+impl<'x, 'a, F, V, D, E> EncodeOn<&'x mut ReceiverSlot<'a, F>> for Detaching<V, D>
 where
     F: ReceiverFamily,
-    V: EncodeOn<ReceiverSlot<'a, F>, Error = E>,
+    V: EncodeOn<&'x mut ReceiverSlot<'a, F>, Error = E>,
     V::Output: MapIo<With<Vacant> = D>,
     V::Encoded: Into<KeepsIo<V::Output>>,
 {
     type Output = D;
     type Error = E;
-    fn encode_on(self, slot: &mut ReceiverSlot<'a, F>) -> impl Future<Output = Result<D, E>> {
+    type EncodingOn = impl Future<Output = Result<D, E>>;
+    fn encode_on(self, slot: &'x mut ReceiverSlot<'a, F>) -> Self::EncodingOn {
         MapOk::new(self.0.encode_on(slot), |encoded: V::Encoded| {
             let KeepsIo(output) = encoded.into();
             output
@@ -255,19 +262,22 @@ where
 impl<R, V, D, O, E> EncodeInto<R, OnReceiver> for V
 where
     R: Receiver + Unpin,
-    for<'a> V: EncodeOn<Slot<'a, R>, Error = E>,
-    for<'a> <V as EncodeOn<Slot<'a, R>>>::Output: MapIo<With<Vacant> = D>,
-    for<'a> <V as EncodeOn<Slot<'a, R>>>::Encoded:
-        Into<KeepsIo<<V as EncodeOn<Slot<'a, R>>>::Output>>,
+    for<'a, 'x> V: EncodeOn<&'x mut Slot<'a, R>, Error = E>,
+    for<'a, 'x> <V as EncodeOn<&'x mut Slot<'a, R>>>::Output: MapIo<With<Vacant> = D>,
+    for<'a, 'x> <V as EncodeOn<&'x mut Slot<'a, R>>>::Encoded:
+        Into<KeepsIo<<V as EncodeOn<&'x mut Slot<'a, R>>>::Output>>,
     D: MapIo<With<R> = O>,
 {
     type Output = O;
     type Error = E;
-    async fn encode_into(self, mut receiver: R) -> Result<O, E> {
-        let output = receiver
-            .encode_unpin(Detaching::<V, D>(self, PhantomData))
-            .await?;
-        Ok(output.map_io(|_| receiver))
+    type Encoding = impl Future<Output = Result<O, E>>;
+    fn encode_into(self, mut receiver: R) -> Self::Encoding {
+        async move {
+            let output = receiver
+                .encode_unpin(Detaching::<V, D>(self, PhantomData))
+                .await?;
+            Ok(output.map_io(|_| receiver))
+        }
     }
     fn __framework(_: Framework) {}
 }

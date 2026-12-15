@@ -5,11 +5,17 @@ Experimental encoding and decoding of values on the sources and sinks of
 
 ## Values on sources and sinks
 
-Implement `DecodeOn<S>` to read a value and `EncodeOn<S>` to write it.
-Both methods borrow the access as `&mut S`. Implement them for any
-`S: nitori_call::ReceiverAccess` whose family has the required IO
+Implement `DecodeOn<A>` to read a value and `EncodeOn<A>` to write it.
+The parameter `A` is the access borrowed for the operation, `&mut S`
+(`BorrowedIo`, whose `Owner` is `S`), so an implementation reads
+`impl<'x, S: ReceiverAccess<…>> DecodeOn<&'x mut S> for X`. Implement them
+for any `S: nitori_call::ReceiverAccess` whose family has the required IO
 capabilities. This includes call slots and types that offer access through
-`ProvideAccess`.
+`ProvideAccess`. The methods return the associated future types
+`DecodingOn` and `EncodingOn`, written as `impl Future` with
+`impl_trait_in_assoc_type`; the future does not name the lifetime of the
+borrow, so `Error`, `Decoded`, `Output` and `Encoded` must not depend on
+it.
 
 The framework supplies `DecodeFrom<S, How>` and `EncodeInto<S, How>` as
 the entry points. Decode and encode fields through `decode` and `encode`
@@ -74,6 +80,8 @@ extracted IO in `io`.
 `MapIo::map_io` can fill that slot with another IO object.
 
 ```rust
+#![feature(impl_trait_in_assoc_type)]
+use core::future::Future;
 use nitori_call::ReceiverAccess;
 use nitori_codec::{prelude::*, staged::{IoParts, KeepsIo, MapIo, take_io}};
 use nitori_io::{Read, calls::ReadArrayError};
@@ -85,14 +93,18 @@ struct Tagged<S> {
     source: S,
 }
 
-impl<S: ReceiverAccess<Family: Read<Metadata = ()>>> DecodeOn<S> for Tagged<S> {
+impl<'x, S: ReceiverAccess<Family: Read<Metadata = ()>>> DecodeOn<&'x mut S> for Tagged<S> {
     type Error = ReadArrayError<<S::Family as Read>::Error>;
 
     type Decoded = KeepsIo<Self>;
 
-    async fn decode_on(source: &mut S) -> Result<Self::Decoded, Self::Error> {
-        let [tag] = source.decode::<[u8; 1]>().await?;
-        Ok(KeepsIo::new(|source| Tagged { tag, source }))
+    type DecodingOn = impl Future<Output = Result<Self::Decoded, Self::Error>>;
+
+    fn decode_on(source: &'x mut S) -> Self::DecodingOn {
+        async move {
+            let [tag] = source.decode::<[u8; 1]>().await?;
+            Ok(KeepsIo::new(|source| Tagged { tag, source }))
+        }
     }
 }
 
@@ -200,6 +212,7 @@ A source's reads carry metadata, such as whether the bytes arrived in
 
 ```rust
 #![feature(impl_trait_in_assoc_type)]
+use core::future::Future;
 use nitori_call::{ReceiverAccess, call};
 use nitori_codec::prelude::*;
 use nitori_io::{Combine, Read, Value, calls::ReadArrayError};
@@ -209,17 +222,20 @@ struct Header<M = ()> {
     kind: Value<[u8; 1], M>,
     length: Value<[u8; 2], M>,
 }
-impl<S, M> DecodeOn<S> for Header<M>
+impl<'x, S, M> DecodeOn<&'x mut S> for Header<M>
 where
     S: ReceiverAccess<Family: Read<Metadata = M>>,
     M: Combine + Unpin,
 {
     type Error = ReadArrayError<<S::Family as Read>::Error>;
-    async fn decode_on(io: &mut S) -> Result<Self, Self::Error> {
-        Ok(Header {
-            kind: io.decode::<Value<[u8; 1], M>>().await?,
-            length: io.decode::<Value<[u8; 2], M>>().await?,
-        })
+    type DecodingOn = impl Future<Output = Result<Self, Self::Error>>;
+    fn decode_on(io: &'x mut S) -> Self::DecodingOn {
+        async move {
+            Ok(Header {
+                kind: io.decode::<Value<[u8; 1], M>>().await?,
+                length: io.decode::<Value<[u8; 2], M>>().await?,
+            })
+        }
     }
 }
 
@@ -231,7 +247,7 @@ assert_eq!((header.kind.value, header.length.value), ([1], [0, 5]));
 A base value does not decode from a source with metadata, which would drop
 it:
 
-```compile_fail,E0277
+```compile_fail,E0271
 #![feature(impl_trait_in_assoc_type)]
 use nitori_call::{ReceiverAccess, call};
 use nitori_codec::prelude::*;
@@ -277,6 +293,7 @@ of a `Value` is its value's.
 
 ```rust
 #![feature(impl_trait_in_assoc_type)]
+use core::future::Future;
 use nitori_call::ReceiverAccess;
 use nitori_codec::prelude::*;
 use nitori_io::{
@@ -290,16 +307,19 @@ struct Header<O = ()> {
     kind: Value<[u8; 1], O>,
     length: Value<[u8; 2], O>,
 }
-impl<S, O> EncodeOn<S> for Header<O>
+impl<'x, S, O> EncodeOn<&'x mut S> for Header<O>
 where
     S: ReceiverAccess<Family: Write<O, Report: Combine>>,
     O: Unpin,
 {
     type Output = <S::Family as Write<O>>::Report;
     type Error = WriteArrayError<<S::Family as Write<O>>::Error>;
-    async fn encode_on(self, io: &mut S) -> Result<Self::Output, Self::Error> {
-        let kind = io.encode(self.kind).await?;
-        Ok(kind.combine(io.encode(self.length).await?))
+    type EncodingOn = impl Future<Output = Result<Self::Output, Self::Error>>;
+    fn encode_on(self, io: &'x mut S) -> Self::EncodingOn {
+        async move {
+            let kind = io.encode(self.kind).await?;
+            Ok(kind.combine(io.encode(self.length).await?))
+        }
     }
 }
 
@@ -320,8 +340,8 @@ assert_eq!(output.into_parts().io, b"\x01\x00\x05");
 ## Encoded length
 
 `EncodedLen` reports the byte length as its associated type `Length`.
-Its future can wait for a source to learn its final size or return an error
-if the source cannot tell. `KnownLen` extends `EncodedLen<LengthError = !>`
+Its future, the associated type `Measuring`, can wait for a source to learn
+its final size or return an error if the source cannot tell. `KnownLen` extends `EncodedLen<LengthError = !>`
 and reports the same length synchronously. Byte arrays, byte slices and
 `Bytes` use `usize` and implement both traits. `Value<V, M>` uses its
 inner value's length and implements the length traits available on `V`.
@@ -374,7 +394,7 @@ Query these wrappers through `EncodedLen`, even when the source is in
 memory. Choose an explicit wrapper to encode a bare source using the
 capabilities of the source and sink.
 
-```compile_fail,E0277
+```compile_fail,E0271
 #![feature(impl_trait_in_assoc_type)]
 use nitori_call::{ReceiverAccess, call};
 use nitori_codec::prelude::*;

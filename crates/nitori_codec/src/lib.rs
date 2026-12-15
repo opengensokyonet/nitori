@@ -18,48 +18,93 @@ mod value;
 pub mod whole;
 pub use whole::{Poison, PoisonError, PoisonState, Whole};
 
+/// An access borrowed from the source or sink that holds it: `&mut S`.
+///
+/// It is the type parameter of [`DecodeOn`] and [`EncodeOn`], which are
+/// implemented for `&'x mut S`, and names the holder `S` through
+/// [`Owner`](Self::Owner): a value that keeps its IO takes `S` back once
+/// it is decoded or encoded ([`AttachIo`]). It is implemented only for
+/// `&mut S`, and cannot be implemented elsewhere.
+pub trait BorrowedIo: borrowed_sealed::Sealed {
+    /// The source or sink the access is borrowed from: `S` for `&mut S`.
+    type Owner;
+}
+mod borrowed_sealed {
+    pub trait Sealed {}
+}
+impl<S> borrowed_sealed::Sealed for &mut S {}
+impl<S> BorrowedIo for &mut S {
+    type Owner = S;
+}
+
 /// Decode a value on an access borrowed for the decoding: what a value
 /// implements to be decoded.
 ///
-/// Implement it for every access that can provide the value's bytes,
-/// usually `S: ReceiverAccess` with a bound on the family. The framework
-/// gives [`DecodeFrom`] for it; read the value's fields through
+/// The type parameter `A` is the access borrowed for the decoding, `&mut S`
+/// ([`BorrowedIo`]). Implement it for every borrowed access that can provide
+/// the value's bytes, usually `&'x mut S` with `S: ReceiverAccess` and a
+/// bound on the family:
+/// `impl<'x, S: ReceiverAccess<…>> DecodeOn<&'x mut S> for X`. The
+/// framework gives [`DecodeFrom`] for it; read the value's fields through
 /// [`Decode::decode`] or their [`DecodeFrom`].
+///
+/// [`Error`](Self::Error) and [`Decoded`](Self::Decoded) must not depend on
+/// the lifetime `'x` of the borrow: the framework requires them for every
+/// `'x` (`for<'x> DecodeOn<&'x mut S, …>`), so they are one type.
+///
+/// A bound that is higher-ranked over a local borrow of the access, written
+/// inside the operation, can run into
+/// [rust#100013](https://github.com/rust-lang/rust/issues/100013); wrap the
+/// access you were given by value instead (see
+/// [`AccessOperation`](nitori_call::AccessOperation)).
 ///
 /// A value that keeps the source, decoded in stages, reads what comes first
 /// and returns [`KeepsIo<Self>`](staged::KeepsIo) as [`Decoded`](Self::Decoded):
 /// the framework puts the source in once the value is decoded.
-pub trait DecodeOn<S>: Sized {
+pub trait DecodeOn<A: BorrowedIo>: Sized {
     /// Why decoding failed.
     type Error;
     /// What decoding on the borrowed access gives: the value, or for a value
     /// that keeps the source, the value waiting for it
     /// ([`KeepsIo<Self>`](staged::KeepsIo)).
-    type Decoded: AttachIo<S, Self> = Self;
-    /// Read the value from `io`.
-    fn decode_on(io: &mut S) -> impl Future<Output = Result<Self::Decoded, Self::Error>>;
+    type Decoded: AttachIo<A::Owner, Self> = Self;
+    /// The future of [`decode_on`](Self::decode_on): it holds the borrowed
+    /// access, so it does not name the borrow's lifetime. Implement it as
+    /// `impl Future<…>` (`impl_trait_in_assoc_type`).
+    type DecodingOn: Future<Output = Result<Self::Decoded, Self::Error>>;
+    /// Read the value from `io`, the access borrowed for the decoding.
+    fn decode_on(io: A) -> Self::DecodingOn;
 }
 
 /// Encode a value on an access borrowed for the encoding: what a value
 /// implements to be encoded.
 ///
-/// As for [`DecodeOn`], the framework gives [`EncodeInto`] for it. The
-/// value chooses its
-/// output: usually the sink's reports of the bytes written, merged; for a
-/// source written out as a payload, also the count and the merged metadata
+/// As for [`DecodeOn`], the type parameter `A` is the access borrowed for
+/// the encoding, `&mut S` ([`BorrowedIo`]), implemented as
+/// `impl<'x, S: ReceiverAccess<…>> EncodeOn<&'x mut S> for X`, and the
+/// framework gives [`EncodeInto`] for it. [`Error`](Self::Error),
+/// [`Output`](Self::Output) and [`Encoded`](Self::Encoded) must not depend
+/// on the lifetime `'x` of the borrow: the framework requires them for every
+/// `'x`.
+///
+/// The value chooses its output: usually the sink's reports of the bytes
+/// written, merged; for a source written out as a payload, also the count and the merged metadata
 /// of what was read; for a value written in stages, a value that keeps the
 /// sink to write the rest, returned as [`KeepsIo<Self::Output>`](staged::KeepsIo)
 /// in [`Encoded`](Self::Encoded).
-pub trait EncodeOn<S> {
+pub trait EncodeOn<A: BorrowedIo> {
     /// What encoding produced.
     type Output;
     /// Why encoding failed.
     type Error;
     /// What encoding on the borrowed access gives: the output, or for an
     /// output that keeps the sink, the output waiting for it.
-    type Encoded: AttachIo<S, Self::Output> = Self::Output;
-    /// Write the value into `io`.
-    fn encode_on(self, io: &mut S) -> impl Future<Output = Result<Self::Encoded, Self::Error>>;
+    type Encoded: AttachIo<A::Owner, Self::Output> = Self::Output;
+    /// The future of [`encode_on`](Self::encode_on): it holds the borrowed
+    /// access, so it does not name the borrow's lifetime.
+    type EncodingOn: Future<Output = Result<Self::Encoded, Self::Error>>;
+    /// Write the value into `io`, the access borrowed for the encoding.
+    fn encode_on(self, io: A) -> Self::EncodingOn;
 }
 
 /// Decode a value from a source of type `S`: the access by value or as
@@ -93,8 +138,13 @@ pub trait EncodeInto<S, How: AccessMode = OnAccess> {
     type Output;
     /// Why encoding failed.
     type Error;
+    /// The future of [`encode_into`](Self::encode_into). It is named, not
+    /// `impl Future`, so that a call generic over the sink can prove the
+    /// future `Send` (rust#100013); it pairs with
+    /// [`DecodeFrom::Decoding`].
+    type Encoding: Future<Output = Result<Self::Output, Self::Error>>;
     /// Write the value into `sink`.
-    fn encode_into(self, sink: S) -> impl Future<Output = Result<Self::Output, Self::Error>>;
+    fn encode_into(self, sink: S) -> Self::Encoding;
     #[doc(hidden)]
     fn __framework(_: entry::Framework);
 }
@@ -114,8 +164,14 @@ pub trait EncodedLen {
     /// Why the length cannot be known; `!` for a value that always knows
     /// it.
     type LengthError;
+    /// The future of [`encoded_len`](Self::encoded_len): it borrows the value
+    /// for `'a`. A value that always knows its length at once can use
+    /// [`core::future::Ready`].
+    type Measuring<'a>: Future<Output = Result<Self::Length, Self::LengthError>>
+    where
+        Self: 'a;
     /// Return the encoded byte length.
-    fn encoded_len(&mut self) -> impl Future<Output = Result<Self::Length, Self::LengthError>>;
+    fn encoded_len(&mut self) -> Self::Measuring<'_>;
 }
 
 /// The number of bytes a value encodes to, known at once: what a value in
@@ -223,11 +279,11 @@ impl<V, E, F: Future<Output = Result<V, E>>> Future for Decoding<V, F> {
 
 /// Encode values into this access inside an operation: `io.encode(value)`.
 pub trait Encode: ReceiverAccess {
-    /// Encode `value` into this access, borrowed for the encoding.
-    fn encode<'a, V: EncodeInto<&'a mut Self>>(
-        &'a mut self,
-        value: V,
-    ) -> impl Future<Output = Result<V::Output, V::Error>>
+    /// Encode `value` into this access, borrowed for the encoding. It
+    /// returns the value's [`Encoding`](EncodeInto::Encoding) as it is; the
+    /// value's type is already in the call, so no wrapper names it as
+    /// [`Decoding`] does for [`Decode::decode`].
+    fn encode<'a, V: EncodeInto<&'a mut Self>>(&'a mut self, value: V) -> V::Encoding
     where
         Self: Sized,
     {

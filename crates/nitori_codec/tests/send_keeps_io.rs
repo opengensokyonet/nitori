@@ -21,22 +21,25 @@ struct Held<I> {
     io: I,
 }
 
-impl<A> DecodeOn<A> for Held<A>
+impl<'x, A> DecodeOn<&'x mut A> for Held<A>
 where
     A: ReceiverAccess<Family: Read<Metadata = ()>>,
 {
     type Error = ReadArrayError<<A::Family as Read>::Error>;
     type Decoded = KeepsIo<Self>;
 
-    async fn decode_on(io: &mut A) -> Result<KeepsIo<Self>, Self::Error> {
-        let [tag] = io.decode::<[u8; 1]>().await?;
-        Ok(KeepsIo::new(|io| Held { tag, io }))
+    type DecodingOn = impl Future<Output = Result<KeepsIo<Self>, Self::Error>>;
+    fn decode_on(io: &'x mut A) -> Self::DecodingOn {
+        async move {
+            let [tag] = io.decode::<[u8; 1]>().await?;
+            Ok(KeepsIo::new(|io| Held { tag, io }))
+        }
     }
 }
 
 struct Tag(u8);
 
-impl<A> EncodeOn<A> for Tag
+impl<'x, A> EncodeOn<&'x mut A> for Tag
 where
     A: ReceiverAccess<Family: Write<(), Report = ()>>,
 {
@@ -44,9 +47,12 @@ where
     type Error = WriteArrayError<<A::Family as Write<()>>::Error>;
     type Encoded = KeepsIo<Held<A>>;
 
-    async fn encode_on(self, io: &mut A) -> Result<KeepsIo<Held<A>>, Self::Error> {
-        io.encode([self.0]).await?;
-        Ok(KeepsIo::new(|io| Held { tag: self.0, io }))
+    type EncodingOn = impl Future<Output = Result<KeepsIo<Held<A>>, Self::Error>>;
+    fn encode_on(self, io: &'x mut A) -> Self::EncodingOn {
+        async move {
+            io.encode([self.0]).await?;
+            Ok(KeepsIo::new(|io| Held { tag: self.0, io }))
+        }
     }
 }
 

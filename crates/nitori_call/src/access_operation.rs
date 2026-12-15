@@ -24,11 +24,21 @@ type Slot<'a, R> = ReceiverSlot<'a, <R as Receiver>::Family>;
 /// ([`OnAccess`]), or as one call on a receiver ([`OnReceiver`]), which the
 /// framework provides for every operation on the call's slot.
 ///
+/// The access `S` is given by value: the caller passes `&mut a` to borrow
+/// an access it keeps, so an operation on an access borrowed for `'x` is
+/// written `impl<'x, A: …> AccessOperation<&'x mut A> for Op`, and a caller
+/// that runs it on a local borrow bounds it `for<'x> Op:
+/// AccessOperation<&'x mut A, …>`. [`Output`](Self::Output) does not depend
+/// on that lifetime. Inside the operation, wrap the access given by value
+/// instead of borrowing it again under a higher-ranked bound, which can run
+/// into [rust#100013](https://github.com/rust-lang/rust/issues/100013).
+///
 /// To open a call on a receiver that is pinned, pass its pinned pointer.
 /// A receiver passed directly must be `Unpin`.
 ///
 /// ```compile_fail,E0277
-/// use core::marker::PhantomPinned;
+/// #![feature(impl_trait_in_assoc_type)]
+/// use core::{future::Future, marker::PhantomPinned};
 /// use nitori_call::{AccessOperation, ReceiverAccess, direct_receiver};
 ///
 /// struct Fixed(PhantomPinned);
@@ -37,7 +47,10 @@ type Slot<'a, R> = ReceiverSlot<'a, <R as Receiver>::Family>;
 /// struct Observe;
 /// impl<A: ReceiverAccess> AccessOperation<A> for Observe {
 ///     type Output = ();
-///     async fn run_on(self, _io: &mut A) {}
+///     type RunningOn = impl Future<Output = ()>;
+///     fn run_on(self, _io: A) -> Self::RunningOn {
+///         async move {}
+///     }
 /// }
 ///
 /// let mut receiver = Fixed(PhantomPinned);
@@ -46,8 +59,13 @@ type Slot<'a, R> = ReceiverSlot<'a, <R as Receiver>::Family>;
 pub trait AccessOperation<S, How: AccessMode = OnAccess> {
     /// What the operation gives.
     type Output;
-    /// Run the operation on `io`.
-    fn run_on(self, io: &mut S) -> impl Future<Output = Self::Output>;
+    /// The future of [`run_on`](Self::run_on): it holds the access `io`, so
+    /// it does not name a borrow's lifetime. Implement it as `impl Future<…>`
+    /// (`impl_trait_in_assoc_type`).
+    type RunningOn: Future<Output = Self::Output>;
+    /// Run the operation on `io`: the access by value, usually a borrow
+    /// (`&mut a`) of one the caller keeps.
+    fn run_on(self, io: S) -> Self::RunningOn;
 }
 
 /// The call that runs an [`AccessOperation`] on a receiver's slot.
@@ -67,23 +85,20 @@ where
     F: ReceiverFamily,
     for<'t> Op: AccessOperation<ReceiverSlot<'t, F>, Output = T>,
 {
-    type Fut = impl Future<Output = T>;
+    type Fut = <Op as AccessOperation<ReceiverSlot<'s, F>>>::RunningOn;
     fn start(self, slot: ReceiverSlot<'s, F>, _: Emitter<'s, !>) -> Self::Fut {
-        let op = self.0;
-        async move {
-            let mut slot = slot;
-            op.run_on(&mut slot).await
-        }
+        self.0.run_on(slot)
     }
 }
 
-impl<R, Op, T> AccessOperation<R, OnReceiver> for Op
+impl<'r, R, Op, T> AccessOperation<&'r mut R, OnReceiver> for Op
 where
     R: Receiver + Unpin,
     for<'s> Op: AccessOperation<Slot<'s, R>, Output = T>,
 {
     type Output = T;
-    async fn run_on(self, io: &mut R) -> T {
-        Pin::new(io).execute(OnSlot(self)).await
+    type RunningOn = impl Future<Output = T>;
+    fn run_on(self, io: &'r mut R) -> Self::RunningOn {
+        async move { Pin::new(io).execute(OnSlot(self)).await }
     }
 }

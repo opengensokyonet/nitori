@@ -16,16 +16,17 @@ pub struct Framework(());
 /// The future is the one `DecodeDetached` gives for the value named
 /// without the source, so that a value that keeps a borrowed source is
 /// decoded in a `Send` future in a generic call (rust#100013).
-impl<S, V> DecodeFrom<S> for V
+impl<S, V, D, E> DecodeFrom<S> for V
 where
     S: ReceiverAccess,
-    V: DecodeOn<S>,
-    <V::Decoded as AttachIo<S, V>>::__Detached: DecodeDetached<S, Value = V>,
+    for<'x> V: DecodeOn<&'x mut S, Decoded = D, Error = E>,
+    D: AttachIo<S, V>,
+    D::__Detached: DecodeDetached<S, Value = V, Error = E>,
 {
-    type Error = V::Error;
-    type Decoding = <<V::Decoded as AttachIo<S, V>>::__Detached as DecodeDetached<S>>::Decoding;
+    type Error = E;
+    type Decoding = <D::__Detached as DecodeDetached<S>>::Decoding;
     fn decode_from(source: S) -> Self::Decoding {
-        <<V::Decoded as AttachIo<S, V>>::__Detached as DecodeDetached<S>>::decode_detached(source)
+        <D::__Detached as DecodeDetached<S>>::decode_detached(source)
     }
     fn __framework(_: Framework) {}
 }
@@ -37,9 +38,11 @@ where
 /// lifetimes of a borrowed source appear once in it.
 pub trait DecodeDetached<S>: Sized {
     /// The value with the source.
-    type Value: DecodeOn<S>;
+    type Value;
+    /// Why decoding failed.
+    type Error;
     /// The decoding.
-    type Decoding: Future<Output = Result<Self::Value, <Self::Value as DecodeOn<S>>::Error>>;
+    type Decoding: Future<Output = Result<Self::Value, Self::Error>>;
     /// Decode the value on `source`, giving it the source if it keeps it.
     fn decode_detached(source: S) -> Self::Decoding;
 }
@@ -47,9 +50,14 @@ pub trait DecodeDetached<S>: Sized {
 /// A value that keeps nothing of the source.
 pub struct Unkept<V>(PhantomData<fn() -> V>);
 
-impl<S: ReceiverAccess, V: DecodeOn<S, Decoded = V>> DecodeDetached<S> for Unkept<V> {
+impl<S, V, E> DecodeDetached<S> for Unkept<V>
+where
+    S: ReceiverAccess,
+    for<'x> V: DecodeOn<&'x mut S, Decoded = V, Error = E>,
+{
     type Value = V;
-    type Decoding = impl Future<Output = Result<V, V::Error>>;
+    type Error = E;
+    type Decoding = impl Future<Output = Result<V, E>>;
     fn decode_detached(mut source: S) -> Self::Decoding {
         async move { V::decode_on(&mut source).await }
     }
@@ -58,14 +66,16 @@ impl<S: ReceiverAccess, V: DecodeOn<S, Decoded = V>> DecodeDetached<S> for Unkep
 /// A value that keeps the source, as `D` with the source's place vacant.
 pub struct Kept<D>(PhantomData<fn() -> D>);
 
-impl<S, D> DecodeDetached<S> for Kept<D>
+impl<S, D, E> DecodeDetached<S> for Kept<D>
 where
     S: ReceiverAccess,
     D: MapIo<Io = Vacant>,
-    D::With<S>: DecodeOn<S, Decoded = KeepsIo<D::With<S>>> + MapIo<Io = S, With<Vacant> = D>,
+    for<'x> D::With<S>: DecodeOn<&'x mut S, Decoded = KeepsIo<D::With<S>>, Error = E>,
+    D::With<S>: MapIo<Io = S, With<Vacant> = D>,
 {
     type Value = D::With<S>;
-    type Decoding = impl Future<Output = Result<D::With<S>, <D::With<S> as DecodeOn<S>>::Error>>;
+    type Error = E;
+    type Decoding = impl Future<Output = Result<D::With<S>, E>>;
     fn decode_detached(mut source: S) -> Self::Decoding {
         async move {
             let decoded = D::With::<S>::decode_on(&mut source).await?;
@@ -78,17 +88,17 @@ where
 /// with the source's place vacant.
 pub struct KeptOption<D>(PhantomData<fn() -> D>);
 
-impl<S, D> DecodeDetached<S> for KeptOption<D>
+impl<S, D, E> DecodeDetached<S> for KeptOption<D>
 where
     S: ReceiverAccess,
     D: MapIo<Io = Vacant>,
     D::With<S>: MapIo<Io = S, With<Vacant> = D>,
-    Option<D::With<S>>: DecodeOn<S, Decoded = Option<KeepsIo<D::With<S>>>>,
+    for<'x> Option<D::With<S>>:
+        DecodeOn<&'x mut S, Decoded = Option<KeepsIo<D::With<S>>>, Error = E>,
 {
     type Value = Option<D::With<S>>;
-    type Decoding = impl Future<
-        Output = Result<Option<D::With<S>>, <Option<D::With<S>> as DecodeOn<S>>::Error>,
-    >;
+    type Error = E;
+    type Decoding = impl Future<Output = Result<Option<D::With<S>>, E>>;
     fn decode_detached(mut source: S) -> Self::Decoding {
         async move {
             let decoded = <Option<D::With<S>>>::decode_on(&mut source).await?;
@@ -98,12 +108,20 @@ where
 }
 
 /// A value encoded on the access it is given, as [`DecodeFrom`] decodes.
-impl<S: ReceiverAccess, V: EncodeOn<S>> EncodeInto<S> for V {
-    type Output = V::Output;
-    type Error = V::Error;
-    async fn encode_into(self, mut sink: S) -> Result<V::Output, V::Error> {
-        let encoded = self.encode_on(&mut sink).await?;
-        Ok(encoded.attach_io(sink))
+impl<S, V, O, D, E> EncodeInto<S> for V
+where
+    S: ReceiverAccess,
+    for<'x> V: EncodeOn<&'x mut S, Output = O, Encoded = D, Error = E>,
+    D: AttachIo<S, O>,
+{
+    type Output = O;
+    type Error = E;
+    type Encoding = impl Future<Output = Result<O, E>>;
+    fn encode_into(self, mut sink: S) -> Self::Encoding {
+        async move {
+            let encoded = EncodeOn::<&mut S>::encode_on(self, &mut sink).await?;
+            Ok(encoded.attach_io(sink))
+        }
     }
     fn __framework(_: Framework) {}
 }

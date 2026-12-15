@@ -11,52 +11,56 @@ use nitori_io::{
 };
 
 /// Reads as many bytes as the array holds, from a source without metadata.
-impl<S, const N: usize> DecodeOn<S> for [u8; N]
+impl<'x, S, const N: usize> DecodeOn<&'x mut S> for [u8; N]
 where
     S: ReceiverAccess<Family: Read<Metadata = ()>>,
 {
     type Error = ReadArrayError<<S::Family as Read>::Error>;
-    async fn decode_on(source: &mut S) -> Result<Self, Self::Error> {
-        Ok(source.read_array::<N>().await?.value)
+    type DecodingOn = impl Future<Output = Result<Self, Self::Error>>;
+    fn decode_on(source: &'x mut S) -> Self::DecodingOn {
+        async move { Ok(source.read_array::<N>().await?.value) }
     }
 }
 
 /// Writes the array whole with the write options `()` and
 /// returns the merged report.
-impl<S, const N: usize> EncodeOn<S> for [u8; N]
+impl<'x, S, const N: usize> EncodeOn<&'x mut S> for [u8; N]
 where
     S: ReceiverAccess<Family: Write<(), Report: Combine>>,
 {
     type Output = <S::Family as Write<()>>::Report;
     type Error = WriteArrayError<<S::Family as Write<()>>::Error>;
-    async fn encode_on(self, sink: &mut S) -> Result<Self::Output, Self::Error> {
-        sink.write_array(self, ()).await
+    type EncodingOn = impl Future<Output = Result<Self::Output, Self::Error>>;
+    fn encode_on(self, sink: &'x mut S) -> Self::EncodingOn {
+        async move { sink.write_array(self, ()).await }
     }
 }
 
 /// Writes the slice whole with the write options `()` and
 /// returns the merged report.
-impl<S> EncodeOn<S> for &[u8]
+impl<'x, S> EncodeOn<&'x mut S> for &[u8]
 where
     S: ReceiverAccess<Family: Write<(), Report: Combine>>,
 {
     type Output = <S::Family as Write<()>>::Report;
     type Error = WriteAllError<<S::Family as Write<()>>::Error>;
-    async fn encode_on(self, sink: &mut S) -> Result<Self::Output, Self::Error> {
-        sink.write_all(self, ()).await
+    type EncodingOn = impl Future<Output = Result<Self::Output, Self::Error>>;
+    fn encode_on(self, sink: &'x mut S) -> Self::EncodingOn {
+        async move { sink.write_all(self, ()).await }
     }
 }
 
 /// Writes the bytes whole with the write options `()` and
 /// returns the merged report.
-impl<S> EncodeOn<S> for Bytes
+impl<'x, S> EncodeOn<&'x mut S> for Bytes
 where
     S: ReceiverAccess<Family: Write<(), Report: Combine>>,
 {
     type Output = <S::Family as Write<()>>::Report;
     type Error = WriteAllError<<S::Family as Write<()>>::Error>;
-    async fn encode_on(self, sink: &mut S) -> Result<Self::Output, Self::Error> {
-        sink.write_all(self, ()).await
+    type EncodingOn = impl Future<Output = Result<Self::Output, Self::Error>>;
+    fn encode_on(self, sink: &'x mut S) -> Self::EncodingOn {
+        async move { sink.write_all(self, ()).await }
     }
 }
 
@@ -66,8 +70,12 @@ macro_rules! known_len {
         impl<$($g)*> EncodedLen for $ty {
             type Length = usize;
             type LengthError = !;
-            async fn encoded_len(&mut self) -> Result<usize, !> {
-                Ok(self.known_len())
+            type Measuring<'a>
+                = core::future::Ready<Result<usize, !>>
+            where
+                Self: 'a;
+            fn encoded_len(&mut self) -> Self::Measuring<'_> {
+                core::future::ready(Ok(self.known_len()))
             }
         }
         impl<$($g)*> KnownLen for $ty {

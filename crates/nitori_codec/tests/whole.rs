@@ -531,15 +531,18 @@ struct Pair {
     a: Whole<[u8; 2]>,
     b: Whole<[u8; 2]>,
 }
-impl<S: ReceiverAccess<Family: Read<Metadata = ()> + Poison>> DecodeOn<S> for Pair
+impl<'x, S: ReceiverAccess<Family: Read<Metadata = ()> + Poison>> DecodeOn<&'x mut S> for Pair
 where
     for<'t> Whole<[u8; 2]>: DecodeFrom<&'t mut S, Error = ArrayError<S>>,
 {
     type Error = ArrayError<S>;
-    async fn decode_on(io: &mut S) -> Result<Self, Self::Error> {
-        let a = io.decode::<Whole<[u8; 2]>>().await?;
-        let b = io.decode::<Whole<[u8; 2]>>().await?;
-        Ok(Pair { a, b })
+    type DecodingOn = impl Future<Output = Result<Self, Self::Error>>;
+    fn decode_on(io: &'x mut S) -> Self::DecodingOn {
+        async move {
+            let a = io.decode::<Whole<[u8; 2]>>().await?;
+            let b = io.decode::<Whole<[u8; 2]>>().await?;
+            Ok(Pair { a, b })
+        }
     }
 }
 
@@ -547,39 +550,46 @@ where
 /// drops it, and reads one byte of its own.
 #[derive(Debug, PartialEq)]
 struct Interleaved([u8; 1]);
-impl<S: ReceiverAccess<Family: Read<Metadata = ()> + Poison>> DecodeOn<S> for Interleaved
+impl<'x, S: ReceiverAccess<Family: Read<Metadata = ()> + Poison>> DecodeOn<&'x mut S>
+    for Interleaved
 where
     for<'t> Whole<[u8; 2]>: DecodeFrom<&'t mut S, Error = ArrayError<S>>,
 {
     type Error = ArrayError<S>;
-    async fn decode_on(io: &mut S) -> Result<Self, Self::Error> {
-        // Acquire the view first, so that the one poll below reaches the
-        // source instead of asking for a view.
-        poll_fn(|cx| io.poll_access(cx, |_, _| Poll::Ready(()))).await;
-        {
-            let mut inner = pin!(Whole::<[u8; 2]>::decode_from(&mut *io));
-            poll_fn(|cx| {
-                assert!(inner.as_mut().poll(cx).is_pending(), "stops after a byte");
-                Poll::Ready(())
-            })
-            .await;
+    type DecodingOn = impl Future<Output = Result<Self, Self::Error>>;
+    fn decode_on(io: &'x mut S) -> Self::DecodingOn {
+        async move {
+            // Acquire the view first, so that the one poll below reaches the
+            // source instead of asking for a view.
+            poll_fn(|cx| io.poll_access(cx, |_, _| Poll::Ready(()))).await;
+            {
+                let mut inner = pin!(Whole::<[u8; 2]>::decode_from(&mut *io));
+                poll_fn(|cx| {
+                    assert!(inner.as_mut().poll(cx).is_pending(), "stops after a byte");
+                    Poll::Ready(())
+                })
+                .await;
+            }
+            io.decode::<[u8; 1]>().await.map(Interleaved)
         }
-        io.decode::<[u8; 1]>().await.map(Interleaved)
     }
 }
 
 /// Skips `N` bytes, then reads one: a value that moves bytes only by
 /// skipping them first.
 struct SkipThenRead<const N: usize>;
-impl<const N: usize, S> DecodeOn<S> for SkipThenRead<N>
+impl<'x, const N: usize, S> DecodeOn<&'x mut S> for SkipThenRead<N>
 where
     S: ReceiverAccess<Family: Skip<Count = usize> + Read<Metadata = ()>>,
 {
     type Error = ();
-    async fn decode_on(io: &mut S) -> Result<Self, ()> {
-        io.skip(N).await.map_err(|_| ())?;
-        io.decode::<[u8; 1]>().await.map_err(|_| ())?;
-        Ok(Self)
+    type DecodingOn = impl Future<Output = Result<Self, ()>>;
+    fn decode_on(io: &'x mut S) -> Self::DecodingOn {
+        async move {
+            io.skip(N).await.map_err(|_| ())?;
+            io.decode::<[u8; 1]>().await.map_err(|_| ())?;
+            Ok(Self)
+        }
     }
 }
 
@@ -589,47 +599,60 @@ struct ByteThenEnd {
     byte: [u8; 1],
     ended: bool,
 }
-impl<S> DecodeOn<S> for ByteThenEnd
+impl<'x, S> DecodeOn<&'x mut S> for ByteThenEnd
 where
     S: ReceiverAccess<Family: Read<Metadata = ()> + AtEnd>,
 {
     type Error = ();
-    async fn decode_on(io: &mut S) -> Result<Self, ()> {
-        let byte = io.decode::<[u8; 1]>().await.map_err(|_| ())?;
-        let ended = io.at_end().await.map_err(|_| ())?;
-        Ok(Self { byte, ended })
+    type DecodingOn = impl Future<Output = Result<Self, ()>>;
+    fn decode_on(io: &'x mut S) -> Self::DecodingOn {
+        async move {
+            let byte = io.decode::<[u8; 1]>().await.map_err(|_| ())?;
+            let ended = io.at_end().await.map_err(|_| ())?;
+            Ok(Self { byte, ended })
+        }
     }
 }
 
 /// Reads one byte, then has the state visited by a visitor that panics,
 /// and waits for ever.
 struct VisitorPanics;
-impl<S: ReceiverAccess<Family: Read<Metadata = ()> + Poison>> DecodeOn<S> for VisitorPanics {
+impl<'x, S: ReceiverAccess<Family: Read<Metadata = ()> + Poison>> DecodeOn<&'x mut S>
+    for VisitorPanics
+{
     type Error = ArrayError<S>;
-    async fn decode_on(io: &mut S) -> Result<Self, Self::Error> {
-        io.decode::<[u8; 1]>().await?;
-        poll_fn(|cx| {
-            io.poll_access(cx, |access, _| {
-                let view = access.into_pin();
-                let caught = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                    S::Family::visit_poison_state(view, |_| panic!("the visitor panics"))
-                }));
-                assert!(caught.is_err());
-                Poll::Ready(())
+    type DecodingOn = impl Future<Output = Result<Self, Self::Error>>;
+    fn decode_on(io: &'x mut S) -> Self::DecodingOn {
+        async move {
+            io.decode::<[u8; 1]>().await?;
+            poll_fn(|cx| {
+                io.poll_access(cx, |access, _| {
+                    let view = access.into_pin();
+                    let caught = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                        S::Family::visit_poison_state(view, |_| panic!("the visitor panics"))
+                    }));
+                    assert!(caught.is_err());
+                    Poll::Ready(())
+                })
             })
-        })
-        .await;
-        core::future::pending().await
+            .await;
+            core::future::pending().await
+        }
     }
 }
 
 /// Reads a chunk, then waits for ever.
 struct ChunkThenWait;
-impl<S: ReceiverAccess<Family: ReadChunk<Metadata = ()>>> DecodeOn<S> for ChunkThenWait {
+impl<'x, S: ReceiverAccess<Family: ReadChunk<Metadata = ()>>> DecodeOn<&'x mut S>
+    for ChunkThenWait
+{
     type Error = ();
-    async fn decode_on(io: &mut S) -> Result<Self, ()> {
-        io.read_chunk(NonZeroUsize::MIN).await.map_err(|_| ())?;
-        core::future::pending().await
+    type DecodingOn = impl Future<Output = Result<Self, ()>>;
+    fn decode_on(io: &'x mut S) -> Self::DecodingOn {
+        async move {
+            io.read_chunk(NonZeroUsize::MIN).await.map_err(|_| ())?;
+            core::future::pending().await
+        }
     }
 }
 
@@ -639,15 +662,18 @@ struct ByteThenLen {
     byte: [u8; 1],
     left: usize,
 }
-impl<S> DecodeOn<S> for ByteThenLen
+impl<'x, S> DecodeOn<&'x mut S> for ByteThenLen
 where
     S: ReceiverAccess<Family: Read<Metadata = ()> + ExactLen<Length = usize>>,
 {
     type Error = ();
-    async fn decode_on(io: &mut S) -> Result<Self, ()> {
-        let byte = io.decode::<[u8; 1]>().await.map_err(|_| ())?;
-        let left = io.remaining_len().await.map_err(|_| ())?;
-        Ok(Self { byte, left })
+    type DecodingOn = impl Future<Output = Result<Self, ()>>;
+    fn decode_on(io: &'x mut S) -> Self::DecodingOn {
+        async move {
+            let byte = io.decode::<[u8; 1]>().await.map_err(|_| ())?;
+            let left = io.remaining_len().await.map_err(|_| ())?;
+            Ok(Self { byte, left })
+        }
     }
 }
 
@@ -665,31 +691,34 @@ enum Loan {
 /// Lends the sink once, with a fill that does what the loan says, then waits
 /// for ever.
 struct Lends(Loan);
-impl<S: ReceiverAccess<Family: WriteLent<(), Report = ()>>> EncodeOn<S> for Lends {
+impl<'x, S: ReceiverAccess<Family: WriteLent<(), Report = ()>>> EncodeOn<&'x mut S> for Lends {
     type Output = ();
     type Error = ();
-    async fn encode_on(self, io: &mut S) -> Result<(), ()> {
-        let fill = self.0;
-        poll_fn(|cx| {
-            io.poll_access(cx, |access, cx| {
-                S::Family::poll_write_lent(access.into_pin(), cx, NonZeroUsize::MIN, |lent| {
-                    match fill {
-                        Loan::Put | Loan::GiveUp => lent.buffer().put_u8(b'x'),
-                        Loan::Nothing => {}
-                    }
-                    match fill {
-                        Loan::GiveUp => Err(()),
-                        Loan::Put | Loan::Nothing => Ok(Filled {
-                            value: (),
-                            options: (),
-                        }),
-                    }
+    type EncodingOn = impl Future<Output = Result<(), ()>>;
+    fn encode_on(self, io: &'x mut S) -> Self::EncodingOn {
+        async move {
+            let fill = self.0;
+            poll_fn(|cx| {
+                io.poll_access(cx, |access, cx| {
+                    S::Family::poll_write_lent(access.into_pin(), cx, NonZeroUsize::MIN, |lent| {
+                        match fill {
+                            Loan::Put | Loan::GiveUp => lent.buffer().put_u8(b'x'),
+                            Loan::Nothing => {}
+                        }
+                        match fill {
+                            Loan::GiveUp => Err(()),
+                            Loan::Put | Loan::Nothing => Ok(Filled {
+                                value: (),
+                                options: (),
+                            }),
+                        }
+                    })
                 })
             })
-        })
-        .await
-        .map_err(|_| ())?;
-        core::future::pending().await
+            .await
+            .map_err(|_| ())?;
+            core::future::pending().await
+        }
     }
 }
 
@@ -697,14 +726,18 @@ impl<S: ReceiverAccess<Family: WriteLent<(), Report = ()>>> EncodeOn<S> for Lend
 /// resource answers, then reads one byte of its own.
 #[derive(Debug, PartialEq)]
 struct AfterFailedInner([u8; 1]);
-impl<S: ReceiverAccess<Family: Read<Metadata = ()> + Poison>> DecodeOn<S> for AfterFailedInner
+impl<'x, S: ReceiverAccess<Family: Read<Metadata = ()> + Poison>> DecodeOn<&'x mut S>
+    for AfterFailedInner
 where
     for<'t> Whole<[u8; 2]>: DecodeFrom<&'t mut S, Error = ArrayError<S>>,
 {
     type Error = ArrayError<S>;
-    async fn decode_on(io: &mut S) -> Result<Self, Self::Error> {
-        let _ = io.decode::<Whole<[u8; 2]>>().await;
-        io.decode::<[u8; 1]>().await.map(Self)
+    type DecodingOn = impl Future<Output = Result<Self, Self::Error>>;
+    fn decode_on(io: &'x mut S) -> Self::DecodingOn {
+        async move {
+            let _ = io.decode::<Whole<[u8; 2]>>().await;
+            io.decode::<[u8; 1]>().await.map(Self)
+        }
     }
 }
 
