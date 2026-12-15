@@ -1,0 +1,5 @@
+error: overlapping borrow of `Factory` on `Open`
+  --> tests/ui/build_under_double_mut.rs:10:13
+   |
+10 | build_with!(Under<Anchor, List![Mut<Factory>, Mut<Factory>]>);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

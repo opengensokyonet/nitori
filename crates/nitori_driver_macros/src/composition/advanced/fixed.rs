@@ -1,5 +1,6 @@
-//! Borrow projections of flat needs: the components, keys and contexts of
-//! the lend point's own route, which a single path of nodes lends.
+//! Lend rows fixed by the lend point's address or by optional child stores.
+//! Every row and child store is split just once, even when several needs
+//! share the same path or select members at different depths.
 
 use crate::composition::driver_crate::DriverCrate;
 
@@ -18,14 +19,17 @@ use super::{
 };
 use crate::composition::list_value;
 
-/// The projection of needs without `At`, `Under` or addresses: rows borrowed
-/// along the lend point's route by key.
+/// Ordinary flat needs follow the lend point's route by key. A constructor
+/// can also select an `Under` whose entire route is proved optional.
 pub(super) fn projection(model: &Model<'_>, origin: usize, plan: &Plan<'_>) -> TokenStream {
     let mut keys = BTreeSet::new();
+    let mut kinds: BTreeSet<_> = model.chain(origin).collect();
     for selection in &plan.needs {
         collect_keys(selection, &mut keys);
+        if let Selection::Under { member, .. } = selection {
+            kinds.extend(model.chain(*member));
+        }
     }
-    let kinds: BTreeSet<_> = model.chain(origin).collect();
     // Along a single known path the route's keys suffice to borrow the rows.
     let steps = model.chain(origin).collect::<Vec<_>>();
     let steps = steps.windows(2).rev().map(|edge| {
@@ -253,9 +257,21 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>) -> TokenStream {
         Selection::EmptyContribution(value) => value.clone(),
         Selection::List(items) => list_value(items.iter().map(|item| materialize(model, item))),
         Selection::Contribution { need, .. } => materialize(model, need),
-        Selection::Address(_)
-        | Selection::At { .. }
-        | Selection::Capability { .. }
-        | Selection::Under { .. } => unreachable!("flat needs read no tree"),
+        Selection::NewKey => quote!(::core::clone::Clone::clone(new_key)),
+        Selection::Under {
+            anchor,
+            member,
+            need,
+        } => {
+            let path = super::emit::member_route(model, *anchor, *member);
+            let exists = present(*member);
+            let value = materialize(model, need);
+            quote!(<#path as #DriverCrate::need::MemberRoute>::from_single(
+                if #exists { Some(#value) } else { None }
+            ))
+        }
+        Selection::Address(_) | Selection::At { .. } | Selection::Capability { .. } => {
+            unreachable!("fixed projections use no selectors, addresses or capabilities")
+        }
     }
 }

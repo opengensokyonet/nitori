@@ -1,0 +1,5 @@
+error: BuildNeeds cannot borrow the node under construction or its descendants
+  --> tests/ui/build_under_new.rs:10:13
+   |
+10 | build_with!(Under<Anchor, Ref<Earlier>>);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^

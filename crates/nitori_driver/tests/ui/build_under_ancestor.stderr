@@ -1,0 +1,5 @@
+error: Under in BuildNeeds must select another branch; borrow ancestor components directly
+  --> tests/ui/build_under_ancestor.rs:10:13
+   |
+10 | build_with!(Under<Anchor, Ref<Anchor>>);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^

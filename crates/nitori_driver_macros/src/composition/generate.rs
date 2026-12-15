@@ -10,7 +10,7 @@ use syn::{Ident, Index, Result, Type};
 
 use super::{
     Answers, BuiltFields, Model, NeedsFor, advanced, answer,
-    needs::{BuildNeeds, Fields, Needs, prefix},
+    needs::{Fields, Needs, prefix},
     scoped,
 };
 
@@ -619,28 +619,20 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
     let own_args: Vec<_> = (0..parts.len())
         .map(|owner| format_ident!("_part_{owner}"))
         .collect();
-    let mut uses_key = false;
-    let mut borrows_parent = false;
+    let mut loans = advanced::build::Loans::default();
     let mut constructors = Vec::new();
     for step in &node.builders {
         let ty = step.ty;
         let owner = &parts[step.owner];
         let own = &own_args[step.owner];
-        let BuildNeeds {
-            values,
-            checks,
-            uses_key: key,
-            borrows_parent: parent,
-        } = answer(model, answers, ty, NeedsFor::Build { owner, kind })?.build(model, index)?;
-        uses_key |= key;
-        borrows_parent |= parent;
-        let values = list_value(values);
+        let needs = answer(model, answers, ty, NeedsFor::Build { owner, kind })?;
+        let advanced::Projection { position, body } =
+            loans.project(model, answers, index, &needs, &mut constructors)?;
         let constructor = quote! {
             <#ty as #DriverCrate::component::Build<
                 #owner, #DriverCrate::call::PartsOf<#q>, #kind
-            >>::build::<#DriverCrate::need::EmptyPos>(
-                _start, #own, args,
-                #DriverCrate::need::LoanValues::into_view(#values),
+            >>::build::<#position>(
+                _start, #own, args, #body,
             )
         };
         let construction = match &step.fields {
@@ -658,7 +650,6 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
                 }
             }
         };
-        constructors.extend(checks);
         constructors.push(construction);
     }
     let fields = node.components.iter().map(|component| &component.field);
@@ -670,6 +661,8 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
     if node.parent.is_none() {
         return Ok(quote! { build root [#plan] on [#kind] { |_start, args| { #row } } });
     }
+    let uses_key = loans.uses_key;
+    let borrows_parent = loans.borrows_parent();
     let mut ancestors = Vec::new();
     let path = route(model, index);
     let lookup =
@@ -700,7 +693,7 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
                 let _ = route;
             }
         });
-    let parent_view = if borrows_parent && let Some(parent) = node.parent {
+    let parent_address = if borrows_parent && let Some(parent) = node.parent {
         let parent = &model.nodes[parent].view.kind;
         let ancestor = ancestors.iter().rev().fold(
             quote!(#DriverCrate::structure::KeyAddress::<#parent, #parent>::here()),
@@ -711,7 +704,7 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
             },
         );
         quote! {
-            let build_view = <#q as #DriverCrate::driver::OperationView<#parent>>::view(_root, &#ancestor, _context)?;
+            let parent_address = #ancestor;
         }
     } else {
         TokenStream::new()
@@ -720,7 +713,7 @@ fn build(model: &Model<'_>, answers: &Answers, index: usize) -> Result<TokenStre
         build child [#plan] on [#kind] {
             |_root, _at, _start, args, _context| {
                 #lookup
-                #parent_view
+                #parent_address
                 Some({ #row })
             }
         }

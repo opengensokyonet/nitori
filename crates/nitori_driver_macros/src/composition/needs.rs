@@ -162,7 +162,7 @@ impl NeedType {
         ty
     }
 
-    fn check(&self, model: &Model<'_>, required: &Type, registered: &Type) -> TokenStream {
+    pub fn check(&self, model: &Model<'_>, required: &Type, registered: &Type) -> TokenStream {
         let expected = self.project();
         let span = diagnostic_span(required);
         model.composition.wrap_check(
@@ -315,6 +315,19 @@ impl Needs {
         Ok(Fields { fields, checks })
     }
 
+    pub fn check_new_key(model: &Model<'_>, node: usize, ty: &Type) -> Result<()> {
+        if model.nodes[node]
+            .view
+            .child
+            .as_ref()
+            .is_some_and(|child| child.key.is_some())
+        {
+            Ok(())
+        } else {
+            Err(Error::new_spanned(ty, "the new node has no declared key"))
+        }
+    }
+
     pub fn build(&self, model: &Model<'_>, node: usize) -> Result<BuildNeeds> {
         let child = &model.nodes[node];
         let mut values = Vec::new();
@@ -327,15 +340,8 @@ impl Needs {
                 if let Ok((word, args)) = type_word(&need.resolved)
                     && let ("OwnKey", [ty]) = (word.as_str(), args.as_slice())
                 {
-                    return match child
-                        .view
-                        .child
-                        .as_ref()
-                        .and_then(|child| child.key.as_ref())
-                    {
-                        Some(_) => Ok(None),
-                        None => Err(Error::new_spanned(ty, "the new node has no declared key")),
-                    };
+                    Self::check_new_key(model, node, ty)?;
+                    return Ok(None);
                 }
                 let parent = child.parent.ok_or_else(|| {
                     Error::new_spanned(

@@ -16,6 +16,7 @@ use super::{
 use crate::composition::{
     Component, NeedsFor, answer,
     declarations::{display_spelling, spelling},
+    driver_crate::DriverCrate,
     needs::{
         ComponentNeedKind, NeedType, Needs, check_from_part, component, diagnostic, items,
         part_spelling, type_word,
@@ -38,6 +39,7 @@ pub(super) enum Selection<'a> {
     Component(Column, Borrow),
     Waker(Column),
     Key(usize, TokenStream),
+    NewKey,
     Address(usize),
     Requests(usize),
     Clock(TokenStream),
@@ -91,6 +93,8 @@ impl Selection<'_> {
 
 pub(super) struct Plan<'a> {
     answers: &'a Answers,
+    /// The root of the subtree that has not been inserted yet.
+    building: Option<usize>,
     /// The points whose reactions are being expanded around this plan.
     firing: Vec<String>,
     expanding: Vec<ExpansionKey>,
@@ -115,19 +119,7 @@ impl<'a> Plan<'a> {
         needs: &Needs,
         firing: &[String],
     ) -> Result<Self> {
-        let mut result = Self {
-            answers,
-            firing: firing.to_vec(),
-            expanding: Vec::new(),
-            has_contribution: false,
-            needs: Vec::new(),
-            checks: Vec::new(),
-            fields: BTreeMap::new(),
-            fallbacks: BTreeMap::new(),
-            wakers: BTreeSet::new(),
-            defers: BTreeSet::new(),
-            nested: None,
-        };
+        let mut result = Self::empty(answers, firing, None);
         for (index, need) in needs.items.iter().enumerate() {
             let selected = result.resolve(
                 model,
@@ -146,6 +138,23 @@ impl<'a> Plan<'a> {
             result.needs.push(selected);
         }
         Ok(result)
+    }
+
+    pub(super) fn empty(answers: &'a Answers, firing: &[String], building: Option<usize>) -> Self {
+        Self {
+            answers,
+            building,
+            firing: firing.to_vec(),
+            expanding: Vec::new(),
+            has_contribution: false,
+            needs: Vec::new(),
+            checks: Vec::new(),
+            fields: BTreeMap::new(),
+            fallbacks: BTreeMap::new(),
+            wakers: BTreeSet::new(),
+            defers: BTreeSet::new(),
+            nested: None,
+        }
     }
 
     fn expand(
@@ -184,7 +193,7 @@ impl<'a> Plan<'a> {
         }
     }
 
-    fn resolve(
+    pub(super) fn resolve(
         &mut self,
         model: &'a Model<'a>,
         at: usize,
@@ -212,11 +221,14 @@ impl<'a> Plan<'a> {
             let node = matched.node;
             let field = matched.component;
             let column = column(model, node, field);
-            self.checks.extend(matched.check(
-                model,
-                &expected.arg(kind.word(), 0, 1),
-                component_type,
-            ));
+            // WakerOf erases its component type from the lent handle.
+            if matched.by_name || (self.building.is_some() && kind.is_waker()) {
+                self.checks.push(expected.arg(kind.word(), 0, 1).check(
+                    model,
+                    component_type,
+                    field.ty,
+                ));
+            }
             if kind.is_waker() {
                 self.wakers.insert(column);
                 return Ok(Selection::Waker(column));
@@ -262,20 +274,34 @@ impl<'a> Plan<'a> {
             ("FromPart", [owner, inner]) => {
                 check_from_part(inner)?;
                 part_spelling(model, owner)?;
-                self.resolve(
-                    model,
-                    at,
-                    inner,
-                    members,
-                    Some(owner),
-                    &expected.arg("FromPart", 1, 2),
-                )
+                let inner_type = expected.arg("FromPart", 1, 2);
+                let selection =
+                    self.resolve(model, at, inner, members, Some(owner), &inner_type)?;
+                // The lent field does not record which part supplied it.
+                if self.building.is_some()
+                    && let Selection::Component(column, _) | Selection::Waker(column) = &selection
+                {
+                    let slot = &model.nodes[column.kind].components[column.slot];
+                    let part = &model.composition.parts[slot.owner];
+                    let inner = inner_type.project();
+                    let registered = syn::parse_quote!(#DriverCrate::need::FromPart<#part, #inner>);
+                    self.checks.push(expected.check(model, owner, &registered));
+                }
+                Ok(selection)
             }
             ("Under", [anchor_type, inner]) => {
                 let matched = component(model, at, anchor_type, None)?;
                 let anchor = matched.node;
-                self.checks
-                    .extend(matched.check(model, &expected.arg("Under", 0, 2), anchor_type));
+                // The collected view erases the anchor type. A constructor
+                // must also check exact spellings: two modules can each
+                // define a different component with the same name.
+                if matched.by_name || self.building.is_some() {
+                    self.checks.push(expected.arg("Under", 0, 2).check(
+                        model,
+                        anchor_type,
+                        matched.component.ty,
+                    ));
+                }
                 let mut direct = Vec::new();
                 let mut nested = Vec::new();
                 subjects(model, inner, None, &mut direct, &mut nested)?;
@@ -320,6 +346,20 @@ impl<'a> Plan<'a> {
                         ),
                     ));
                 };
+                if let Some(child) = self.building {
+                    if within(model, *member, child) {
+                        return Err(Error::new_spanned(
+                            ty,
+                            "BuildNeeds cannot borrow the node under construction or its descendants",
+                        ));
+                    }
+                    if within(model, at, *member) {
+                        return Err(Error::new_spanned(
+                            ty,
+                            "Under in BuildNeeds must select another branch; borrow ancestor components directly",
+                        ));
+                    }
+                }
                 let mut nested = members.to_vec();
                 nested.push(*member);
                 let need = self.resolve(

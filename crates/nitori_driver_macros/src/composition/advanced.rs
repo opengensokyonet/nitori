@@ -1,6 +1,7 @@
 //! Resolve a tree projection and generate the borrows of its selected rows.
 
 mod branches;
+pub(super) mod build;
 pub(super) use branches::FireRunners;
 mod contribution;
 mod emit;

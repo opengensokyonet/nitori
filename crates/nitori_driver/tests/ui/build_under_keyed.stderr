@@ -1,0 +1,28 @@
+error[E0271]: type mismatch resolving `<Below<SlotStorage<u32>, Below<OptionStorage, Here>> as MemberRoute>::Shape == Optional`
+  --> tests/ui/support/build_under.rs
+   |
+   | / composition! {
+   | |     impl for Q: Root, StillClock, ();
+   | |     parts [Fields];
+   | |     views {
+...  |
+   | | }
+   | |_^ expected `Optional`, found `Keyed<u32>`
+   |
+   = note: expected struct `Optional`
+              found struct `Keyed<u32>`
+note: required by a bound in `require_at_most_one`
+  --> tests/ui/build_under_keyed.rs:10:13
+   |
+10 |   build_with!(Under<Anchor, Ref<Value>>);
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `require_at_most_one`
+   |
+  ::: tests/ui/support/build_under.rs
+   |
+   | / composition! {
+   | |     impl for Q: Root, StillClock, ();
+   | |     parts [Fields];
+   | |     views {
+...  |
+   | | }
+   | |_- in this macro invocation

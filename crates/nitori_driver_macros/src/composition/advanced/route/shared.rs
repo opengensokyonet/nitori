@@ -278,6 +278,7 @@ impl<'m, 'a> Shared<'m, 'a> {
                 let source = quote!(#DriverCrate::driver::waker_source(#node));
                 deferring(model, point, *runner, &source)
             }
+            Selection::NewKey => unreachable!("constructor loans use fixed projections"),
             Selection::Key(kind, ty) => match place {
                 SharedPlace::Lend | SharedPlace::At { .. } => {
                     let key = self.node_at(place, *kind).1;
@@ -601,7 +602,10 @@ fn is_plain(need: &Selection<'_>) -> bool {
         | Selection::EmptyContribution(_) => true,
         Selection::List(items) => items.iter().all(is_plain),
         Selection::Capability { need, .. } | Selection::Contribution { need, .. } => is_plain(need),
-        Selection::Address(_) | Selection::Under { .. } | Selection::At { .. } => false,
+        Selection::NewKey
+        | Selection::Address(_)
+        | Selection::Under { .. }
+        | Selection::At { .. } => false,
     }
 }
 

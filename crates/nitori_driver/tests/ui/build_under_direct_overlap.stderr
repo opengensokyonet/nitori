@@ -1,0 +1,5 @@
+error: overlapping borrow of `Anchor` on `Root`
+  --> tests/ui/build_under_direct_overlap.rs:13:5
+   |
+13 |     Mut<Anchor>,
+   |     ^^^^^^^^^^^

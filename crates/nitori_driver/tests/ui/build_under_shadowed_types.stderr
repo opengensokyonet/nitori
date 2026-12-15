@@ -1,0 +1,59 @@
+error[E0308]: mismatched types
+  --> tests/ui/build_under_shadowed_types.rs:19:15
+   |
+19 |           Under<Anchor, FromPart<Fields, Mut<Factory>>>,
+   |                 ^^^^^^ expected `constructor::Anchor`, found `Anchor`
+   |
+  ::: tests/ui/support/build_under.rs
+   |
+   | / composition! {
+   | |     impl for Q: Root, StillClock, ();
+   | |     parts [Fields];
+   | |     views {
+...  |
+   | | }
+   | |_- in this macro invocation
+   |
+   = note: expected struct `PhantomData<fn(constructor::Anchor) -> constructor::Anchor>`
+              found struct `PhantomData<fn(Anchor) -> Anchor>`
+   = note: this error originates in the macro `__nitori_Q_2_operations` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0308]: mismatched types
+  --> tests/ui/build_under_shadowed_types.rs:19:32
+   |
+19 |           Under<Anchor, FromPart<Fields, Mut<Factory>>>,
+   |                                  ^^^^^^ expected `constructor::Fields`, found `Fields`
+   |
+  ::: tests/ui/support/build_under.rs
+   |
+   | / composition! {
+   | |     impl for Q: Root, StillClock, ();
+   | |     parts [Fields];
+   | |     views {
+...  |
+   | | }
+   | |_- in this macro invocation
+   |
+   = note: expected struct `PhantomData<fn(FromPart<constructor::Fields, Mut<Factory>>) -> FromPart<constructor::Fields, Mut<Factory>>>`
+              found struct `PhantomData<fn(FromPart<Fields, Mut<Factory>>) -> FromPart<Fields, Mut<Factory>>>`
+   = note: this error originates in the macro `__nitori_Q_2_operations` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0308]: mismatched types
+  --> tests/ui/build_under_shadowed_types.rs:20:17
+   |
+20 |           WakerOf<Anchor>,
+   |                   ^^^^^^ expected `constructor::Anchor`, found `Anchor`
+   |
+  ::: tests/ui/support/build_under.rs
+   |
+   | / composition! {
+   | |     impl for Q: Root, StillClock, ();
+   | |     parts [Fields];
+   | |     views {
+...  |
+   | | }
+   | |_- in this macro invocation
+   |
+   = note: expected struct `PhantomData<fn(constructor::Anchor) -> constructor::Anchor>`
+              found struct `PhantomData<fn(Anchor) -> Anchor>`
+   = note: this error originates in the macro `__nitori_Q_2_operations` which comes from the expansion of the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)

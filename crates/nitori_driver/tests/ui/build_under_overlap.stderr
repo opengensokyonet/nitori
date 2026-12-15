@@ -1,0 +1,5 @@
+error: overlapping borrow of `Factory` on `Open`
+  --> tests/ui/build_under_overlap.rs:12:5
+   |
+12 |     Under<Anchor, FromPart<Fields, Ref<Factory>>>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

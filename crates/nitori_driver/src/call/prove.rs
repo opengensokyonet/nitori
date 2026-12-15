@@ -233,7 +233,7 @@ type ComponentNeeds<Q, K, O, C> = <C as Component<O, PartsOf<Q>, K>>::Needs;
 /// down to it and the plan coming from the kind table.
 #[diagnostic::on_unimplemented(
     message = "the nodes of the kind `{K}` cannot be built under `{Q}`",
-    note = "every constructor of a new node is lent its `BuildNeeds` from the nodes above it, and the root's constructors have none"
+    note = "child constructors borrow their `BuildNeeds` at the parent before insertion, and root constructors have none"
 )]
 pub trait BuildAt<Q: Composition, K: KindFor<PartsOf<Q>>, Plan> {
     /// What a new node is built at.

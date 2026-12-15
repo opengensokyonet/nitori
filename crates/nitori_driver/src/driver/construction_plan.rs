@@ -16,7 +16,7 @@ pub trait BuildRoot<Q: Composition> {
     ) -> <RootOf<Q> as KindFor<PartsOf<Q>>>::Data;
 }
 
-/// Builds a child using its key and the ancestors that already exist.
+/// Builds a child using its key and the tree before insertion.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "the kind `{K}` needs a declared child constructor under `{Q}`",

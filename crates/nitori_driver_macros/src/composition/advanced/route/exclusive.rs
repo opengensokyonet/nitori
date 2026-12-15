@@ -318,6 +318,7 @@ impl<'m, 'a> Exclusive<'m, 'a> {
                 let source = self.node_source(*kind, place, Clone::clone);
                 deferring(model, point, *runner, &source)
             }
+            Selection::NewKey => unreachable!("constructor loans use fixed projections"),
             Selection::Key(kind, ty) => {
                 let key = |_: &Ident, key: &Ident| key_value(&quote!(#key), ty);
                 match place {

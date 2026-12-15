@@ -135,6 +135,7 @@ pub(super) fn needed_contexts(selections: &[Selection<'_>]) -> BTreeSet<usize> {
             | Selection::Contribution { need, .. } => collect(need, needed),
             Selection::Component(..)
             | Selection::Waker(_)
+            | Selection::NewKey
             | Selection::Key(..)
             | Selection::Address(_)
             | Selection::EmptyContribution(_) => {}

@@ -85,15 +85,16 @@ impl<X: 'static> Need for Ref<X> {
 /// `T`. The route's storage determines the result: a [`SingleView`], an
 /// [`Option`], or a [`KeyedView`]. Each result supports [`Members`].
 /// An exclusive member need stays within that member's subtree.
+/// In [`BuildNeeds`](crate::component::Build::BuildNeeds), only the
+/// [`Optional`] shape on another branch is supported.
 ///
 /// The keyed view keeps one member inline and can allocate for additional
 /// members. [`KeyedView::split_own`] borrows the members where they are: it
 /// does not allocate, and both of its parts are writable.
 ///
-/// Not every combination of an `Under` with other needs is supported,
-/// whether or not they borrow exclusively. Some forms are rejected when the
-/// composition is expanded, with an error that names the form; the list
-/// below gives typical examples and is not complete:
+/// Outside construction, the composition rejects some combinations of
+/// `Under` with other needs, even for shared borrows. The diagnostic
+/// names the unsupported form. Typical examples include:
 /// - `Under`s whose member routes part more than once, or that are anchored
 ///   on a node another `Under`'s route passes through;
 /// - an `Under` nested in an `Under` or an `At` in a way that lets the inner

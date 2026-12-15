@@ -14,12 +14,9 @@
 //! [`wake`](Component::wake) when the component's waker is woken,
 //! [`end`](Component::end) when the node ends. Each is lent a view, as a
 //! call is: `wake` and `end` their declared [`Needs`](Component::Needs) at
-//! the component's node, and `build`
-//! its [`BuildNeeds`](Build::BuildNeeds), taken at the new node from
-//! the nodes above it, which are there already: its own key is
-//! [`OwnKey`](crate::need::OwnKey), the components of the parent and above
-//! are [`Mut`](crate::need::Mut) and [`Ref`](crate::need::Ref). The needs
-//! are proved as a call's are, and do not compile for the same reasons.
+//! the component's node, and [`build`](Build::build) its
+//! [`BuildNeeds`](Build::BuildNeeds) from the tree before insertion.
+//! The composition proves these needs as it does for a call.
 //!
 //! A part lists the kinds of nodes it extends, one
 //! [`Share`](crate::structure::Share) each, in [`Part::Shares`]: the
@@ -384,8 +381,21 @@ pub trait Component<O: Part<L>, L: PartList<L>, K: NodeKind>: Sized + 'static {
 /// or as [`One`] builds itself. A [`Group`] builds a list whose members enter
 /// the share as independent components.
 pub trait Build<O: Part<L>, L: PartList<L>, K: NodeKind>: Sized + 'static {
-    /// The needs lent at the new node from the nodes above it. A root
-    /// constructor has no build needs.
+    /// A child constructor borrows at its parent. [`OwnKey`](crate::need::OwnKey)
+    /// gives the new child's key. [`Ref`](crate::need::Ref) and
+    /// [`Mut`](crate::need::Mut) search the parent and its ancestors.
+    ///
+    /// [`Under`](crate::need::Under) can borrow components on another branch
+    /// below an anchor on that chain. Every edge from the anchor to the
+    /// member must be [`AtMostOne`](crate::structure::AtMostOne). Request
+    /// a shared or exclusive component, or a list of them. If any edge is
+    /// absent, that view is empty and the constructor still runs. Code
+    /// generic over the position can use [`Members`](crate::need::Members).
+    ///
+    /// Simultaneous borrows must be compatible. Each constructor releases
+    /// its borrows before the next one runs. Even components built earlier
+    /// on the new node are invisible until insertion. A root constructor
+    /// has no build needs.
     type BuildNeeds: Need = List0;
     /// The component for a single build, or the component list for a group.
     type Output: 'static = Self;
