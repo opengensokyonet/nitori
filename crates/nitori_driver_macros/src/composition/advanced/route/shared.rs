@@ -118,7 +118,7 @@ impl<'m, 'a> Shared<'m, 'a> {
                 self.prelude.insert(0, descent);
                 TokenStream::new()
             }
-            _ => quote!(#DriverCrate::structure::resolve_node(&root, at.route())?;),
+            _ => self.c.check_lend(),
         };
         let (early, prelude) = (&self.early, &self.prelude);
         quote! {
@@ -176,7 +176,10 @@ impl<'m, 'a> Shared<'m, 'a> {
                         );
                     }
                 }
-                _ => quote!(let (#node, #key, #route) = #descend?;),
+                _ => {
+                    let live = self.c.require_live(descend);
+                    quote!(let (#node, #key, #route) = #live;)
+                }
             }
         };
         if matches!(place, SharedPlace::Lend) && kind == self.origin && kind != 0 {
@@ -435,18 +438,22 @@ impl<'m, 'a> Shared<'m, 'a> {
         let from = Self::place_route(place);
         let anchor_address = self.c.fresh("anchor_address");
         if needs.address || !needs.early.is_empty() {
-            self.early.push(quote! {
-                let #anchor_address = #walk::address::<#to_anchor, #parts>(#from)?;
-            });
+            let address = self
+                .c
+                .require_live(quote!(#walk::address::<#to_anchor, #parts>(#from)));
+            self.early.push(quote!(let #anchor_address = #address;));
         }
         let mut prefix = Vec::new();
         if !needs.early.is_empty() {
             let early = &needs.early;
             let (values, iter) = (self.c.fresh("early"), self.c.fresh("early_iter"));
+            let descend = self.c.require_live(quote!(
+                <#to_anchor as #walk::RouteWalk<#parts>>::descend_ref(_root, &(), #from)
+            ));
             self.early.push(quote! {
                 let #values = {
                     let _root = root.node_ref();
-                    let (_anchor, _, _) = <#to_anchor as #walk::RouteWalk<#parts>>::descend_ref(_root, &(), #from)?;
+                    let (_anchor, _, _) = #descend;
                     #walk::early_ref::<#route, #parts, #walk::WithAddr, _>(_anchor, |_member, _key, _addr| {
                         let _maddr = #walk::join::<#to_anchor, #parts, _>(&#anchor_address, _addr);
                         (#(#early,)*)
@@ -538,9 +545,10 @@ impl<'m, 'a> Shared<'m, 'a> {
             let (node, key, route) = self.node_at(top, anchor);
             let to_outer = route_type(model, anchor, *outer_anchor);
             let above = self.c.fresh("above");
-            self.prelude.push(quote! {
-                let #above = #walk::address::<#to_outer, #parts>(#route)?;
-            });
+            let address = self
+                .c
+                .require_live(quote!(#walk::address::<#to_outer, #parts>(#route)));
+            self.prelude.push(quote!(let #above = #address;));
             out.push(quote! {
                 let #here = #walk::join::<#to_outer, #parts, _>(&#above, ::core::clone::Clone::clone(&_addr));
             });
@@ -628,6 +636,7 @@ pub(super) fn member_projection(
         Common {
             model: c.model,
             marker: c.marker,
+            exit: None,
             reasons: Vec::new(),
             need: c.need,
             source: c.source.clone(),

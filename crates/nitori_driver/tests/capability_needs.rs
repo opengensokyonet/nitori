@@ -34,6 +34,23 @@ impl NodeKind for Root {
 fn __nitori_Q_fire_0() {}
 const _: fn() = __nitori_Q_fire_0;
 
+// A by-value trait method is considered before the inherent method on &Option.
+// A generated live-node check must not call a method from its caller's scope.
+#[allow(
+    dead_code,
+    clippy::wrong_self_convention,
+    reason = "test caller method lookup"
+)]
+trait ShadowPresence {
+    fn is_some(self) -> bool;
+}
+
+impl<T> ShadowPresence for Option<T> {
+    fn is_some(self) -> bool {
+        panic!("called the consumer's is_some")
+    }
+}
+
 #[derive(Numbered)]
 struct Leaf;
 impl NodeKind for Leaf {
@@ -239,6 +256,10 @@ composition! {
         capability_branch [RunCapabilityBranch] on [Leaf] needs [
             SequentialNeeds<List![Ref<Data>, Cap<CapabilitySteps>]>
         ];
+        read_selected [ReadSelected] on [Root] needs [SequentialNeeds<List![At<Data, Ref<Data>>]>];
+        selected_steps [SelectedSteps] on [Root] needs [
+            SequentialNeeds<List![At<Data, Cap<CapabilitySteps>>]>
+        ];
         capability_at [RunCapabilityAt] on [Root] needs [At<Data, Cap<CapabilitySteps>>];
         request_change [RequestChange] on [Leaf] needs [Fire<ChangeRequested>];
         capability_per_child [RunCapabilityPerChild] on [Root] needs [
@@ -369,6 +390,42 @@ fn capability_can_be_one_branch_of_a_sequence() {
         Ok(Some(())),
     );
     assert_observations(&mut driver, &leaf);
+}
+
+#[test]
+#[should_panic(expected = "Leaf` returned None although its anchor is live")]
+fn a_short_loan_reports_a_missing_target_at_the_selector() {
+    let mut driver = with_leaves(&[1]);
+    let _ = driver
+        .operate_named()
+        .read_selected(&KeyAddress::here(), |steps| {
+            steps.next(|_| ());
+        });
+}
+
+#[test]
+fn a_short_loan_can_relocate_a_sequence() {
+    let mut driver = with_leaves(&[1, 2]);
+    assert_eq!(
+        driver
+            .operate_named()
+            .selected_steps(&KeyAddress::here(), |outer| {
+                outer.next(|Assembled(steps)| change_and_fire(steps));
+            }),
+        Ok(Some(())),
+    );
+    assert_observations(&mut driver, &leaf_at(2));
+}
+
+#[test]
+#[should_panic(expected = "At selector")]
+fn a_short_loan_reports_the_selector_before_running_a_missing_sequence() {
+    let mut driver = with_leaves(&[1]);
+    let _ = driver
+        .operate_named()
+        .selected_steps(&KeyAddress::here(), |outer| {
+            outer.next(|_| panic!("missing sequence was exposed"));
+        });
 }
 
 #[test]

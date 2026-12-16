@@ -53,7 +53,7 @@ pub(super) fn projection(model: &Model<'_>, origin: usize, plan: &Plan<'_>) -> T
         #(#steps)*
         let _node_0 = Some(root.into_parts());
         #row
-        if !#present || _route.below_here().is_some() { return None; }
+        if !#present || ::core::option::Option::is_some(&_route.below_here()) { return None; }
         #contexts
         Some(#values)
     }
@@ -191,7 +191,7 @@ fn rows(
         }
     }
     if bindings.is_empty() {
-        return quote!(let #exists = #current.is_some(););
+        return quote!(let #exists = ::core::option::Option::is_some(&#current););
     }
     let split = if stores.is_empty() {
         TokenStream::new()
@@ -207,7 +207,7 @@ fn rows(
         .into_iter()
         .map(|child| rows(model, plan, child, origin, kinds, keys));
     quote! {
-        let #exists = #current.is_some();
+        let #exists = ::core::option::Option::is_some(&#current);
         let (#(#bindings,)*) = if let Some(_row) = #current {
             #(#wakers)*
             #(#defers)*

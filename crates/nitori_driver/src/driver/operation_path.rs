@@ -248,7 +248,7 @@ macro_rules! __compose_child_view {
                     @steps [$($g_args_lead)*] [node address op_context parent key want_key];
                     $([$anchor => $child_kind; $ancestor])+
                 );
-                if address.below_here().is_some() {
+                if ::core::option::Option::is_some(&address.below_here()) {
                     return None;
                 }
                 let source = $crate::driver::waker_source(&node);

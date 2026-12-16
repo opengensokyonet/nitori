@@ -236,9 +236,10 @@ impl Exclusive<'_, '_> {
                 let store = store_name(child);
                 let next = format_ident!("_n_{}", level + 1);
                 let next_route = format_ident!("_r_{}", level + 1);
-                code.push(quote! {
-                    let (#next, #next_route) = #walk::descend_store_mut::<#kind_ty, #child_ty, #parts>(#store, #route)?;
-                });
+                let descend = self.c.require_live(quote!(
+                    #walk::descend_store_mut::<#kind_ty, #child_ty, #parts>(#store, #route)
+                ));
+                code.push(quote!(let (#next, #next_route) = #descend;));
             }
         }
         let early = &self.early;

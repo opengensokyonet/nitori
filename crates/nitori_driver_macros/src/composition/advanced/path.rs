@@ -9,7 +9,7 @@ use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote};
 
 use super::{
-    Answers, Model,
+    Answers, Model, ProjectionScope,
     emit::{
         assemble, column_name, deferring, emit_contexts, kind_context, lent_clock, needed_contexts,
         wake_box,
@@ -113,9 +113,10 @@ pub(super) fn projection(
     answers: &Answers,
     origin: usize,
     plan: &Plan<'_>,
+    scope: ProjectionScope,
 ) -> Option<TokenStream> {
     if !plan.needs.iter().all(on_path) {
-        return members(model, plan);
+        return members(model, plan, scope);
     }
     let sources = plan
         .defers
@@ -123,8 +124,11 @@ pub(super) fn projection(
         .copied()
         .chain(plan.wakers.iter().map(|column| column.kind))
         .collect::<BTreeSet<_>>();
-    let path = if plan.fields.is_empty() && sources.is_empty() {
-        quote!(#DriverCrate::structure::resolve_node(&root, at.route())?;)
+    let (pattern, lookup) = if plan.fields.is_empty() && sources.is_empty() {
+        (
+            quote!(_),
+            quote!(#DriverCrate::structure::resolve_node(&root, at.route())),
+        )
     } else {
         let bindings = plan
             .fields
@@ -140,15 +144,36 @@ pub(super) fn projection(
         let name = answers.path_loans.borrow_mut().register(model, key);
         let (_, generics, _) = model.composition.generics.split_for_impl();
         let arguments = generics.as_turbofish();
-        quote!(let (#(#bindings,)*) = #name #arguments(root, at)?;)
+        (quote!((#(#bindings,)*)), quote!(#name #arguments(root, at)))
     };
     let contexts = emit_contexts(model, &needed_contexts(&plan.needs));
     let values = list_value(plan.needs.iter().map(|need| value(model, need)));
-    Some(quote! {
-        #path
+    Some(loan(scope, pattern, lookup, contexts, values))
+}
+
+fn loan(
+    scope: ProjectionScope,
+    pattern: TokenStream,
+    lookup: TokenStream,
+    contexts: TokenStream,
+    values: TokenStream,
+) -> TokenStream {
+    let success = quote! {
         #contexts
         Some(#DriverCrate::need::LoanValues::into_view(#values))
-    })
+    };
+    match scope {
+        ProjectionScope::Enclosing => quote! {
+            let #pattern = #lookup?;
+            #success
+        },
+        ProjectionScope::ShortLoan => quote! {
+            match #lookup {
+                ::core::option::Option::Some(#pattern) => { #success }
+                ::core::option::Option::None => ::core::option::Option::None,
+            }
+        },
+    }
 }
 
 fn value(model: &Model<'_>, need: &Selection<'_>) -> TokenStream {
@@ -189,7 +214,7 @@ fn value(model: &Model<'_>, need: &Selection<'_>) -> TokenStream {
 
 // For a single Under of local fields the composition already supplies the
 // route, including how it tracks the lend point. Don't emit a second walk.
-fn members(model: &Model<'_>, plan: &Plan<'_>) -> Option<TokenStream> {
+fn members(model: &Model<'_>, plan: &Plan<'_>, scope: ProjectionScope) -> Option<TokenStream> {
     let [
         Selection::Under {
             anchor,
@@ -205,13 +230,18 @@ fn members(model: &Model<'_>, plan: &Plan<'_>) -> Option<TokenStream> {
     let member_kind = &model.nodes[*member].view.kind;
     let body = member_value(model, *member, need)?;
     let list = list_value([quote!(members)]);
-    Some(quote! {
-        let _ = context;
-        let members = #DriverCrate::__private::lending::lend_members::<#q, #anchor, #member_kind, _>(
+    let lookup = quote! {
+        #DriverCrate::__private::lending::lend_members::<#q, #anchor, #member_kind, _>(
             root, at.route(), |_data| #body,
-        )?;
-        Some(#DriverCrate::need::LoanValues::into_view(#list))
-    })
+        )
+    };
+    Some(loan(
+        scope,
+        quote!(members),
+        lookup,
+        quote!(let _ = context;),
+        list,
+    ))
 }
 
 fn member_value(model: &Model<'_>, member: usize, need: &Selection<'_>) -> Option<TokenStream> {

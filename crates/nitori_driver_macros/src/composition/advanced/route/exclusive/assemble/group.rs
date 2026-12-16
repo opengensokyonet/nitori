@@ -238,9 +238,10 @@ impl Exclusive<'_, '_> {
         let mut decls = Vec::new();
         let mut prefix = Vec::new();
         if address {
-            before.push(
-                quote!(let #anchor_address = #walk::address::<#to_anchor, #parts>(at.route())?;),
-            );
+            let address = self
+                .c
+                .require_live(quote!(#walk::address::<#to_anchor, #parts>(at.route())));
+            before.push(quote!(let #anchor_address = #address;));
         }
         let source = group
             .unders
@@ -265,10 +266,13 @@ impl Exclusive<'_, '_> {
                 format_ident!("_early_iter{}", under.name),
             );
             let element = format_ident!("_e{}", under.name);
+            let descend = self.c.require_live(quote!(
+                <#to_anchor as #walk::RouteWalk<#parts>>::descend_ref(_root, &(), at.route())
+            ));
             before.push(quote! {
                 let #vector = {
                     let _root = root.node_ref();
-                    let (_anchor, _, _) = <#to_anchor as #walk::RouteWalk<#parts>>::descend_ref(_root, &(), at.route())?;
+                    let (_anchor, _, _) = #descend;
                     #walk::early_ref::<#path, #parts, #walk::WithAddr, _>(_anchor, |_member, _key, _addr| {
                         let _maddr = #walk::join::<#to_anchor, #parts, _>(&#anchor_address, _addr);
                         (#(#early,)*)

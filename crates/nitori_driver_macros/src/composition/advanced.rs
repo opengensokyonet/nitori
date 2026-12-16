@@ -216,7 +216,16 @@ pub(super) fn project(
     needs: &Needs,
     marker: &TokenStream,
 ) -> Result<Projection> {
-    let projected = project_needs(model, answers, origin, needs, &[], &[], marker)?;
+    let projected = project_in(
+        ProjectionScope::Enclosing,
+        model,
+        answers,
+        origin,
+        needs,
+        &[],
+        &[],
+        marker,
+    )?;
     Ok(with_marker(projected, marker))
 }
 
@@ -270,7 +279,32 @@ fn check_expansion(
     Ok(key)
 }
 
-fn project_needs(
+/// An enclosing binding returns an Option. A short loan must instead
+/// produce that Option locally, so its caller can check the live anchor.
+#[derive(Clone, Copy)]
+enum ProjectionScope {
+    Enclosing,
+    ShortLoan,
+}
+
+impl ProjectionScope {
+    // Child scopes and fixed paths can use both `?` and `return None`. Keep those
+    // exits local when the caller expects a live loan rather than an Option.
+    fn fallible(self, mut projection: Projection) -> Projection {
+        if let Self::ShortLoan = self {
+            let body = projection.body;
+            projection.body = quote!({
+                let project = move || { let context = context; #body };
+                project()
+            });
+        }
+        projection
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn project_in(
+    scope: ProjectionScope,
     model: &Model<'_>,
     answers: &Answers,
     origin: usize,
@@ -279,24 +313,24 @@ fn project_needs(
     expanding: &[ExpansionKey],
     marker: &TokenStream,
 ) -> Result<Projection> {
-    if let Some(projected) =
-        wrapped::project(model, answers, origin, needs, firing, expanding, marker)?
-    {
+    if let Some(projected) = wrapped::project(
+        scope, model, answers, origin, needs, firing, expanding, marker,
+    )? {
         return Ok(projected);
     }
-    if let Some(projected) =
-        branches::project(model, answers, origin, needs, firing, expanding, marker)?
-    {
+    if let Some(projected) = branches::project(
+        scope, model, answers, origin, needs, firing, expanding, marker,
+    )? {
         return Ok(projected);
     }
     if let Some(projected) =
         sequence::project(model, answers, origin, needs, firing, expanding, marker)?
     {
-        return Ok(projected);
+        return Ok(scope.fallible(projected));
     }
     let resolved = resolve::Plan::new(model, answers, origin, needs, firing)?;
     let tree = uses_tree(model, origin, needs);
-    if let Some(direct) = path::projection(model, answers, origin, &resolved) {
+    if let Some(direct) = path::projection(model, answers, origin, &resolved, scope) {
         let checks = &resolved.checks;
         let position = if tree {
             emit::top_position(model, &resolved.needs, needs.list)
@@ -305,7 +339,12 @@ fn project_needs(
         };
         return Ok(Projection {
             position,
-            body: quote!(#(#checks)* #direct),
+            body: match scope {
+                ProjectionScope::Enclosing => quote!(#(#checks)* #direct),
+                ProjectionScope::ShortLoan => {
+                    quote!({ let context = context; #(#checks)* #direct })
+                }
+            },
         });
     }
     if !tree {
@@ -313,19 +352,15 @@ fn project_needs(
         // The complete OperationView is still available to explicit operations.
         let direct = fixed::projection(model, origin, &resolved);
         let checks = &resolved.checks;
-        return Ok(Projection {
+        return Ok(scope.fallible(Projection {
             position: quote!(#DriverCrate::need::EmptyPos),
             body: quote!(#(#checks)* #direct),
-        });
+        }));
     }
     let position = emit::top_position(model, &resolved.needs, needs.list);
-    let body = route::projection(model, origin, &resolved, needs, marker)
+    let body = route::projection(model, origin, &resolved, needs, marker, scope)
         .map_err(|reasons| unsupported(needs, &reasons))?;
-    let checks = &resolved.checks;
-    Ok(Projection {
-        position,
-        body: quote!(#(#checks)* #body),
-    })
+    Ok(Projection { position, body })
 }
 
 /// The error for a tree plan that the route generator does not cover: one

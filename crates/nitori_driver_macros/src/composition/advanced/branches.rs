@@ -8,7 +8,9 @@ use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
 use syn::{Error, Ident, Result, Type};
 
-use super::{Answers, ExpansionKey, Model, Projection, project_needs, require_sole_branch};
+use super::{
+    Answers, ExpansionKey, Model, Projection, ProjectionScope, project_in, require_sole_branch,
+};
 use crate::composition::{
     ReactsTo, answer,
     declarations::spelling,
@@ -17,7 +19,9 @@ use crate::composition::{
     reaction::Guard,
 };
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn project(
+    scope: ProjectionScope,
     model: &Model<'_>,
     answers: &Answers,
     origin: usize,
@@ -49,28 +53,43 @@ pub(super) fn project(
             )?,
             _ => fire(model, answers, origin, argument, firing)?,
         };
-        return Ok(Some(wrap(checked, needs.list)));
+        return Ok(Some(wrap(scope, checked, needs.list)));
     }
     Ok(None)
 }
 
 /// Shapes a single holding item in the same way as a scalar need or a one-item list.
-fn wrap(Projection { position, body }: Projection, list: bool) -> Projection {
+fn wrap(
+    scope: ProjectionScope,
+    Projection { position, body }: Projection,
+    list: bool,
+) -> Projection {
     let position = if list {
         quote!(#DriverCrate::nitori_hetero::List![#position])
     } else {
         position
     };
     let values = list_value([quote!(loan)]);
-    Projection {
-        position,
-        body: quote! {
-            #DriverCrate::structure::resolve_node(&root, at.route())?;
-            let state = #DriverCrate::need::ScopeState::owned(root, context, at.clone());
-            let loan = #body;
-            Some(#DriverCrate::need::LoanValues::into_view(#values))
+    let resolve = quote!(#DriverCrate::structure::resolve_node(&root, at.route()));
+    let success = quote! {
+        let state = #DriverCrate::need::ScopeState::owned(root, context, at.clone());
+        let loan = #body;
+        Some(#DriverCrate::need::LoanValues::into_view(#values))
+    };
+    let body = match scope {
+        ProjectionScope::Enclosing => quote! {
+            #resolve?;
+            #success
         },
-    }
+        ProjectionScope::ShortLoan => quote! {
+            if ::core::option::Option::is_some(&#resolve) {
+                #success
+            } else {
+                ::core::option::Option::None
+            }
+        },
+    };
+    Projection { position, body }
 }
 
 fn reborrow() -> TokenStream {
@@ -106,8 +125,16 @@ fn branches(
         for (index, branch) in inputs.iter().enumerate().rev() {
             projections.extend(batch.expand(|| {
                 let needs = Needs::parse(branch, Type::clone)?.with_type(expected.list(index, len));
-                let projected =
-                    project_needs(model, answers, origin, &needs, firing, expanding, marker)?;
+                let projected = project_in(
+                    ProjectionScope::ShortLoan,
+                    model,
+                    answers,
+                    origin,
+                    &needs,
+                    firing,
+                    expanding,
+                    marker,
+                )?;
                 Ok((index, projected))
             })?);
         }
@@ -136,8 +163,16 @@ fn branches(
         for (index, branch, branch_expected) in &leaves {
             projections.extend(batch.expand(|| {
                 let needs = Needs::parse(branch, Type::clone)?.with_type(branch_expected.clone());
-                let projected =
-                    project_needs(model, answers, origin, &needs, firing, expanding, marker)?;
+                let projected = project_in(
+                    ProjectionScope::ShortLoan,
+                    model,
+                    answers,
+                    origin,
+                    &needs,
+                    firing,
+                    expanding,
+                    marker,
+                )?;
                 Ok((*index, projected))
             })?);
         }
@@ -231,9 +266,8 @@ fn branch_entry(
     quote! {
         |state| {
             #reborrow
-            let project = move || { let context = context; #body };
             #DriverCrate::driver::expect_live_plan::<#kind, #marker, _>(
-                project(), ::core::concat!("short loan branch ", ::core::stringify!(#index))
+                #body, ::core::concat!("short loan branch ", ::core::stringify!(#index))
             )
         }
     }
@@ -685,7 +719,8 @@ fn fire_body(
             )?;
             // A reaction starts its own need expansion. The firing path detects
             // cycles that pass through a reaction.
-            project_needs(
+            project_in(
+                ProjectionScope::ShortLoan,
                 model,
                 answers,
                 origin,
@@ -700,9 +735,8 @@ fn fire_body(
         };
         let step = quote! {{
             #reborrow
-            let project = move || { let context = context; #body };
             let view = #DriverCrate::driver::expect_live_plan::<#kind, #reaction, _>(
-                project(), ::core::concat!("reaction to `", ::core::stringify!(#point), "`")
+                #body, ::core::concat!("reaction to `", ::core::stringify!(#point), "`")
             );
             <#reaction as #DriverCrate::react::Reaction<#point>>::run::<#position>(view, _payload);
         }};

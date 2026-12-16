@@ -27,11 +27,11 @@ use crate::composition::driver_crate::DriverCrate;
 
 use std::rc::Rc;
 
-use proc_macro2::{Ident, TokenStream};
-use quote::{format_ident, quote};
+use proc_macro2::{Ident, Span, TokenStream};
+use quote::{format_ident, quote, quote_spanned};
 
 use super::{
-    Model, Needs,
+    Model, Needs, ProjectionScope,
     emit::{kind_context, lent_clock, wake_box},
     resolve::{Column, Plan, Selection},
 };
@@ -43,8 +43,16 @@ pub(super) fn projection(
     plan: &Plan<'_>,
     needs: &Needs,
     marker: &TokenStream,
+    scope: ProjectionScope,
 ) -> Result<TokenStream, Vec<Refused>> {
+    // Every route checks the lend point, either explicitly or by descending
+    // to it. Short loans must exit only this projection on a missing node.
+    let exit = match scope {
+        ProjectionScope::Enclosing => None,
+        ProjectionScope::ShortLoan => Some(quote_spanned!(Span::mixed_site()=> '__nitori_route)),
+    };
     let common = Common {
+        exit: exit.as_ref(),
         model,
         marker,
         reasons: Vec::new(),
@@ -62,7 +70,11 @@ pub(super) fn projection(
         (body, generator.c.reasons)
     };
     if reasons.is_empty() {
-        Ok(body)
+        let checks = &plan.checks;
+        Ok(match exit {
+            None => quote!(#(#checks)* #body),
+            Some(label) => quote!(#label: { let context = context; #(#checks)* #body }),
+        })
     } else {
         Err(reasons)
     }
@@ -342,6 +354,7 @@ fn key_value(key: &TokenStream, ty: &TokenStream) -> TokenStream {
 struct Common<'m, 'a> {
     model: &'m Model<'a>,
     marker: &'m TokenStream,
+    exit: Option<&'m TokenStream>,
     /// Why the plan is not covered, one entry for each kind of reason. An
     /// empty list means the generated body is complete.
     reasons: Vec<Refused>,
@@ -354,6 +367,28 @@ struct Common<'m, 'a> {
 }
 
 impl Common<'_, '_> {
+    /// Only for fallible steps emitted outside the member closures.
+    fn require_live(&self, step: TokenStream) -> TokenStream {
+        match self.exit {
+            None => quote!(#step?),
+            Some(label) => {
+                let value = Ident::new("value", proc_macro::Span::def_site().into());
+                quote! {
+                    match #step {
+                        ::core::option::Option::Some(#value) => #value,
+                        ::core::option::Option::None => break #label ::core::option::Option::None,
+                    }
+                }
+            }
+        }
+    }
+
+    fn check_lend(&self) -> TokenStream {
+        let live =
+            self.require_live(quote!(#DriverCrate::structure::resolve_node(&root, at.route())));
+        quote!(#live;)
+    }
+
     /// Records that the plan is not covered; the value is a placeholder.
     fn refuse(&mut self, reason: Refusal) -> TokenStream {
         self.refuse_at(reason, self.need)

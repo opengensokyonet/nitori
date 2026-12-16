@@ -7,15 +7,17 @@ use quote::quote;
 use syn::{Result, Type};
 
 use super::{
-    Answers, ExpansionKey, Model, Projection, check_expansion, contribution, emit, locator,
-    project_needs, require_sole_branch, selector_name,
+    Answers, ExpansionKey, Model, Projection, ProjectionScope, check_expansion, contribution, emit,
+    locator, project_in, require_sole_branch, selector_name,
 };
 use crate::composition::{
     NeedsFor, answer, list_value,
     needs::{NeedType, Needs, diagnostic, type_word},
 };
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn project(
+    scope: ProjectionScope,
     model: &Model<'_>,
     answers: &Answers,
     origin: usize,
@@ -36,9 +38,10 @@ pub(super) fn project(
                 holding_input(model, answers, &inner, expanding, true).map_err(at_need)?
             {
                 require_sole_branch(needs, &holding)?;
-                let projected =
-                    project_needs(model, answers, origin, &inner, firing, expanding, marker)?;
-                return Ok(Some(wrap_list(projected, needs.list)));
+                let projected = project_in(
+                    scope, model, answers, origin, &inner, firing, expanding, marker,
+                )?;
+                return Ok(Some(wrap_list(scope, projected, needs.list)));
             }
             continue;
         }
@@ -57,8 +60,10 @@ pub(super) fn project(
                     continue;
                 }
                 require_sole_branch(needs, &need.declared)?;
-                relocate(model, answers, target, &inputs, firing, expanding, marker)
-                    .map_err(at_need)?
+                relocate(
+                    scope, model, answers, target, &inputs, firing, expanding, marker,
+                )
+                .map_err(at_need)?
             }
             ("Cap" | "PartNeeds", _) => {
                 let expected = needs.item_type(index);
@@ -75,18 +80,19 @@ pub(super) fn project(
                     continue;
                 }
                 require_sole_branch(needs, &need.declared)?;
-                let projected =
-                    project_needs(model, answers, origin, &inputs, firing, &expanding, marker)
-                        .map_err(at_need)?;
+                let projected = project_in(
+                    scope, model, answers, origin, &inputs, firing, &expanding, marker,
+                )
+                .map_err(at_need)?;
                 if let ("Cap", [capability]) = (word.as_str(), args.as_slice()) {
-                    assemble(capability, projected)
+                    assemble(scope, capability, projected)
                 } else {
                     projected
                 }
             }
             _ => continue,
         };
-        return Ok(Some(wrap_list(projected, needs.list)));
+        return Ok(Some(wrap_list(scope, projected, needs.list)));
     }
     Ok(None)
 }
@@ -168,31 +174,52 @@ fn declared_inputs(
     Ok(Some((inputs, expanding)))
 }
 
-fn wrap_list(Projection { position, body }: Projection, list: bool) -> Projection {
+fn map_view(scope: ProjectionScope, body: TokenStream, value: TokenStream) -> TokenStream {
+    match scope {
+        ProjectionScope::Enclosing => quote! {
+            let view = { #body }?;
+            Some(#value)
+        },
+        ProjectionScope::ShortLoan => quote! {
+            match #body {
+                ::core::option::Option::Some(view) => Some(#value),
+                ::core::option::Option::None => ::core::option::Option::None,
+            }
+        },
+    }
+}
+
+fn wrap_list(
+    scope: ProjectionScope,
+    Projection { position, body }: Projection,
+    list: bool,
+) -> Projection {
     if !list {
         return Projection { position, body };
     }
     let values = list_value([quote!(view)]);
     Projection {
         position: quote!(#DriverCrate::nitori_hetero::List![#position]),
-        body: quote! {
-            let view = { #body }?;
-            Some(#values)
-        },
+        body: map_view(scope, body, values),
     }
 }
 
-fn assemble(capability: &Type, Projection { position, body }: Projection) -> Projection {
+fn assemble(
+    scope: ProjectionScope,
+    capability: &Type,
+    Projection { position, body }: Projection,
+) -> Projection {
+    let value =
+        quote!(<#capability as #DriverCrate::capability::Capability>::assemble::<#position>(view));
     Projection {
         position: quote!(#DriverCrate::need::TreePosition<#DriverCrate::need::Single, #position>),
-        body: quote! {
-            let view = { #body }?;
-            Some(<#capability as #DriverCrate::capability::Capability>::assemble::<#position>(view))
-        },
+        body: map_view(scope, body, value),
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn relocate(
+    scope: ProjectionScope,
     model: &Model<'_>,
     answers: &Answers,
     target: &Type,
@@ -205,16 +232,37 @@ fn relocate(
     let name = selector_name(model, selector);
     let label = emit::locator_label(selector);
     let kind = &model.nodes[target].view.kind;
-    let Projection { position, body } =
-        project_needs(model, answers, target, inputs, firing, expanding, marker)?;
+    let Projection { position, body } = project_in(
+        ProjectionScope::ShortLoan,
+        model,
+        answers,
+        target,
+        inputs,
+        firing,
+        expanding,
+        marker,
+    )?;
+    let resolve = quote!(#DriverCrate::structure::resolve_node(&root, at.route()));
+    let success = quote! {
+        let selected = #name(&root, at.route());
+        let at = &selected;
+        Some(#DriverCrate::driver::expect_live_plan::<#kind, #marker, _>(#body, #label))
+    };
+    let body = match scope {
+        ProjectionScope::Enclosing => quote! {
+            #resolve?;
+            #success
+        },
+        ProjectionScope::ShortLoan => quote! {
+            if ::core::option::Option::is_some(&#resolve) {
+                #success
+            } else {
+                ::core::option::Option::None
+            }
+        },
+    };
     Ok(Projection {
         position: quote!(#DriverCrate::need::TreePosition<#DriverCrate::need::Single, #position>),
-        body: quote! {
-            #DriverCrate::structure::resolve_node(&root, at.route())?;
-            let selected = #name(&root, at.route());
-            let at = &selected;
-            let view = (move || { let context = context; #body })();
-            Some(#DriverCrate::driver::expect_live_plan::<#kind, #marker, _>(view, #label))
-        },
+        body,
     })
 }

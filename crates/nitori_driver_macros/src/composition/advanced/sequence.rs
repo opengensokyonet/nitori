@@ -6,7 +6,9 @@ use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 use syn::{Error, Result, Type};
 
-use super::{Answers, ExpansionKey, Model, Projection, require_sole_branch};
+use super::{
+    Answers, ExpansionKey, Model, Projection, ProjectionScope, project_in, require_sole_branch,
+};
 use crate::composition::{
     declarations::spelling,
     list_value,
@@ -98,7 +100,16 @@ fn build(
     let Projection {
         position: inner_position,
         body: inner_body,
-    } = super::project_needs(model, answers, child, inputs, firing, expanding, marker)?;
+    } = project_in(
+        ProjectionScope::ShortLoan,
+        model,
+        answers,
+        child,
+        inputs,
+        firing,
+        expanding,
+        marker,
+    )?;
     let scope_position = quote!(#DriverCrate::need::ChildScopePosition<#q, #anchor_kind, #child_kind, #inner_position>);
     let position = if list {
         quote!(#DriverCrate::nitori_hetero::List![#scope_position])
@@ -150,9 +161,8 @@ fn build(
                 let at = &at;
                 let root = state.root.reborrow();
                 let context = &mut *state.context;
-                let project = || { #inner_body };
                 #DriverCrate::driver::expect_live_plan::<#child_kind, #marker, _>(
-                    project(), "child scope member"
+                    #inner_body, "child scope member"
                 )
             },
         );

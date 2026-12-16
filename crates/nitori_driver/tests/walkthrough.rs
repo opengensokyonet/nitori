@@ -342,6 +342,14 @@ async fn opener<W: CallFamily<C = Opener, K = Conn, Q: Composition<Priority = Le
 
 // ------------------------------------------------------------------ declarations
 
+// A binding inside the generated route must not match an item in this module.
+#[allow(
+    non_upper_case_globals,
+    dead_code,
+    reason = "exercise expansion hygiene"
+)]
+const value: () = ();
+
 /// The composition.
 struct Walk;
 composition! {
@@ -356,6 +364,8 @@ composition! {
     scoped {
         stream_state [StreamState] on [Stream] needs [List![Mut<Flow>, Ref<Tally>, OwnKey<u32>]];
         empty_stream_needs [EmptyStreamNeeds] on [Stream] needs [List![]];
+        located_tally [ReadLocatedTally] on [Conn]
+            needs [SequentialNeeds<List![At<Hub, Ref<Tally>>]>];
         tally [ReadTallyBatch] on [Conn]
             needs [SequentialNeeds<List![Ref<Tally>, Requests<NodeRequest<Conn, Conn>>]>];
     }
@@ -463,6 +473,15 @@ fn walk() {
             started
         });
     assert_eq!(started, Ok(Some(2)));
+
+    assert_eq!(
+        driver
+            .operate_named()
+            .located_tally(&KeyAddress::here(), |sequence| {
+                sequence.next(|tally| tally.started).0
+            }),
+        Ok(Some(2)),
+    );
 
     // 4. One external batch reads the tally and puts requests in the box.
     let started = driver

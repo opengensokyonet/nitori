@@ -239,7 +239,9 @@ impl<'m, 'a> Exclusive<'m, 'a> {
         let walk = walk();
         let parts = parts(self.c.model);
         let route = route_type(self.c.model, 0, kind);
-        quote!(<#route as #walk::RouteWalk<#parts>>::descend_ref(root.node_ref(), &(), at.route())?)
+        self.c.require_live(quote!(
+            <#route as #walk::RouteWalk<#parts>>::descend_ref(root.node_ref(), &(), at.route())
+        ))
     }
 
     /// The plan's first statement: whether the lend point is live. When
@@ -252,7 +254,7 @@ impl<'m, 'a> Exclusive<'m, 'a> {
                 let descend = self.descend_to(lend);
                 quote!(let (#node, #key, _) = #descend;)
             }
-            None => quote!(#DriverCrate::structure::resolve_node(&root, at.route())?;),
+            None => self.c.check_lend(),
         }
     }
 
@@ -357,8 +359,10 @@ impl<'m, 'a> Exclusive<'m, 'a> {
                     let parts = parts(model);
                     let route = route_type(model, 0, *kind);
                     let name = self.c.fresh("owned");
-                    self.early
-                        .push(quote!(let #name = #walk::address::<#route, #parts>(at.route())?;));
+                    let address = self
+                        .c
+                        .require_live(quote!(#walk::address::<#route, #parts>(at.route())));
+                    self.early.push(quote!(let #name = #address;));
                     quote!(#name)
                 }
                 ExclusivePlace::At { selected, .. } => {
