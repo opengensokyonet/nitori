@@ -7,6 +7,8 @@ mod contribution;
 mod emit;
 pub(super) use emit::{children, edge_storage, member_route};
 mod fixed;
+mod path;
+pub(super) use path::PathLoans;
 mod resolve;
 mod route;
 mod sequence;
@@ -177,15 +179,29 @@ pub(super) fn uses_tree(model: &Model<'_>, origin: usize, needs: &Needs) -> bool
         .any(|need| needs_tree(model, origin, &need.resolved))
 }
 
-/// Whether the needs are lent by a projection of this module rather than by
-/// the named fields of a node's view: those that read the tree, and those
-/// that record a deferred point, which the fields do not lend.
-pub(super) fn uses_projection(model: &Model<'_>, origin: usize, needs: &Needs) -> bool {
+/// Plain lifecycle loans expose a union and named branches. Only use
+/// scoped lifecycle runners for needs that already require them.
+pub(super) fn requires_projection(model: &Model<'_>, origin: usize, needs: &Needs) -> bool {
     uses_tree(model, origin, needs)
         || needs
             .items
             .iter()
             .any(|need| type_word(&need.resolved).is_ok_and(|(word, _)| word == "Defer"))
+}
+
+/// Keep the operation-view binding for cloned keys and for fields that
+/// need a type-name fallback. Its diagnostics refer to the declared field.
+/// Other flat calls use the same paths as short loans.
+pub(super) fn uses_projection(model: &Model<'_>, origin: usize, needs: &Needs) -> bool {
+    requires_projection(model, origin, needs)
+        || (!needs.items.is_empty()
+            && !needs
+                .items
+                .iter()
+                .any(|need| type_word(&need.resolved).is_ok_and(|(word, _)| word == "OwnKey"))
+            && needs
+                .fields(model, origin)
+                .is_ok_and(|fields| fields.checks.is_empty()))
 }
 
 pub(super) struct Projection {
@@ -279,7 +295,20 @@ fn project_needs(
         return Ok(projected);
     }
     let resolved = resolve::Plan::new(model, answers, origin, needs, firing)?;
-    if !uses_tree(model, origin, needs) {
+    let tree = uses_tree(model, origin, needs);
+    if let Some(direct) = path::projection(model, answers, origin, &resolved) {
+        let checks = &resolved.checks;
+        let position = if tree {
+            emit::top_position(model, &resolved.needs, needs.list)
+        } else {
+            quote!(#DriverCrate::need::EmptyPos)
+        };
+        return Ok(Projection {
+            position,
+            body: quote!(#(#checks)* #direct),
+        });
+    }
+    if !tree {
         // Flat needs lend only the selected fields along this node's path.
         // The complete OperationView is still available to explicit operations.
         let direct = fixed::projection(model, origin, &resolved);

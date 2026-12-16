@@ -16,6 +16,36 @@ use crate::{
 };
 
 #[test]
+fn a_shared_row_path_rejects_missing_and_incomplete_routes_and_follows_replacement() {
+    use crate::driver::route_walk::{Down, Stop, path_rows};
+
+    type Path = Down<Top, Leaf, Stop<Leaf>>;
+    let mut driver = Driver::<QT>::new(clock(), (), list![()], Level::Low);
+    let c = core(&mut driver);
+    let here = KeyAddress::<Top, Top>::here();
+    let leaf = KeyAddress::<Top, Top>::child::<Leaf, _>(5);
+    let waker = |c: &mut super::Core<QT>| {
+        let (_, ((_, source), ())) =
+            path_rows::<Path, _>(c.root.view_root_mut().into_parts(), leaf.route())?;
+        Some(source.component_at(0))
+    };
+
+    assert_eq!(waker(c), None);
+    let n = c.add::<Leaf, _>(list![5], vec![], Level::Low).unwrap();
+    assert!(path_rows::<Path, _>(c.root.view_root_mut().into_parts(), here.route()).is_none());
+    assert!(path_rows::<Stop<Top>, _>(c.root.view_root_mut().into_parts(), leaf.route()).is_none());
+    let before = waker(c).unwrap();
+    c.end_for::<Leaf, _>(n, &3);
+    c.after_lend();
+    assert_eq!(waker(c), None);
+    c.add::<Leaf, _>(list![5], vec![], Level::Low).unwrap();
+    let after = waker(c).unwrap();
+    assert_ne!(before, after);
+    let view = <QT as OperationView<Leaf>>::view(c.root.view_root_mut(), &leaf, &mut c.cx).unwrap();
+    assert_eq!(after, ViewField::<Ctl>::waker(&view));
+}
+
+#[test]
 fn an_old_component_waker_does_not_wake_a_new_node() {
     notes();
     let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);

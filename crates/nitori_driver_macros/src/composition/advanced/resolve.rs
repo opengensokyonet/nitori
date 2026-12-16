@@ -23,7 +23,7 @@ use crate::composition::{
     },
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Borrow {
     Shared,
     Exclusive,

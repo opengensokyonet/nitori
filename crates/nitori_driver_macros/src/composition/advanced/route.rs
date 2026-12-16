@@ -298,7 +298,7 @@ fn parts(model: &Model<'_>) -> TokenStream {
 }
 
 /// The typed route from `from` down to `to`.
-fn route_type(model: &Model<'_>, from: usize, to: usize) -> TokenStream {
+pub(super) fn route_type(model: &Model<'_>, from: usize, to: usize) -> TokenStream {
     let walk = walk();
     let end = &model.nodes[to].view.kind;
     let mut route = quote!(#walk::Stop<#end>);

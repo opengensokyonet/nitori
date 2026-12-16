@@ -337,6 +337,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
         },
     );
     let external_facts = super::external::facts(model);
+    let path_loans = &answers.path_loans.borrow().definitions;
     let fire_runners = answers.fire_runners.borrow().definitions();
     let order_checks = super::order::checks(model, &answers.fire_runners.borrow());
     let (deferred, deferred_runner) = match answers.fire_runners.borrow().deferred_definition(model)
@@ -348,6 +349,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
         #check_view_order
         #order_checks
         #external_facts
+        #path_loans
         #fire_runners
         #deferred_runner
         #(#callbacks)*
@@ -505,7 +507,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
         if reactions.iter().any(|item| item.guard.is_some())
             || inputs
                 .iter()
-                .any(|needs| advanced::uses_projection(model, index, needs))
+                .any(|needs| advanced::requires_projection(model, index, needs))
         {
             let mut branches = Vec::new();
             for (slot, (item, needs)) in reactions.iter().zip(inputs).enumerate() {

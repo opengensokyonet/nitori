@@ -17,7 +17,7 @@ mod tree;
 mod wrappers;
 
 pub use fields::{LocalField, VisibleField};
-pub use members::{Descendants, MemberCandidates, UniqueMember};
+pub use members::{Descendants, MemberCandidates, UniqueMember, lend_members};
 pub use short::{ChildPath, DirectChild, NoReaction, ReactionAt, ReactionIndex, ReactionsAt};
 pub use tree::{
     BranchMatch, MemberPath, NodeAt, PathRow, PathSlots, RowSlots, Slot, SlotAt, member_store,

@@ -18,7 +18,7 @@ use nitori_hetero::list::{Concat, List, List0};
 pub use crate::driver::external::BranchMatch;
 use crate::{
     call::__pack::FindInKids,
-    driver::{ProjectionVec, child_key_step, expect_live_plan},
+    driver::{ProjectionVec, WakerSource, child_key_step, expect_live_plan, waker_source},
     need::{Below, Here, MemberEdge, MemberRoute, Shape},
     structure::{
         AtChild, ChildAt, ChildMut, ChildOfKind, ChildRef, ChildrenMut, KeyAddress, KeyAt,
@@ -628,6 +628,80 @@ where
     let step = child_key_step::<Parent, Child, EdgeI<Parent, Child>>(route)?;
     let child = store.get_key_mut(step.key)?;
     Some((child, step.below))
+}
+
+/// A path lending one row and its waker source per node.
+#[doc(hidden)]
+pub trait PathRows<P> {
+    /// The first kind on the path.
+    type Start: KindFor<P>;
+    /// One pair per node, ending in `()`.
+    type Rows<'a>
+    where
+        P: 'a;
+
+    /// Borrows the rows if the keys match the entire path.
+    fn rows<'a>(
+        node: NodeMut<'a, Self::Start, P>,
+        route: &KeyRoute<Self::Start>,
+    ) -> Option<Self::Rows<'a>>
+    where
+        P: 'a;
+}
+
+impl<P, K: KindFor<P>> PathRows<P> for Stop<K> {
+    type Start = K;
+    type Rows<'a>
+        = ((&'a mut K::Data, WakerSource), ())
+    where
+        P: 'a;
+
+    #[inline]
+    fn rows<'a>(node: NodeMut<'a, K, P>, route: &KeyRoute<K>) -> Option<Self::Rows<'a>>
+    where
+        P: 'a,
+    {
+        if route.below_here().is_some() {
+            return None;
+        }
+        let source = waker_source(&node);
+        Some(((node.data, source), ()))
+    }
+}
+
+impl<P, Parent, Child, Tail> PathRows<P> for Down<Parent, Child, Tail>
+where
+    Parent: KindFor<P> + ChildEdge<Child>,
+    Child: KindFor<P>,
+    Parent::Children: ChildAt<EdgeI<Parent, Child>, P> + ChildOfKind<Child, EdgeI<Parent, Child>>,
+    Tail: PathRows<P, Start = Child>,
+{
+    type Start = Parent;
+    type Rows<'a>
+        = ((&'a mut Parent::Data, WakerSource), Tail::Rows<'a>)
+    where
+        P: 'a;
+
+    #[inline]
+    fn rows<'a>(node: NodeMut<'a, Parent, P>, route: &KeyRoute<Parent>) -> Option<Self::Rows<'a>>
+    where
+        P: 'a,
+    {
+        let source = waker_source(&node);
+        let store = child_store_mut::<Parent, Child, P>(node.children);
+        let (child, below) = descend_store_mut::<Parent, Child, P>(store, route)?;
+        Some(((node.data, source), Tail::rows(child, below)?))
+    }
+}
+
+/// All rows on `R`, or none if a node is missing or the route differs.
+#[doc(hidden)]
+#[inline]
+pub fn path_rows<'a, R: PathRows<P>, P: 'a>(
+    node: NodeMut<'a, R::Start, P>,
+    route: &KeyRoute<R::Start>,
+) -> Option<R::Rows<'a>> {
+    R::rows(node, route)
 }
 
 /// The address of the node `route` leads to along `R`.
