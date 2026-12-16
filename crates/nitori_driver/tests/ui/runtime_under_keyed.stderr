@@ -1,0 +1,13 @@
+error[E0277]: this combination of `Under` needs that borrow exclusively is not supported: their member routes part below a shared node more than once, or beside an `Under` anchored at that node; request some of the `Under` needs separately
+  --> tests/ui/runtime_under_keyed.rs:12:5
+   |
+12 |     Under<Anchor, Mut<Factory>>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ all routes sharing this child store must be optional for repeated branching
+   |
+   = help: the trait `OptionalRoutes` is not implemented for `(Optional, Keyed<u32>, Optional)`
+note: required by a bound in `Run::project::check`
+  --> tests/ui/runtime_under_keyed.rs:12:5
+   |
+12 |     Under<Anchor, Mut<Factory>>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `check`
+   = note: this error originates in the macro `__nitori_Q_scoped_operations` which comes from the expansion of the macro `borrow` (in Nightly builds, run with -Z macro-backtrace for more info)

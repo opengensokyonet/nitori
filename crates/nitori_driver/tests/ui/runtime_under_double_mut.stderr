@@ -1,0 +1,5 @@
+error: overlapping borrow of `Streams` on `Established`
+  --> tests/ui/runtime_under_double_mut.rs:12:5
+   |
+12 |     Under<Anchor, Mut<Streams>>,
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^

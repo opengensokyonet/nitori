@@ -92,11 +92,18 @@ impl<X: 'static> Need for Ref<X> {
 /// members. [`KeyedView::split_own`] borrows the members where they are: it
 /// does not allocate, and both of its parts are writable.
 ///
+/// At runtime, separate needs with the same anchor can borrow components
+/// at several depths on a branch of [`AtMostOne`](crate::structure::AtMostOne)
+/// children, including siblings. A missing child leaves only the views
+/// reached through it empty. The usual borrowing rules apply across all
+/// the needs, including those contributed by different parts.
+///
 /// Outside construction, the composition rejects some combinations of
 /// `Under` with other needs, even for shared borrows. The diagnostic
 /// names the unsupported form. Typical examples include:
-/// - `Under`s whose member routes part more than once, or that are anchored
-///   on a node another `Under`'s route passes through;
+/// - routes from one child store that part more than once and include
+///   a keyed edge, or an `Under` anchored on a node another `Under`'s
+///   route passes through;
 /// - an `Under` nested in an `Under` or an `At` in a way that lets the inner
 ///   one read below the outer member, between the two anchors, or the
 ///   address of the nested member;

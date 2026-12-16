@@ -31,7 +31,7 @@ use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 
 use super::{
-    Model,
+    Model, Needs,
     emit::{kind_context, lent_clock, wake_box},
     resolve::{Column, Plan, Selection},
 };
@@ -41,6 +41,7 @@ pub(super) fn projection(
     model: &Model<'_>,
     origin: usize,
     plan: &Plan<'_>,
+    needs: &Needs,
     marker: &TokenStream,
 ) -> Result<TokenStream, Vec<Refused>> {
     let common = Common {
@@ -52,7 +53,7 @@ pub(super) fn projection(
         fresh: 0,
     };
     let (body, reasons) = if plan.needs.iter().any(Selection::is_exclusive) {
-        let mut generator = exclusive::Exclusive::new(common, origin);
+        let mut generator = exclusive::Exclusive::new(common, origin, needs);
         let body = generator.projection(plan);
         (body, generator.c.reasons)
     } else {

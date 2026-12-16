@@ -390,7 +390,6 @@ impl Exclusive<'_, '_> {
             .map(|under| &under.name)
             .collect::<Vec<_>>();
         let bodies = group.unders.iter().map(|under| &under.body);
-        let route_ty = quote!(<#path as #walk::RouteWalk<#parts>>::Route);
 
         // The walks that fork below this one's member.
         let forks = self.fork_subs(index);
@@ -449,43 +448,10 @@ impl Exclusive<'_, '_> {
             (Some(single), None) | (None, Some(single)) => single.clone(),
             (None, None) => unreachable!("a group has an Under or a fork"),
         };
-        let mut finish = Vec::new();
-        if forks.is_empty() {
-            finish.extend(self.finish_unders(index, &values, &route_ty, &suffix));
-        } else {
-            // The walk's result is the trunk's members, then each fork's.
-            let mut rest = values.clone();
-            if lead.is_some() {
-                let (head, next) = (
-                    format_ident!("_lead_{suffix}"),
-                    format_ident!("_forks_{suffix}"),
-                );
-                finish.push(quote!(let (#head, #next) = #walk::split::<#route_ty, _, _>(#rest);));
-                finish.extend(self.finish_unders(index, &head, &route_ty, &suffix));
-                rest = next;
-            }
-            for (position, &fork) in forks.iter().enumerate() {
-                let fork_group = &self.groups[fork];
-                let fork_suffix = format!("{}_{}", fork_group.level, fork_group.first);
-                let walked = if position + 1 == forks.len() {
-                    rest.clone()
-                } else {
-                    let (head, next) = (
-                        format_ident!("_fork_{fork_suffix}"),
-                        format_ident!("_after_{fork_suffix}"),
-                    );
-                    finish
-                        .push(quote!(let (#head, #next) = #walk::split::<#route_ty, _, _>(#rest);));
-                    rest = next;
-                    head
-                };
-                let joined = format_ident!("_joined_{fork_suffix}");
-                finish.push(quote!(let #joined = #walk::join_keys(#walked);));
-                let full = route_type(model, fork_group.origin, fork_group.member);
-                let full_ty = quote!(<#full as #walk::RouteWalk<#parts>>::Route);
-                finish.extend(self.finish_unders(fork, &joined, &full_ty, &fork_suffix));
-            }
-        }
+        let finish = match mode {
+            Mode::Top | Mode::Deposit => self.finish_group(index, &values),
+            Mode::Fork => Vec::new(),
+        };
         decls.push(quote!(let mut #slots = <#path as #walk::RouteWalk<#parts>>::slots();));
         let start = match mode {
             Mode::Fork => quote!(walk_mut_from),
@@ -574,6 +540,54 @@ impl Exclusive<'_, '_> {
             after,
             values,
         }
+    }
+
+    /// Undo the nesting of the member closure's result. Each recursive
+    /// call receives members with keys relative to the original anchor,
+    /// even when its walk started at an intermediate trunk.
+    fn finish_group(&self, index: usize, values: &Ident) -> Vec<TokenStream> {
+        let group = &self.groups[index];
+        let model = self.c.model;
+        let walk = walk();
+        let parts = parts(model);
+        let path = route_type(model, group.origin, group.member);
+        let route_ty = quote!(<#path as #walk::RouteWalk<#parts>>::Route);
+        let suffix = format!("{}_{}", group.level, group.first);
+        let forks = self.fork_subs(index);
+        if forks.is_empty() {
+            return self.finish_unders(index, values, &route_ty, &suffix);
+        }
+        let mut finish = Vec::new();
+        // The walk's result is the trunk's members, then each fork's.
+        let mut rest = values.clone();
+        if !group.unders.is_empty() {
+            let (head, next) = (
+                format_ident!("_lead_{suffix}"),
+                format_ident!("_forks_{suffix}"),
+            );
+            finish.push(quote!(let (#head, #next) = #walk::split::<#route_ty, _, _>(#rest);));
+            finish.extend(self.finish_unders(index, &head, &route_ty, &suffix));
+            rest = next;
+        }
+        for (position, &fork) in forks.iter().enumerate() {
+            let fork_group = &self.groups[fork];
+            let fork_suffix = format!("{}_{}", fork_group.level, fork_group.first);
+            let walked = if position + 1 == forks.len() {
+                rest.clone()
+            } else {
+                let (head, next) = (
+                    format_ident!("_fork_{fork_suffix}"),
+                    format_ident!("_after_{fork_suffix}"),
+                );
+                finish.push(quote!(let (#head, #next) = #walk::split::<#route_ty, _, _>(#rest);));
+                rest = next;
+                head
+            };
+            let joined = format_ident!("_joined_{fork_suffix}");
+            finish.push(quote!(let #joined = #walk::join_keys(#walked);));
+            finish.extend(self.finish_group(fork, &joined));
+        }
+        finish
     }
 
     /// The statements that shape the members in `source`, a walk of the

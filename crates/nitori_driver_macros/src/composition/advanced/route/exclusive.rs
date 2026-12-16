@@ -15,7 +15,9 @@ use std::collections::BTreeMap;
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 
-use super::{Common, Refusal, Source, chain_to, depth, field, key_value, parts, route_type, walk};
+use super::{
+    Common, Needs, Refusal, Source, chain_to, depth, field, key_value, parts, route_type, walk,
+};
 use crate::composition::{
     advanced::{
         emit::{assemble, deferring, locator_label},
@@ -107,6 +109,8 @@ struct Descent {
 
 pub(super) struct Exclusive<'m, 'a> {
     pub(super) c: Common<'m, 'a>,
+    /// Original declarations for checks that depend on storage types.
+    declared: &'m Needs,
     /// The lend point's kind. `chain` ends at it until an exclusive `At`
     /// takes the descent to its target.
     origin: usize,
@@ -140,10 +144,11 @@ fn column_var(column: Column) -> Ident {
 }
 
 impl<'m, 'a> Exclusive<'m, 'a> {
-    pub(super) fn new(c: Common<'m, 'a>, origin: usize) -> Self {
+    pub(super) fn new(c: Common<'m, 'a>, origin: usize, declared: &'m Needs) -> Self {
         let chain = chain_to(c.model, origin);
         Self {
             c,
+            declared,
             origin,
             chain,
             early: Vec::new(),

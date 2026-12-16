@@ -6,18 +6,30 @@
 //! deepest node the routes share, and the closure of each of its members
 //! splits the member's child stores and walks the rest of each route. The
 //! keys of the members of a fork are the trunk member's keys followed by
-//! their own.
+//! their own. On optional routes a fork can itself be a trunk.
 
-use super::super::super::super::{Refusal, chain_to, depth};
+use quote::quote_spanned;
+
+use super::super::super::super::{Refusal, chain_to};
 use super::super::super::{Exclusive, Group};
+use crate::composition::{
+    advanced::emit::member_route, driver_crate::DriverPath, needs::diagnostic_span,
+};
 
 impl Exclusive<'_, '_> {
     /// Replaces the groups that walk one store of an anchor to different
     /// members by a trunk group and its fork groups.
     pub(in crate::composition::advanced::route::exclusive) fn merge_forks(&mut self) {
+        let groups = std::mem::take(&mut self.groups);
+        self.merge_stores(groups);
+    }
+
+    // At each recursion all the walks start on the lend route or all
+    // start at the same trunk member. Each store gets exactly one walk.
+    fn merge_stores(&mut self, groups: Vec<Group>) {
         let model = self.c.model;
         let mut clusters: Vec<Vec<Group>> = Vec::new();
-        for group in std::mem::take(&mut self.groups) {
+        for group in groups {
             match clusters
                 .iter_mut()
                 .find(|cluster| cluster[0].level == group.level && cluster[0].first == group.first)
@@ -45,20 +57,26 @@ impl Exclusive<'_, '_> {
                 })
                 .count();
             let fork_kind = chains[0][shared - 1];
-            let fork_depth = depth(model, fork_kind);
-            let (level, first, anchor) = (cluster[0].level, cluster[0].first, cluster[0].anchor);
+            let fork_depth = shared - 1;
+            let head = &cluster[0];
+            let (level, first, anchor) = (head.level, head.first, head.anchor);
+            let (origin, parent) = (head.origin, head.trunk);
             let trunk = self.groups.len();
             let latest = cluster.iter().filter_map(|group| group.need).max();
             let mut unders = Vec::new();
             let mut forks: Vec<Group> = Vec::new();
-            for group in cluster {
+            let mut repeated = false;
+            for (group, chain) in cluster.into_iter().zip(&chains) {
                 if group.member == fork_kind {
                     unders = group.unders;
                     continue;
                 }
-                let below = chain_to(model, group.member)[fork_depth + 1];
+                let below = chain[shared];
                 if forks.iter().any(|fork| fork.first == below) {
-                    self.c.refuse_at(Refusal::PartingRoutes, group.need);
+                    if !repeated && parent.is_none() {
+                        self.require_optional(&chains, level, group.need);
+                    }
+                    repeated = true;
                 }
                 if group
                     .unders
@@ -84,12 +102,51 @@ impl Exclusive<'_, '_> {
                 anchor,
                 member: fork_kind,
                 unders,
-                origin: anchor,
-                trunk: None,
+                origin,
+                trunk: parent,
                 need: latest,
             });
-            self.groups.extend(forks);
+            if repeated {
+                self.merge_stores(forks);
+            } else {
+                self.groups.extend(forks);
+            }
         }
+    }
+
+    // A view can omit a key or name the unit key through an alias.
+    // Check all the full routes together against their actual storage,
+    // at the need that first requires a second fork.
+    fn require_optional(&mut self, chains: &[Vec<usize>], level: usize, need: Option<usize>) {
+        let model = self.c.model;
+        let span = need.map_or_else(proc_macro2::Span::call_site, |index| {
+            diagnostic_span(&self.declared.items[index].declared)
+        });
+        let driver = DriverPath::at(span);
+        let paths = chains
+            .iter()
+            .map(|chain| member_route(model, chain[level], chain[chain.len() - 1]));
+        let optional = chains
+            .iter()
+            .map(|_| quote_spanned!(span=> #driver::need::Optional));
+        let message = Refusal::PartingRoutes.general();
+        // Resolve user node types outside the scope of the local trait.
+        self.early.push(quote_spanned! {span=>
+            let _route_shapes = ::core::marker::PhantomData::<(
+                #(<#paths as #driver::need::MemberRoute>::Shape,)*
+            )>;
+            {
+                #[diagnostic::on_unimplemented(
+                    message = #message,
+                    label = "all routes sharing this child store must be optional for repeated branching"
+                )]
+                trait OptionalRoutes {}
+                #[diagnostic::do_not_recommend]
+                impl OptionalRoutes for (#(#optional,)*) {}
+                fn check<T: OptionalRoutes>(_: ::core::marker::PhantomData<T>) {}
+                check(_route_shapes);
+            }
+        });
     }
 
     /// The groups that fork from the walk of group `index`.

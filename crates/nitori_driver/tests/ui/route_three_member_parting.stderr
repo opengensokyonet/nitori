@@ -1,5 +1,13 @@
-error: this combination of `Under` needs that borrow exclusively is not supported: their member routes part below a shared node more than once, or beside an `Under` anchored at that node; request some of the `Under` needs separately
+error[E0277]: this combination of `Under` needs that borrow exclusively is not supported: their member routes part below a shared node more than once, or beside an `Under` anchored at that node; request some of the `Under` needs separately
  --> tests/ui/route_three_member_parting.rs:7:71
   |
-7 |     run [Run] on [Conn] needs [List![Under<RootMark, Mut<LinkValue>>, Under<RootMark, Mut<TailValue>>, Under<RootMark, Mut<StampValue...
-  |                                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+7 | ...nkValue>>, Under<RootMark, Mut<TailValue>>, Under<RootMark, Mut<StampValue>>]];
+  |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ all routes sharing this child store must be optional for repeated branching
+  |
+  = help: the trait `OptionalRoutes` is not implemented for `(Keyed<List2<u32, u32>>, Keyed<List3<u32, u32, u32>>, Keyed<List2<u32, u32>>)`
+note: required by a bound in `Run::project::check`
+ --> tests/ui/route_three_member_parting.rs:7:71
+  |
+7 | ...nder<RootMark, Mut<LinkValue>>, Under<RootMark, Mut<TailValue>>, Under<RootMark, Mut<StampValue>>]];
+  |                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `check`
+  = note: this error originates in the macro `__nitori_Q_scoped_operations` which comes from the expansion of the macro `route_forms` (in Nightly builds, run with -Z macro-backtrace for more info)

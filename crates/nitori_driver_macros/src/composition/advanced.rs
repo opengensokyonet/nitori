@@ -290,7 +290,7 @@ fn project_needs(
         });
     }
     let position = emit::top_position(model, &resolved.needs, needs.list);
-    let body = route::projection(model, origin, &resolved, marker)
+    let body = route::projection(model, origin, &resolved, needs, marker)
         .map_err(|reasons| unsupported(needs, &reasons))?;
     let checks = &resolved.checks;
     Ok(Projection {
