@@ -294,9 +294,6 @@ macro_rules! __compose_operations {
                 at: &$crate::structure::KeyAddress<$crate::call::RootOf<$q>, $kind>,
                 context: &mut $crate::call::ContextOf<$q>,
             ) -> Option<()> {
-                $crate::driver::check_lifecycle::<
-                    $q, $kind, $crate::__compose_operations!(@lifecycle_point $when [$kind]), $crate::nitori_hetero::List![$($reaction),*]
-                >();
                 let source = <$q as $crate::driver::OperationView<$kind>>::view(root, at, context)?;
                 let mut loan = $union::from_view(source);
                 $(

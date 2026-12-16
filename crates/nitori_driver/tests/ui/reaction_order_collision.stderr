@@ -1,0 +1,23 @@
+error[E0271]: type mismatch resolving `<List2<ReactsTo<Changed, Notice<Changed>>, ReactsTo<Other, Notice<Other>>> as Filter<Changed>>::Out == List1<Notice<Changed>>`
+  --> tests/ui/reaction_order_collision.rs:52:1
+   |
+52 | / composition! {
+53 | |     impl for Q: Root, StillClock, ();
+54 | |     parts [Observers];
+55 | |     views { RootView for Root; }
+56 | |     scoped { [Announce] on [Root] needs [Fire<Changed>]; }
+57 | | }
+   | |_^ expected `List1<Notice<Changed>>`, found `List2<Notice<Changed>, Notice<Other>>`
+   |
+   = note: expected struct `List1<Notice<Changed>>`
+              found struct `List2<Notice<Changed>, Notice<Other>>`
+note: required by a bound in `driver::operation_capability::ReactionChecks::<K, Declarations>::point`
+  --> src/driver/operation_capability.rs
+   |
+   | impl<K: NodeKind, Declarations> ReactionChecks<K, Declarations> {
+   |     /// Check an immediate or deferred firing, in registration order.
+   |     pub fn point<P: Point, Rs>(&self)
+   |     where
+   |         Declarations: Filter<P, Out = Rs>,
+   |                                 ^^^^^^^^ required by this bound in `ReactionChecks::<K, Declarations>::point`
+   = note: this error originates in the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)

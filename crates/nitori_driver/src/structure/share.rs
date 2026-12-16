@@ -20,9 +20,10 @@ use crate::{
 ///   kind, a canonical list; none by default. A new node's calls start after its
 ///   components are built, in the order of the parts, then in this order
 ///   ([`CallKind::start`](crate::call::CallKind::start)).
-/// - `Reacts`: the reactions of the part at the nodes of this kind: a list
-///   of [`ReactsTo`](crate::react::ReactsTo)`<point, reaction>`, none by
-///   default.
+/// - `Reacts`: the reaction declarations at nodes of this kind, empty by
+///   default. An unconditional entry is a [`ReactsTo`](crate::react::ReactsTo).
+///   [`part!`](crate::part) also accepts conditional entries. Only the selected
+///   entries enter the reaction list for a point.
 ///
 /// The kind is found by its number ([`Numbered`](crate::id::Numbered)): a kind of a part's
 /// list is `#[derive(Numbered)]`. A part that lists a kind of the

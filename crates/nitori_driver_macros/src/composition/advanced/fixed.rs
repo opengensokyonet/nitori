@@ -252,7 +252,7 @@ fn materialize(model: &Model<'_>, need: &Selection<'_>) -> TokenStream {
             runner,
         } => {
             let source = defer_source(*kind);
-            deferring(model, point, *runner, &quote!(#source?))
+            deferring(model, point, runner, &quote!(#source?))
         }
         Selection::EmptyContribution(value) => value.clone(),
         Selection::List(items) => list_value(items.iter().map(|item| materialize(model, item))),

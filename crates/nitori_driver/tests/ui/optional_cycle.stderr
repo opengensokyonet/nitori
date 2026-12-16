@@ -1,0 +1,15 @@
+error: reaction cycle fires `Changed` again
+  --> tests/ui/optional_cycle.rs:46:23
+   |
+46 |       type Needs = Fire<Changed>;
+   |                         ^^^^^^^
+...
+72 | / composition! {
+73 | |     impl<C: Choices> for Q<C>: Root, nitori_driver::__private::calls::StillClock, ();
+74 | |     parts [Observers<C>];
+75 | |     views { RootView for Root; }
+...  |
+79 | | }
+   | |_- in this macro invocation
+   |
+   = note: this error originates in the macro `__nitori_Reaction_Replay` which comes from the expansion of the macro `composition` (in Nightly builds, run with -Z macro-backtrace for more info)

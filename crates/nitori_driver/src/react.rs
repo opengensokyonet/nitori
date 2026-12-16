@@ -24,7 +24,10 @@ use crate::{
     structure::NodeKind,
 };
 
+pub(crate) mod choice;
 pub(crate) mod selection;
+
+pub use choice::ReactionChoice;
 
 /// A point an action has, that other parts react to: its type-level
 /// number tells it apart, and the payload is what the action tells them.

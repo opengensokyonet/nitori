@@ -10,6 +10,7 @@ use syn::{
     visit_mut::VisitMut,
 };
 
+use super::reaction::ReactsTo;
 use super::substitution::{Substitution, head_parameters, parameter_name};
 
 pub(super) mod kw {
@@ -498,21 +499,6 @@ impl<T: Parse> Parse for KindItems<T> {
     }
 }
 
-pub(super) struct ReactsTo {
-    pub point: Type,
-    pub reaction: Type,
-}
-impl Parse for ReactsTo {
-    fn parse(input: ParseStream<'_>) -> Result<Self> {
-        let point = input.parse()?;
-        input.parse::<Token![=>]>()?;
-        Ok(Self {
-            point,
-            reaction: input.parse()?,
-        })
-    }
-}
-
 /// An entry of a share with explicitly ordered constructors.
 pub(super) enum Constructor {
     One(Type),
@@ -675,14 +661,23 @@ pub(crate) fn part(input: TokenStream) -> Result<TokenStream> {
             let constructors = rows_at(constructors, kind).collect::<Vec<_>>();
             let calls = rows_at(calls, kind).collect::<Vec<_>>();
             let reactions = rows_at(reactions, kind).collect::<Vec<_>>();
-            let occurrences = (components.len() + constructors.len()).max(calls.len()).max(reactions.len());
+            let occurrences = (components.len() + constructors.len())
+                .max(calls.len())
+                .max(reactions.len());
             // Keep repeated declarations separate so the share proof rejects
             // them only when the composition actually contains that kind.
             (0..occurrences).map(move |index| {
-                let data = match index.checked_sub(components.len()).and_then(|index| constructors.get(index)) {
+                let data = match index
+                    .checked_sub(components.len())
+                    .and_then(|index| constructors.get(index))
+                {
                     Some(row) => {
                         let entries = row.items.iter().map(Constructor::share_type);
-                        quote!(::nitori_driver::component::Constructors<::nitori_driver::nitori_hetero::List![#(#entries),*]>)
+                        quote!(
+                            ::nitori_driver::component::Constructors<
+                                ::nitori_driver::nitori_hetero::List![#(#entries),*],
+                            >
+                        )
                     }
                     None => {
                         let entries = components.get(index).into_iter().flat_map(|row| &row.items);
@@ -690,8 +685,11 @@ pub(crate) fn part(input: TokenStream) -> Result<TokenStream> {
                     }
                 };
                 let calls = calls.get(index).into_iter().flat_map(|row| &row.items);
-                let reactions = reactions.get(index).into_iter().flat_map(|row| &row.items)
-                    .map(|ReactsTo { point, reaction }| quote!(::nitori_driver::react::ReactsTo<#point, #reaction>));
+                let reactions = reactions
+                    .get(index)
+                    .into_iter()
+                    .flat_map(|row| &row.items)
+                    .map(ReactsTo::declaration);
                 quote!(::nitori_driver::structure::Share<
                     #kind,
                     #data,
@@ -700,6 +698,7 @@ pub(crate) fn part(input: TokenStream) -> Result<TokenStream> {
                 >)
             })
         });
+        let choices = super::reaction::choices(&shares, &generics, &implemented, &owner)?;
         let data = input_tokens(&shares);
         let path = callback_path(&owner, "part")?;
         let name = &path
@@ -711,6 +710,7 @@ pub(crate) fn part(input: TokenStream) -> Result<TokenStream> {
         let callback = callback(name, export, quote!([#parameters] [#owner] #data));
         let (impl_generics, _, where_clause) = generics.split_for_impl();
         Ok(quote! {
+            #choices
             impl #impl_generics #implemented for #owner #where_clause {
                 #(#items)*
                 type Shares = ::nitori_driver::nitori_hetero::List![#(#entries),*];
@@ -736,12 +736,10 @@ fn input_tokens(shares: &Shares) -> TokenStream {
         .calls
         .iter()
         .map(|KindItems { kind, items }| quote!(#kind: [#(#items),*]));
-    let reactions = shares.reactions.iter().map(|KindItems { kind, items }| {
-        let items = items
-            .iter()
-            .map(|ReactsTo { point, reaction }| quote!(#point => #reaction));
-        quote!(#kind: [#(#items),*])
-    });
+    let reactions = shares
+        .reactions
+        .iter()
+        .map(|KindItems { kind, items }| quote!(#kind: [#(#items),*]));
     let contributions = shares
         .contributions
         .as_ref()

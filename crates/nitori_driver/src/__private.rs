@@ -2,6 +2,13 @@
 
 pub mod calls;
 
+#[doc(hidden)]
+pub use crate::react::choice::{ChoiceAt, Conditional};
+
+/// Route and point checks used by the generated composition.
+#[doc(hidden)]
+pub use crate::driver::operation_capability::reaction_checks;
+
 /// Facts and projections consumed by `composition!` for external lending.
 #[doc(hidden)]
 pub mod lending {

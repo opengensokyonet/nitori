@@ -53,7 +53,7 @@ pub(crate) mod external;
 mod named_operation;
 mod nodes;
 mod operate;
-mod operation_capability;
+pub(crate) mod operation_capability;
 mod operation_path;
 mod operation_view;
 mod place;

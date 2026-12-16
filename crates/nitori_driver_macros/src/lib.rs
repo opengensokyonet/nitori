@@ -102,6 +102,15 @@ pub fn reexport_declarations(attr: TokenStream, item: TokenStream) -> TokenStrea
 /// such as `Started => Notify<Started>, Ended => Notify<Ended>`. Use separate
 /// receiver types for reactions with different behavior.
 ///
+/// In a part generic over the composition's choices `C`, write
+/// `Changed => Observe<C> if C::Watch` to register the reaction only when
+/// `C::Watch` is `nitori_driver::id::True`. Write `if !C::Watch` for
+/// `nitori_driver::id::False`. Declare the associated type with the bound
+/// `type Watch: nitori_driver::react::ReactionChoice;` on the choices trait.
+/// Use the same spelling for opposite guards on a chain of reactions.
+/// Each alternative must have valid needs for the shared component layout.
+/// A disabled entry takes no loan and cannot fire or defer another point.
+///
 /// For a kind with grouped construction, write its row in `constructors`.
 /// List `One<Component>` and `Group<Builder> => [OutputA, OutputB]` in
 /// construction order. The output list gives the spellings to match and

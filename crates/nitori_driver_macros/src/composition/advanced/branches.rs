@@ -10,10 +10,11 @@ use syn::{Error, Ident, Result, Type};
 
 use super::{Answers, ExpansionKey, Model, Projection, project_needs, require_sole_branch};
 use crate::composition::{
-    answer,
+    ReactsTo, answer,
     declarations::spelling,
     list_value,
     needs::{NeedType, Needs, items, type_word},
+    reaction::Guard,
 };
 
 pub(super) fn project(
@@ -270,10 +271,44 @@ fn assemble_branch_tree(
     }
 }
 
+// An edge back to a runner still being expanded can hide other points
+// reachable through that runner. Recheck such paths under a new caller.
+enum Reachable {
+    Known(BTreeSet<String>),
+    Incomplete,
+}
+
+impl Reachable {
+    fn insert(&mut self, point: String) {
+        if let Self::Known(points) = self {
+            points.insert(point);
+        }
+    }
+
+    fn include(&mut self, nested: &Self) {
+        match nested {
+            Self::Incomplete => *self = Self::Incomplete,
+            Self::Known(more) => {
+                if let Self::Known(points) = self {
+                    points.extend(more.iter().cloned());
+                }
+            }
+        }
+    }
+
+    fn needs_check(&self, firing: &[String]) -> bool {
+        match self {
+            Self::Known(points) => firing.iter().any(|point| points.contains(point)),
+            Self::Incomplete => !firing.is_empty(),
+        }
+    }
+}
+
 struct FireRunner {
     name: Ident,
     definition: TokenStream,
-    reachable: BTreeSet<String>,
+    order: TokenStream,
+    reachable: Reachable,
 }
 
 /// The runner of a deferred point's reactions at a kind: its number, which
@@ -285,10 +320,19 @@ struct DeferredRunner {
     fire: Ident,
 }
 
+struct Active {
+    origin: usize,
+    name: Ident,
+    reachable: Reachable,
+    guard: Option<Guard>,
+}
+
 #[derive(Default)]
 pub(in crate::composition) struct FireRunners {
     runners: BTreeMap<(usize, String), FireRunner>,
-    active: Vec<BTreeSet<String>>,
+    active: Vec<Active>,
+    next_name: usize,
+    guard_checks: TokenStream,
     deferred: BTreeMap<(usize, String), DeferredRunner>,
 }
 
@@ -298,6 +342,21 @@ impl FireRunners {
             .values()
             .map(|runner| runner.definition.clone())
             .collect()
+    }
+
+    /// Point checks at a lend point, including the targets of deferred firings.
+    pub(in crate::composition) fn orders(
+        &self,
+        origin: usize,
+    ) -> impl Iterator<Item = &TokenStream> {
+        self.runners
+            .range((origin, String::new())..)
+            .take_while(move |((index, _), _)| *index == origin)
+            .map(|(_, runner)| &runner.order)
+    }
+
+    pub(in crate::composition) fn has_order(&self, origin: usize, point: &str) -> bool {
+        self.runners.contains_key(&(origin, point.to_owned()))
     }
 
     /// The function that runs a deferred runner by its number, which the
@@ -359,15 +418,59 @@ impl FireRunners {
         Some((name, definition))
     }
 
+    // Only conditions on the cycle itself count. A contradictory prefix
+    // must not hide a real cycle entered through another firing.
+    pub(super) fn cycle(&mut self, firing: &[String], point: &str) -> bool {
+        let Some(start) = firing.iter().rposition(|p| p == point) else {
+            return false;
+        };
+        let mut choices = BTreeMap::new();
+        for guard in self.active[start..]
+            .iter()
+            .filter_map(|active| active.guard.as_ref())
+        {
+            let (key, negated, selector) = guard.condition();
+            if let Some((other, previous)) = choices.insert(key, (negated, selector))
+                && other != negated
+            {
+                // Identical spellings from different part callbacks need
+                // not name the same choice. Have Rust verify the identity.
+                self.guard_checks.extend(quote! {
+                    let _: ::core::marker::PhantomData<#selector> =
+                        ::core::marker::PhantomData::<#previous>;
+                });
+                return false;
+            }
+        }
+        true
+    }
+
+    pub(in crate::composition) fn guard_checks(&self) -> &TokenStream {
+        &self.guard_checks
+    }
+
     fn reuse(&mut self, key: &(usize, String), firing: &[String]) -> Option<Ident> {
+        // An edge closing a mutually exclusive cycle may refer to the
+        // runner being built. Reserve its name before walking its children.
+        if let Some(index) = firing
+            .iter()
+            .enumerate()
+            .position(|(i, point)| *point == key.1 && self.active[i].origin == key.0)
+        {
+            let name = self.active[index].name.clone();
+            if let Some(parent) = self.active.last_mut() {
+                parent.reachable = Reachable::Incomplete;
+            }
+            return Some(name);
+        }
         let runner = self.runners.get(key)?;
         // Walk the original expansion again when needed to report the cycle
         // at the nested Fire, including cycles that cross an At relocation.
-        if firing.iter().any(|point| runner.reachable.contains(point)) {
+        if runner.reachable.needs_check(firing) {
             return None;
         }
         if let Some(parent) = self.active.last_mut() {
-            parent.extend(runner.reachable.iter().cloned());
+            parent.reachable.include(&runner.reachable);
         }
         Some(runner.name.clone())
     }
@@ -380,6 +483,13 @@ fn fire(
     point: &Type,
     firing: &[String],
 ) -> Result<Projection> {
+    let spelling = spelling(point);
+    if answers.fire_runners.borrow_mut().cycle(firing, &spelling) {
+        return Err(Error::new_spanned(
+            point,
+            format!("reaction cycle fires `{spelling}` again"),
+        ));
+    }
     let q = &model.composition.target;
     let kind = &model.nodes[origin].view.kind;
     let position =
@@ -405,15 +515,15 @@ fn fire(
 
 /// The number of the runner of the reactions to the deferred point `point`
 /// at the kind `origin`, made when a need first defers it there; none when
-/// no reaction to it is declared there. A point that the reactions of
-/// `firing` are being expanded for is a cycle, as for a [`fire`].
+/// no reaction to it is declared there. If all entries are conditional,
+/// pass no target to the driver when the selection is empty.
 pub(super) fn defer(
     model: &Model<'_>,
     answers: &Answers,
     origin: usize,
     point: &Type,
     firing: &[String],
-) -> Result<Option<u32>> {
+) -> Result<Option<TokenStream>> {
     let Some(fire) = runner(model, answers, origin, point, firing)? else {
         return Ok(None);
     };
@@ -428,7 +538,19 @@ pub(super) fn defer(
             point: quote!(#point),
             fire,
         });
-    Ok(Some(runner.index))
+    let index = runner.index;
+    let number = quote!(::core::option::Option::Some(#DriverCrate::driver::DeferredRunnerNumber::new(#index)));
+    let reactions = model.reactions(origin, point);
+    if reactions.iter().any(|item| item.guard.is_none()) {
+        return Ok(Some(number));
+    }
+    let enabled = reactions
+        .iter()
+        .filter_map(|item| item.guard.as_ref())
+        .map(|g| g.enabled());
+    Ok(Some(
+        quote!(if #(#enabled)||* { #number } else { ::core::option::Option::None }),
+    ))
 }
 
 /// The check that no reaction to `point` is declared at the kind `origin`,
@@ -445,8 +567,7 @@ pub(super) fn no_reactions(model: &Model<'_>, origin: usize, point: &TokenStream
 
 /// The runner of the reactions to `point` at the kind `origin`: made when
 /// first asked for, and the same one after; none when no reaction to it is
-/// declared there. Fails when `point` is among the points the reactions of
-/// `firing` are being expanded for: the reactions would fire it again.
+/// declared there. Fire and Defer check cycles at their own need spans.
 fn runner(
     model: &Model<'_>,
     answers: &Answers,
@@ -455,12 +576,6 @@ fn runner(
     firing: &[String],
 ) -> Result<Option<Ident>> {
     let spelling = spelling(point);
-    if firing.contains(&spelling) {
-        return Err(Error::new_spanned(
-            point,
-            format!("reaction cycle fires `{spelling}` again"),
-        ));
-    }
     let q = &model.composition.target;
     let kind = &model.nodes[origin].view.kind;
     let position =
@@ -473,34 +588,45 @@ fn runner(
     let reactions = model.reactions(origin, point);
     if reactions.is_empty() {
         if let Some(parent) = answers.fire_runners.borrow_mut().active.last_mut() {
-            parent.insert(key.1);
+            parent.reachable.insert(key.1);
         }
         return Ok(None);
     }
 
     let mut nested = firing.to_vec();
     nested.push(key.1.clone());
-    answers
-        .fire_runners
-        .borrow_mut()
-        .active
-        .push(BTreeSet::new());
+    let name = {
+        let mut runners = answers.fire_runners.borrow_mut();
+        let name = if let Some(runner) = runners.runners.get(&key) {
+            runner.name.clone()
+        } else {
+            let q_name = &model.composition.name;
+            let index = runners.next_name;
+            runners.next_name += 1;
+            format_ident!(
+                "__nitori_{q_name}_fire_{index}",
+                span = Span::from(proc_macro::Span::def_site())
+            )
+        };
+        runners.active.push(Active {
+            origin,
+            name: name.clone(),
+            reachable: Reachable::Known(BTreeSet::new()),
+            guard: None,
+        });
+        name
+    };
     let run = fire_body(model, answers, origin, point, &reactions, &nested);
     let mut runners = answers.fire_runners.borrow_mut();
-    let mut reachable = runners.active.pop().expect("the active firing");
+    let mut reachable = runners.active.pop().expect("the active firing").reachable;
     let run = run?;
     reachable.insert(key.1.clone());
     if let Some(parent) = runners.active.last_mut() {
-        parent.extend(reachable.iter().cloned());
+        parent.reachable.include(&reachable);
     }
-    let q_name = &model.composition.name;
     let decl_lead = model.composition.impl_decl_lead();
     let where_clause = model.composition.where_clause();
-    let name = format_ident!(
-        "__nitori_{q_name}_fire_{}",
-        runners.runners.len(),
-        span = Span::from(proc_macro::Span::def_site()),
-    );
+    let selected = crate::composition::reaction::selected(&reactions);
     let definition = quote! {
         #[allow(non_snake_case)]
         #[inline]
@@ -517,6 +643,7 @@ fn runner(
         FireRunner {
             name: name.clone(),
             definition,
+            order: quote!(#point, #selected),
             reachable,
         },
     );
@@ -528,10 +655,9 @@ fn fire_body(
     answers: &Answers,
     origin: usize,
     point: &Type,
-    reactions: &[&Type],
+    reactions: &[&ReactsTo],
     firing: &[String],
 ) -> Result<TokenStream> {
-    let q = &model.composition.target;
     let kind = &model.nodes[origin].view.kind;
     let reborrow = quote! {
         let root = _state.root.reborrow();
@@ -540,7 +666,15 @@ fn fire_body(
     };
     let mut run = Vec::new();
     let mut batch = answers.batch();
-    for reaction in reactions {
+    for item in reactions {
+        let reaction = &item.reaction;
+        answers
+            .fire_runners
+            .borrow_mut()
+            .active
+            .last_mut()
+            .expect("expanding a reaction")
+            .guard = item.guard.clone();
         let reaction_marker = quote!(#reaction);
         let Some(Projection { position, body }) = batch.expand(|| {
             let needs = answer(
@@ -564,20 +698,21 @@ fn fire_body(
         else {
             continue;
         };
-        run.push(quote! {{
+        let step = quote! {{
             #reborrow
             let project = move || { let context = context; #body };
             let view = #DriverCrate::driver::expect_live_plan::<#kind, #reaction, _>(
                 project(), ::core::concat!("reaction to `", ::core::stringify!(#point), "`")
             );
             <#reaction as #DriverCrate::react::Reaction<#point>>::run::<#position>(view, _payload);
-        }});
+        }};
+        run.push(if let Some(guard) = &item.guard {
+            let enabled = guard.enabled();
+            quote!(if #enabled #step)
+        } else {
+            step
+        });
     }
     batch.complete()?;
-    Ok(quote! {
-        #DriverCrate::driver::check_reactions::<
-            #q, #kind, #point, #DriverCrate::nitori_hetero::List![#(#reactions),*]
-        >();
-        #(#run)*
-    })
+    Ok(quote!(#(#run)*))
 }

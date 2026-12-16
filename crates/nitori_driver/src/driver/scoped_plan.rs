@@ -98,7 +98,7 @@ macro_rules! __compose_scoped_reactions {
         [[[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_args_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]]; $q:ty; $vis:vis]
         [$runner:ident] [$loan:ident] on [$kind:ty]
         point [$point:ty] scope [$scope:ty] {
-            $([$reaction:ty] with [$binding:ty])*
+            $([$reaction:ty] with [$binding:ty] if [$enabled:expr])*
         }
     ) => {
         /// Runs reactions whose loans are bound separately.
@@ -125,23 +125,22 @@ macro_rules! __compose_scoped_reactions {
                 &mut self,
                 payload: <$point as $crate::react::Point>::Payload<'_>,
             ) -> ::core::option::Option<()> {
-                $crate::driver::check_reaction_order::<
-                    $q, $kind, $point, $scope, $crate::nitori_hetero::List![$($reaction),*]
-                >();
                 $(
-                    let result = <$binding as $crate::call::BindLoan<
-                        $q, $kind, <$reaction as $crate::react::Reaction<$point>>::Needs
-                    >>::bind(
-                        self.root.reborrow(),
-                        &self.at,
-                        self.context,
-                        |view| <$reaction as $crate::react::Reaction<$point>>::run::<
-                            <$binding as $crate::call::BindLoan<
-                                $q, $kind, <$reaction as $crate::react::Reaction<$point>>::Needs
-                            >>::Position
-                        >(view, payload),
-                    );
-                    $crate::driver::expect_live_plan::<$kind, $binding, _>(result, "scoped reaction");
+                    if $enabled {
+                        let result = <$binding as $crate::call::BindLoan<
+                            $q, $kind, <$reaction as $crate::react::Reaction<$point>>::Needs
+                        >>::bind(
+                            self.root.reborrow(),
+                            &self.at,
+                            self.context,
+                            |view| <$reaction as $crate::react::Reaction<$point>>::run::<
+                                <$binding as $crate::call::BindLoan<
+                                    $q, $kind, <$reaction as $crate::react::Reaction<$point>>::Needs
+                                >>::Position
+                            >(view, payload),
+                        );
+                        $crate::driver::expect_live_plan::<$kind, $binding, _>(result, "scoped reaction");
+                    }
                 )*
                 Some(())
             }

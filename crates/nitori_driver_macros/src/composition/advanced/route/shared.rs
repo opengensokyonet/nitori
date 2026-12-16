@@ -276,7 +276,7 @@ impl<'m, 'a> Shared<'m, 'a> {
                     }
                 };
                 let source = quote!(#DriverCrate::driver::waker_source(#node));
-                deferring(model, point, *runner, &source)
+                deferring(model, point, runner, &source)
             }
             Selection::NewKey => unreachable!("constructor loans use fixed projections"),
             Selection::Key(kind, ty) => match place {

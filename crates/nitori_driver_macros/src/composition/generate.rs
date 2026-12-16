@@ -338,6 +338,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
     );
     let external_facts = super::external::facts(model);
     let fire_runners = answers.fire_runners.borrow().definitions();
+    let order_checks = super::order::checks(model, &answers.fire_runners.borrow());
     let (deferred, deferred_runner) = match answers.fire_runners.borrow().deferred_definition(model)
     {
         Some((name, definition)) => (quote!(deferred [#name]), definition),
@@ -345,6 +346,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
     };
     Ok(quote! {
         #check_view_order
+        #order_checks
         #external_facts
         #fire_runners
         #deferred_runner
@@ -491,14 +493,27 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
         let point_type = syn::parse_quote!(#DriverCrate::react::#point<#kind>);
         let inputs = reactions
             .iter()
-            .map(|reaction| answer(model, answers, reaction, NeedsFor::Reaction(&point_type)))
+            .map(|item| {
+                answer(
+                    model,
+                    answers,
+                    &item.reaction,
+                    NeedsFor::Reaction(&point_type),
+                )
+            })
             .collect::<Result<Vec<_>>>()?;
-        if inputs
-            .iter()
-            .any(|needs| advanced::uses_projection(model, index, needs))
+        if reactions.iter().any(|item| item.guard.is_some())
+            || inputs
+                .iter()
+                .any(|needs| advanced::uses_projection(model, index, needs))
         {
             let mut branches = Vec::new();
-            for (slot, (reaction, needs)) in reactions.iter().zip(inputs).enumerate() {
+            for (slot, (item, needs)) in reactions.iter().zip(inputs).enumerate() {
+                let reaction = &item.reaction;
+                let enabled = item
+                    .guard
+                    .as_ref()
+                    .map_or_else(|| quote!(true), |guard| guard.enabled());
                 let marker = format_ident!("{runner}Binding{slot}");
                 let base = quote!(<#reaction as #DriverCrate::react::Reaction<
                     #DriverCrate::react::#point<#kind>
@@ -508,7 +523,7 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
                 })? {
                     helpers.push(quote! { struct #marker; #binding });
                 }
-                branches.push(quote!([#reaction] with [#marker]));
+                branches.push(quote!([#reaction] with [#marker] if [#enabled]));
             }
             declarations.push(quote! {
                 lifecycle #when [#runner] [#union] on [#kind] from_scoped { #(#branches)* }
@@ -517,7 +532,8 @@ fn operations(model: &Model<'_>, answers: &Answers, index: usize) -> Result<Ops>
             continue;
         }
         let mut branches = Vec::new();
-        for (slot, reaction) in reactions.iter().enumerate() {
+        for (slot, item) in reactions.iter().enumerate() {
+            let reaction = &item.reaction;
             let name = format_ident!("{runner}Fields{slot}");
             let method = format_ident!("lend_{slot}");
             let needs = answer(model, answers, reaction, NeedsFor::Reaction(&point_type))?;

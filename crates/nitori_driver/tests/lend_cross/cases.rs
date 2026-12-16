@@ -260,3 +260,62 @@ fn each_child_reborrows_an_ancestor_and_under_preserves_branch_keys() {
 fn a_component_exported_by_the_part_crate_lends_through_its_own_aliases() {
     assert_eq!(gauged::lend_gauge(), Ok(Some(6)));
 }
+
+mod optional {
+    #![allow(
+        clippy::type_complexity,
+        reason = "the generated loan names the exported needs as written in the part crate"
+    )]
+
+    use crate::client::*;
+    use core::marker::PhantomData;
+    use nitori_driver::{
+        __private::calls::StillClock,
+        composition,
+        driver::Driver,
+        id::{False, True},
+        need::{Fire, Ref},
+        nitori_hetero::list,
+        structure::KeyAddress,
+    };
+
+    struct Gauged<C: GaugeChoices>(PhantomData<C>);
+    composition! {
+        impl<C: GaugeChoices> for Gauged<C>: Leaf, StillClock, ();
+        parts [GaugePart, WatchGauge<C>];
+        views { GaugeView for Leaf; }
+        scoped {
+            change [ChangeGauge] on [Leaf] needs [Fire<Changed>];
+            read [ReadGauge] on [Leaf] needs [Ref<Gauge>];
+        }
+    }
+
+    fn change<C: GaugeChoices>() -> u32 {
+        let mut driver = Driver::<Gauged<C>>::new(StillClock, 5, list![(), ()], ());
+        let leaf = KeyAddress::here();
+        driver
+            .operate_named()
+            .change(&leaf, |mut fire| fire.fire(3))
+            .unwrap()
+            .unwrap();
+        driver
+            .operate_named()
+            .read(&leaf, |gauge| gauge.0)
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn exported_condition_uses_the_consumers_choice() {
+        struct On;
+        impl GaugeChoices for On {
+            type Watch = True;
+        }
+        struct Off;
+        impl GaugeChoices for Off {
+            type Watch = False;
+        }
+        assert_eq!(change::<On>(), 8);
+        assert_eq!(change::<Off>(), 5);
+    }
+}

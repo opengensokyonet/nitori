@@ -2,7 +2,7 @@
 
 use nitori_hetero::list::{Concat, FullList, List, NonEmpty, for_list_shapes};
 
-use super::ReactsTo;
+use super::{ReactionChoice, ReactsTo, choice::Conditional};
 use crate::{
     id::{False, NumberEq, Numbered, True},
     structure::{NodeKind, ShareAt},
@@ -26,19 +26,20 @@ pub trait KidKinds {
 }
 // ------------------------------------------------------------------ the reactions
 
-/// Prepends the reaction when `Self` is [`True`].
-pub trait Keep<R, Rest: List> {
-    /// The list.
+/// Apply the choice only to matching points. Other points keep a concrete tail
+/// even when the composition is generic over the choice.
+pub trait Keep<R, Rest: List, C = True> {
+    /// The selected reactions.
     type Out: List;
 }
-impl<R, Rest: List> Keep<R, Rest> for True {
-    type Out = Rest::Prepended<R>;
+impl<C: ReactionChoice, R, Rest: List> Keep<R, Rest, C> for True {
+    type Out = C::Prepend<R, Rest>;
 }
-impl<R, Rest: List> Keep<R, Rest> for False {
+impl<C, R, Rest: List> Keep<R, Rest, C> for False {
     type Out = Rest;
 }
 
-/// The reactions to the point `P` in a list of [`ReactsTo`], in order.
+/// The reactions to the point `P` in declaration order.
 pub trait Filter<P> {
     /// The reactions.
     type Out: List;
@@ -60,6 +61,16 @@ macro_rules! filter_segment {
         {
             type Out = <<Q::Number as NumberEq<P::Number>>::Out
                 as Keep<Handler, FilteredTail<Self, P>>>::Out;
+        }
+
+        impl<P: Numbered, Q: Numbered, Handler, Choice, $($item,)* $r: FullList> Filter<P>
+            for $krate::list::$shape<Conditional<Q, Handler, Choice>, $($item,)* $r>
+        where
+            Self: NonEmpty<Tail: Filter<P>>,
+            Q::Number: NumberEq<P::Number, Out: Keep<Handler, FilteredTail<Self, P>, Choice>>,
+        {
+            type Out = <<Q::Number as NumberEq<P::Number>>::Out
+                as Keep<Handler, FilteredTail<Self, P>, Choice>>::Out;
         }
     };
 }
@@ -135,5 +146,18 @@ mod tests {
         ];
         fn check<R: Filter<Selected, Out = List![u8, u16, u32, u64, i8, i16, i32, i64]>>() {}
         check::<Declarations>();
+    }
+
+    #[test]
+    fn conditional_entries_preserve_the_order_of_unconditional_neighbors() {
+        type Declarations<C> = List![
+            ReactsTo<Selected, u8>,
+            Conditional<Other, i8, C>,
+            Conditional<Selected, u16, C>,
+            ReactsTo<Selected, u32>,
+        ];
+        fn check<Entries: Filter<Selected, Out = Expected>, Expected: List>() {}
+        check::<Declarations<True>, List![u8, u16, u32]>();
+        check::<Declarations<False>, List![u8, u32]>();
     }
 }

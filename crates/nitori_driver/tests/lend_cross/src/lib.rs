@@ -169,3 +169,32 @@ part! {
         components [Leaf: [Gauge]];
     }
 }
+
+pub trait GaugeChoices: 'static {
+    type Watch: nitori_driver::react::ReactionChoice;
+}
+
+pub struct ApplyGauge;
+#[export_needs(export)]
+impl Reaction<Changed> for ApplyGauge {
+    type Needs = Mut<self::hidden::Gauge>;
+
+    fn run<P: Pos>(gauge: View<'_, Self::Needs, P>, amount: u32) {
+        gauge.0 += amount;
+    }
+}
+
+#[derive(Numbered)]
+pub struct WatchTag;
+pub struct WatchGauge<C>(core::marker::PhantomData<C>);
+impl<C> Numbered for WatchGauge<C> {
+    type Number = <WatchTag as Numbered>::Number;
+}
+
+part! {
+    pub impl<C: GaugeChoices, L> Part<L> for WatchGauge<C> {
+        type Args = ();
+        components [];
+        reactions [Leaf: [Changed => ApplyGauge if C::Watch]];
+    }
+}

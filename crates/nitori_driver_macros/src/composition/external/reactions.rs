@@ -6,7 +6,7 @@ use proc_macro2::TokenStream;
 use quote::quote;
 
 use super::{Model, spelling};
-use crate::composition::{at, needs};
+use crate::composition::{at, driver_crate::DriverCrate, needs};
 
 pub(super) fn facts(model: &Model<'_>) -> TokenStream {
     let q = &model.composition.target;
@@ -32,22 +32,11 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
         let kind = &node.view.kind;
         for point in points.values() {
             let reactions = model.reactions(origin, point);
-            let count = reactions.len();
-            let index_or_end = |index| {
-                if index == count {
-                    quote!(__nitori_lending::NoReaction)
-                } else {
-                    quote!(__nitori_lending::ReactionIndex<#index>)
-                }
-            };
-            let first = index_or_end(0);
-            facts.extend(quote! {
-                impl<#decl_trail> __nitori_lending::ReactionsAt<#kind, #point> for #q #where_clause {
-                    type First = #first;
-                }
-            });
-            for (index, reaction) in reactions.into_iter().enumerate() {
-                let next = index_or_end(index + 1);
+            // A link skips disabled entries before the external loan solver
+            // asks whether their needs can be projected.
+            let mut next = quote!(__nitori_lending::NoReaction);
+            for (index, item) in reactions.into_iter().enumerate().rev() {
+                let reaction = &item.reaction;
                 facts.extend(quote! {
                     impl<#decl_trail> __nitori_lending::ReactionAt<
                         #kind, #point, __nitori_lending::ReactionIndex<#index>
@@ -56,7 +45,22 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
                         type Next = #next;
                     }
                 });
+                let current = quote!(__nitori_lending::ReactionIndex<#index>);
+                next = if let Some(guard) = &item.guard {
+                    let choice = guard.choice();
+                    // Refer to the suffix instead of expanding it again at each link.
+                    quote!(<#choice as #DriverCrate::react::ReactionChoice>::Select<
+                        #current, <Self as __nitori_lending::ReactionAt<#kind, #point, #current>>::Next
+                    >)
+                } else {
+                    current
+                };
             }
+            facts.extend(quote! {
+                impl<#decl_trail> __nitori_lending::ReactionsAt<#kind, #point> for #q #where_clause {
+                    type First = #next;
+                }
+            });
         }
     }
     facts

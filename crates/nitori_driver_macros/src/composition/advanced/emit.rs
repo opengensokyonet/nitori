@@ -183,16 +183,13 @@ pub(super) fn wake_box(priority: &TokenStream) -> TokenStream {
 pub(super) fn deferring(
     model: &Model<'_>,
     point: &TokenStream,
-    runner: Option<u32>,
+    runner: &Option<TokenStream>,
     source: &TokenStream,
 ) -> TokenStream {
     let q = &model.composition.target;
-    let runner = match runner {
-        Some(index) => quote!(::core::option::Option::Some(
-            #DriverCrate::driver::DeferredRunnerNumber::new(#index)
-        )),
-        None => quote!(::core::option::Option::None),
-    };
+    let runner = runner
+        .clone()
+        .unwrap_or_else(|| quote!(::core::option::Option::None));
     quote!(#DriverCrate::driver::deferring::<#q, #point>(&_contexts, #source, #runner))
 }
 

@@ -132,7 +132,7 @@ pub(crate) fn collect_needs(input: TokenStream) -> Result<TokenStream> {
         let header = group(input)?;
         let part_tokens = group(input)?;
         let (driver, composition) = parse_header(header.clone())?;
-        let (parts, _) = parts(&composition, part_tokens.clone())?;
+        let (parts, _) = with_driver(driver.clone(), || parts(&composition, part_tokens.clone()))?;
         let model = Model::new(&composition, &parts)?;
         let paths = model.callbacks()?;
         let bounded = driver.is_some();
@@ -158,7 +158,9 @@ pub(crate) fn finish(input: TokenStream) -> Result<TokenStream> {
         let paths: Vec<Path> = bracket_list(input)?;
         let tokens = group(input)?;
         let (driver, composition) = parse_header(header.clone())?;
-        let (parts, part_checks) = parts(&composition, part_tokens.clone())?;
+        // Instantiating a part also constructs the path of each exported choice.
+        let (parts, part_checks) =
+            with_driver(driver.clone(), || parts(&composition, part_tokens.clone()))?;
         let model = Model::new(&composition, &parts)?;
         let answers = parse_answers::<Exported<NeedDeclaration>>(tokens.clone())?;
         if paths.len() != answers.len() {

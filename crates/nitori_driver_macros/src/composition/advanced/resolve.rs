@@ -49,7 +49,7 @@ pub(super) enum Selection<'a> {
     Defer {
         kind: usize,
         point: TokenStream,
-        runner: Option<u32>,
+        runner: Option<TokenStream>,
     },
     EmptyContribution(TokenStream),
     List(Vec<Selection<'a>>),
@@ -476,7 +476,12 @@ impl<'a> Plan<'a> {
             }
             ("Defer", [point]) => {
                 let spelling = spelling(point);
-                if self.firing.contains(&spelling) {
+                if self
+                    .answers
+                    .fire_runners
+                    .borrow_mut()
+                    .cycle(&self.firing, &spelling)
+                {
                     return Err(Error::new_spanned(
                         ty,
                         format!("reaction cycle fires `{spelling}` again"),

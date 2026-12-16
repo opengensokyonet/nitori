@@ -70,19 +70,66 @@ impl<R: RouteInfo<List0>> RouteScope<R> for WithLendPoint {
     type Kinds = R::Kinds;
 }
 
+/// The declarations visible on one route, before filtering by point.
+#[doc(hidden)]
+pub trait VisibleReactions<K: NodeKind, Scope>: Composition {
+    /// In part order, and from the root down within each part.
+    type Declarations;
+}
+
+impl<Q, K, Scope> VisibleReactions<K, Scope> for Q
+where
+    Q: Composition,
+    K: NodeKind,
+    Desc<K>: KindDesc<Q, Kind = K>,
+    RootOf<Q>: Locate<K, super::operate::IlOf<Q, K>>,
+    Scope: RouteScope<Route<Q, K>>,
+    PartsOf<Q>: ReactionDeclarations<Scope::Kinds, PartsOf<Q>>,
+{
+    type Declarations =
+        <PartsOf<Q> as ReactionDeclarations<Scope::Kinds, PartsOf<Q>>>::Declarations;
+}
+
 /// The reaction declarations at one firing point, in order.
 #[doc(hidden)]
 pub trait ReactionOrder<K: NodeKind, P: Point, Scope, Rs> {}
 impl<Q, K, P, Scope, Rs> ReactionOrder<K, P, Scope, Rs> for Q
 where
-    Q: Composition,
+    Q: VisibleReactions<K, Scope, Declarations: Filter<P, Out = Rs>>,
     K: NodeKind,
-    Desc<K>: KindDesc<Q, Kind = K>,
     P: Point,
-    RootOf<Q>: Locate<K, super::operate::IlOf<Q, K>>,
-    Scope: RouteScope<Route<Q, K>>,
-    PartsOf<Q>: ReactionDeclarations<Scope::Kinds, PartsOf<Q>, Declarations: Filter<P, Out = Rs>>,
 {
+}
+
+/// Compile-time checks against one resolved list of visible declarations.
+#[doc(hidden)]
+pub struct ReactionChecks<K, Declarations>(PhantomData<fn() -> (K, Declarations)>);
+
+/// Resolve a route once for all the points fired there by a composition.
+#[doc(hidden)]
+pub fn reaction_checks<Q, K, Declarations>() -> ReactionChecks<K, Declarations>
+where
+    K: NodeKind,
+    Q: VisibleReactions<K, WithLendPoint, Declarations = Declarations>,
+{
+    ReactionChecks(PhantomData)
+}
+
+impl<K: NodeKind, Declarations> ReactionChecks<K, Declarations> {
+    /// Check an immediate or deferred firing, in registration order.
+    pub fn point<P: Point, Rs>(&self)
+    where
+        Declarations: Filter<P, Out = Rs>,
+    {
+    }
+
+    /// A lifecycle point can share the list only with the same route scope.
+    pub fn lifecycle<P: LifecyclePoint<K, Scope = WithLendPoint>, Rs>(&self)
+    where
+        Declarations: Filter<P, Out = Rs>,
+    {
+        self.point::<P, Rs>();
+    }
 }
 
 /// Verifies the ordered reaction list selected by a firing.

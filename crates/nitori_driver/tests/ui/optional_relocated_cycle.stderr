@@ -1,0 +1,5 @@
+error: reaction cycle fires `Changed` again
+  --> tests/ui/optional_relocated_cycle.rs:71:18
+   |
+71 |     type Needs = At<RootMark, Fire<Reverse>>;
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^

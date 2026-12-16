@@ -8,6 +8,8 @@ mod driver_crate;
 mod external;
 mod generate;
 mod needs;
+mod order;
+mod reaction;
 mod reexport;
 mod scoped;
 mod substitution;
@@ -20,13 +22,14 @@ use std::{
 use callback_batch::CallbackBatch;
 use collect::{group, parse_answers};
 use declarations::{
-    Constructor, ReactsTo, Shares, at, bracket_list, callback_path, display_spelling, kw,
+    Constructor, Shares, at, bracket_list, callback_path, display_spelling, kw,
     registration_spelling, spelling,
 };
 use driver_crate::DriverCrate;
 use generate::list_value;
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
+use reaction::ReactsTo;
 use syn::{
     Error, GenericParam, Generics, Ident, Path, Result, Token, Type, Visibility, WhereClause,
     braced, bracketed,
@@ -270,9 +273,14 @@ fn parts(composition: &Composition, tokens: TokenStream) -> Result<(Vec<Shares>,
                     }
                 }
             }
+            let mut choice = 0;
             for row in &mut shares.reactions {
                 row.kind = composition.share_kind(substitute.resolve(&row.kind));
                 for reaction in &mut row.items {
+                    if let Some(guard) = &mut reaction.guard {
+                        guard.resolve(actual, &composition.target, choice);
+                        choice += 1;
+                    }
                     reaction.point = substitute.resolve(&reaction.point);
                     reaction.reaction = substitute.resolve(&reaction.reaction);
                 }
@@ -437,7 +445,7 @@ struct Node<'a> {
     components: Vec<Component<'a>>,
     builders: Vec<BuildStep<'a>>,
     calls: Vec<&'a Type>,
-    lifecycle: [Vec<&'a Type>; 2],
+    lifecycle: [Vec<&'a ReactsTo>; 2],
     handler: Option<&'a Type>,
 }
 
@@ -600,13 +608,11 @@ impl<'a> Model<'a> {
             let kind = spelling(&nodes[index].view.kind);
             for part in parts {
                 for &source in &ancestors {
-                    for ReactsTo { point, reaction } in
-                        at(&part.reactions, &nodes[source].view.kind)
-                    {
-                        if let Some((edge, target)) = needs::lifecycle_point(point)?
+                    for registration in at(&part.reactions, &nodes[source].view.kind) {
+                        if let Some((edge, target)) = needs::lifecycle_point(&registration.point)?
                             && target == kind
                         {
-                            nodes[index].lifecycle[edge].push(reaction);
+                            nodes[index].lifecycle[edge].push(registration);
                         }
                     }
                 }
@@ -679,14 +685,14 @@ impl<'a> Model<'a> {
         Self::chain_from(&self.nodes, index)
     }
 
-    fn reactions(&self, origin: usize, point: &Type) -> Vec<&'a Type> {
+    fn reactions(&self, origin: usize, point: &Type) -> Vec<&'a ReactsTo> {
         let point = spelling(point);
         let mut reactions = Vec::new();
         for part in self.parts {
             for kind in self.chain(origin).rev() {
                 for declaration in at(&part.reactions, &self.nodes[kind].view.kind) {
                     if spelling(&declaration.point) == point {
-                        reactions.push(&declaration.reaction);
+                        reactions.push(declaration);
                     }
                 }
             }
