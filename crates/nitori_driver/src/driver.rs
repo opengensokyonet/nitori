@@ -86,7 +86,9 @@ pub use edit::{
     ChildEditAt, ChildOps, ChildOpsList, ChildPos, FkAppend, FkStep, HandlerAt, NoChildEdit,
     NoChildOps, NthChildOps,
 };
-pub use external::{Lend, Lent};
+pub use external::{
+    AuthorizedCapability, AuthorizedNeed, ExternalAuthority, Lend, Lent, PublicNeed,
+};
 #[doc(hidden)]
 pub use named_operation::{
     GeneratedProjection, OperationSet, Projection, ScopedOperation, ScopedProjection,

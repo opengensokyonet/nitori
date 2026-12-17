@@ -10,11 +10,14 @@ use crate::{
 
 use super::{Driver, OperateError, expect_live_plan};
 
+mod authority;
 mod fields;
 mod members;
 mod short;
 mod tree;
 mod wrappers;
+
+pub use authority::{AuthorizedCapability, AuthorizedNeed, ExternalAuthority, PublicNeed};
 
 pub use fields::{LocalField, VisibleField};
 pub use members::{Descendants, MemberCandidates, UniqueMember, lend_members};
@@ -117,6 +120,47 @@ impl<Q: Composition> Driver<Q> {
                 route: Cow::Borrowed(route),
             }))
         })
+    }
+
+    /// Borrows the needs `N` at the given address with an authority `proof`.
+    ///
+    /// Evaluates [`AuthorizedNeed::authorize`] on `proof` (including any nested
+    /// [`AuthorizedCapability::proof`] calls) before entering the driver, so a
+    /// panicking proof never borrows the tree or poisons the driver.
+    ///
+    /// Returns `Ok(None)` when there is no live node at `at`,
+    /// [`OperateError::Ended`] when the root has ended, or
+    /// [`OperateError::Panicked`] after a previous driver entry unwound.
+    pub fn lend_authorized<K: NodeKind, N: AuthorizedNeed, R>(
+        &mut self,
+        at: &KeyAddress<RootOf<Q>, K>,
+        proof: N::Proof,
+        f: impl for<'a> FnOnce(Lent<'a, Q, K, N>) -> R,
+    ) -> Result<Option<R>, OperateError>
+    where
+        Q: Lend<K, N>,
+    {
+        N::authorize(proof);
+        self.lend::<K, N, R>(at, f)
+    }
+
+    /// Borrows public needs `N` at the given address without an explicit proof.
+    ///
+    /// Equivalent to calling [`Driver::lend_authorized`] with
+    /// [`PublicNeed::public_proof()`].
+    ///
+    /// Returns `Ok(None)` when there is no live node at `at`,
+    /// [`OperateError::Ended`] when the root has ended, or
+    /// [`OperateError::Panicked`] after a previous driver entry unwound.
+    pub fn lend_public<K: NodeKind, N: PublicNeed, R>(
+        &mut self,
+        at: &KeyAddress<RootOf<Q>, K>,
+        f: impl for<'a> FnOnce(Lent<'a, Q, K, N>) -> R,
+    ) -> Result<Option<R>, OperateError>
+    where
+        Q: Lend<K, N>,
+    {
+        self.lend_authorized::<K, N, R>(at, N::public_proof(), f)
     }
 }
 

@@ -1,0 +1,696 @@
+//! Authority gating for external lending ([`Driver::lend_public`] and
+//! [`Driver::lend_authorized`]).
+//!
+//! External callers outside a composition's tree can borrow shared state and
+//! public capabilities with [`Driver::lend_public`](super::Driver::lend_public),
+//! while exclusive state mutations, request queues, wake queues, and immediate
+//! reaction firings require a proof value declared via [`ExternalAuthority`] and
+//! supplied to [`Driver::lend_authorized`](super::Driver::lend_authorized).
+
+use nitori_clock::MonotonicClock;
+use nitori_hetero::list::{FullList, List0, for_list_shapes};
+
+use crate::{
+    capability::Capability,
+    need::{
+        At, AtTarget, BranchList, Cap, Clock, EachChild, Fire, MemberNeed, Mut, Need, Ref,
+        Requests, SequentialNeeds, Under, Wakes,
+    },
+    react::{Immediate, ReactionPoint},
+    request::NodeRequest,
+    structure::NodeKind,
+};
+
+/// Declares the authority proof type required to access or trigger this item
+/// from outside the driver via [`Driver::lend_authorized`](super::Driver::lend_authorized).
+///
+/// Implementing this trait on a component `T`, request `R`, priority `P`,
+/// [`ReactionPoint`] `E`, or [`NodeKind`] `K` allows `Mut<T>`, `Requests<R>`,
+/// `Requests<NodeRequest<Root, K>>`, `Wakes<P>`, and `Fire<E>` to satisfy
+/// [`AuthorizedNeed`]. Typically `Authority` is a zero-sized struct with a
+/// private constructor so only its owning module can grant external mutation.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` does not declare an external authority",
+    note = "implement `ExternalAuthority` on the component, request, priority, node kind, or reaction point to allow authorized external lending"
+)]
+pub trait ExternalAuthority {
+    /// The copyable proof token required for authorized external lending.
+    type Authority: Copy + 'static;
+}
+
+impl<R: NodeKind, K: NodeKind + ExternalAuthority> ExternalAuthority for NodeRequest<R, K> {
+    type Authority = K::Authority;
+}
+
+/// A [`Need`] whose external access is gated by a proof value.
+///
+/// [`Driver::lend_authorized`](super::Driver::lend_authorized) validates the
+/// proof via [`AuthorizedNeed::authorize`] before entering the driver, so a
+/// panicking proof never borrows the tree or poisons the driver.
+///
+/// A component without [`ExternalAuthority`] cannot be borrowed mutably with
+/// `lend_authorized`:
+///
+/// ```compile_fail,E0277
+/// #![feature(impl_trait_in_assoc_type)]
+/// use nitori_driver::{
+///     __private::calls::StillClock,
+///     component::{ArgsOf, Build, Component, Part, PartList},
+///     composition,
+///     driver::Driver,
+///     export_needs,
+///     id::Numbered,
+///     need::{Mut, Pos, View},
+///     nitori_hetero::{List, list},
+///     part,
+///     structure::{KeyAddress, NodeKind},
+/// };
+///
+/// #[derive(Numbered)]
+/// struct Root;
+/// impl NodeKind for Root {
+///     type Children = List![];
+/// }
+///
+/// #[derive(Numbered)]
+/// struct Unowned(u32);
+///
+/// #[derive(Numbered)]
+/// struct TestPart;
+///
+/// #[export_needs]
+/// impl<L: PartList<L>> Build<TestPart, L, Root> for Unowned {
+///     fn build<P: Pos>(_: &mut (), _: &(), _: &ArgsOf<L>, _: View<'_, Self::BuildNeeds, P>) -> Self {
+///         Self(0)
+///     }
+/// }
+///
+/// #[export_needs]
+/// impl<L: PartList<L>> Component<TestPart, L, Root> for Unowned {}
+///
+/// part! {
+///     impl<L> Part<L> for TestPart {
+///         type Args = ();
+///         components [Root: [Unowned]];
+///     }
+/// }
+///
+/// struct Q;
+/// composition! {
+///     impl for Q: Root, StillClock, ();
+///     parts [TestPart];
+///     views { RootView for Root; }
+/// }
+///
+/// let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
+/// let _ = driver.lend_authorized::<Root, Mut<Unowned>, _>(&KeyAddress::here(), (), |_| ());
+/// ```
+///
+/// A cross-module proof type with private fields prevents external callers
+/// from constructing the proof:
+///
+/// ```compile_fail,E0603
+/// #![feature(impl_trait_in_assoc_type)]
+/// use nitori_driver::{
+///     __private::calls::StillClock,
+///     composition,
+///     driver::Driver,
+///     id::Numbered,
+///     need::Mut,
+///     nitori_hetero::list,
+///     structure::{KeyAddress, NodeKind},
+/// };
+///
+/// mod owned {
+///     use nitori_driver::{
+///         component::{ArgsOf, Build, Component, Part, PartList},
+///         driver::ExternalAuthority,
+///         export_needs,
+///         id::Numbered,
+///         need::{Pos, View},
+///         nitori_hetero::List,
+///         part,
+///         structure::NodeKind,
+///     };
+///
+///     #[derive(Clone, Copy)]
+///     pub struct Auth(());
+///
+///     #[derive(Numbered)]
+///     pub struct Root;
+///     impl NodeKind for Root {
+///         type Children = List![];
+///     }
+///
+///     #[derive(Numbered)]
+///     pub struct Secret(pub u32);
+///     impl ExternalAuthority for Secret {
+///         type Authority = Auth;
+///     }
+///
+///     #[derive(Numbered)]
+///     pub struct OwnedPart;
+///
+///     #[export_needs]
+///     impl<L: PartList<L>> Build<OwnedPart, L, Root> for Secret {
+///         fn build<P: Pos>(
+///             _: &mut (),
+///             _: &(),
+///             _: &ArgsOf<L>,
+///             _: View<'_, Self::BuildNeeds, P>,
+///         ) -> Self {
+///             Self(0)
+///         }
+///     }
+///
+///     #[export_needs]
+///     impl<L: PartList<L>> Component<OwnedPart, L, Root> for Secret {}
+///
+///     part! {
+///         impl<L> Part<L> for OwnedPart {
+///             type Args = ();
+///             components [Root: [Secret]];
+///         }
+///     }
+/// }
+///
+/// use owned::{OwnedPart, Root, Secret};
+///
+/// struct Q;
+/// composition! {
+///     impl for Q: Root, StillClock, ();
+///     parts [OwnedPart];
+///     views { RootView for Root; }
+/// }
+///
+/// fn main() {
+///     let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
+///     let _ = driver.lend_authorized::<Root, Mut<Secret>, _>(
+///         &KeyAddress::here(),
+///         owned::Auth(()),
+///         |_| (),
+///     );
+/// }
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be authorized for external lending",
+    label = "need cannot be authorized for external lending",
+    note = "`Mut`, `Requests`, `Wakes`, and `Fire` require `ExternalAuthority` on their target type; `Cap` requires `AuthorizedCapability`"
+)]
+pub trait AuthorizedNeed: Need {
+    /// The copyable proof value required before lending `Self`.
+    type Proof: Copy + 'static;
+
+    /// Validates `proof` and any embedded capability proofs before lending.
+    fn authorize(proof: Self::Proof);
+}
+
+/// A [`Need`] that can be lent publicly via [`Driver::lend_public`](super::Driver::lend_public)
+/// without an external authority proof.
+///
+/// Exclusive component borrows cannot use `lend_public` even when the
+/// component implements [`ExternalAuthority`]:
+///
+/// ```compile_fail,E0277
+/// #![feature(impl_trait_in_assoc_type)]
+/// use nitori_driver::{
+///     __private::calls::StillClock,
+///     component::{ArgsOf, Build, Component, Part, PartList},
+///     composition,
+///     driver::{Driver, ExternalAuthority},
+///     export_needs,
+///     id::Numbered,
+///     need::{Mut, Pos, View},
+///     nitori_hetero::{List, list},
+///     part,
+///     structure::{KeyAddress, NodeKind},
+/// };
+///
+/// #[derive(Clone, Copy)]
+/// struct Auth;
+///
+/// #[derive(Numbered)]
+/// struct Root;
+/// impl NodeKind for Root {
+///     type Children = List![];
+/// }
+///
+/// #[derive(Numbered)]
+/// struct Owned(u32);
+/// impl ExternalAuthority for Owned {
+///     type Authority = Auth;
+/// }
+///
+/// #[derive(Numbered)]
+/// struct TestPart;
+///
+/// #[export_needs]
+/// impl<L: PartList<L>> Build<TestPart, L, Root> for Owned {
+///     fn build<P: Pos>(_: &mut (), _: &(), _: &ArgsOf<L>, _: View<'_, Self::BuildNeeds, P>) -> Self {
+///         Self(0)
+///     }
+/// }
+///
+/// #[export_needs]
+/// impl<L: PartList<L>> Component<TestPart, L, Root> for Owned {}
+///
+/// part! {
+///     impl<L> Part<L> for TestPart {
+///         type Args = ();
+///         components [Root: [Owned]];
+///     }
+/// }
+///
+/// struct Q;
+/// composition! {
+///     impl for Q: Root, StillClock, ();
+///     parts [TestPart];
+///     views { RootView for Root; }
+/// }
+///
+/// let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
+/// let _ = driver.lend_public::<Root, Mut<Owned>, _>(&KeyAddress::here(), |_| ());
+/// ```
+///
+/// `Requests` cannot use `lend_public` even when the target implements
+/// [`ExternalAuthority`]:
+///
+/// ```compile_fail,E0277
+/// #![feature(impl_trait_in_assoc_type)]
+/// use nitori_driver::{
+///     __private::calls::StillClock,
+///     composition, export_needs,
+///     driver::{Driver, Edit, ExternalAuthority, HandlerFor},
+///     id::Numbered,
+///     need::Requests,
+///     nitori_hetero::{List, list::List0},
+///     request::{HandleRequest, NodeRequest, UndeliveredReason},
+///     structure::{KeyAddress, NodeKind},
+/// };
+///
+/// #[derive(Clone, Copy)]
+/// struct Auth;
+///
+/// #[derive(Numbered)]
+/// struct Root;
+/// impl NodeKind for Root {
+///     type Children = List![];
+///     type Request = u8;
+///     type Handler = Handler;
+/// }
+/// impl ExternalAuthority for Root {
+///     type Authority = Auth;
+/// }
+///
+/// struct Handler;
+/// #[export_needs]
+/// impl HandleRequest<Root, ()> for Handler {
+///     type Needs = List![];
+///     fn handle<P: HandlerFor<Root, Self, ()>>(_: Edit<'_, Root, P>, _: u8) {}
+///     fn undelivered<R: NodeKind>(_: NodeRequest<R, Root>, _: UndeliveredReason) {}
+/// }
+///
+/// struct Q;
+/// composition! {
+///     impl for Q: Root, StillClock, ();
+///     parts [];
+///     views { RootView for Root; }
+///     handlers [Root: Handler];
+/// }
+///
+/// let mut driver = Driver::<Q>::new(StillClock, (), List0, ());
+/// let _ = driver.lend_public::<Root, Requests<NodeRequest<Root, Root>>, _>(&KeyAddress::here(), |_| ());
+/// ```
+///
+/// `Wakes` cannot use `lend_public` even when the priority implements
+/// [`ExternalAuthority`]:
+///
+/// ```compile_fail,E0277
+/// #![feature(impl_trait_in_assoc_type)]
+/// use nitori_driver::{
+///     __private::calls::StillClock,
+///     composition,
+///     driver::{Driver, ExternalAuthority},
+///     id::Numbered,
+///     need::Wakes,
+///     nitori_hetero::{List, list::List0},
+///     structure::{KeyAddress, NodeKind},
+/// };
+///
+/// #[derive(Clone, Copy)]
+/// struct Auth;
+///
+/// #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+/// struct Prio(u8);
+/// impl ExternalAuthority for Prio {
+///     type Authority = Auth;
+/// }
+///
+/// #[derive(Numbered)]
+/// struct Root;
+/// impl NodeKind for Root {
+///     type Children = List![];
+/// }
+///
+/// struct Q;
+/// composition! {
+///     impl for Q: Root, StillClock, Prio;
+///     parts [];
+///     views { RootView for Root; }
+/// }
+///
+/// let mut driver = Driver::<Q>::new(StillClock, (), List0, Prio(0));
+/// let _ = driver.lend_public::<Root, Wakes<Prio>, _>(&KeyAddress::here(), |_| ());
+/// ```
+///
+/// `Fire` cannot use `lend_public` even when the reaction point implements
+/// [`ExternalAuthority`]:
+///
+/// ```compile_fail,E0277
+/// #![feature(impl_trait_in_assoc_type)]
+/// use nitori_driver::{
+///     __private::calls::StillClock,
+///     composition,
+///     driver::{Driver, ExternalAuthority},
+///     id::Numbered,
+///     need::Fire,
+///     nitori_hetero::{List, list::List0},
+///     react::ReactionPoint,
+///     structure::{KeyAddress, NodeKind},
+/// };
+///
+/// #[derive(Clone, Copy)]
+/// struct Auth;
+///
+/// #[derive(Numbered)]
+/// struct Changed;
+/// impl ReactionPoint for Changed {
+///     type Payload<'a> = ();
+/// }
+/// impl ExternalAuthority for Changed {
+///     type Authority = Auth;
+/// }
+///
+/// #[derive(Numbered)]
+/// struct Root;
+/// impl NodeKind for Root {
+///     type Children = List![];
+/// }
+///
+/// struct Q;
+/// composition! {
+///     impl for Q: Root, StillClock, ();
+///     parts [];
+///     views { RootView for Root; }
+/// }
+///
+/// let mut driver = Driver::<Q>::new(StillClock, (), List0, ());
+/// let _ = driver.lend_public::<Root, Fire<Changed>, _>(&KeyAddress::here(), |_| ());
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be lent publicly without an authority proof",
+    label = "requires an authority proof via `Driver::lend_authorized`",
+    note = "only `Ref`, `Clock`, `Cap<impl AuthorizedCapability>`, and composite needs built solely from public needs can use `Driver::lend_public`"
+)]
+pub trait PublicNeed: AuthorizedNeed {
+    /// Produces the proof value for a public external loan.
+    fn public_proof() -> Self::Proof;
+}
+
+/// A [`Capability`] that internally supplies the authority proof for its needs
+/// so it can be used via [`Cap`] in external lending.
+///
+/// A plain `Capability` that does not implement `AuthorizedCapability` is
+/// rejected by both `lend_public` and `lend_authorized`:
+///
+/// ```compile_fail,E0277
+/// #![feature(impl_trait_in_assoc_type)]
+/// use nitori_driver::{
+///     __private::calls::StillClock,
+///     capability::Capability,
+///     composition,
+///     driver::Driver,
+///     export_needs,
+///     id::Numbered,
+///     need::{Cap, Pos, View},
+///     nitori_hetero::{List, list::List0},
+///     structure::{KeyAddress, NodeKind},
+/// };
+///
+/// #[derive(Numbered)]
+/// struct Root;
+/// impl NodeKind for Root {
+///     type Children = List![];
+/// }
+///
+/// struct RawCap;
+/// #[export_needs]
+/// impl Capability for RawCap {
+///     type Needs = List![];
+///     type Object<'t, P: Pos> = ();
+///     fn assemble<'t, P: Pos>(_: View<'t, Self::Needs, P>) -> Self::Object<'t, P> {}
+/// }
+///
+/// struct Q;
+/// composition! {
+///     impl for Q: Root, StillClock, ();
+///     parts [];
+///     views { RootView for Root; }
+/// }
+///
+/// let mut driver = Driver::<Q>::new(StillClock, (), List0, ());
+/// let _ = driver.lend_public::<Root, Cap<RawCap>, _>(&KeyAddress::here(), |_| ());
+/// ```
+///
+/// The same capability is also rejected by `lend_authorized`:
+///
+/// ```compile_fail,E0277
+/// #![feature(impl_trait_in_assoc_type)]
+/// use nitori_driver::{
+///     __private::calls::StillClock,
+///     capability::Capability,
+///     composition,
+///     driver::Driver,
+///     export_needs,
+///     id::Numbered,
+///     need::{Cap, Pos, View},
+///     nitori_hetero::{List, list::List0},
+///     structure::{KeyAddress, NodeKind},
+/// };
+///
+/// #[derive(Numbered)]
+/// struct Root;
+/// impl NodeKind for Root {
+///     type Children = List![];
+/// }
+///
+/// struct RawCap;
+/// #[export_needs]
+/// impl Capability for RawCap {
+///     type Needs = List![];
+///     type Object<'t, P: Pos> = ();
+///     fn assemble<'t, P: Pos>(_: View<'t, Self::Needs, P>) -> Self::Object<'t, P> {}
+/// }
+///
+/// struct Q;
+/// composition! {
+///     impl for Q: Root, StillClock, ();
+///     parts [];
+///     views { RootView for Root; }
+/// }
+///
+/// let mut driver = Driver::<Q>::new(StillClock, (), List0, ());
+/// let _ = driver.lend_authorized::<Root, Cap<RawCap>, _>(&KeyAddress::here(), (), |_| ());
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` does not implement `AuthorizedCapability`",
+    note = "capabilities lent externally via `Driver::lend_public` or `Driver::lend_authorized` must implement `AuthorizedCapability`"
+)]
+pub trait AuthorizedCapability: Capability<Needs: AuthorizedNeed> {
+    /// Supplies the authority proof required by `Self::Needs`.
+    fn proof() -> <Self::Needs as AuthorizedNeed>::Proof;
+}
+
+impl<T: 'static> AuthorizedNeed for Ref<T> {
+    type Proof = ();
+
+    #[inline(always)]
+    fn authorize((): ()) {}
+}
+
+impl<T: 'static> PublicNeed for Ref<T> {
+    #[inline(always)]
+    fn public_proof() -> Self::Proof {}
+}
+
+impl<C: MonotonicClock + 'static> AuthorizedNeed for Clock<C> {
+    type Proof = ();
+
+    #[inline(always)]
+    fn authorize((): ()) {}
+}
+
+impl<C: MonotonicClock + 'static> PublicNeed for Clock<C> {
+    #[inline(always)]
+    fn public_proof() -> Self::Proof {}
+}
+
+impl<T: ExternalAuthority + 'static> AuthorizedNeed for Mut<T> {
+    type Proof = T::Authority;
+
+    #[inline(always)]
+    fn authorize(_: Self::Proof) {}
+}
+
+impl<R: ExternalAuthority + 'static> AuthorizedNeed for Requests<R> {
+    type Proof = R::Authority;
+
+    #[inline(always)]
+    fn authorize(_: Self::Proof) {}
+}
+
+impl<P: ExternalAuthority + 'static> AuthorizedNeed for Wakes<P> {
+    type Proof = P::Authority;
+
+    #[inline(always)]
+    fn authorize(_: Self::Proof) {}
+}
+
+impl<P: ReactionPoint<Timing = Immediate> + ExternalAuthority + 'static> AuthorizedNeed
+    for Fire<P>
+{
+    type Proof = P::Authority;
+
+    #[inline(always)]
+    fn authorize(_: Self::Proof) {}
+}
+
+impl<C: AuthorizedCapability> AuthorizedNeed for Cap<C> {
+    type Proof = ();
+
+    #[inline(always)]
+    fn authorize((): ()) {
+        let inner = C::proof();
+        <C::Needs as AuthorizedNeed>::authorize(inner);
+    }
+}
+
+impl<C: AuthorizedCapability> PublicNeed for Cap<C> {
+    #[inline(always)]
+    fn public_proof() -> Self::Proof {}
+}
+
+impl<A: 'static, N: MemberNeed + AuthorizedNeed> AuthorizedNeed for Under<A, N> {
+    type Proof = N::Proof;
+
+    #[inline(always)]
+    fn authorize(proof: Self::Proof) {
+        N::authorize(proof);
+    }
+}
+
+impl<A: 'static, N: MemberNeed + PublicNeed> PublicNeed for Under<A, N> {
+    #[inline(always)]
+    fn public_proof() -> Self::Proof {
+        N::public_proof()
+    }
+}
+
+impl<B: AtTarget + 'static, N: AuthorizedNeed> AuthorizedNeed for At<B, N> {
+    type Proof = N::Proof;
+
+    #[inline(always)]
+    fn authorize(proof: Self::Proof) {
+        N::authorize(proof);
+    }
+}
+
+impl<B: AtTarget + 'static, N: PublicNeed> PublicNeed for At<B, N> {
+    #[inline(always)]
+    fn public_proof() -> Self::Proof {
+        N::public_proof()
+    }
+}
+
+impl<A: 'static, B: 'static, N: AuthorizedNeed> AuthorizedNeed for EachChild<A, B, N> {
+    type Proof = N::Proof;
+
+    #[inline(always)]
+    fn authorize(proof: Self::Proof) {
+        N::authorize(proof);
+    }
+}
+
+impl<A: 'static, B: 'static, N: PublicNeed> PublicNeed for EachChild<A, B, N> {
+    #[inline(always)]
+    fn public_proof() -> Self::Proof {
+        N::public_proof()
+    }
+}
+
+impl AuthorizedNeed for List0 {
+    type Proof = List0;
+
+    #[inline(always)]
+    fn authorize(_: List0) {}
+}
+
+impl PublicNeed for List0 {
+    #[inline(always)]
+    fn public_proof() -> Self::Proof {
+        List0
+    }
+}
+
+macro_rules! list_authorized_needs {
+    (empty $empty:path) => {};
+    (segment $krate:ident::list::$shape:ident; $tail:ident $t:ident;
+        $(($item:ident $value:ident))+
+    ) => {
+        impl<$($item,)+ $tail> AuthorizedNeed for $krate::list::$shape<$($item,)+ $tail>
+        where
+            Self: Need,
+            $($item: AuthorizedNeed,)+
+            $tail: FullList + AuthorizedNeed<Proof: FullList + Copy + 'static>,
+        {
+            type Proof = $krate::list::$shape<$($item::Proof,)+ $tail::Proof>;
+
+            #[inline(always)]
+            fn authorize(proof: Self::Proof) {
+                let $krate::list::$shape($($value,)+ $t) = proof;
+                $($item::authorize($value);)+
+                $tail::authorize($t);
+            }
+        }
+
+        impl<$($item,)+ $tail> PublicNeed for $krate::list::$shape<$($item,)+ $tail>
+        where
+            Self: Need,
+            $($item: PublicNeed,)+
+            $tail: FullList + PublicNeed<Proof: FullList + Copy + 'static>,
+        {
+            #[inline(always)]
+            fn public_proof() -> Self::Proof {
+                $krate::list::$shape($($item::public_proof(),)+ $tail::public_proof())
+            }
+        }
+    };
+}
+
+for_list_shapes!(list_authorized_needs);
+
+impl<L: BranchList + AuthorizedNeed> AuthorizedNeed for SequentialNeeds<L> {
+    type Proof = L::Proof;
+
+    #[inline(always)]
+    fn authorize(proof: Self::Proof) {
+        L::authorize(proof);
+    }
+}
+
+impl<L: BranchList + PublicNeed> PublicNeed for SequentialNeeds<L> {
+    #[inline(always)]
+    fn public_proof() -> Self::Proof {
+        L::public_proof()
+    }
+}
