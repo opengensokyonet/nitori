@@ -21,5 +21,5 @@ nitori_hetero.workspace = true
 snafu.workspace = true
 
 [dev-dependencies]
-nitori_driver_lend_fixture = { path = "tests/lend_cross" }
+nitori_driver_lend_fixture = { path = "tests/lend_cross", default-features = false }
 trybuild.workspace = true
