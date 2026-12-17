@@ -1,0 +1,29 @@
+error[E0277]: `State` does not declare an external authority
+ --> tests/ui/external_authority_missing.rs:8:46
+  |
+8 |     let _ = driver().lend_authorized::<Root, Mut<State>, _>(&KeyAddress::here(), (), |_| ());
+  |                      ---------------         ^^^^^^^^^^ unsatisfied trait bound
+  |                      |
+  |                      required by a bound introduced by this call
+  |
+help: the trait `ExternalAuthority` is not implemented for `State`
+ --> tests/ui/support/external_lend.rs
+  |
+  | struct State;
+  | ^^^^^^^^^^^^
+  = note: implement `ExternalAuthority` on the component `T`, node kind `K` (for `Requests<NodeRequest<Root, K>>`), priority `P`, or `ReactionPoint` `E` to allow authorized external lending
+help: the trait `AuthorizedNeed` is conditionally implemented for `Mut<T>`
+ --> src/driver/external/authority.rs
+  |
+  | impl<T: ExternalAuthority + 'static> AuthorizedNeed for Mut<T> {
+  | ^^^^^^^^-----------------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |         |
+  |         unsatisfied requirement introduced here: `_: ExternalAuthority`
+  = note: required for `Mut<State>` to implement `AuthorizedNeed`
+note: required by a bound in `driver::external::<impl Driver<Q>>::lend_authorized`
+ --> src/driver/external.rs
+  |
+  | impl<Q: Composition> Driver<Q> {
+...
+  |     pub fn lend_authorized<K: NodeKind, N: AuthorizedNeed, R>(
+  |                                            ^^^^^^^^^^^^^^ required by this bound in `driver::external::<impl Driver<Q>>::lend_authorized`

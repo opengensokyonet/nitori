@@ -12,7 +12,7 @@ use crate::{
 };
 
 use super::{
-    Loan, Project,
+    Fact, Fact1, Loan, Project,
     fields::{NoColumns, Simultaneous, Slots},
 };
 
@@ -25,7 +25,7 @@ use super::{
 /// them as [`AtMostOne`](crate::structure::AtMostOne) children in the tree
 /// and reach them via [`Under`](crate::need::Under) (whose view shape is
 /// [`Optional`](crate::need::Optional)).
-pub trait SelectAt<B>: Composition {
+pub trait SelectAt<F: Fact1>: Composition {
     /// The kind to which the selector points.
     type Target: NodeKind;
 
@@ -41,7 +41,7 @@ pub trait SelectAt<B>: Composition {
 
 impl<Q, K, B, N> Project<Q, K> for At<B, N>
 where
-    Q: SelectAt<B>,
+    Q: SelectAt<Fact<B>>,
     K: NodeKind,
     B: AtTarget<Count = ExactlyOne> + 'static,
     N: Project<Q, Q::Target>,
@@ -82,9 +82,9 @@ impl<Q: Composition, K: NodeKind, C: Capability<Needs: Project<Q, K>>> Project<Q
 }
 
 /// Selects a request box of the given type from an operation's context.
-pub trait RequestFor<R>: Composition {
+pub trait RequestFor<F: Fact1>: Composition {
     /// Borrows the request box using this operation's batch order.
-    fn requests<'a>(context: &OperationContext<'a, Self>) -> RequestBox<'a, R>;
+    fn requests<'a>(context: &OperationContext<'a, Self>) -> RequestBox<'a, F::First>;
 }
 
 macro_rules! context_need {
@@ -114,6 +114,6 @@ macro_rules! context_need {
     };
 }
 
-context_need!(Requests<R: Sized>, Q: RequestFor<R>, |cx| Q::requests(cx));
+context_need!(Requests<R: Sized>, Q: RequestFor<Fact<R>>, |cx| Q::requests(cx));
 context_need!(Clock<C: nitori_clock::MonotonicClock>, Q: Composition<Clock = C>, |cx| cx.clock);
 context_need!(Wakes<P: Sized>, Q: Composition<Priority = P>, |cx| cx.wakes);

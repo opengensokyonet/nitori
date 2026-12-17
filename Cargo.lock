@@ -323,6 +323,7 @@ version = "0.0.0"
 dependencies = [
  "nitori_call",
  "nitori_clock",
+ "nitori_driver_lend_fixture",
  "nitori_driver_macros",
  "nitori_hetero",
  "snafu",

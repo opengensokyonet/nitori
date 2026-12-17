@@ -39,7 +39,7 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
                 let reaction = &item.reaction;
                 facts.extend(quote! {
                     impl<#decl_trail> __nitori_lending::ReactionAt<
-                        #kind, #point, __nitori_lending::ReactionIndex<#index>
+                        __nitori_lending::Fact<(#kind, #point, __nitori_lending::ReactionIndex<#index>)>
                     > for #q #where_clause {
                         type Reaction = #reaction;
                         type Next = #next;
@@ -50,14 +50,18 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
                     let choice = guard.choice();
                     // Refer to the suffix instead of expanding it again at each link.
                     quote!(<#choice as #DriverCrate::react::ReactionChoice>::Select<
-                        #current, <Self as __nitori_lending::ReactionAt<#kind, #point, #current>>::Next
+                        #current, <Self as __nitori_lending::ReactionAt<
+                            __nitori_lending::Fact<(#kind, #point, #current)>
+                        >>::Next
                     >)
                 } else {
                     current
                 };
             }
             facts.extend(quote! {
-                impl<#decl_trail> __nitori_lending::ReactionsAt<#kind, #point> for #q #where_clause {
+                impl<#decl_trail> __nitori_lending::ReactionsAt<
+                    __nitori_lending::Fact<(#kind, #point)>
+                > for #q #where_clause {
                     type First = #next;
                 }
             });

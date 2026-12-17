@@ -6,24 +6,33 @@
 use core::{
     future::Future,
     pin::Pin,
+    sync::atomic::{AtomicUsize, Ordering},
     task::{Context, Poll, Waker},
     time::Duration,
 };
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::Arc,
+    task::Wake,
+};
 
 use nitori_driver::{
     __private::calls::StillClock,
+    call::{Composition, RootOf},
     capability::Capability,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
-    driver::{AuthorizedCapability, AuthorizedNeed, Driver, Edit, ExternalAuthority, HandlerFor},
+    driver::{
+        AuthorizedCapability, AuthorizedNeed, Driver, Edit, ExternalAuthority, HandlerFor, Lend,
+        OperateError,
+    },
     export_needs,
     id::Numbered,
     need::{
         At, Cap, Clock, EachChild, Fire, Mut, Pos, Ref, Requests, SequentialNeeds, Under, View,
         WakerOf, Wakes,
     },
-    nitori_hetero::{List, list, list_pat},
+    nitori_hetero::{List, list, list::List0, list_pat},
     part,
     react::{NodeStarted, Reaction, ReactionPoint},
     request::{HandleRequest, NodeRequest, UndeliveredReason},
@@ -54,7 +63,7 @@ mod domain {
 
     impl NodeKind for Root {
         type Children = List![SlotVec<u32, Leaf>];
-        type Request = AddLeaf;
+        type Request = RootRequest;
         type Handler = HandleRoot;
     }
 
@@ -70,9 +79,9 @@ mod domain {
         type Start = u32;
     }
 
-    pub struct AddLeaf {
-        pub key: u32,
-        pub value: u32,
+    pub enum RootRequest {
+        AddLeaf { key: u32, value: u32 },
+        EndRoot,
     }
 
     pub struct HandleRoot;
@@ -81,8 +90,15 @@ mod domain {
     impl HandleRequest<Root, Prio> for HandleRoot {
         type Needs = List![];
 
-        fn handle<P: HandlerFor<Root, Self, Prio>>(mut edit: Edit<'_, Root, P>, add: AddLeaf) {
-            edit.add::<Leaf, _>(add.key, add.value).unwrap();
+        fn handle<P: HandlerFor<Root, Self, Prio>>(mut edit: Edit<'_, Root, P>, req: RootRequest) {
+            match req {
+                RootRequest::AddLeaf { key, value } => {
+                    edit.add::<Leaf, _>(key, value).unwrap();
+                }
+                RootRequest::EndRoot => {
+                    edit.end_self(());
+                }
+            }
         }
 
         fn undelivered<R: NodeKind>(_: NodeRequest<R, Root>, _: UndeliveredReason) {}
@@ -126,12 +142,18 @@ mod domain {
     }
 
     #[derive(Numbered)]
+    pub struct LeafTag(pub u8);
+
+    #[derive(Numbered)]
     pub struct Extra0(pub u32);
     impl ExternalAuthority for Extra0 {
         type Authority = Authority;
     }
     #[derive(Numbered)]
     pub struct Extra1(pub u32);
+    impl ExternalAuthority for Extra1 {
+        type Authority = Authority;
+    }
     #[derive(Numbered)]
     pub struct Extra2(pub u32);
     #[derive(Numbered)]
@@ -166,7 +188,7 @@ mod domain {
                     Extra6,
                     Extra7,
                 ],
-                Leaf: [LeafValue],
+                Leaf: [LeafValue, LeafTag],
             ];
             reactions [Root: [NodeStarted<Root> => CaptureWaker, Changed => RecordChanged]];
         }
@@ -253,6 +275,21 @@ mod domain {
     #[export_needs]
     impl<L: PartList<L>> Component<DomainPart, L, Leaf> for LeafValue {}
 
+    #[export_needs]
+    impl<L: PartList<L>> Build<DomainPart, L, Leaf> for LeafTag {
+        fn build<P: Pos>(
+            start: &mut u32,
+            _: &(),
+            _: &ArgsOf<L>,
+            _: View<'_, Self::BuildNeeds, P>,
+        ) -> Self {
+            Self(*start as u8)
+        }
+    }
+
+    #[export_needs]
+    impl<L: PartList<L>> Component<DomainPart, L, Leaf> for LeafTag {}
+
     pub struct RecordChanged;
 
     #[export_needs]
@@ -281,6 +318,26 @@ mod domain {
     impl AuthorizedCapability for ValidCap {
         fn proof() -> <Self::Needs as AuthorizedNeed>::Proof {
             list![Authority::grant(), ()]
+        }
+    }
+
+    pub struct OuterValidCap;
+
+    #[export_needs]
+    impl Capability for OuterValidCap {
+        type Needs = List![Ref<UnownedRead>, Cap<ValidCap>];
+        type Object<'t, P: Pos> = (u32, &'t mut OwnedValue, &'t UnownedRead);
+
+        fn assemble<'t, P: Pos>(
+            list_pat![outer, (owned, inner)]: View<'t, Self::Needs, P>,
+        ) -> Self::Object<'t, P> {
+            (outer.0, owned, inner)
+        }
+    }
+
+    impl AuthorizedCapability for OuterValidCap {
+        fn proof() -> <Self::Needs as AuthorizedNeed>::Proof {
+            list![(), ()]
         }
     }
 
@@ -351,7 +408,7 @@ fn lend_public_borrows_all_public_need_forms_and_multi_segment_lists() {
             |requests| {
                 requests.push(NodeRequest::new(
                     KeyAddress::here(),
-                    AddLeaf { key: 7, value: 42 },
+                    RootRequest::AddLeaf { key: 7, value: 42 },
                 ));
             },
         ),
@@ -445,7 +502,7 @@ fn lend_authorized_borrows_mut_requests_wakes_fire_and_mixed_composites() {
                 owned.0 += read.0;
                 requests.push(NodeRequest::new(
                     KeyAddress::here(),
-                    AddLeaf { key: 7, value: 99 },
+                    RootRequest::AddLeaf { key: 7, value: 99 },
                 ));
                 wakes.wake(counter.waker.as_ref().expect("root started"), Prio(1));
             },
@@ -592,4 +649,189 @@ fn panicking_capability_proof_fails_before_entering_driver_without_poisoning() {
         driver.lend_public::<Root, Ref<UnownedRead>, _>(&root, |v| v.0),
         Ok(Some(10))
     );
+}
+
+struct CountWaker(AtomicUsize);
+
+impl Wake for CountWaker {
+    fn wake(self: Arc<Self>) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+fn push_root_request<Q, K>(
+    driver: &mut Driver<Q>,
+    at: &KeyAddress<RootOf<Q>, K>,
+    proof: K::Authority,
+    req: K::Request,
+) -> Result<Option<()>, OperateError>
+where
+    Q: Composition + Lend<K, Requests<NodeRequest<RootOf<Q>, K>>>,
+    K: NodeKind + ExternalAuthority,
+{
+    let target = at.clone();
+    driver.lend_authorized::<K, Requests<NodeRequest<RootOf<Q>, K>>, _>(at, proof, |requests| {
+        requests.push(NodeRequest::new(target, req));
+    })
+}
+
+#[test]
+fn boundary_positive_cases_nested_cap_empty_lists_under_list_8_items_and_generic() {
+    let mut driver = Driver::<Q>::new(StillClock, (), list![()], Prio(0));
+    let root = KeyAddress::here();
+    let proof = grant();
+
+    // Generic function with Q: Composition + Lend<K, Requests<NodeRequest<RootOf<Q>, K>>>
+    assert_eq!(
+        push_root_request(
+            &mut driver,
+            &root,
+            proof,
+            RootRequest::AddLeaf { key: 7, value: 42 },
+        ),
+        Ok(Some(()))
+    );
+
+    // Nested valid Cap<OuterValidCap> containing Cap<ValidCap>
+    let nested =
+        driver.lend_public::<Root, Cap<OuterValidCap>, _>(&root, |(outer, owned, inner)| {
+            owned.0 += outer + inner.0;
+            owned.0
+        });
+    assert_eq!(nested, Ok(Some(40)));
+
+    // List0 and SequentialNeeds<List0> via both lend_public and lend_authorized
+    assert_eq!(
+        driver.lend_public::<Root, List0, _>(&root, |List0| 1u8),
+        Ok(Some(1))
+    );
+    assert_eq!(
+        driver.lend_authorized::<Root, List0, _>(&root, List0, |List0| 2u8),
+        Ok(Some(2))
+    );
+    assert_eq!(
+        driver.lend_public::<Root, SequentialNeeds<List0>, _>(&root, |_| 3u8),
+        Ok(Some(3))
+    );
+    assert_eq!(
+        driver.lend_authorized::<Root, SequentialNeeds<List0>, _>(&root, List0, |_| 4u8),
+        Ok(Some(4))
+    );
+
+    // Under carrying a simultaneous List! of Mut + Ref
+    let under_list = driver
+        .lend_authorized::<Root, Under<UnownedRead, List![Mut<LeafValue>, Ref<LeafTag>]>, _>(
+            &root,
+            list![proof, ()],
+            |mut view| {
+                view.get_mut(&7).map(|list_pat![val, tag]| {
+                    val.0 += 3;
+                    (val.0, tag.0)
+                })
+            },
+        );
+    assert_eq!(under_list, Ok(Some(Some((45, 42)))));
+
+    // 8-item multi-segment List! via lend_authorized
+    let res8 = driver.lend_authorized::<Root, List![
+        Mut<Extra0>,
+        Mut<Extra1>,
+        Ref<Extra2>,
+        Ref<Extra3>,
+        Requests<NodeRequest<Root, Root>>,
+        Wakes<Prio>,
+        Cap<ValidCap>,
+        Ref<Extra7>,
+    ], _>(
+        &root,
+        list![proof, proof, (), (), proof, proof, (), ()],
+        |list_pat![e0, e1, e2, e3, _reqs, _wakes, (owned, read), e7]| {
+            e0.0 += 10;
+            e1.0 += 20;
+            owned.0 += 1;
+            e0.0 + e1.0 + e2.0 + e3.0 + owned.0 + read.0 + e7.0
+        },
+    );
+    assert_eq!(res8, Ok(Some(99)));
+}
+
+#[test]
+fn absent_node_ended_root_and_closure_panic_outcomes() {
+    // 1. Absent node -> Ok(None), ended root -> Err(OperateError::Ended)
+    let mut driver = Driver::<Q>::new(StillClock, (), list![()], Prio(0));
+    let root = KeyAddress::here();
+    let absent = KeyAddress::<Root, Root>::child::<Leaf, _>(999);
+
+    assert_eq!(
+        driver.lend_public::<Leaf, Ref<LeafValue>, _>(&absent, |v| v.0),
+        Ok(None)
+    );
+    assert_eq!(
+        driver.lend_authorized::<Leaf, Mut<LeafValue>, _>(&absent, grant(), |v| v.0),
+        Ok(None)
+    );
+
+    assert_eq!(
+        push_root_request(&mut driver, &root, grant(), RootRequest::EndRoot),
+        Ok(Some(()))
+    );
+    let waker = Waker::noop();
+    let mut cx = Context::from_waker(waker);
+    assert_eq!(Pin::new(&mut driver).poll(&mut cx), Poll::Ready(()));
+
+    assert_eq!(
+        driver.lend_public::<Root, Ref<UnownedRead>, _>(&root, |v| v.0),
+        Err(OperateError::Ended)
+    );
+    assert_eq!(
+        driver.lend_authorized::<Root, Mut<OwnedValue>, _>(&root, grant(), |v| v.0),
+        Err(OperateError::Ended)
+    );
+
+    // 2. Closure panic during lend_public wakes outer waker and returns Panicked thereafter
+    let mut driver = Driver::<Q>::new(StillClock, (), list![()], Prio(0));
+    let wake_count = Arc::new(CountWaker(AtomicUsize::new(0)));
+    let waker = Waker::from(Arc::clone(&wake_count));
+    let mut cx = Context::from_waker(&waker);
+    assert_eq!(Pin::new(&mut driver).poll(&mut cx), Poll::Pending);
+
+    let caught = catch_unwind(AssertUnwindSafe(|| {
+        let _ = driver
+            .lend_public::<Root, Ref<UnownedRead>, _>(&root, |_| panic!("public closure panic"));
+    }));
+    assert!(caught.is_err());
+    assert_eq!(wake_count.0.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        driver.lend_public::<Root, Ref<UnownedRead>, _>(&root, |v| v.0),
+        Err(OperateError::Panicked)
+    );
+    assert_eq!(
+        driver.lend_authorized::<Root, Mut<OwnedValue>, _>(&root, grant(), |v| v.0),
+        Err(OperateError::Panicked)
+    );
+    assert_eq!(Pin::new(&mut driver).poll(&mut cx), Poll::Ready(()));
+
+    // 3. Closure panic during lend_authorized wakes outer waker and returns Panicked thereafter
+    let mut driver = Driver::<Q>::new(StillClock, (), list![()], Prio(0));
+    let wake_count = Arc::new(CountWaker(AtomicUsize::new(0)));
+    let waker = Waker::from(Arc::clone(&wake_count));
+    let mut cx = Context::from_waker(&waker);
+    assert_eq!(Pin::new(&mut driver).poll(&mut cx), Poll::Pending);
+
+    let caught = catch_unwind(AssertUnwindSafe(|| {
+        let _ = driver.lend_authorized::<Root, Mut<OwnedValue>, _>(&root, grant(), |_| {
+            panic!("authorized closure panic")
+        });
+    }));
+    assert!(caught.is_err());
+    assert_eq!(wake_count.0.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        driver.lend_authorized::<Root, Mut<OwnedValue>, _>(&root, grant(), |v| v.0),
+        Err(OperateError::Panicked)
+    );
+    assert_eq!(
+        driver.lend_public::<Root, Ref<UnownedRead>, _>(&root, |v| v.0),
+        Err(OperateError::Panicked)
+    );
+    assert_eq!(Pin::new(&mut driver).poll(&mut cx), Poll::Ready(()));
 }

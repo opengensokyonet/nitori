@@ -11,25 +11,25 @@ use crate::{
 };
 
 use super::{
-    BranchMatch, Loan, MemberPath, NodeAt, Project, RowSlots, VisibleField,
+    BranchMatch, Fact, Fact1, Fact2, Loan, MemberPath, NodeAt, Project, RowSlots, VisibleField,
     fields::{FieldPosition, InRow, Simultaneous},
 };
 
 /// All kinds at or below an anchor kind.
-pub trait Descendants<Anchor> {
+pub trait Descendants<F: Fact1> {
     /// The set of candidate kinds, with one bit per kind.
     type Mask;
 }
 
 /// Kinds at or below an anchor that own exactly one component of type `T`.
-pub trait MemberCandidates<Anchor, T> {
+pub trait MemberCandidates<F: Fact2> {
     /// The set of candidate kinds, with one bit per kind.
     type Mask;
 }
 
 /// Resolves a candidate set only if it names exactly one kind.
 #[diagnostic::on_unimplemented(message = "external Under needs exactly one matching member kind")]
-pub trait UniqueMember<Mask> {
+pub trait UniqueMember<F: Fact1> {
     /// The kind selected by the singleton mask.
     type Kind: NodeKind;
 }
@@ -41,15 +41,15 @@ pub trait Candidates<Q, Anchor> {
     type Mask;
 }
 
-impl<Q: Descendants<A>, A> Candidates<Q, A> for List0 {
+impl<Q: Descendants<Fact<A>>, A> Candidates<Q, A> for List0 {
     type Mask = Q::Mask;
 }
 
-impl<Q: MemberCandidates<A, T>, A, T> Candidates<Q, A> for Mut<T> {
+impl<Q: MemberCandidates<Fact<(A, T)>>, A, T> Candidates<Q, A> for Mut<T> {
     type Mask = Q::Mask;
 }
 
-impl<Q: MemberCandidates<A, T>, A, T> Candidates<Q, A> for Ref<T> {
+impl<Q: MemberCandidates<Fact<(A, T)>>, A, T> Candidates<Q, A> for Ref<T> {
     type Mask = Q::Mask;
 }
 
@@ -76,9 +76,9 @@ macro_rules! candidate_lists {
 
 for_list_shapes!(candidate_lists);
 
-pub(super) type Anchor<Q, K, A> = <Q as VisibleField<K, A>>::Owner;
-type Member<Q, A, N> = <Q as UniqueMember<Mask<Q, A, N>>>::Kind;
-type Route<Q, A, N> = <Q as MemberPath<A, Member<Q, A, N>>>::Route;
+pub(super) type Anchor<Q, K, A> = <Q as VisibleField<Fact<(K, A)>>>::Owner;
+type Member<Q, A, N> = <Q as UniqueMember<Fact<Mask<Q, A, N>>>>::Kind;
+type Route<Q, A, N> = <Q as MemberPath<Fact<(A, Member<Q, A, N>)>>>::Route;
 type MemberPosition<Q, A, N> = FieldPosition<Q, Member<Q, A, N>, InRow, N>;
 type UnderPosition<Q, A, N> =
     TreePosition<<Route<Q, A, N> as MemberRoute>::Shape, MemberPosition<Q, A, N>>;
@@ -90,11 +90,11 @@ type Members<'a, Q, A, N> = <<Route<Q, A, N> as MemberRoute>::Shape as Shape>::O
 impl<Q, K, A, N> Project<Q, K> for Under<A, N>
 where
     Q: Composition
-        + VisibleField<K, A>
-        + NodeAt<Anchor<Q, K, A>>
-        + UniqueMember<Mask<Q, Anchor<Q, K, A>, N>>
-        + MemberPath<Anchor<Q, K, A>, Member<Q, Anchor<Q, K, A>, N>>
-        + RowSlots<Member<Q, Anchor<Q, K, A>, N>>,
+        + VisibleField<Fact<(K, A)>>
+        + NodeAt<Fact<Anchor<Q, K, A>>>
+        + UniqueMember<Fact<Mask<Q, Anchor<Q, K, A>, N>>>
+        + MemberPath<Fact<(Anchor<Q, K, A>, Member<Q, Anchor<Q, K, A>, N>)>>
+        + RowSlots<Fact<Member<Q, Anchor<Q, K, A>, N>>>,
     K: NodeKind,
     A: 'static,
     Anchor<Q, K, A>: KindFor<PartsOf<Q>>,
@@ -129,7 +129,7 @@ pub fn lend_members<'a, Q, A, M, V>(
     project: impl Fn(&'a mut M::Data) -> V + Copy,
 ) -> Option<<<Q::Route as MemberRoute>::Shape as Shape>::Out<'a, V>>
 where
-    Q: NodeAt<A> + MemberPath<A, M>,
+    Q: NodeAt<Fact<A>> + MemberPath<Fact<(A, M)>>,
     A: KindFor<PartsOf<Q>>,
     M: KindFor<PartsOf<Q>>,
     V: 'a,

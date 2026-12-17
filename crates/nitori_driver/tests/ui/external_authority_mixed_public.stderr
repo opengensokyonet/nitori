@@ -1,0 +1,28 @@
+error[E0277]: `Mut<Owned>` cannot be lent publicly without an authority proof
+  --> tests/ui/external_authority_mixed_public.rs:71:40
+   |
+71 |     let _ = driver.lend_public::<Root, List![Ref<Unowned>, Mut<Owned>], _>(
+   |                    -----------         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not a public external need
+   |                    |
+   |                    required by a bound introduced by this call
+   |
+   = help: the trait `PublicNeed` is not implemented for `Mut<Owned>`
+   = note: only `Ref`, `Clock`, `Cap<impl AuthorizedCapability>`, and composite needs built solely from public needs can use `Driver::lend_public`
+   = help: the following other types implement trait `PublicNeed`:
+             Cap<C>
+             Clock<C>
+             EachChild<A, B, N>
+             List0
+             List1<A, R>
+             List2<A, B, R>
+             List3<A, B, C, R>
+             List4<A, B, C, D, R>
+           and $N others
+   = note: required for `List2<nitori_driver::need::Ref<Unowned>, Mut<Owned>>` to implement `PublicNeed`
+note: required by a bound in `driver::external::<impl Driver<Q>>::lend_public`
+  --> src/driver/external.rs
+   |
+   | impl<Q: Composition> Driver<Q> {
+...
+   |     pub fn lend_public<K: NodeKind, N: PublicNeed, R>(
+   |                                        ^^^^^^^^^^ required by this bound in `driver::external::<impl Driver<Q>>::lend_public`

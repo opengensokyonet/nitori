@@ -28,6 +28,53 @@ pub use tree::{
 };
 pub use wrappers::{RequestFor, SelectAt};
 
+mod fact_sealed {
+    pub trait Sealed {}
+}
+
+/// Non-fundamental marker wrapping query parameters of `__private::lending`
+/// fact traits so RFC 2451 rejects foreign implementations for another
+/// crate's composition.
+pub struct Fact<T: ?Sized>(core::marker::PhantomData<fn() -> T>);
+
+impl<T: ?Sized> fact_sealed::Sealed for Fact<T> {}
+
+/// Sealed unpacker for a 1-parameter [`Fact`].
+pub trait Fact1: fact_sealed::Sealed {
+    /// The wrapped type parameter.
+    type First;
+}
+impl<A> Fact1 for Fact<A> {
+    type First = A;
+}
+
+/// Sealed unpacker for a 2-parameter [`Fact`].
+pub trait Fact2: fact_sealed::Sealed {
+    /// The first wrapped type parameter.
+    type First;
+    /// The second wrapped type parameter.
+    type Second;
+}
+impl<A, B> Fact2 for Fact<(A, B)> {
+    type First = A;
+    type Second = B;
+}
+
+/// Sealed unpacker for a 3-parameter [`Fact`].
+pub trait Fact3: fact_sealed::Sealed {
+    /// The first wrapped type parameter.
+    type First;
+    /// The second wrapped type parameter.
+    type Second;
+    /// The third wrapped type parameter.
+    type Third;
+}
+impl<A, B, C> Fact3 for Fact<(A, B, C)> {
+    type First = A;
+    type Second = B;
+    type Third = C;
+}
+
 /// The view lent for `N` at a node of kind `K` in composition `Q`.
 pub type Lent<'a, Q, K, N> = View<'a, N, <Q as Lend<K, N>>::Position>;
 
@@ -131,6 +178,18 @@ impl<Q: Composition> Driver<Q> {
     /// Returns `Ok(None)` when there is no live node at `at`,
     /// [`OperateError::Ended`] when the root has ended, or
     /// [`OperateError::Panicked`] after a previous driver entry unwound.
+    ///
+    /// # Panics
+    ///
+    /// Evaluating `proof` (and any nested [`AuthorizedCapability::proof`] calls)
+    /// happens before entering the driver, so a panic there does not borrow the
+    /// tree or poison the driver.
+    ///
+    /// Once entered, a panic in the closure `f` or in the work it starts
+    /// unwinds through this entry, wakes the outer waker registered on the
+    /// last poll, and leaves the driver unable to run further operations.
+    /// Also panics if an [`At`](crate::need::At) locator's [`SelectAt`]
+    /// selector violates its contract as described on [`Driver::lend`].
     pub fn lend_authorized<K: NodeKind, N: AuthorizedNeed, R>(
         &mut self,
         at: &KeyAddress<RootOf<Q>, K>,
@@ -152,6 +211,17 @@ impl<Q: Composition> Driver<Q> {
     /// Returns `Ok(None)` when there is no live node at `at`,
     /// [`OperateError::Ended`] when the root has ended, or
     /// [`OperateError::Panicked`] after a previous driver entry unwound.
+    ///
+    /// # Panics
+    ///
+    /// Any nested [`AuthorizedCapability::proof`] evaluation runs before
+    /// entering the driver and does not poison it if it panics.
+    ///
+    /// Once entered, a panic in the closure `f`, in the work it starts, or
+    /// from an [`At`](crate::need::At) locator's [`SelectAt`] contract
+    /// violation unwinds through this entry, wakes the outer waker registered
+    /// on the last poll, and poisons the driver as described on
+    /// [`Driver::lend`].
     pub fn lend_public<K: NodeKind, N: PublicNeed, R>(
         &mut self,
         at: &KeyAddress<RootOf<Q>, K>,

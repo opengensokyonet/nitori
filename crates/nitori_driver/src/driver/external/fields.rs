@@ -12,19 +12,17 @@ use crate::{
     structure::{KindFor, NodeKind},
 };
 
-use super::{Loan, PathRow, PathSlots, Project, RowSlots, Slot, SlotAt};
+use super::{Fact, Fact2, Loan, PathRow, PathSlots, Project, RowSlots, Slot, SlotAt};
 
 /// A component that has one registration in the given kind's row.
-pub trait LocalField<K, T> {
+pub trait LocalField<F: Fact2> {
     /// The composition-local column of the component.
     type Column;
 }
 
 /// A component that has one registration on the path from the kind to the root.
-#[diagnostic::on_unimplemented(
-    message = "no unique component `{T}` on the path from `{K}` to the root"
-)]
-pub trait VisibleField<K, T> {
+#[diagnostic::on_unimplemented(message = "no unique component on the path to the root")]
+pub trait VisibleField<F: Fact2> {
     /// The kind that owns the component.
     type Owner: NodeKind;
     /// The composition-local column of the component.
@@ -38,11 +36,11 @@ pub trait Slots<Q: Composition, K> {
     type Split<'a>;
 }
 
-impl<Q: RowSlots<K>, K: KindFor<PartsOf<Q>>> Slots<Q, K> for InRow {
+impl<Q: RowSlots<Fact<K>>, K: KindFor<PartsOf<Q>>> Slots<Q, K> for InRow {
     type Split<'a> = Q::Row<'a>;
 }
 
-impl<Q: PathSlots<K>, K> Slots<Q, K> for OnPath {
+impl<Q: PathSlots<Fact<K>>, K> Slots<Q, K> for OnPath {
     type Split<'a> = Q::Path<'a>;
 }
 
@@ -53,7 +51,7 @@ pub trait Field<Q: Composition, K, T: 'static>: Slots<Q, K> {
 
 impl<Q, K, T: 'static> Field<Q, K, T> for InRow
 where
-    Q: LocalField<K, T> + SlotAt<K, <Q as LocalField<K, T>>::Column, T>,
+    Q: LocalField<Fact<(K, T)>> + SlotAt<Fact<(K, <Q as LocalField<Fact<(K, T)>>>::Column, T)>>,
     K: KindFor<PartsOf<Q>>,
 {
     type Column = Q::Column;
@@ -65,7 +63,9 @@ where
 
 impl<Q, K, T: 'static> Field<Q, K, T> for OnPath
 where
-    Q: VisibleField<K, T> + PathRow<K, Q::Owner> + SlotAt<Q::Owner, Q::Column, T>,
+    Q: VisibleField<Fact<(K, T)>>
+        + PathRow<Fact<(K, Q::Owner)>>
+        + SlotAt<Fact<(Q::Owner, Q::Column, T)>>,
     Q::Owner: KindFor<PartsOf<Q>>,
 {
     type Column = Q::Column;
@@ -130,7 +130,7 @@ macro_rules! field_needs {
             }
         }
 
-        impl<Q: PathSlots<K>, K: NodeKind, T: 'static> Project<Q, K> for $need<T>
+        impl<Q: PathSlots<Fact<K>>, K: NodeKind, T: 'static> Project<Q, K> for $need<T>
         where
             Self: Simultaneous<Q, K, OnPath, Position = EmptyPos>,
         {
@@ -217,7 +217,7 @@ macro_rules! simultaneous_lists {
             }
         }
 
-        impl<Q: PathSlots<K>, K: NodeKind, $($item,)+ $tail: FullList> Project<Q, K>
+        impl<Q: PathSlots<Fact<K>>, K: NodeKind, $($item,)+ $tail: FullList> Project<Q, K>
             for $krate::list::$shape<$($item,)+ $tail>
         where
             Self: Simultaneous<Q, K, OnPath>,
@@ -233,7 +233,7 @@ macro_rules! simultaneous_lists {
 
 for_list_shapes!(simultaneous_lists);
 
-fn borrow_path<Q: PathSlots<K>, K, N: Simultaneous<Q, K, OnPath>>(
+fn borrow_path<Q: PathSlots<Fact<K>>, K, N: Simultaneous<Q, K, OnPath>>(
     loan: Loan<'_, Q>,
 ) -> View<'_, N, N::Position> {
     let mut split = Q::split_path(loan.root, loan.address);

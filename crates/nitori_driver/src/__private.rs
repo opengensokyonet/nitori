@@ -13,9 +13,9 @@ pub use crate::driver::operation_capability::reaction_checks;
 #[doc(hidden)]
 pub mod lending {
     pub use crate::driver::external::{
-        BranchMatch, ChildPath, Descendants, DirectChild, LocalField, MemberCandidates, MemberPath,
-        NoReaction, NodeAt, PathRow, PathSlots, ReactionAt, ReactionIndex, ReactionsAt, RequestFor,
-        RowSlots, SelectAt, Slot, SlotAt, UniqueMember, VisibleField, lend_members, member_store,
-        member_store_ref,
+        BranchMatch, ChildPath, Descendants, DirectChild, Fact, Fact1, Fact2, Fact3, LocalField,
+        MemberCandidates, MemberPath, NoReaction, NodeAt, PathRow, PathSlots, ReactionAt,
+        ReactionIndex, ReactionsAt, RequestFor, RowSlots, SelectAt, Slot, SlotAt, UniqueMember,
+        VisibleField, lend_members, member_store, member_store_ref,
     };
 }

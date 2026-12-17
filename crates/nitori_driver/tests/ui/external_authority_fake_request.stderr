@@ -1,0 +1,75 @@
+error[E0277]: `Requests<FakeReq>` cannot be authorized for external lending
+  --> tests/ui/external_authority_fake_request.rs:36:44
+   |
+36 |     let _ = driver.lend_authorized::<Root, Requests<FakeReq>, _>(
+   |                    ---------------         ^^^^^^^^^^^^^^^^^ need cannot be authorized for external lending
+   |                    |
+   |                    required by a bound introduced by this call
+   |
+   = help: the trait `AuthorizedNeed` is not implemented for `Requests<FakeReq>`
+   = note: `Mut`, `Wakes`, and `Fire` require `ExternalAuthority` on their target type, `Requests<NodeRequest<R, K>>` requires it on `K`, and `Cap` requires `AuthorizedCapability`
+help: the trait `AuthorizedNeed` is implemented for `Requests<NodeRequest<R, K>>`
+  --> src/driver/external/authority.rs
+   |
+   | impl<R: NodeKind, K: NodeKind + ExternalAuthority> AuthorizedNeed for Requests<NodeRequest<R, K>> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `driver::external::<impl Driver<Q>>::lend_authorized`
+  --> src/driver/external.rs
+   |
+   | impl<Q: Composition> Driver<Q> {
+...
+   |     pub fn lend_authorized<K: NodeKind, N: AuthorizedNeed, R>(
+   |                                            ^^^^^^^^^^^^^^ required by this bound in `driver::external::<impl Driver<Q>>::lend_authorized`
+
+error[E0277]: the composition cannot lend `Requests<FakeReq>` from `Root`
+  --> tests/ui/external_authority_fake_request.rs:37:9
+   |
+36 |     let _ = driver.lend_authorized::<Root, Requests<FakeReq>, _>(
+   |                    --------------- required by a bound introduced by this call
+37 |         &KeyAddress::here(),
+   |         ^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+   = note: external lending currently supports only the need forms documented by `Lend`
+help: the trait `RequestFor<Fact<FakeReq>>` is not implemented for `Q`
+      but trait `RequestFor<Fact<NodeRequest<Root, Root>>>` is implemented for it
+  --> tests/ui/external_authority_fake_request.rs:28:1
+   |
+28 | / composition! {
+29 | |     impl for Q: Root, StillClock, ();
+   | |______________^
+   = help: for that trait implementation, expected `NodeRequest<Root, Root>`, found `FakeReq`
+   = note: required for `Requests<FakeReq>` to implement `driver::external::Project<Q, Root>`
+   = note: required for `Q` to implement `Lend<Root, Requests<FakeReq>>`
+note: required by a bound in `driver::external::<impl Driver<Q>>::lend_authorized`
+  --> src/driver/external.rs
+   |
+   | impl<Q: Composition> Driver<Q> {
+...
+   |     pub fn lend_authorized<K: NodeKind, N: AuthorizedNeed, R>(
+...
+   |         Q: Lend<K, N>,
+   |            ^^^^^^^^^^ required by this bound in `driver::external::<impl Driver<Q>>::lend_authorized`
+   = note: this error originates in the macro `::nitori_driver::__composition_finish` which comes from the expansion of the macro `::nitori_driver::__composition_parts` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `Q: nitori_driver::__private::lending::RequestFor<nitori_driver::__private::lending::Fact<FakeReq>>` is not satisfied
+  --> tests/ui/external_authority_fake_request.rs:36:13
+   |
+36 |       let _ = driver.lend_authorized::<Root, Requests<FakeReq>, _>(
+   |  _____________^
+37 | |         &KeyAddress::here(),
+38 | |         Auth,
+39 | |         |_| (),
+40 | |     );
+   | |_____^ unsatisfied trait bound
+   |
+help: the trait `RequestFor<Fact<FakeReq>>` is not implemented for `Q`
+      but trait `RequestFor<Fact<NodeRequest<Root, Root>>>` is implemented for it
+  --> tests/ui/external_authority_fake_request.rs:28:1
+   |
+28 | / composition! {
+29 | |     impl for Q: Root, StillClock, ();
+   | |______________^
+   = help: for that trait implementation, expected `NodeRequest<Root, Root>`, found `FakeReq`
+   = note: required for `Requests<FakeReq>` to implement `driver::external::Project<Q, Root>`
+   = note: required for `Q` to implement `Lend<Root, Requests<FakeReq>>`
+   = note: this error originates in the macro `::nitori_driver::__composition_finish` which comes from the expansion of the macro `::nitori_driver::__composition_parts` (in Nightly builds, run with -Z macro-backtrace for more info)

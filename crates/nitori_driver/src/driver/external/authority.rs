@@ -1,5 +1,6 @@
-//! Authority gating for external lending ([`Driver::lend_public`] and
-//! [`Driver::lend_authorized`]).
+//! Authority gating for external lending
+//! ([`Driver::lend_public`](super::Driver::lend_public) and
+//! [`Driver::lend_authorized`](super::Driver::lend_authorized)).
 //!
 //! External callers outside a composition's tree can borrow shared state and
 //! public capabilities with [`Driver::lend_public`](super::Driver::lend_public),
@@ -24,22 +25,25 @@ use crate::{
 /// Declares the authority proof type required to access or trigger this item
 /// from outside the driver via [`Driver::lend_authorized`](super::Driver::lend_authorized).
 ///
-/// Implementing this trait on a component `T`, request `R`, priority `P`,
-/// [`ReactionPoint`] `E`, or [`NodeKind`] `K` allows `Mut<T>`, `Requests<R>`,
-/// `Requests<NodeRequest<Root, K>>`, `Wakes<P>`, and `Fire<E>` to satisfy
-/// [`AuthorizedNeed`]. Typically `Authority` is a zero-sized struct with a
-/// private constructor so only its owning module can grant external mutation.
+/// Implementing this trait on a component `T`, [`NodeKind`] `K` (for
+/// `Requests<NodeRequest<Root, K>>`), priority `P`, or [`ReactionPoint`] `E`
+/// allows `Mut<T>`, `Requests<NodeRequest<Root, K>>`, `Wakes<P>`, and
+/// `Fire<E>` to satisfy [`AuthorizedNeed`]. Typically `Authority` is a
+/// zero-sized struct with a private constructor so only its owning module can
+/// grant external mutation; the proof type should **not** implement `Default`
+/// (which would allow external callers to construct a proof via
+/// `Default::default()`).
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not declare an external authority",
-    note = "implement `ExternalAuthority` on the component, request, priority, node kind, or reaction point to allow authorized external lending"
+    note = "implement `ExternalAuthority` on the component `T`, node kind `K` (for `Requests<NodeRequest<Root, K>>`), priority `P`, or `ReactionPoint` `E` to allow authorized external lending"
 )]
 pub trait ExternalAuthority {
     /// The copyable proof token required for authorized external lending.
     type Authority: Copy + 'static;
 }
 
-impl<R: NodeKind, K: NodeKind + ExternalAuthority> ExternalAuthority for NodeRequest<R, K> {
-    type Authority = K::Authority;
+mod sealed {
+    pub trait Sealed {}
 }
 
 /// A [`Need`] whose external access is gated by a proof value.
@@ -174,7 +178,7 @@ impl<R: NodeKind, K: NodeKind + ExternalAuthority> ExternalAuthority for NodeReq
 ///     }
 /// }
 ///
-/// use owned::{OwnedPart, Root, Secret};
+/// use owned::*;
 ///
 /// struct Q;
 /// composition! {
@@ -195,9 +199,9 @@ impl<R: NodeKind, K: NodeKind + ExternalAuthority> ExternalAuthority for NodeReq
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be authorized for external lending",
     label = "need cannot be authorized for external lending",
-    note = "`Mut`, `Requests`, `Wakes`, and `Fire` require `ExternalAuthority` on their target type; `Cap` requires `AuthorizedCapability`"
+    note = "`Mut`, `Wakes`, and `Fire` require `ExternalAuthority` on their target type, `Requests<NodeRequest<R, K>>` requires it on `K`, and `Cap` requires `AuthorizedCapability`"
 )]
-pub trait AuthorizedNeed: Need {
+pub trait AuthorizedNeed: sealed::Sealed + Need {
     /// The copyable proof value required before lending `Self`.
     type Proof: Copy + 'static;
 
@@ -370,12 +374,15 @@ pub trait AuthorizedNeed: Need {
 /// #![feature(impl_trait_in_assoc_type)]
 /// use nitori_driver::{
 ///     __private::calls::StillClock,
+///     component::{Part, PartList},
 ///     composition,
 ///     driver::{Driver, ExternalAuthority},
+///     export_needs,
 ///     id::Numbered,
-///     need::Fire,
-///     nitori_hetero::{List, list::List0},
-///     react::ReactionPoint,
+///     need::{Fire, Pos, View},
+///     nitori_hetero::{List, list},
+///     part,
+///     react::{Reaction, ReactionPoint},
 ///     structure::{KeyAddress, NodeKind},
 /// };
 ///
@@ -397,22 +404,39 @@ pub trait AuthorizedNeed: Need {
 ///     type Children = List![];
 /// }
 ///
+/// struct Noop;
+/// #[export_needs]
+/// impl Reaction<Changed> for Noop {
+///     type Needs = List![];
+///     fn run<P: Pos>(_: View<'_, Self::Needs, P>, _: ()) {}
+/// }
+///
+/// #[derive(Numbered)]
+/// struct TestPart;
+/// part! {
+///     impl<L> Part<L> for TestPart {
+///         type Args = ();
+///         components [];
+///         reactions [Root: [Changed => Noop]];
+///     }
+/// }
+///
 /// struct Q;
 /// composition! {
 ///     impl for Q: Root, StillClock, ();
-///     parts [];
+///     parts [TestPart];
 ///     views { RootView for Root; }
 /// }
 ///
-/// let mut driver = Driver::<Q>::new(StillClock, (), List0, ());
+/// let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
 /// let _ = driver.lend_public::<Root, Fire<Changed>, _>(&KeyAddress::here(), |_| ());
 /// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be lent publicly without an authority proof",
-    label = "requires an authority proof via `Driver::lend_authorized`",
+    label = "not a public external need",
     note = "only `Ref`, `Clock`, `Cap<impl AuthorizedCapability>`, and composite needs built solely from public needs can use `Driver::lend_public`"
 )]
-pub trait PublicNeed: AuthorizedNeed {
+pub trait PublicNeed: sealed::Sealed + AuthorizedNeed {
     /// Produces the proof value for a public external loan.
     fn public_proof() -> Self::Proof;
 }
@@ -511,6 +535,8 @@ pub trait AuthorizedCapability: Capability<Needs: AuthorizedNeed> {
     fn proof() -> <Self::Needs as AuthorizedNeed>::Proof;
 }
 
+impl<T: 'static> sealed::Sealed for Ref<T> {}
+
 impl<T: 'static> AuthorizedNeed for Ref<T> {
     type Proof = ();
 
@@ -522,6 +548,8 @@ impl<T: 'static> PublicNeed for Ref<T> {
     #[inline(always)]
     fn public_proof() -> Self::Proof {}
 }
+
+impl<C: MonotonicClock + 'static> sealed::Sealed for Clock<C> {}
 
 impl<C: MonotonicClock + 'static> AuthorizedNeed for Clock<C> {
     type Proof = ();
@@ -535,6 +563,8 @@ impl<C: MonotonicClock + 'static> PublicNeed for Clock<C> {
     fn public_proof() -> Self::Proof {}
 }
 
+impl<T: ExternalAuthority + 'static> sealed::Sealed for Mut<T> {}
+
 impl<T: ExternalAuthority + 'static> AuthorizedNeed for Mut<T> {
     type Proof = T::Authority;
 
@@ -542,18 +572,27 @@ impl<T: ExternalAuthority + 'static> AuthorizedNeed for Mut<T> {
     fn authorize(_: Self::Proof) {}
 }
 
-impl<R: ExternalAuthority + 'static> AuthorizedNeed for Requests<R> {
-    type Proof = R::Authority;
+impl<R: NodeKind, K: NodeKind + ExternalAuthority> sealed::Sealed for Requests<NodeRequest<R, K>> {}
+
+impl<R: NodeKind, K: NodeKind + ExternalAuthority> AuthorizedNeed for Requests<NodeRequest<R, K>> {
+    type Proof = K::Authority;
 
     #[inline(always)]
     fn authorize(_: Self::Proof) {}
 }
+
+impl<P: ExternalAuthority + 'static> sealed::Sealed for Wakes<P> {}
 
 impl<P: ExternalAuthority + 'static> AuthorizedNeed for Wakes<P> {
     type Proof = P::Authority;
 
     #[inline(always)]
     fn authorize(_: Self::Proof) {}
+}
+
+impl<P: ReactionPoint<Timing = Immediate> + ExternalAuthority + 'static> sealed::Sealed
+    for Fire<P>
+{
 }
 
 impl<P: ReactionPoint<Timing = Immediate> + ExternalAuthority + 'static> AuthorizedNeed
@@ -564,6 +603,8 @@ impl<P: ReactionPoint<Timing = Immediate> + ExternalAuthority + 'static> Authori
     #[inline(always)]
     fn authorize(_: Self::Proof) {}
 }
+
+impl<C: AuthorizedCapability> sealed::Sealed for Cap<C> {}
 
 impl<C: AuthorizedCapability> AuthorizedNeed for Cap<C> {
     type Proof = ();
@@ -579,6 +620,8 @@ impl<C: AuthorizedCapability> PublicNeed for Cap<C> {
     #[inline(always)]
     fn public_proof() -> Self::Proof {}
 }
+
+impl<A: 'static, N: MemberNeed + AuthorizedNeed> sealed::Sealed for Under<A, N> {}
 
 impl<A: 'static, N: MemberNeed + AuthorizedNeed> AuthorizedNeed for Under<A, N> {
     type Proof = N::Proof;
@@ -596,6 +639,8 @@ impl<A: 'static, N: MemberNeed + PublicNeed> PublicNeed for Under<A, N> {
     }
 }
 
+impl<B: AtTarget + 'static, N: AuthorizedNeed> sealed::Sealed for At<B, N> {}
+
 impl<B: AtTarget + 'static, N: AuthorizedNeed> AuthorizedNeed for At<B, N> {
     type Proof = N::Proof;
 
@@ -612,6 +657,8 @@ impl<B: AtTarget + 'static, N: PublicNeed> PublicNeed for At<B, N> {
     }
 }
 
+impl<A: 'static, B: 'static, N: AuthorizedNeed> sealed::Sealed for EachChild<A, B, N> {}
+
 impl<A: 'static, B: 'static, N: AuthorizedNeed> AuthorizedNeed for EachChild<A, B, N> {
     type Proof = N::Proof;
 
@@ -627,6 +674,8 @@ impl<A: 'static, B: 'static, N: PublicNeed> PublicNeed for EachChild<A, B, N> {
         N::public_proof()
     }
 }
+
+impl sealed::Sealed for List0 {}
 
 impl AuthorizedNeed for List0 {
     type Proof = List0;
@@ -647,6 +696,13 @@ macro_rules! list_authorized_needs {
     (segment $krate:ident::list::$shape:ident; $tail:ident $t:ident;
         $(($item:ident $value:ident))+
     ) => {
+        impl<$($item,)+ $tail> sealed::Sealed for $krate::list::$shape<$($item,)+ $tail>
+        where
+            Self: Need,
+            $($item: AuthorizedNeed,)+
+            $tail: FullList + AuthorizedNeed<Proof: FullList + Copy + 'static>,
+        {}
+
         impl<$($item,)+ $tail> AuthorizedNeed for $krate::list::$shape<$($item,)+ $tail>
         where
             Self: Need,
@@ -678,6 +734,8 @@ macro_rules! list_authorized_needs {
 }
 
 for_list_shapes!(list_authorized_needs);
+
+impl<L: BranchList + AuthorizedNeed> sealed::Sealed for SequentialNeeds<L> {}
 
 impl<L: BranchList + AuthorizedNeed> AuthorizedNeed for SequentialNeeds<L> {
     type Proof = L::Proof;

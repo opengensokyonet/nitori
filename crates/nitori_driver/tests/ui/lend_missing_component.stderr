@@ -12,7 +12,9 @@ help: the trait `Field<Layout, Root, Absent>` is not implemented for `driver::ex
    |
    | / impl<Q, K, T: 'static> Field<Q, K, T> for OnPath
    | | where
-   | |     Q: VisibleField<K, T> + PathRow<K, Q::Owner> + SlotAt<Q::Owner, Q::Column, T>,
+   | |     Q: VisibleField<Fact<(K, T)>>
+   | |         + PathRow<Fact<(K, Q::Owner)>>
+   | |         + SlotAt<Fact<(Q::Owner, Q::Column, T)>>,
    | |     Q::Owner: KindFor<PartsOf<Q>>,
    | |__________________________________^
    = help: for that trait implementation, expected `State`, found `Absent`
@@ -41,7 +43,9 @@ help: the trait `Field<Layout, Root, Absent>` is not implemented for `driver::ex
    |
    | / impl<Q, K, T: 'static> Field<Q, K, T> for OnPath
    | | where
-   | |     Q: VisibleField<K, T> + PathRow<K, Q::Owner> + SlotAt<Q::Owner, Q::Column, T>,
+   | |     Q: VisibleField<Fact<(K, T)>>
+   | |         + PathRow<Fact<(K, Q::Owner)>>
+   | |         + SlotAt<Fact<(Q::Owner, Q::Column, T)>>,
    | |     Q::Owner: KindFor<PartsOf<Q>>,
    | |__________________________________^
    = help: for that trait implementation, expected `State`, found `Absent`

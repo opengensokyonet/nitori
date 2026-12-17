@@ -10,9 +10,13 @@ use crate::{
     },
 };
 
+use super::{Fact, Fact1, Fact2, Fact3};
+
 /// A field in a split row. The solver checks that any exclusive use is
 /// the only use of its column before projection starts.
-pub enum Slot<'a, T> {
+pub struct Slot<'a, T>(SlotState<'a, T>);
+
+enum SlotState<'a, T> {
     /// The original exclusive reference.
     Exclusive(&'a mut T),
     /// A shared reference that can be copied for every shared use.
@@ -22,22 +26,29 @@ pub enum Slot<'a, T> {
 }
 
 impl<'a, T> Slot<'a, T> {
+    /// Wraps an exclusive field reference for macro-generated row splitting.
+    #[doc(hidden)]
+    #[inline]
+    pub fn exclusive(value: &'a mut T) -> Self {
+        Self(SlotState::Exclusive(value))
+    }
+
     pub(super) fn take(&mut self) -> &'a mut T {
-        let Self::Exclusive(value) = core::mem::replace(self, Self::Taken) else {
+        let SlotState::Exclusive(value) = core::mem::replace(&mut self.0, SlotState::Taken) else {
             unreachable!("external lending proved this column has one exclusive use");
         };
         value
     }
 
     pub(super) fn share(&mut self) -> &'a T {
-        match self {
-            Self::Exclusive(_) => {
+        match self.0 {
+            SlotState::Exclusive(_) => {
                 let value: &'a T = self.take();
-                *self = Self::Shared(value);
+                self.0 = SlotState::Shared(value);
                 value
             }
-            Self::Shared(value) => value,
-            Self::Taken => {
+            SlotState::Shared(value) => value,
+            SlotState::Taken => {
                 unreachable!("external lending proved this column has only shared uses")
             }
         }
@@ -45,21 +56,28 @@ impl<'a, T> Slot<'a, T> {
 }
 
 /// A composition's slots for every component of one kind.
-pub trait RowSlots<K: KindFor<PartsOf<Self>>>: Composition {
+pub trait RowSlots<F: Fact1>: Composition
+where
+    F::First: KindFor<PartsOf<Self>>,
+{
     /// The generated row of slots.
     type Row<'a>;
     /// Splits a row into independently borrowable slots.
-    fn split(data: &mut K::Data) -> Self::Row<'_>;
+    fn split(data: &mut <F::First as KindFor<PartsOf<Self>>>::Data) -> Self::Row<'_>;
 }
 
 /// The slot at a composition-local column of a row.
-pub trait SlotAt<K: KindFor<PartsOf<Self>>, Column, T: 'static>: RowSlots<K> {
+pub trait SlotAt<F: Fact3>: RowSlots<Fact<F::First>>
+where
+    F::First: KindFor<PartsOf<Self>>,
+    F::Third: 'static,
+{
     /// Selects the slot at the generated column.
-    fn slot<'s, 'a>(row: &'s mut Self::Row<'a>) -> &'s mut Slot<'a, T>;
+    fn slot<'s, 'a>(row: &'s mut Self::Row<'a>) -> &'s mut Slot<'a, F::Third>;
 }
 
 /// A composition's disjoint rows from the root through kind `K`.
-pub trait PathSlots<K>: Composition {
+pub trait PathSlots<F: Fact1>: Composition {
     /// The generated rows of slots.
     type Path<'a>;
     /// Splits the rows along the given live address.
@@ -67,27 +85,33 @@ pub trait PathSlots<K>: Composition {
 }
 
 /// Selects an ancestor row, or the lend point's own row, in a split path.
-pub trait PathRow<K, Owner: KindFor<PartsOf<Self>>>: PathSlots<K> + RowSlots<Owner> {
+pub trait PathRow<F: Fact2>: PathSlots<Fact<F::First>> + RowSlots<Fact<F::Second>>
+where
+    F::Second: KindFor<PartsOf<Self>>,
+{
     /// Selects the row belonging to `Owner`.
     fn row<'s, 'a>(path: &'s mut Self::Path<'a>) -> &'s mut Self::Row<'a>;
 }
 
 /// Access to a live ancestor and the corresponding prefix of its key route.
-pub trait NodeAt<K: KindFor<PartsOf<Self>>>: Composition {
+pub trait NodeAt<F: Fact1>: Composition
+where
+    F::First: KindFor<PartsOf<Self>>,
+{
     /// Borrows the chosen ancestor.
     fn node_at(
         root: RootMut<'_, Self>,
         address: Address<RootOf<Self>>,
-    ) -> NodeMut<'_, K, PartsOf<Self>>;
+    ) -> NodeMut<'_, F::First, PartsOf<Self>>;
 
     /// Borrows the child stores of the chosen ancestor.
     fn stores_at<'s>(
         root: &'s RootMut<'_, Self>,
         address: Address<RootOf<Self>>,
-    ) -> &'s <K::Children as ChildStores<PartsOf<Self>>>::Stores;
+    ) -> &'s <<F::First as NodeKind>::Children as ChildStores<PartsOf<Self>>>::Stores;
 
     /// Advances the lend point's key route to the chosen ancestor.
-    fn route_at(route: &KeyRoute<RootOf<Self>>) -> &KeyRoute<K>;
+    fn route_at(route: &KeyRoute<RootOf<Self>>) -> &KeyRoute<F::First>;
 }
 
 /// Tracks whether a visited member is in the lend point's own branch.
@@ -131,15 +155,19 @@ impl<'a, K: NodeKind> BranchMatch<'a, K> {
 }
 
 /// A generated route from an anchor kind to a member kind.
-pub trait MemberPath<A: KindFor<PartsOf<Self>>, M: KindFor<PartsOf<Self>>>: Composition {
+pub trait MemberPath<F: Fact2>: Composition
+where
+    F::First: KindFor<PartsOf<Self>>,
+    F::Second: KindFor<PartsOf<Self>>,
+{
     /// The storage shapes and key types along this route.
     type Route: MemberRoute;
 
     /// Projects the members and collects the views in the route's shape.
     fn members<'a, V>(
-        node: NodeMut<'a, A, PartsOf<Self>>,
-        own: BranchMatch<'_, A>,
-        project: impl Fn(&'a mut M::Data) -> V + Copy,
+        node: NodeMut<'a, F::First, PartsOf<Self>>,
+        own: BranchMatch<'_, F::First>,
+        project: impl Fn(&'a mut <F::Second as KindFor<PartsOf<Self>>>::Data) -> V + Copy,
     ) -> <<Self::Route as MemberRoute>::Shape as Shape>::Out<'a, V>
     where
         V: 'a;

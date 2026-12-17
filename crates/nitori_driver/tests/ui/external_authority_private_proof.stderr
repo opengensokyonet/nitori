@@ -1,0 +1,18 @@
+error[E0603]: tuple struct constructor `Auth` is private
+  --> tests/ui/external_authority_private_proof.rs:78:16
+   |
+25 |     pub struct Auth(());
+   |                     -- a constructor is private if any of the fields is private
+...
+78 |         owned::Auth(()),
+   |                ^^^^ private tuple struct constructor
+   |
+note: the tuple struct constructor `Auth` is defined here
+  --> tests/ui/external_authority_private_proof.rs:25:5
+   |
+25 |     pub struct Auth(());
+   |     ^^^^^^^^^^^^^^^^^^^^
+help: consider making the field publicly accessible
+   |
+25 |     pub struct Auth(pub ());
+   |                     +++

@@ -1,0 +1,77 @@
+error[E0117]: only traits defined in the current crate can be implemented for types defined outside of the crate
+  --> tests/ui/external_authority_forge_lending_fact.rs:33:1
+   |
+33 | impl ReactionsAt<Fact<(VictimRoot, LocalPoint)>> for VictimQ {
+   | ^^^^^-------------------------------------------^^^^^-------
+   |      |                                               |
+   |      |                                               `VictimQ` is not defined in the current crate
+   |      this is not defined in the current crate because this is a foreign trait
+   |
+   = note: impl doesn't have any local type before any uncovered type parameters
+   = note: for more information see https://doc.rust-lang.org/reference/items/implementations.html#orphan-rules
+   = note: define and implement a trait or new type instead
+
+error[E0117]: only traits defined in the current crate can be implemented for types defined outside of the crate
+  --> tests/ui/external_authority_forge_lending_fact.rs:37:1
+   |
+37 | impl ReactionAt<Fact<(VictimRoot, LocalPoint, ReactionIndex<0>)>> for VictimQ {
+   | ^^^^^------------------------------------------------------------^^^^^-------
+   |      |                                                                |
+   |      |                                                                `VictimQ` is not defined in the current crate
+   |      this is not defined in the current crate because this is a foreign trait
+   |
+   = note: impl doesn't have any local type before any uncovered type parameters
+   = note: for more information see https://doc.rust-lang.org/reference/items/implementations.html#orphan-rules
+   = note: define and implement a trait or new type instead
+
+error[E0117]: only traits defined in the current crate can be implemented for types defined outside of the crate
+  --> tests/ui/external_authority_forge_lending_fact.rs:42:1
+   |
+42 | impl VisibleField<Fact<(VictimRoot, LocalComponent)>> for VictimQ {
+   | ^^^^^------------------------------------------------^^^^^-------
+   |      |                                                    |
+   |      |                                                    `VictimQ` is not defined in the current crate
+   |      this is not defined in the current crate because this is a foreign trait
+   |
+   = note: impl doesn't have any local type before any uncovered type parameters
+   = note: for more information see https://doc.rust-lang.org/reference/items/implementations.html#orphan-rules
+   = note: define and implement a trait or new type instead
+
+error[E0117]: only traits defined in the current crate can be implemented for types defined outside of the crate
+  --> tests/ui/external_authority_forge_lending_fact.rs:47:1
+   |
+47 | impl SlotAt<Fact<(VictimRoot, LocalColumn, LocalComponent)>> for VictimQ {
+   | ^^^^^-------------------------------------------------------^^^^^-------
+   |      |                                                           |
+   |      |                                                           `VictimQ` is not defined in the current crate
+   |      this is not defined in the current crate because this is a foreign trait
+   |
+   = note: impl doesn't have any local type before any uncovered type parameters
+   = note: for more information see https://doc.rust-lang.org/reference/items/implementations.html#orphan-rules
+   = note: define and implement a trait or new type instead
+
+error[E0117]: only traits defined in the current crate can be implemented for types defined outside of the crate
+  --> tests/ui/external_authority_forge_lending_fact.rs:53:1
+   |
+53 | impl SelectAt<Fact<LocalComponent>> for VictimQ {
+   | ^^^^^------------------------------^^^^^-------
+   |      |                                  |
+   |      |                                  `VictimQ` is not defined in the current crate
+   |      this is not defined in the current crate because this is a foreign trait
+   |
+   = note: impl doesn't have any local type before any uncovered type parameters
+   = note: for more information see https://doc.rust-lang.org/reference/items/implementations.html#orphan-rules
+   = note: define and implement a trait or new type instead
+
+error[E0117]: only traits defined in the current crate can be implemented for types defined outside of the crate
+  --> tests/ui/external_authority_forge_lending_fact.rs:64:1
+   |
+64 | impl RequestFor<Fact<LocalRequest>> for VictimQ {
+   | ^^^^^------------------------------^^^^^-------
+   |      |                                  |
+   |      |                                  `VictimQ` is not defined in the current crate
+   |      this is not defined in the current crate because this is a foreign trait
+   |
+   = note: impl doesn't have any local type before any uncovered type parameters
+   = note: for more information see https://doc.rust-lang.org/reference/items/implementations.html#orphan-rules
+   = note: define and implement a trait or new type instead

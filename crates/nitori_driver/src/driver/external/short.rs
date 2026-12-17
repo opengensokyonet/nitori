@@ -14,7 +14,9 @@ use crate::{
     structure::{Address, ChildRef, ChildStorage, KeyAddress, KeyRoute, KindFor, NodeKind},
 };
 
-use super::{Loan, Project, VisibleField, fields::ListPosition, members::Anchor};
+use super::{
+    Fact, Fact2, Fact3, Loan, Project, VisibleField, fields::ListPosition, members::Anchor,
+};
 
 pub struct Branches<Q, P>(PhantomData<(Q, P)>);
 
@@ -81,15 +83,18 @@ impl<Q: Composition, K: NodeKind, L: BranchPlan<Q, K>> Project<Q, K> for Sequent
 }
 
 /// The entry of a composition's reaction sequence at a given lend point.
-pub trait ReactionsAt<K, P> {
+pub trait ReactionsAt<F: Fact2> {
     /// The first registration index, or the end of the sequence.
     type First;
 }
 
 /// A reaction and its successor, as concrete registrations of a composition.
-pub trait ReactionAt<K, P: Point, I> {
+pub trait ReactionAt<F: Fact3>
+where
+    F::Second: Point,
+{
     /// The reaction at this index.
-    type Reaction: Reaction<P>;
+    type Reaction: Reaction<F::Second>;
     /// The next registration index, or the end of the sequence.
     type Next;
 }
@@ -110,7 +115,7 @@ impl<Q: Composition, K: NodeKind, P: Point> Run<Q, K, P> for NoReaction {
 
 impl<Q, K, P, const I: usize> Run<Q, K, P> for ReactionIndex<I>
 where
-    Q: Composition + ReactionAt<K, P, Self, Next: Run<Q, K, P>>,
+    Q: Composition + ReactionAt<Fact<(K, P, Self)>, Next: Run<Q, K, P>>,
     K: NodeKind,
     P: Point,
     <Q::Reaction as Reaction<P>>::Needs: Project<Q, K>,
@@ -130,7 +135,7 @@ fn run_reaction<Q: Composition, K: NodeKind, P: Point, R: Reaction<P, Needs: Pro
 
 impl<Q, K, P> Project<Q, K> for Fire<P>
 where
-    Q: Composition + ReactionsAt<K, P, First: Run<Q, K, P>>,
+    Q: Composition + ReactionsAt<Fact<(K, P)>, First: Run<Q, K, P>>,
     K: NodeKind,
     P: ReactionPoint<Timing = Immediate>,
 {
@@ -142,13 +147,20 @@ where
 }
 
 /// The direct child of `K` identified by its component `B`.
-pub trait DirectChild<K: KindFor<PartsOf<Self>>, B>: Composition {
+pub trait DirectChild<F: Fact2>: Composition
+where
+    F::First: KindFor<PartsOf<Self>>,
+{
     /// The selected child kind.
     type Kind: KindFor<PartsOf<Self>>;
 }
 
 /// The edge of the node tree from `A` to its direct child `C`.
-pub trait ChildPath<A: KindFor<PartsOf<Self>>, C: KindFor<PartsOf<Self>>>: Composition {
+pub trait ChildPath<F: Fact2>: Composition
+where
+    F::First: KindFor<PartsOf<Self>>,
+    F::Second: KindFor<PartsOf<Self>>,
+{
     /// The storage of the selected child.
     type Storage: ChildStorage;
 
@@ -156,13 +168,13 @@ pub trait ChildPath<A: KindFor<PartsOf<Self>>, C: KindFor<PartsOf<Self>>>: Compo
     fn store<'s>(
         root: &'s RootMut<'_, Self>,
         address: Address<RootOf<Self>>,
-    ) -> ChildRef<'s, Self::Storage, C, PartsOf<Self>>;
+    ) -> ChildRef<'s, Self::Storage, F::Second, PartsOf<Self>>;
 
     /// Forms the child's address using the ancestor keys of the lend point.
     fn address(
         from: &KeyRoute<RootOf<Self>>,
         key: <Self::Storage as ChildStorage>::Key,
-    ) -> KeyAddress<RootOf<Self>, C>;
+    ) -> KeyAddress<RootOf<Self>, F::Second>;
 }
 
 pub struct ChildPosition<Q, Key, P>(PhantomData<(Q, Key, P)>);
@@ -177,15 +189,16 @@ impl<Q: Composition, Key: Clone + 'static, P: Pos> ScopeSource for ChildPosition
     type State<'a> = Loan<'a, Q>;
 }
 
-type ChildKind<Q, K, A, B> = <Q as DirectChild<Anchor<Q, K, A>, B>>::Kind;
-type ChildStore<Q, K, A, B> = <Q as ChildPath<Anchor<Q, K, A>, ChildKind<Q, K, A, B>>>::Storage;
+type ChildKind<Q, K, A, B> = <Q as DirectChild<Fact<(Anchor<Q, K, A>, B)>>>::Kind;
+type ChildStore<Q, K, A, B> =
+    <Q as ChildPath<Fact<(Anchor<Q, K, A>, ChildKind<Q, K, A, B>)>>>::Storage;
 type ChildKey<Q, K, A, B> = <ChildStore<Q, K, A, B> as ChildStorage>::Key;
 
 impl<Q, K, A, B, N> Project<Q, K> for EachChild<A, B, N>
 where
-    Q: VisibleField<K, A>
-        + DirectChild<Anchor<Q, K, A>, B>
-        + ChildPath<Anchor<Q, K, A>, ChildKind<Q, K, A, B>>,
+    Q: VisibleField<Fact<(K, A)>>
+        + DirectChild<Fact<(Anchor<Q, K, A>, B)>>
+        + ChildPath<Fact<(Anchor<Q, K, A>, ChildKind<Q, K, A, B>)>>,
     K: NodeKind,
     A: 'static,
     B: 'static,

@@ -198,3 +198,25 @@ part! {
         reactions [Leaf: [Changed => ApplyGauge if C::Watch]];
     }
 }
+
+pub mod victim {
+    use nitori_driver::{
+        __private::calls::StillClock, composition, id::Numbered, nitori_hetero::List,
+        structure::NodeKind,
+    };
+
+    #[derive(Numbered)]
+    pub struct VictimRoot;
+
+    impl NodeKind for VictimRoot {
+        type Children = List![];
+    }
+
+    pub struct VictimQ;
+
+    composition! {
+        impl for VictimQ: VictimRoot, StillClock, ();
+        parts [];
+        views { pub VictimRootView for VictimRoot; }
+    }
+}

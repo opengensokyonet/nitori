@@ -56,7 +56,7 @@ fn context_facts(model: &Model<'_>) -> TokenStream {
         let kind = &node.view.kind;
         let request = quote!(#DriverCrate::request::NodeRequest<#root, #kind>);
         quote! {
-            impl<#decl_trail> __nitori_lending::RequestFor<#request> for #q #where_clause {
+            impl<#decl_trail> __nitori_lending::RequestFor<__nitori_lending::Fact<#request>> for #q #where_clause {
                 fn requests<'a>(
                     context: &__nitori_driver::OperationContext<'a, Self>,
                 ) -> __nitori_need::RequestBox<'a, #request> {
@@ -68,7 +68,7 @@ fn context_facts(model: &Model<'_>) -> TokenStream {
     let selectors = model.composition.locators.iter().map(|locator| {
         let (component, kind, selector) = locator.external_registration(model);
         quote! {
-            impl<#decl_trail> __nitori_lending::SelectAt<#component> for #q #where_clause {
+            impl<#decl_trail> __nitori_lending::SelectAt<__nitori_lending::Fact<#component>> for #q #where_clause {
                 type Target = #kind;
 
                 fn select(

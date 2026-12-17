@@ -45,7 +45,7 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
             let candidates = candidates.into_values().map(|(ty, kinds)| {
                 let mask = mask(count, |i| kinds.contains(&i));
                 quote! {
-                    impl<#decl_trail> __nitori_lending::MemberCandidates<#anchor_kind, #ty> for #q #where_clause {
+                    impl<#decl_trail> __nitori_lending::MemberCandidates<__nitori_lending::Fact<(#anchor_kind, #ty)>> for #q #where_clause {
                         type Mask = #mask;
                     }
                 }
@@ -66,7 +66,7 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
             });
             let direct_children = unique(child_components).map(|(ty, child_kind)| {
                 quote! {
-                    impl<#decl_trail> __nitori_lending::DirectChild<#anchor_kind, #ty> for #q #where_clause {
+                    impl<#decl_trail> __nitori_lending::DirectChild<__nitori_lending::Fact<(#anchor_kind, #ty)>> for #q #where_clause {
                         type Kind = #child_kind;
                     }
                 }
@@ -75,11 +75,11 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
             quote! {
                 #node_at
 
-                impl<#decl_trail> __nitori_lending::Descendants<#anchor_kind> for #q #where_clause {
+                impl<#decl_trail> __nitori_lending::Descendants<__nitori_lending::Fact<#anchor_kind>> for #q #where_clause {
                     type Mask = #descendant_mask;
                 }
 
-                impl<#decl_trail> __nitori_lending::UniqueMember<#single> for #q #where_clause {
+                impl<#decl_trail> __nitori_lending::UniqueMember<__nitori_lending::Fact<#single>> for #q #where_clause {
                     type Kind = #anchor_kind;
                 }
 
@@ -143,7 +143,7 @@ fn node_at(model: &Model<'_>, index: usize) -> TokenStream {
     });
 
     quote! {
-        impl<#decl_trail> __nitori_lending::NodeAt<#anchor> for #q #where_clause {
+        impl<#decl_trail> __nitori_lending::NodeAt<__nitori_lending::Fact<#anchor>> for #q #where_clause {
             #[inline]
             fn node_at(
                 root: __nitori_call::RootMut<'_, Self>,
@@ -212,14 +212,14 @@ fn child_path(model: &Model<'_>, anchor: usize, child: usize) -> TokenStream {
     });
 
     quote! {
-        impl<#decl_trail> __nitori_lending::ChildPath<#anchor_kind, #child_kind> for #q #where_clause {
+        impl<#decl_trail> __nitori_lending::ChildPath<__nitori_lending::Fact<(#anchor_kind, #child_kind)>> for #q #where_clause {
             type Storage = #storage;
 
             fn store<'s>(
                 root: &'s __nitori_call::RootMut<'_, Self>,
                 address: __nitori_structure::Address<#root>,
             ) -> __nitori_structure::ChildRef<'s, Self::Storage, #child_kind, __nitori_call::PartsOf<Self>> {
-                let stores = <Self as __nitori_lending::NodeAt<#anchor_kind>>::stores_at(root, address);
+                let stores = <Self as __nitori_lending::NodeAt<__nitori_lending::Fact<#anchor_kind>>>::stores_at(root, address);
                 __nitori_lending::member_store_ref::<#anchor_kind, #child_kind, _, _>(stores)
             }
 
@@ -286,7 +286,7 @@ fn route(model: &Model<'_>, anchor: usize, member: usize) -> TokenStream {
         quote!(<Self::Route as __nitori_need::MemberRoute>::collect(#values))
     };
     quote! {
-        impl<#decl_trail> __nitori_lending::MemberPath<#anchor_kind, #member_kind> for #q #where_clause {
+        impl<#decl_trail> __nitori_lending::MemberPath<__nitori_lending::Fact<(#anchor_kind, #member_kind)>> for #q #where_clause {
             type Route = #path;
 
             #[inline]
