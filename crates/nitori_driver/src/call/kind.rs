@@ -1,6 +1,6 @@
 //! The kinds of call and the family they are lent through: a kind's needs,
 //! operation and start, and the loan a poll lends.
-use core::{convert::Infallible, marker::PhantomData, pin::Pin};
+use core::{marker::PhantomData, pin::Pin};
 
 use nitori_call::{Access, LentSlot, Operation, ReceiverFamily, Start};
 
@@ -195,10 +195,10 @@ impl<W: CallFamily> LoanHost<W> for Access<'_, '_, W> {
     note = "a kind's `Op` is the struct its own `#[call]` function generates, the function written for `W: CallFamily<C = the kind>` with what it asks of the composition, returning `()` and yielding nothing"
 )]
 pub trait RunsOn<F: ReceiverFamily>:
-    Operation<F, Output = (), Yield = Infallible> + for<'s> Start<'s, LentSlot<'s, F>>
+    Operation<F, Output = (), Yield = !> + for<'s> Start<'s, LentSlot<'s, F>>
 {
 }
 impl<F: ReceiverFamily, Op> RunsOn<F> for Op where
-    Op: Operation<F, Output = (), Yield = Infallible> + for<'s> Start<'s, LentSlot<'s, F>>
+    Op: Operation<F, Output = (), Yield = !> + for<'s> Start<'s, LentSlot<'s, F>>
 {
 }
