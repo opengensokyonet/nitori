@@ -1,4 +1,4 @@
-use super::{Alternative, FullSum, Sum, Sum0, Uninject, sealed};
+use super::{Alternative, FullSum, Sum, Sum0, Uninject, same_type, sealed};
 #[cfg(test)]
 use super::{Dispatch, Handle};
 use crate::position::{In, Next};
@@ -189,6 +189,34 @@ segment!("A sum with seven alternatives in the first segment.", Sum7 => Sum6;
     [(T6, V6, V5, 6)]
 );
 
+// The two run-time injections of `Sum` for a segment whose tail is `R`.
+macro_rules! try_inject_methods {
+    ($(($ty:ident, $variant:ident))+) => {
+        fn try_inject<T: 'static>(value: T) -> Result<Self, T>
+        where
+            Self: 'static,
+        {
+            $(
+                let value = match same_type::<T, $ty>(value) {
+                    Ok(value) => return Ok(Self::$variant(value)),
+                    Err(value) => value,
+                };
+            )+
+            R::try_inject(value).map(Self::Next)
+        }
+
+        fn try_inject_same_alternative<T: 'static>(&self, value: T) -> Result<Self, T>
+        where
+            Self: 'static,
+        {
+            match self {
+                $(Self::$variant(_) => same_type::<T, $ty>(value).map(Self::$variant),)+
+                Self::Next(tail) => tail.try_inject_same_alternative(value).map(Self::Next),
+            }
+        }
+    };
+}
+
 macro_rules! prepend_short {
     ($sum:ident => $larger:ident; $(($ty:ident, $variant:ident, $shifted:ident))+) => {
         impl<$($ty,)+ R: FullSum> Sum for $sum<$($ty,)+ R> {
@@ -212,6 +240,8 @@ macro_rules! prepend_short {
                     $larger::Next(tail) => Err(Self::Next(tail)),
                 }
             }
+
+            try_inject_methods!($(($ty, $variant))+);
         }
     };
 }
@@ -248,6 +278,8 @@ impl<T0, T1, T2, T3, T4, T5, T6, R: FullSum> Sum for Sum7<T0, T1, T2, T3, T4, T5
             Sum1::Next(tail) => Err(tail),
         }
     }
+
+    try_inject_methods!((T0, V0)(T1, V1)(T2, V2)(T3, V3)(T4, V4)(T5, V5)(T6, V6));
 }
 
 impl<T, T0, T1, T2, T3, T4, T5, R: FullSum> FillSum<T> for Sum6<T0, T1, T2, T3, T4, T5, R> {

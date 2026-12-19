@@ -248,3 +248,64 @@ fn taking_an_inactive_alternative_drops_the_active_value() {
     assert_eq!(take::<bool, _, _>(choice), None);
     assert!(dropped.get());
 }
+
+#[test]
+fn try_inject_selects_the_first_alternative_of_the_value_type() {
+    type Choice = Sum![bool, u8, i8, u16, i16, u32, i32, usize, bool];
+
+    let first: Choice = inject::<_, In<0>, _>(true);
+    assert_eq!(Choice::try_inject(true), Ok(first));
+
+    let tail: Choice = inject::<_, Next<In<5>>, _>(9_usize);
+    assert_eq!(Choice::try_inject(9_usize), Ok(tail));
+
+    type Full = Sum7<u8, u16, u32, u64, i8, i16, i32>;
+    assert_eq!(Full::try_inject(-1_i32), Ok(Sum7::V6(-1)));
+}
+
+#[test]
+fn try_inject_returns_a_value_whose_type_is_absent() {
+    type Choice = Sum![Item<0>, u8, i8, u16, i16, u32, i32, usize, Item<1>];
+
+    assert_eq!(Choice::try_inject(Item::<2>(5)), Err(Item::<2>(5)));
+    assert_eq!(<Sum0 as Sum>::try_inject(Item::<0>(5)), Err(Item::<0>(5)));
+
+    let present: Choice = inject(Item::<1>(5));
+    assert_eq!(Choice::try_inject(Item::<1>(5)), Ok(present));
+}
+
+#[test]
+fn try_inject_same_alternative_keeps_the_active_position() {
+    type Choice = Sum![bool, u8, i8, u16, i16, u32, i32, usize, bool];
+
+    let first: Choice = inject::<_, In<0>, _>(true);
+    let last: Choice = inject::<_, Next<In<6>>, _>(true);
+
+    let replaced = last.try_inject_same_alternative(false);
+    assert_eq!(replaced, Ok(inject::<_, Next<In<6>>, _>(false)));
+    assert_eq!(
+        first.try_inject_same_alternative(false),
+        Ok(inject::<_, In<0>, _>(false))
+    );
+
+    let full: Sum7<u8, u16, u32, u64, i8, i16, u8> = Sum7::V6(1);
+    assert_eq!(full.try_inject_same_alternative(2_u8), Ok(Sum7::V6(2)));
+}
+
+#[test]
+fn try_inject_same_alternative_returns_a_value_of_another_type() {
+    type Choice = Sum![Item<0>, u8, i8, u16, i16, u32, i32, usize, Item<1>];
+
+    let last: Choice = inject(Item::<1>(1));
+    assert_eq!(
+        last.try_inject_same_alternative(Item::<0>(2)),
+        Err(Item::<0>(2))
+    );
+    assert_eq!(last.try_inject_same_alternative(3_u8), Err(3_u8));
+
+    let middle: Choice = inject(4_u16);
+    assert_eq!(
+        middle.try_inject_same_alternative(Item::<1>(5)),
+        Err(Item::<1>(5))
+    );
+}
