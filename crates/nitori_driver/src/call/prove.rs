@@ -418,7 +418,9 @@ where
     }
 }
 
-type CallPosition<Q, K, C> =
+/// Position of the view lent to call `C` at a node of kind `K` under `Q`.
+#[doc(hidden)]
+pub type CallPosition<Q, K, C> =
     <<C as CallKind<Q, K>>::Plan as LendCall<Q, K, <C as CallKind<Q, K>>::Needs>>::Position;
 type RunningCall<Q, K, C> =
     LentCall<Lent<Q, K, C, CallPosition<Q, K, C>>, <C as CallKind<Q, K>>::Op>;
@@ -428,9 +430,10 @@ fn poll_declared_call<Q, K, C>(
     root: &mut RootNode<Q>,
     at: &FkOf<Q, K>,
     context: &mut ContextOf<Q>,
-    call: Pin<&mut RunningCall<Q, K, C>>,
+    mut call: Pin<&mut RunningCall<Q, K, C>>,
     host: &mut CallHost<PriorityOf<Q>>,
     wake: &mut task::Context<'_>,
+    responder: &mut impl super::Respond<Q>,
 ) -> Option<Poll<()>>
 where
     Q: Composition,
@@ -438,14 +441,41 @@ where
     Desc<K>: KindDesc<Q, Kind = K>,
     C: CallKind<Q, K>,
     C::Plan: LendCall<Q, K, C::Needs>,
+    C::Work: super::CallWork<Q, K, C, CallPosition<Q, K, C>>,
     C::Op: RunsOn<Lent<Q, K, C, CallPosition<Q, K, C>>> + 'static,
 {
     // The host is restored after the poll. It borrows nothing from the view.
     let lent = host.clone();
     let (polled, lent) =
         <C::Plan as LendCall<Q, K, C::Needs>>::lend(root, at, context, move |view| {
-            let mut loan = Loan::<Q, K, C, CallPosition<Q, K, C>> { view, host: lent };
-            let polled = call.poll_return_with_views(Pin::new(&mut loan), wake);
+            let mut loan = Loan::<Q, K, C, CallPosition<Q, K, C>> {
+                view,
+                host: lent,
+                exchange: None,
+            };
+            let polled = loop {
+                let polled = call
+                    .as_mut()
+                    .poll_return_with_views(Pin::new(&mut loan), wake);
+                if polled.is_ready() {
+                    break polled;
+                }
+                let answered =
+                    match <C::Work as super::CallWork<Q, K, C, CallPosition<Q, K, C>>>::work(
+                        &mut loan.view,
+                        &mut loan.exchange,
+                    ) {
+                        Some(job) => {
+                            responder.answer(job);
+                            true
+                        }
+                        None => false,
+                    };
+                // A call can recover an unanswered input in this same loan.
+                if !answered && loan.exchange.is_none() {
+                    break Poll::Pending;
+                }
+            };
             (polled, loan.host)
         })?;
     *host = lent;
@@ -459,6 +489,7 @@ fn poll_declared_slot<Q, K, C>(
     slot: &mut PinnedCall<Q, K, C>,
     host: &mut CallHost<PriorityOf<Q>>,
     wake: &mut task::Context<'_>,
+    responder: &mut impl super::Respond<Q>,
 ) -> SlotPoll
 where
     Q: Composition,
@@ -466,12 +497,13 @@ where
     Desc<K>: KindDesc<Q, Kind = K>,
     C: CallKind<Q, K>,
     C::Plan: LendCall<Q, K, C::Needs>,
+    C::Work: super::CallWork<Q, K, C, CallPosition<Q, K, C>>,
     C::Op: RunsOn<Lent<Q, K, C, CallPosition<Q, K, C>>> + 'static,
 {
     let Some(call) = slot.as_mut() else {
         return SlotPoll::NoCall;
     };
-    match poll_declared_call::<Q, K, C>(root, at, context, call.as_mut(), host, wake) {
+    match poll_declared_call::<Q, K, C>(root, at, context, call.as_mut(), host, wake, responder) {
         None => SlotPoll::NotThere,
         Some(Poll::Ready(())) => {
             *slot = None;
@@ -494,10 +526,12 @@ macro_rules! calls_segment {
             $list<$first, $($call,)* Rest>: ListRest,
             $first: CallKind<Q, K>,
             $first::Plan: LendCall<Q, K, $first::Needs>,
+            $first::Work: super::CallWork<Q, K, $first, CallPosition<Q, K, $first>>,
             $first::Op: RunsOn<Lent<Q, K, $first, CallPosition<Q, K, $first>>> + 'static,
             $(
                 $call: CallKind<Q, K>,
                 $call::Plan: LendCall<Q, K, $call::Needs>,
+                $call::Work: super::CallWork<Q, K, $call, CallPosition<Q, K, $call>>,
                 $call::Op: RunsOn<Lent<Q, K, $call, CallPosition<Q, K, $call>>> + 'static,
             )*
             Rest: FullList + ListRest,
@@ -525,7 +559,7 @@ macro_rules! calls_segment {
                 host: &mut CallHost<PriorityOf<Q>>,
                 wake: &mut task::Context<'_>,
             ) -> Option<Poll<()>> {
-                poll_declared_call::<Q, K, $first>(root, at, context, call, host, wake)
+                poll_declared_call::<Q, K, $first>(root, at, context, call, host, wake, &mut super::CompositionResponder)
             }
 
             fn start_slots(start: &mut K::Start) -> Self::Slots {
@@ -544,13 +578,14 @@ macro_rules! calls_segment {
                 index: u32,
                 host: &mut CallHost<PriorityOf<Q>>,
                 wake: &mut task::Context<'_>,
+                responder: &mut impl super::Respond<Q>,
             ) -> SlotPoll {
                 let $list($first_slot, $($slot,)* tail) = slots;
                 match index {
-                    $zero => poll_declared_slot::<Q, K, $first>(root, at, context, $first_slot, host, wake),
-                    $($index => poll_declared_slot::<Q, K, $call>(root, at, context, $slot, host, wake),)*
+                    $zero => poll_declared_slot::<Q, K, $first>(root, at, context, $first_slot, host, wake, responder),
+                    $($index => poll_declared_slot::<Q, K, $call>(root, at, context, $slot, host, wake, responder),)*
                     other => <Self as CallList<Q, Desc<K>, Rest>>::poll_slot(
-                        root, at, context, tail, other - $width, host, wake,
+                        root, at, context, tail, other - $width, host, wake, responder,
                     ),
                 }
             }

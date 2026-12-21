@@ -41,12 +41,22 @@ use crate::{
     note = "a kind of call generic over the structure bounds what it uses of the node kind, such as `K: NodeKind<Start = …>`; a kind that does not meet it cannot have the call"
 )]
 pub trait CallKind<Q: Composition, K: NodeKind>: 'static + Sized {
-    /// The needs, lent at the call's node on every poll.
+    /// The needs, lent at the call's node for one scheduled item.
     type Needs: Need;
     /// The declared binding for the call. An empty input list uses `NoNeeds`.
     type Plan = super::Declared<super::NoNeeds>;
     /// The operation the call runs.
     type Op;
+    /// An owned value exchanged with a synchronous responder during one
+    /// loan. Access it through [`Loan::exchange`] or [`LoanExchange::exchange`].
+    /// Calls working through their view alone can leave this uninhabited.
+    type Exchange: 'static = !;
+
+    /// How this call offers synchronous work at the position its plan
+    /// actually lends. The composition checks [`super::CallWork`] at that
+    /// position. Calls without synchronous work can keep the default.
+    type Work = super::NoWork;
+
     /// The operation of a new node's call. `start` is what the one adding
     /// the node gave it, after the node's components took out what they
     /// keep; the node's calls are handed it in order and may take out what
@@ -63,13 +73,24 @@ pub type CallView<'v, Q, K, C, KP> = View<'v, <C as CallKind<Q, K>>::Needs, KP>;
 #[allow(clippy::type_complexity)]
 pub struct Lent<Q, K, C, KP>(PhantomData<fn() -> (Q, K, C, KP)>);
 
-/// What a call is lent on one poll: the view of its needs, and the
+/// What a call is lent for one scheduled item: the view of its needs, and the
 /// driver's side of the call.
 pub struct Loan<'v, Q: Composition, K: NodeKind, C: CallKind<Q, K>, KP: Pos> {
     pub(crate) view: CallView<'v, Q, K, C, KP>,
     pub(crate) host: CallHost<PriorityOf<Q>>,
+    pub(crate) exchange: Option<C::Exchange>,
 }
 impl<Q: Composition, K: NodeKind, C: CallKind<Q, K>, KP: Pos> Loan<'_, Q, K, C, KP> {
+    /// The exchange shared by this call and its [work](super::CallWork::work)
+    /// during the current loan. It starts empty on each new loan and
+    /// survives the immediate polls after synchronous answers. Take back
+    /// the value before waiting for a wake. Even without a responder job,
+    /// a remaining value causes immediate resumption until it is taken or
+    /// the call returns. Returning drops any remaining value.
+    pub fn exchange(&mut self) -> &mut Option<C::Exchange> {
+        &mut self.exchange
+    }
+
     /// From now on, rank the call at `p` when its standard waker, the one
     /// its `.await`s register, is woken. The priority is read when the
     /// wake is handled, so a waker handed out before keeps up with it; it
@@ -86,8 +107,9 @@ impl<Q: Composition, K: NodeKind, C: CallKind<Q, K>, KP: Pos> Loan<'_, Q, K, C, 
         self.host.settle(p)
     }
 }
-// A loan holds borrows only; nothing in it is pinned structurally. The
-// view's type has projections in it, so `Unpin` is not inferred.
+// No field is structurally pinned. The view and the owned exchange are
+// accessed through ordinary mutable references, even for a !Unpin value.
+// The running call itself stays pinned in its slot.
 impl<Q: Composition, K: NodeKind, C: CallKind<Q, K>, KP: Pos> Unpin for Loan<'_, Q, K, C, KP> {}
 
 impl<Q: Composition, K: NodeKind, C: CallKind<Q, K>, KP: Pos> ReceiverFamily for Lent<Q, K, C, KP> {
@@ -166,6 +188,19 @@ pub trait LoanNeeds<'h, W: CallFamily> {
 impl<'h, W: CallFamily> LoanNeeds<'h, W> for Access<'_, 'h, W> {
     fn needs(&mut self) -> &mut CallView<'h, W::Q, W::K, W::C, W::KP> {
         W::needs(self.as_pin())
+    }
+}
+
+/// The call's [exchange](Loan::exchange), as `view.exchange()` inside
+/// `host.with(|mut view| …)`.
+pub trait LoanExchange<W: CallFamily> {
+    /// Borrow the current loan's input or answer until the next access.
+    fn exchange(&mut self) -> &mut Option<<W::C as CallKind<W::Q, W::K>>::Exchange>;
+}
+
+impl<W: CallFamily> LoanExchange<W> for Access<'_, '_, W> {
+    fn exchange(&mut self) -> &mut Option<<W::C as CallKind<W::Q, W::K>>::Exchange> {
+        W::loan(self.as_pin()).exchange()
     }
 }
 

@@ -124,6 +124,11 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
         .budget
         .as_ref()
         .map(|budget| quote!(budget [#budget]));
+    let service = model
+        .composition
+        .service
+        .as_ref()
+        .map(|service| quote!(service [#service]));
     let pack = format_ident!("{q}Pack");
     let tables = format_ident!("{q}Tables");
     let view_scope =
@@ -364,6 +369,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
             root_build [#root_build]
             #view_scope
             #budget
+            #service
             #deferred
         }
         #(#view_fields)*

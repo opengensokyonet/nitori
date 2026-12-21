@@ -48,9 +48,9 @@ and what each kind of node can be asked.
   When a node ends, its reactions run before its calls are dropped, its
   components end and the node is removed.
 - `call`: kinds of calls (`CallKind`, written with `nitori_call`'s
-  `#[call]`), lent their needs on every poll; a call sets the priority its
-  standard waker wakes it at, and `settle`s to wait for the requests it
-  put in. A composition (`composition!`) names a root kind, the parts, a
+  `#[call]`). A call sets the priority its standard waker wakes it at
+  and uses `settle` to wait for the requests it submitted.
+  A composition (`composition!`) names a root kind, the parts, a
   clock, a priority type and the views of its node kinds. The composition
   checks the loans for calls, components, constructors, handlers and
   reactions. External operations access components through `ViewField<T>`
@@ -73,6 +73,12 @@ and what each kind of node can be asked.
   before anything else runs. A poll gives way after 128 ready items by
   default. A composition can use `budget [Type]` to decide between items
   using the next priority, the clock and the work already done.
+  A composition can also declare `service [Type]` for calls that need
+  a synchronous answer during a loan. `Driver::poll_with` borrows a
+  responder for one poll. Ordinary polls use the composition's service.
+  The call resumes in the same loan to take the answer or recover an
+  unanswered input. These immediate resumptions must finish in a finite
+  number of steps and together count as one scheduled item.
   `Driver::operate` borrows the selected node's view, which provides its
   components, clock, wake and request boxes, and component wakers. Use
   `parent` to reach an ancestor's view. `Driver::operate_named` gives

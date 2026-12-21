@@ -30,6 +30,7 @@ pub(super) mod kw {
     syn::custom_keyword!(handlers);
     syn::custom_keyword!(operations);
     syn::custom_keyword!(budget);
+    syn::custom_keyword!(service);
 }
 
 pub(super) fn bracket_list<T: Parse>(input: ParseStream<'_>) -> Result<Vec<T>> {

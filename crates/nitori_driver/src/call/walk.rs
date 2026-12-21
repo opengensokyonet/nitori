@@ -197,7 +197,7 @@ where
 }
 
 /// Lend the call of the kind `C` (at `J`, inferred) its needs at the node
-/// of the kind `K` (at `I`, inferred) at `at`, and poll it once with
+/// of the kind `K` (at `I`, inferred) at `at`, and poll it with the composition service and
 /// `wcx`: `Ready` when it returned, and the driver drops it. `None` when
 /// the node is not in the tree.
 pub(crate) fn poll_call<Q, K, C, I, J>(

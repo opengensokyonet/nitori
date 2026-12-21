@@ -26,7 +26,7 @@ pub trait BindLoan<Q: Composition, K: NodeKind, N: Need> {
     /// The position at which this declaration lends its inputs.
     type Position: Pos = EmptyPos;
 
-    /// Binds the view for one poll or callback. Only an absent anchor node
+    /// Binds the view for one scheduled item or callback. Only an absent anchor node
     /// gives `None`. Optional inputs belong in the view.
     fn bind<R>(
         root: RootMut<'_, Q>,

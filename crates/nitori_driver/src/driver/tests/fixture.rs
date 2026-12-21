@@ -414,6 +414,9 @@ impl<L: PartList<L>> Component<Run, L, Leaf> for Ctl {
 /// The call of a leaf: one step of its script per poll.
 #[export_needs]
 impl<Q: Composition<Root = Top, Priority = Level>> CallKind<Q, Leaf> for Script {
+    // The driver_is_send test covers this call. Only the stack loan ever
+    // owns an exchange, so it need not be Send or Unpin.
+    type Exchange = (alloc::rc::Rc<()>, core::marker::PhantomPinned);
     type Needs = List![
         Mut<Ctl>,
         WakerOf<Ctl>,

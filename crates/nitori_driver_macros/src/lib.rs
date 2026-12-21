@@ -148,6 +148,11 @@ pub fn part(input: TokenStream) -> TokenStream {
 /// shape as a call. A declaration without a method name supplies a typed
 /// borrowing plan for use by other operations.
 ///
+/// End the declaration with an optional `budget [Type]` and an optional
+/// `service [Type]`, in that order. The service implements `CallService`
+/// for this composition and answers synchronous work during ordinary polls.
+/// Omit it for calls that never request such work.
+///
 /// A loan that needs overlapping fields in successive steps can use
 /// `SequentialNeeds<List![First, Second]>`. Each step is a full set of
 /// needs. The caller advances through the branches in order and can fire

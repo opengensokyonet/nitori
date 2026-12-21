@@ -379,13 +379,31 @@ impl<Q: Composition> Future for Driver<Q> {
     /// after a panic through an entry. The root stays alive after all
     /// calls return. Send an ending request to the root to end the tree.
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        let this = self.get_mut();
-        let Some(core) = this.enter() else {
+        self.get_mut()
+            .poll_with(cx, &mut crate::call::CompositionResponder)
+    }
+}
+
+impl<Q: Composition> Driver<Q> {
+    /// Poll as [`Future::poll`] does, answering [synchronous work](crate::call::CallWork::work)
+    /// with `responder` for the duration of this poll. Ordinary polls use
+    /// [the composition's service](crate::call::CallService::respond).
+    ///
+    /// Each answer resumes the pinned call immediately in its current loan.
+    /// A call also resumes to reclaim any unanswered exchange. These
+    /// immediate resumptions must be finite and count as one scheduled
+    /// item. The driver retains neither the responder nor the borrowed work.
+    pub fn poll_with(
+        &mut self,
+        cx: &mut Context<'_>,
+        responder: &mut impl crate::call::Respond<Q>,
+    ) -> Poll<()> {
+        let Some(core) = self.enter() else {
             return Poll::Ready(());
         };
-        let polled = core.poll_round(cx.waker());
-        this.leave();
-        match this.phase {
+        let polled = core.poll_round(cx.waker(), responder);
+        self.leave();
+        match self.phase {
             Phase::Live(_) => polled,
             Phase::Ended | Phase::Panicked => Poll::Ready(()),
         }

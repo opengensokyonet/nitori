@@ -12,7 +12,8 @@ use crate::{
 };
 
 /// Poll the call at `j` of the node `number`.
-pub(super) struct PollCall<'a, 'w, Q: Composition> {
+pub(super) struct PollCall<'a, 'w, Q: Composition, A> {
+    pub(super) responder: &'a mut A,
     pub(super) root: &'a mut RootNode<Q>,
     pub(super) cx: &'a mut ContextOf<Q>,
     pub(super) number: u32,
@@ -20,7 +21,7 @@ pub(super) struct PollCall<'a, 'w, Q: Composition> {
     pub(super) host: &'a mut CallHost<PriorityOf<Q>>,
     pub(super) wcx: &'a mut task::Context<'w>,
 }
-impl<Q: Composition> KindVisit<Q> for PollCall<'_, '_, Q> {
+impl<Q: Composition, A: crate::call::Respond<Q>> KindVisit<Q> for PollCall<'_, '_, Q, A> {
     type Out = SlotPoll;
     fn visit<D: KindDesc<Q>, O: KindOps<Q, D>>(self, table: &mut TableOf<Q, D, O>) -> SlotPoll {
         let Some(e) = table.nodes.get_mut(&self.number) else {
@@ -34,6 +35,7 @@ impl<Q: Composition> KindVisit<Q> for PollCall<'_, '_, Q> {
             self.j,
             self.host,
             self.wcx,
+            self.responder,
         )
     }
 }

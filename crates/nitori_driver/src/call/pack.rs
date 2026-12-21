@@ -395,7 +395,8 @@ pub trait CallList<Q: Composition, D: KindDesc<Q>, Cs: ListRest> {
     /// How many calls there are from the first on.
     const COUNT: u32;
     /// Lend the first call its needs at the node at `at`, with what the
-    /// driver keeps of it, `host`, and poll it once with `wcx`: `Ready`
+    /// driver keeps of it, `host`. Poll it with `wcx`, answering any
+    /// synchronous work with the composition's service. Return `Ready`
     /// when it returned. `None` only when the node is not in the tree.
     fn poll_head(
         root: &mut RootNode<Q>,
@@ -409,8 +410,8 @@ pub trait CallList<Q: Composition, D: KindDesc<Q>, Cs: ListRest> {
     /// each in its box.
     fn start_slots(start: &mut StartOf<Q, D>) -> Self::Slots;
     /// Poll the call `j` of `slots`, from the first on, as
-    /// [`poll_head`](Self::poll_head) does; a call that returned is
-    /// dropped.
+    /// [`poll_head`](Self::poll_head) does, using `responder` for synchronous
+    /// work. Drop a call that returned.
     #[allow(clippy::too_many_arguments)]
     fn poll_slot(
         root: &mut RootNode<Q>,
@@ -420,6 +421,7 @@ pub trait CallList<Q: Composition, D: KindDesc<Q>, Cs: ListRest> {
         j: u32,
         host: &mut CallHost<PriorityOf<Q>>,
         wcx: &mut task::Context<'_>,
+        responder: &mut impl super::Respond<Q>,
     ) -> SlotPoll;
 }
 /// What polling a call the driver keeps gave.
@@ -464,6 +466,7 @@ impl<Q: Composition, D: KindDesc<Q>> CallList<Q, D, List0> for DeclaredSlots {
         _: u32,
         _: &mut CallHost<PriorityOf<Q>>,
         _: &mut task::Context<'_>,
+        _: &mut impl super::Respond<Q>,
     ) -> SlotPoll {
         SlotPoll::NoCall
     }

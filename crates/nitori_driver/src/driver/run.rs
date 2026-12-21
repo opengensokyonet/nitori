@@ -25,7 +25,11 @@ use crate::structure::resolve_ident;
 impl<Q: Composition> Core<Q> {
     /// One poll with the outer waker `waker`: process work in priority
     /// order until the queue, the budget or the root is done.
-    pub(super) fn poll_round(&mut self, waker: &Waker) -> Poll<()> {
+    pub(super) fn poll_round(
+        &mut self,
+        waker: &Waker,
+        responder: &mut impl crate::call::Respond<Q>,
+    ) -> Poll<()> {
         match &self.outer {
             Some(outer) if outer.waker.will_wake(waker) => {
                 outer.notified.store(false, SeqCst);
@@ -57,7 +61,7 @@ impl<Q: Composition> Core<Q> {
             };
             set_now::<Q>(&mut self.cx, now);
             self.edit_priority = priority;
-            self.handle(item);
+            self.handle(item, responder);
             self.after_lend();
             self.edit_priority = outside_priority;
             self.poll_work.items = self.poll_work.items.saturating_add(1);
@@ -126,7 +130,7 @@ impl<Q: Composition> Core<Q> {
     }
 
     /// Handle one item: poll the call, or wake the component.
-    fn handle(&mut self, item: Item) {
+    fn handle(&mut self, item: Item, responder: &mut impl crate::call::Respond<Q>) {
         let Some(kind) = self.nodes.live(item.node).map(|n| n.kind) else {
             return;
         };
@@ -154,6 +158,7 @@ impl<Q: Composition> Core<Q> {
                     tables,
                     kind,
                     PollCall {
+                        responder,
                         root,
                         cx,
                         number: item.node,

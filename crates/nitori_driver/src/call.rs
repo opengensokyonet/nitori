@@ -5,10 +5,15 @@
 //! `nitori_call` generates: it gives the call's needs, its operation and
 //! how a new node's call starts from what the node was added with. The
 //! function is generic over its family, `W: CallFamily<C = Kind>`; each
-//! poll lends it a new view of its needs, which it reaches with
+//! loan gives it a view of its needs, which it reaches with
 //! [`LoanNeeds::needs`] inside `host.with(…)`. Between polls a call keeps
 //! only its own state; when it no longer needs to run, it returns, and the
 //! driver drops it.
+//!
+//! A call can [request synchronous work](CallWork::work) at a suspension.
+//! The driver runs the [composition's service](CallService) or the
+//! [responder](Respond) supplied for this poll, then resumes the same call
+//! before releasing its view.
 //!
 //! The family is [`Lent<Q, K, C, KP>`](Lent): the composition `Q`, the
 //! node kind `K`, the kind of call `C` and the position `KP` of its
@@ -108,6 +113,7 @@ mod lending;
 mod pack;
 pub(crate) use pack::kind_ops::Sealed as KindOpsInternal;
 mod prove;
+mod service;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]
@@ -121,13 +127,19 @@ pub use composition::{
 pub(crate) use composition::{context, request_lists, set_now, swap_wakes, take_wakes};
 pub(crate) use host::CallHost;
 pub use host::Settle;
-pub use kind::{CallFamily, CallKind, CallView, Lent, Loan, LoanHost, LoanNeeds, RunsOn};
+pub use kind::{
+    CallFamily, CallKind, CallView, Lent, Loan, LoanExchange, LoanHost, LoanNeeds, RunsOn,
+};
 pub use kinds::OtherKind;
 pub use lending::Declared;
 pub(crate) use lending::LendCall;
 #[doc(hidden)]
 pub use lending::{BindLoan, EmptyLoan, NoNeeds, bind_empty_loan};
+#[doc(hidden)]
+pub use prove::CallPosition;
 pub use prove::{BuildAt, ProveHandler};
+pub(crate) use service::CompositionResponder;
+pub use service::{CallService, CallWork, NoService, NoWork, Respond, ServiceWork};
 #[cfg(test)]
 pub(crate) use walk::{build, end, node_ending, node_started, poll_call, start_calls, wake};
 // The submodules name one another's items through here.

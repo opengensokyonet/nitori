@@ -45,6 +45,9 @@ pub trait Composition: 'static + Sized {
     type Priority: Ord + Copy + 'static;
     /// How much work a poll does before giving way to the executor.
     type Budget: PollBudget<Self> = ItemLimit<128>;
+    /// The synchronous operations available to calls in this composition.
+    /// Declare with `service [Type]` after the optional `budget [Type]`.
+    type Service: super::CallService<Self> = super::NoService;
     /// The composition's own list of contributions to the families of
     /// contributed capabilities: a
     /// [`PartContribution`](crate::capability::PartContribution) for a part
@@ -201,6 +204,7 @@ macro_rules! __compose_registered {
         root_build [$root_plan:ty]
         $(view_scope [$scope:ident = $scope_ty:ty])?
         $(budget [$budget:ty])?
+        $(service [$service:ty])?
         $(deferred [$deferred:ident])?
     ) => {
         $crate::__compose_kind_tables!(
@@ -211,7 +215,7 @@ macro_rules! __compose_registered {
             $gen
             [$q; $root; $crate::structure::PartsWithRows<$parts, $row_layout<$q>>;
              $clock; $priority; $crate::__compose_registered!(@contributions [$($contributions)?])]
-            [$pack] [$root_plan] [$($budget)?] [$($deferred)?]
+            [$pack] [$root_plan] [$($budget)?] [$($service)?] [$($deferred)?]
         );
         $crate::__compose_root_view!(
             @collect [$gen; $q; $root; $vis $view; $wakers; $root_storage; [$($scope = $scope_ty)?]] [];
@@ -258,7 +262,7 @@ macro_rules! __compose_registered {
     (@request_boxes [$pack:ident]) => {
         type RequestBoxes = $pack!(@requests);
     };
-    (@base [[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_args_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]] [$q:ty; $root:ty; $parts:ty; $clock:ty; $priority:ty; $contributions:ty] $pack:tt [$root_plan:ty] [$($budget:ty)?] [$($deferred:ident)?]) => {
+    (@base [[$($g_decl_trail:tt)*] [$($g_decl_lead:tt)*] [$($g_args_lead:tt)*] [$($g_where:tt)*] [$g_end:ty]] [$q:ty; $root:ty; $parts:ty; $clock:ty; $priority:ty; $contributions:ty] $pack:tt [$root_plan:ty] [$($budget:ty)?] [$($service:ty)?] [$($deferred:ident)?]) => {
         impl<$($g_decl_trail)*> $crate::call::Composition for $q
         where $($g_where)*
         {
@@ -267,6 +271,7 @@ macro_rules! __compose_registered {
             type Clock = $clock;
             type Priority = $priority;
             $(type Budget = $budget;)?
+            $(type Service = $service;)?
             type Contributions = $contributions;
             type Tables = impl ::core::marker::Sized + 'static;
             type Pack = impl $crate::call::__pack::HandleRequests<

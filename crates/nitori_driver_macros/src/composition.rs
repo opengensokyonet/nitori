@@ -57,6 +57,7 @@ struct Composition {
     scoped: Vec<scoped::Plan>,
     locators: Vec<advanced::Locator>,
     budget: Option<Type>,
+    service: Option<Type>,
 }
 impl Parse for Composition {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
@@ -140,6 +141,12 @@ impl Parse for Composition {
         } else {
             None
         };
+        let service = if input.peek(kw::service) {
+            input.parse::<kw::service>()?;
+            Some(syn::parse2(group(input)?)?)
+        } else {
+            None
+        };
         Ok(Self {
             generics,
             name,
@@ -155,6 +162,7 @@ impl Parse for Composition {
             scoped,
             locators,
             budget,
+            service,
         })
     }
 }
