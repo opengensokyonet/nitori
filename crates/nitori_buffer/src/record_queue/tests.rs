@@ -219,7 +219,9 @@ fn check_matches_a_model<Q: IndexedRecordQueue<Meta = u32>>(mut queue: Q, capaci
         usize::try_from(seed >> 8).unwrap()
     };
     let mut refused = 0;
-    for step in 0..3000u32 {
+    // Miri is too slow for all of them.
+    let steps = if cfg!(miri) { 300 } else { 3000u32 };
+    for step in 0..steps {
         match next() % 5 {
             0..=2 => {
                 let len = next() % 90;
@@ -390,7 +392,11 @@ fn check_fits_after_discard_front_matches_discarding<Q: IndexedRecordQueue<Meta 
         &[Push(60), Push(60), Pop, Push(60), Pop, Push(60), Push(50)],
         &[Push(64), Push(64), Push(64), Pop, Pop],
     ];
-    let lens = (0..=202).chain([usize::MAX - 1, usize::MAX]);
+    // Miri is too slow for every length.
+    let stride = if cfg!(miri) { 40 } else { 1 };
+    let lens = (0..=202)
+        .step_by(stride)
+        .chain([usize::MAX - 1, usize::MAX]);
     for steps in states {
         let queue = in_state(&new, steps);
         let counts = (0..=queue.len() + 2).chain([usize::MAX]);

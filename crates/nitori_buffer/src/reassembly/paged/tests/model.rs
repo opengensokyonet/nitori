@@ -15,7 +15,6 @@ use crate::reassembly::paged::PagedReassemblyBuffer;
 const SPAN: usize = 256;
 /// Room above the span for data that goes past it.
 const ROOM: usize = 192;
-const SEEDS: u64 = 150;
 const STEPS: usize = 120;
 
 struct XorShift(u64);
@@ -189,11 +188,14 @@ fn run<O: TestOffset, const S: usize>(base: u64, seed: u64, seen: &mut Seen) {
 }
 
 fn follows_the_model<O: TestOffset, const S: usize>(base: u64) {
+    // Each run has its own seed. Miri is too slow for more than one, which
+    // does not reach every case.
+    let runs = if cfg!(miri) { 1 } else { 150 };
     let mut seen = Seen::default();
-    for seed in 1..=SEEDS {
+    for seed in 1..=runs {
         run::<O, S>(base, seed, &mut seen);
     }
-    if S <= 64 {
+    if S <= 64 && !cfg!(miri) {
         assert!(seen.whole_pages > 0, "no page was handed out whole");
         assert!(seen.across_pages > 0, "no read crossed a page");
     }
