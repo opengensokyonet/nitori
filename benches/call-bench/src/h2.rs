@@ -468,29 +468,26 @@ impl PerLock<Framed> for RunShared<'_> {
                 let mut items: Vec<Item> = Vec::new();
                 let mut ended = false;
                 while !ended {
-                    // The reader asked for a wakeup before unlocking.
-                    let mut waiting = false;
                     let mut attempt = PollLock::new(shared, &counters.locks);
-                    poll_fn(|cx| {
+                    // Whether the reader asked for a wakeup before unlocking:
+                    // in the poll that ends this, not in one before it.
+                    let waiting = poll_fn(|cx| {
                         let mut framed = ready!(attempt.poll_lock(cx));
-                        loop {
+                        let waiting = loop {
                             match Pin::new(&mut *framed).poll_next(cx) {
                                 Poll::Ready(Some(item)) => items.push(item.unwrap()),
                                 Poll::Ready(None) => {
                                     ended = true;
-                                    break;
+                                    break false;
                                 }
-                                Poll::Pending => {
-                                    waiting = true;
-                                    break;
-                                }
+                                Poll::Pending => break true,
                             }
-                        }
+                        };
                         counters.buffer_at_least(framed.read_buffer().capacity());
                         if items.is_empty() && !ended {
                             Poll::Pending
                         } else {
-                            Poll::Ready(())
+                            Poll::Ready(waiting)
                         }
                     })
                     .await;

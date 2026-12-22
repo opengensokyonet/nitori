@@ -487,6 +487,24 @@ mod tests {
 
     // Each run checks the checksum of what was read or written.
 
+    /// Run `test` on a thread of its own and fail if it does not end: a
+    /// variant that waits for a wakeup nobody sends would hang the tests.
+    fn ends(test: impl FnOnce() + Send + 'static) {
+        let (ended, end) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            test();
+            ended.send(()).unwrap();
+        });
+        if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+            end.recv_timeout(Duration::from_secs(60))
+        {
+            panic!("still running after a minute");
+        }
+        if let Err(panic) = thread.join() {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
     /// Streams, chunk, pace, trickle, update threshold and work.
     fn inputs() -> impl Iterator<Item = (usize, usize, Pace, bool, usize, Work)> {
         [
@@ -540,6 +558,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_short_connection_ends_every_reader() {
+        ends(|| {
+            for count in [0, 1, 3] {
+                let mut messages = std::sync::Arc::into_inner(workload::messages(1)).unwrap();
+                messages.truncate(count);
+                let input = h2::Input::new(
+                    messages.into(),
+                    1,
+                    4096,
+                    Pace::Unlimited,
+                    false,
+                    Work::CHECK,
+                );
+                for (_, runtime) in &runtimes(None) {
+                    for variant in h2::READS {
+                        h2::run_read(runtime, variant, input.clone());
+                    }
+                    for lock in LOCK_KINDS {
+                        for variant in h2::SHARED_READS.into_iter().filter(|v| v.supports(lock)) {
+                            h2::run_shared_read(runtime, variant, lock, input.clone(), None, false);
+                        }
+                    }
+                }
+            }
+        });
     }
 
     #[test]
