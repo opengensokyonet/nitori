@@ -31,7 +31,7 @@ Each package documents itself in its own README or crate documentation. Dependen
 
 ### Synchronization
 
-- [`crates/nitori_sync`](crates/nitori_sync/README.md): state shared one operation at a time, in a wrapper from a family the host chooses; no dependencies.
+- [`crates/nitori_sync`](crates/nitori_sync/README.md): state shared one operation at a time, in a wrapper from a family the host chooses, and the ways a handle can be shared; no dependencies.
 
 ### Identity
 

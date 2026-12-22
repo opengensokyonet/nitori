@@ -14,6 +14,10 @@ extern crate std;
 use alloc::{rc::Rc, sync::Arc};
 use core::{cell::RefCell, fmt};
 
+mod share;
+
+pub use share::{IntoShared, IsExclusive, LocalShare, SatisfiesShare, SendShare, SyncShare};
+
 /// State that its owners borrow `&mut` for one synchronous operation at a
 /// time (`SharedState`).
 ///
@@ -99,6 +103,9 @@ impl<S: SharedState + ?Sized> SharedState for Arc<S> {
 pub trait Synchronization: 'static {
     /// The wrapper of state of type `T`.
     type SharedState<T>: SharedState<State = T> + Clone;
+    /// The share requirement that suits the family when the host does not
+    /// choose another: [`LocalShare`], [`SendShare`] or [`SyncShare`].
+    type DefaultShare;
     /// `state`, in a new wrapper.
     fn share<T>(state: T) -> Self::SharedState<T>;
 }
@@ -117,6 +124,7 @@ impl fmt::Debug for RefCellSynchronization {
 
 impl Synchronization for RefCellSynchronization {
     type SharedState<T> = Rc<RefCell<T>>;
+    type DefaultShare = LocalShare;
     fn share<T>(state: T) -> Rc<RefCell<T>> {
         Rc::new(RefCell::new(state))
     }
@@ -139,6 +147,7 @@ impl fmt::Debug for MutexSynchronization {
 #[cfg(feature = "std")]
 impl Synchronization for MutexSynchronization {
     type SharedState<T> = Arc<std::sync::Mutex<T>>;
+    type DefaultShare = SyncShare;
     fn share<T>(state: T) -> Arc<std::sync::Mutex<T>> {
         Arc::new(std::sync::Mutex::new(state))
     }

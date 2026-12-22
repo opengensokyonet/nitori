@@ -88,3 +88,52 @@ fn the_mutex_family_is_send_and_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<<MutexSynchronization as Synchronization>::SharedState<u32>>();
 }
+
+/// A handle whose share is as cheap as each requirement allows.
+#[derive(Debug, PartialEq)]
+struct Handle(u32);
+
+impl IntoShared<LocalShare> for Handle {
+    type Shared = Rc<Handle>;
+    fn into_shared(self) -> Rc<Handle> {
+        Rc::new(self)
+    }
+}
+
+impl IntoShared<SyncShare> for Handle {
+    type Shared = Arc<Handle>;
+    fn into_shared(self) -> Arc<Handle> {
+        Arc::new(self)
+    }
+}
+
+/// A share by the family's default requirement.
+fn default_share<Y: Synchronization, H: IntoShared<Y::DefaultShare>>(handle: H) -> H::Shared {
+    handle.into_shared()
+}
+
+#[test]
+fn a_family_s_default_requirement_selects_the_share() {
+    let local: Rc<Handle> = default_share::<RefCellSynchronization, _>(Handle(1));
+    assert_eq!(*local.clone(), Handle(1));
+    #[cfg(feature = "std")]
+    {
+        let sync: Arc<Handle> = default_share::<MutexSynchronization, _>(Handle(2));
+        thread::scope(|scope| {
+            scope.spawn(|| assert_eq!(*sync, Handle(2)));
+        });
+    }
+}
+
+#[test]
+fn a_type_meets_every_requirement_within_its_bounds() {
+    fn assert_local<T: SatisfiesShare<LocalShare>>() {}
+    fn assert_send<T: SatisfiesShare<SendShare>>() {}
+    fn assert_sync<T: SatisfiesShare<SyncShare>>() {}
+    assert_local::<Rc<u32>>();
+    assert_local::<core::cell::Cell<u32>>();
+    assert_send::<core::cell::Cell<u32>>();
+    assert_local::<Arc<u32>>();
+    assert_send::<Arc<u32>>();
+    assert_sync::<Arc<u32>>();
+}
