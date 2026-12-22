@@ -193,6 +193,10 @@ impl Protocol for Http2 {
         Ok(FrameHeader { kind, length })
     }
     fn write_header(header: FrameHeader, stream: u32, end_stream: bool, output: &mut impl BufMut) {
+        assert!(
+            header.length < 1 << 24,
+            "an HTTP/2 length must fit in 24 bits"
+        );
         output.put_slice(&(header.length as u32).to_be_bytes()[1..]);
         let (kind, flags) = match header.kind {
             Kind::Data => (0x0, 0),
@@ -240,7 +244,8 @@ fn write_varint(value: u64, output: &mut impl BufMut) {
         0..=0x3f => output.put_u8(value as u8),
         0x40..=0x3fff => output.put_u16(value as u16 | 0x4000),
         0x4000..=0x3fff_ffff => output.put_u32(value as u32 | 0x8000_0000),
-        _ => output.put_u64(value | 0xc000_0000_0000_0000),
+        0x4000_0000..=0x3fff_ffff_ffff_ffff => output.put_u64(value | 0xc000_0000_0000_0000),
+        _ => panic!("a variable-length integer must fit in 62 bits"),
     }
 }
 impl Protocol for Http3 {
@@ -476,6 +481,19 @@ mod tests {
             let parsed = Http3::parse_header(&bytes).unwrap();
             assert_eq!((parsed.kind, parsed.length), (kind, length));
         }
+    }
+
+    #[test]
+    #[should_panic = "an HTTP/2 length must fit in 24 bits"]
+    fn an_http2_length_beyond_24_bits_is_refused() {
+        let (kind, length) = (Kind::Data, 1 << 24);
+        Http2::write_header(FrameHeader { kind, length }, 1, false, &mut Vec::new());
+    }
+
+    #[test]
+    #[should_panic = "a variable-length integer must fit in 62 bits"]
+    fn an_http3_length_beyond_62_bits_is_refused() {
+        write_varint(1 << 62, &mut Vec::new());
     }
 
     #[test]
