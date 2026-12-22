@@ -36,8 +36,8 @@ use crate::{
         encode_string, huffman_length, qpack,
     },
     h3::{
-        Check, RecvStream, SendStream, StreamWriter, close, deliver, drain, per_stream, recv_conn,
-        send_conn,
+        Check, RecvStream, SendStream, StreamWriter, check_update, close, deliver, drain,
+        per_stream, recv_conn, send_conn,
     },
     workload::Message,
 };
@@ -985,6 +985,7 @@ impl Input {
         update: usize,
         capacity: usize,
     ) -> Self {
+        check_update(update);
         let encoded: Vec<_> = (0..streams)
             .map(|slot| encode(messages.iter().skip(slot).step_by(streams), capacity))
             .collect();
@@ -1324,6 +1325,20 @@ pub fn run_send(
 mod tests {
     use super::*;
     use crate::workload;
+
+    #[test]
+    #[should_panic = "the update threshold must be within the window"]
+    fn an_update_threshold_beyond_the_window_is_refused() {
+        let update = crate::h3::WINDOW + 1;
+        Input::new(
+            workload::messages(0),
+            1,
+            Pace::Unlimited,
+            false,
+            update,
+            4096,
+        );
+    }
 
     #[test]
     fn every_kind_of_instruction_appears_and_applies() {

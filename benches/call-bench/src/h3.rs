@@ -61,6 +61,15 @@ fn wake(waker: &mut Option<Waker>) {
     }
 }
 
+/// Refuse an update threshold with which a reader could consume the whole
+/// window without raising the limit.
+pub fn check_update(update: usize) {
+    assert!(
+        0 < update && update <= WINDOW,
+        "the update threshold must be within the window"
+    );
+}
+
 #[derive(Clone)]
 pub struct Input {
     pub messages: Arc<Vec<Message>>,
@@ -90,10 +99,7 @@ impl Input {
         update: usize,
         work: Work,
     ) -> Self {
-        assert!(
-            0 < update && update < WINDOW,
-            "the update threshold must be within the window"
-        );
+        check_update(update);
         let bytes = (0..streams)
             .map(|slot| encode_all::<Http3>(slot_frames(&messages, slot, streams, chunk)))
             .collect::<Vec<_>>()

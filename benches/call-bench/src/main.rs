@@ -593,7 +593,7 @@ mod tests {
     fn the_largest_update_threshold_stalls_no_reader() {
         ends(|| {
             let messages = workload::messages(2);
-            let update = h3::WINDOW - 1;
+            let update = h3::WINDOW;
             let (pace, work) = (Pace::Unlimited, Work::CHECK);
             let frames = h3::Input::new(messages.clone(), 1, 4096, pace, false, update, work);
             let instructions = encoder_stream::Input::new(messages, 1, pace, false, update, 4096);
