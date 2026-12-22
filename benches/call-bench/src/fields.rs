@@ -13,6 +13,8 @@ use std::{collections::HashMap, sync::OnceLock};
 pub enum FieldError {
     Truncated,
     Huffman,
+    /// A prefix integer that does not fit a `usize`.
+    Integer,
     /// A representation that needs a dynamic table.
     Unsupported,
     Index,
@@ -35,6 +37,18 @@ pub fn encode_integer(value: usize, prefix: u8, flags: u8, output: &mut Vec<u8>)
     output.push(rest as u8);
 }
 
+/// Add the seven bits of a continuation byte at `shift` to the `value` of a
+/// prefix integer, or `None` if the result does not fit.
+pub fn extend_integer(value: usize, byte: u8, shift: u32) -> Option<usize> {
+    let bits = (byte & 0x7f) as usize;
+    let shifted = bits.checked_shl(shift)?;
+    // The bits shifted out must be zeros.
+    if shifted >> shift != bits {
+        return None;
+    }
+    value.checked_add(shifted)
+}
+
 pub fn decode_integer(input: &[u8], position: &mut usize, prefix: u8) -> Result<usize, FieldError> {
     let limit = (1usize << prefix) - 1;
     let first = *input.get(*position).ok_or(FieldError::Truncated)? as usize & limit;
@@ -47,14 +61,11 @@ pub fn decode_integer(input: &[u8], position: &mut usize, prefix: u8) -> Result<
     loop {
         let byte = *input.get(*position).ok_or(FieldError::Truncated)?;
         *position += 1;
-        value += ((byte & 0x7f) as usize) << shift;
+        value = extend_integer(value, byte, shift).ok_or(FieldError::Integer)?;
         if byte & 0x80 == 0 {
             return Ok(value);
         }
         shift += 7;
-        if shift > 28 {
-            return Err(FieldError::Truncated);
-        }
     }
 }
 
@@ -511,6 +522,39 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn every_encoded_integer_decodes_and_a_larger_one_is_refused() {
+        for prefix in 3..=8 {
+            for value in [0, 6, 7, 127, 128, 255, 1 << 28, usize::MAX / 2, usize::MAX] {
+                let mut bytes = Vec::new();
+                encode_integer(value, prefix, 0, &mut bytes);
+                let mut position = 0;
+                assert_eq!(decode_integer(&bytes, &mut position, prefix), Ok(value));
+                assert_eq!(position, bytes.len());
+            }
+        }
+        // 127 + 2^32, which needs more than 32 bits.
+        let decoded = decode_integer(&hex("7f 80 80 80 80 10"), &mut 0, 7);
+        match usize::try_from((1u64 << 32) + 127) {
+            Ok(value) => assert_eq!(decoded, Ok(value)),
+            Err(_) => assert_eq!(decoded, Err(FieldError::Integer)),
+        }
+        // Refused: a sum over 64 bits, a bit shifted out, and a continuation
+        // byte past the last bit, even one that adds nothing.
+        for tail in [
+            "ffff ffff ffff ffff ff01",
+            "8080 8080 8080 8080 8002",
+            "8080 8080 8080 8080 8080 00",
+        ] {
+            let bytes = hex(&format!("7f {tail}"));
+            assert_eq!(
+                decode_integer(&bytes, &mut 0, 7),
+                Err(FieldError::Integer),
+                "{tail}"
+            );
+        }
     }
 
     #[test]

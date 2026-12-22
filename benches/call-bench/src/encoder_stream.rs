@@ -33,7 +33,7 @@ use crate::{
     },
     fields::{
         FieldError, Huffman, HuffmanEncoder, decode_integer, decode_string, encode_integer,
-        encode_string, huffman_length, qpack,
+        encode_string, extend_integer, huffman_length, qpack,
     },
     h3::{
         Check, RecvStream, SendStream, StreamWriter, WINDOW, check_update, close, deliver, drain,
@@ -292,7 +292,8 @@ impl Table {
     fn relative(&self, index: usize) -> io::Result<&Entry> {
         self.entries
             .len()
-            .checked_sub(index + 1)
+            .checked_sub(index)
+            .and_then(|after| after.checked_sub(1))
             .and_then(|index| self.entries.get(index))
             .ok_or_else(|| io::ErrorKind::InvalidData.into())
     }
@@ -375,10 +376,7 @@ impl Integer {
         let Integer::More { value, shift } = self else {
             unreachable!("a complete integer")
         };
-        if shift > 28 {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        let value = value + (((byte & 0x7f) as usize) << shift);
+        let value = extend_integer(value, byte, shift).ok_or(io::ErrorKind::InvalidData)?;
         Ok(if byte & 0x80 == 0 {
             Integer::Done(value)
         } else {
@@ -1372,6 +1370,42 @@ mod tests {
             assert_eq!(bytes.len(), 5);
             assert_eq!(instruction_length(&bytes).is_ok(), fits, "{length}");
         }
+    }
+
+    #[test]
+    fn an_index_beyond_the_table_is_refused_up_to_the_largest() {
+        for index in [0, 1, usize::MAX] {
+            let value = "";
+            for instruction in [
+                Instruction::Duplicate(index),
+                Instruction::NameReference {
+                    is_static: false,
+                    index,
+                    value,
+                },
+            ] {
+                let mut bytes = Vec::new();
+                instruction.encode(&mut bytes);
+                let error = apply(&bytes, &mut Table::new(4096)).unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{index}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_largest_table_capacity_is_set_by_every_way_to_read_it() {
+        let mut bytes = Vec::new();
+        Instruction::Capacity(usize::MAX).encode(&mut bytes);
+        assert_eq!(instruction_length(&bytes).unwrap(), Some(bytes.len()));
+        let mut table = Table::new(usize::MAX);
+        apply(&bytes, &mut table).unwrap();
+        assert_eq!(table.capacity, usize::MAX);
+        // 31 + 2^64 - 1.
+        let larger = [
+            0x3f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01,
+        ];
+        let error = instruction_length(&larger).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 
     #[test]
