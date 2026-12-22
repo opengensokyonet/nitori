@@ -13,6 +13,8 @@ use std::{collections::HashMap, sync::OnceLock};
 pub enum FieldError {
     Truncated,
     Huffman,
+    /// A Base before the first entry of the dynamic table.
+    Base,
     /// A prefix integer that does not fit a `usize`.
     Integer,
     /// A representation that needs a dynamic table.
@@ -471,7 +473,13 @@ pub mod qpack {
         if decode_integer(input, &mut position, 8)? != 0 {
             return Err(FieldError::Unsupported);
         }
+        // Without a required entry the Base is the Delta Base, or with the sign
+        // bit set, `-(Delta Base) - 1` (RFC 9204, Section 4.5.1.2).
+        let negative = input.get(position).is_some_and(|byte| byte & 0x80 != 0);
         decode_integer(input, &mut position, 7)?;
+        if negative {
+            return Err(FieldError::Base);
+        }
         while position < input.len() {
             let first = input[position];
             if first & 0x80 != 0 {
@@ -635,6 +643,18 @@ mod tests {
         let mut fields = Fields::default();
         qpack::decode(&hex("0000 510b 2f69 6e64 6578 2e68 746d 6c"), &mut fields).unwrap();
         assert_eq!(decoded(&fields), [(":path".into(), "/index.html".into())]);
+    }
+
+    #[test]
+    fn qpack_refuses_a_negative_base() {
+        let mut fields = Fields::default();
+        // The same section with a Base of 0 and of -1.
+        qpack::decode(&hex("0000 c1"), &mut fields).unwrap();
+        assert_eq!(decoded(&fields), [(":path".into(), "/".into())]);
+        assert_eq!(
+            qpack::decode(&hex("0080 c1"), &mut fields),
+            Err(FieldError::Base)
+        );
     }
 
     #[test]
