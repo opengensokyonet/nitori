@@ -10,6 +10,11 @@ use bytes::{Buf, BytesMut};
 use std::{io, marker::PhantomData};
 use tokio_util::codec::{Decoder, Encoder, FramedRead};
 
+/// The longest field section the decoder collects, in every scenario. An
+/// HTTP/3 stream buffer holds no more; the other buffers it decodes from
+/// could, but the sections of the corpus are far shorter.
+pub const MAX_SECTION: usize = 64 * 1024;
+
 pub enum Item {
     /// A whole field section.
     Headers(BytesMut),
@@ -86,6 +91,9 @@ impl<P: Protocol> FrameDecoder<P> {
             let header = P::parse_header(&source[..length]);
             source.advance(length);
             match header.kind {
+                Kind::Headers if header.length > MAX_SECTION => {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
                 Kind::Headers => self.pending = Some(header),
                 Kind::Data if header.length == 0 => return Ok(Some(Item::Data(BytesMut::new()))),
                 Kind::Data => self.remaining = header.length,
@@ -168,6 +176,23 @@ impl<P: Protocol> Encoder<Frame<'_>> for FrameEncoder<P> {
 mod tests {
     use super::*;
     use crate::workload::Http3;
+
+    #[test]
+    fn a_field_section_too_long_to_collect_is_refused_at_its_header() {
+        for (length, accepted) in [(MAX_SECTION, true), (MAX_SECTION + 1, false)] {
+            let mut decoder = FrameDecoder::<Http3>::default();
+            let mut source = BytesMut::new();
+            let kind = Kind::Headers;
+            Http3::write_header(FrameHeader { kind, length }, 0, false, &mut source);
+            match decoder.decode(&mut source) {
+                Ok(item) => assert!(accepted && item.is_none(), "{length}"),
+                Err(error) => {
+                    assert!(!accepted, "{length}");
+                    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_frame_cut_off_at_the_end_is_an_error() {
