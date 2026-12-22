@@ -92,12 +92,17 @@ mod bytes_mut {
     #[test]
     fn a_fill_that_swaps_in_a_buffer_of_its_own_is_not_kept() {
         let mut sink = make(b"xy");
+        let foreign = Box::into_raw(Box::new(BytesMut::new()));
         let outcome = lend(&mut sink, 4, |lent| {
-            let foreign: &'static mut BytesMut = Box::leak(Box::new(BytesMut::new()));
+            // SAFETY: the box is not touched until it is freed below, after
+            // the lent buffer that holds this reference is gone.
+            let foreign: &'static mut BytesMut = unsafe { &mut *foreign };
             *lent = LentBuffer::new(foreign, lent.granted()).unwrap();
             lent.buffer().put_slice(b"abc");
             Ok("swapped")
         });
+        // SAFETY: from `Box::into_raw` above; the outcome borrows nothing.
+        drop(unsafe { Box::from_raw(foreign) });
         assert_eq!(kind(outcome), Kind::NotKept("swapped"));
         assert_eq!(&sink[..], b"xy");
         // The sink is still usable.
@@ -316,12 +321,17 @@ mod vec {
 fn a_slice_is_not_advanced_by_a_fill_that_swaps_in_a_buffer_of_its_own() {
     let mut storage = [0; 6];
     let mut sink = &mut storage[..];
+    let foreign = Box::into_raw(vec![0; 8].into_boxed_slice());
     let outcome = lend(&mut sink, 3, |lent| {
-        let foreign: &'static mut [u8] = Box::leak(vec![0; 8].into_boxed_slice());
+        // SAFETY: the box is not touched until it is freed below, after the
+        // lent buffer that holds this reference is gone.
+        let foreign: &'static mut [u8] = unsafe { &mut *foreign };
         *lent = LentBuffer::new(foreign, lent.granted()).unwrap();
         lent.buffer().put_slice(b"abc");
         Ok("swapped")
     });
+    // SAFETY: from `Box::into_raw` above; the outcome borrows nothing.
+    drop(unsafe { Box::from_raw(foreign) });
     assert_eq!(kind(outcome), Kind::NotKept("swapped"));
     assert_eq!(sink.len(), 6);
     assert_eq!(put(&mut sink, b"z"), Kind::Kept(1, "put"));
