@@ -617,6 +617,20 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_without_messages_sets_its_table_capacity() {
+        let messages = workload::messages(0);
+        let input =
+            encoder_stream::Input::new(messages, 2, Pace::Unlimited, false, h3::WINDOW / 2, 4096);
+        for (_, runtime) in &runtimes(None) {
+            for lock in LOCK_KINDS {
+                for variant in encoder_stream::SENDS {
+                    encoder_stream::run_send(runtime, variant, lock, input.clone(), false);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn release_points_give_the_view_back() {
         let messages = workload::messages(1);
         let frames: usize = messages

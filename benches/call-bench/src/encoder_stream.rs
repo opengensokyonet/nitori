@@ -955,6 +955,12 @@ impl Check for InstructionCheck {
             self.received.iter().all(BytesMut::is_empty),
             "incomplete instruction"
         );
+        assert!(
+            self.tables
+                .iter()
+                .all(|table| table.capacity == table.maximum),
+            "a connection did not set its table's capacity"
+        );
         self.tables.iter().map(|table| table.checksum).sum()
     }
 }
@@ -1250,6 +1256,11 @@ async fn send<L: Lock<Value = SendStream>>(
                     .await
                     .unwrap();
             }
+            // A connection without messages has the capacity instruction left
+            // to write; any other has nothing, and this does not lock.
+            poll_fn(|cx| Pin::new(&mut sink).poll_flush(cx))
+                .await
+                .unwrap();
         }
     }
 }
