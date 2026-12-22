@@ -389,29 +389,40 @@ impl Integer {
 }
 
 /// How a string's bytes become its value.
-enum StringDecoder {
+enum Coding {
     Raw,
     Huffman(Huffman),
 }
+/// Decodes a string piece by piece, up to a limit.
+struct StringDecoder {
+    coding: Coding,
+    /// The longest value. One longer than the table's capacity could not be
+    /// inserted, and would grow without bound as its pieces arrive.
+    limit: usize,
+}
 impl StringDecoder {
-    fn new(first: u8, prefix: u8) -> Self {
-        if first & (1 << prefix) != 0 {
-            StringDecoder::Huffman(Huffman::default())
+    fn new(first: u8, prefix: u8, limit: usize) -> Self {
+        let coding = if first & (1 << prefix) != 0 {
+            Coding::Huffman(Huffman::default())
         } else {
-            StringDecoder::Raw
-        }
+            Coding::Raw
+        };
+        Self { coding, limit }
     }
     fn feed(&mut self, piece: &[u8], output: &mut Vec<u8>) -> io::Result<()> {
-        match self {
-            StringDecoder::Raw => output.extend_from_slice(piece),
-            StringDecoder::Huffman(huffman) => huffman.feed(piece, output).map_err(invalid)?,
+        match &mut self.coding {
+            Coding::Raw => output.extend_from_slice(piece),
+            Coding::Huffman(huffman) => huffman.feed(piece, output).map_err(invalid)?,
+        }
+        if output.len() > self.limit {
+            return Err(io::ErrorKind::InvalidData.into());
         }
         Ok(())
     }
     fn finish(self) -> io::Result<()> {
-        match self {
-            StringDecoder::Raw => Ok(()),
-            StringDecoder::Huffman(huffman) => huffman.finish().map_err(invalid),
+        match self.coding {
+            Coding::Raw => Ok(()),
+            Coding::Huffman(huffman) => huffman.finish().map_err(invalid),
         }
     }
 }
@@ -460,9 +471,10 @@ async fn plain_string_bytes<S: PollConsume + ?Sized>(
     first: u8,
     prefix: u8,
     output: &mut Vec<u8>,
+    limit: usize,
     strings: Strings,
 ) -> io::Result<()> {
-    let mut decoder = StringDecoder::new(first, prefix);
+    let mut decoder = StringDecoder::new(first, prefix, limit);
     let mut remaining = plain_integer(source, first, prefix).await?;
     while remaining > 0 {
         let count = match strings {
@@ -495,10 +507,11 @@ async fn plain_string<S: PollConsume + ?Sized>(
     source: &mut S,
     prefix: u8,
     output: &mut Vec<u8>,
+    limit: usize,
     strings: Strings,
 ) -> io::Result<()> {
     let first = plain_byte(source).await?.ok_or_else(eof)?;
-    plain_string_bytes(source, first, prefix, output, strings).await
+    plain_string_bytes(source, first, prefix, output, limit, strings).await
 }
 
 /// Read and apply one instruction; `false` at the end of the stream.
@@ -514,13 +527,13 @@ async fn plain_instruction<S: PollConsume + ?Sized>(
         Start::NameReference { is_static } => {
             let index = plain_integer(source, first, 6).await?;
             let mut entry = table.named(is_static, index)?;
-            plain_string(source, 7, &mut entry.value, strings).await?;
+            plain_string(source, 7, &mut entry.value, table.capacity, strings).await?;
             table.insert(entry)?;
         }
         Start::LiteralName => {
             let mut entry = table.entry();
-            plain_string_bytes(source, first, 5, &mut entry.name, strings).await?;
-            plain_string(source, 7, &mut entry.value, strings).await?;
+            plain_string_bytes(source, first, 5, &mut entry.name, table.capacity, strings).await?;
+            plain_string(source, 7, &mut entry.value, table.capacity, strings).await?;
             table.insert(entry)?;
         }
         Start::Capacity => {
@@ -571,9 +584,10 @@ async fn read_string_bytes(
     first: u8,
     prefix: u8,
     output: &mut Vec<u8>,
+    limit: usize,
     strings: Strings,
 ) -> io::Result<()> {
-    let mut decoder = StringDecoder::new(first, prefix);
+    let mut decoder = StringDecoder::new(first, prefix, limit);
     let mut remaining = read_integer(io, first, prefix).await?;
     while remaining > 0 {
         let count = match strings {
@@ -607,10 +621,11 @@ async fn read_string(
     io: &mut impl ReceiverAccess<Family: Consume + Take>,
     prefix: u8,
     output: &mut Vec<u8>,
+    limit: usize,
     strings: Strings,
 ) -> io::Result<()> {
     let first = read_byte(io).await?.ok_or_else(eof)?;
-    read_string_bytes(io, first, prefix, output, strings).await
+    read_string_bytes(io, first, prefix, output, limit, strings).await
 }
 
 #[call]
@@ -626,13 +641,13 @@ async fn read_instruction(
         Start::NameReference { is_static } => {
             let index = read_integer(io, first, 6).await?;
             let mut entry = table.named(is_static, index)?;
-            read_string(io, 7, &mut entry.value, strings).await?;
+            read_string(io, 7, &mut entry.value, table.capacity, strings).await?;
             table.insert(entry)?;
         }
         Start::LiteralName => {
             let mut entry = table.entry();
-            read_string_bytes(io, first, 5, &mut entry.name, strings).await?;
-            read_string(io, 7, &mut entry.value, strings).await?;
+            read_string_bytes(io, first, 5, &mut entry.name, table.capacity, strings).await?;
+            read_string(io, 7, &mut entry.value, table.capacity, strings).await?;
             table.insert(entry)?;
         }
         Start::Capacity => {
@@ -1406,6 +1421,19 @@ mod tests {
         ];
         let error = instruction_length(&larger).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn a_string_longer_than_the_table_is_refused_before_its_end() {
+        let mut coded = Vec::new();
+        encode_string(&[b'0'; 11], 7, 0x00, &mut coded);
+        for (first, bytes) in [(0x0b, &[b'0'; 11][..]), (coded[0], &coded[1..])] {
+            for (limit, fits) in [(11, true), (10, false)] {
+                let mut decoder = StringDecoder::new(first, 7, limit);
+                let fed = decoder.feed(bytes, &mut Vec::new());
+                assert_eq!(fed.is_ok(), fits, "{first:#x} {limit}");
+            }
+        }
     }
 
     #[test]
