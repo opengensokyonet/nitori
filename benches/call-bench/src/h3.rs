@@ -420,7 +420,10 @@ async fn receive<L: Lock<Value = RecvStream>>(
                         stream.consumed(taken);
                     }
                     if stream.closed {
-                        assert!(stream.buffer.is_empty(), "incomplete frame");
+                        assert!(
+                            stream.buffer.is_empty() && codec.is_between_frames(),
+                            "incomplete frame"
+                        );
                         ended = true;
                         return Poll::Ready(());
                     }
@@ -684,7 +687,8 @@ impl Check for FrameCheck {
     }
     fn finish(self) -> u64 {
         assert!(
-            self.received.iter().all(BytesMut::is_empty),
+            self.received.iter().all(BytesMut::is_empty)
+                && self.decoders.iter().all(FrameDecoder::is_between_frames),
             "incomplete frame"
         );
         self.processor.checksum

@@ -50,8 +50,20 @@ impl<P: Protocol> Decoder for FrameDecoder<P> {
         self.produced += item.is_some() as u64;
         Ok(item)
     }
+    fn decode_eof(&mut self, source: &mut BytesMut) -> io::Result<Option<Item>> {
+        let item = self.decode(source)?;
+        if item.is_none() && !(source.is_empty() && self.is_between_frames()) {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(item)
+    }
 }
 impl<P: Protocol> FrameDecoder<P> {
+    /// Whether no frame has begun that is still incomplete, apart from what
+    /// is in the buffer. The frame's header may have left the buffer already.
+    pub fn is_between_frames(&self) -> bool {
+        self.pending.is_none() && self.remaining == 0
+    }
     /// Decode every item that is ready.
     pub fn decode_ready(&mut self, source: &mut BytesMut, items: &mut Vec<Item>) {
         while let Some(item) = self.decode(source).unwrap() {
@@ -149,5 +161,33 @@ impl<P: Protocol> Encoder<Frame<'_>> for FrameEncoder<P> {
     fn encode(&mut self, frame: Frame<'_>, output: &mut BytesMut) -> io::Result<()> {
         frame.encode::<P>(&mut self.fields, output);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workload::Http3;
+
+    #[test]
+    fn a_frame_cut_off_at_the_end_is_an_error() {
+        // A DATA frame of one byte and one of two, a HEADERS frame of two,
+        // and a type without a length.
+        for cut in [&[0, 1][..], &[0, 2, 7], &[1, 2, 0], &[0]] {
+            let mut decoder = FrameDecoder::<Http3>::default();
+            let mut source = BytesMut::from(cut);
+            let error = loop {
+                match decoder.decode_eof(&mut source) {
+                    Ok(Some(_)) => {}
+                    Ok(None) => panic!("{cut:?} is not whole"),
+                    Err(error) => break error,
+                }
+            };
+            assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof, "{cut:?}");
+        }
+        let mut decoder = FrameDecoder::<Http3>::default();
+        let mut whole = BytesMut::from(&[0, 1, 7][..]);
+        assert!(decoder.decode_eof(&mut whole).unwrap().is_some());
+        assert!(decoder.decode_eof(&mut whole).unwrap().is_none());
     }
 }
