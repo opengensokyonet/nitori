@@ -88,7 +88,7 @@ impl<P: Protocol> FrameDecoder<P> {
                 }
                 length += needed;
             }
-            let header = P::parse_header(&source[..length]);
+            let header = P::parse_header(&source[..length])?;
             source.advance(length);
             match header.kind {
                 Kind::Headers if header.length > MAX_SECTION => {

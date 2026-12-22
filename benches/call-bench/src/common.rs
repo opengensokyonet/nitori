@@ -218,7 +218,7 @@ pub async fn plain_read_frame<P: Protocol, S: PollConsume + ?Sized>(
         }
         filled += count;
     }
-    let FrameHeader { kind, length } = P::parse_header(&header[..filled]);
+    let FrameHeader { kind, length } = P::parse_header(&header[..filled])?;
     let payload = stream::try_unfold((source, length), async |(source, remaining)| {
         if remaining == 0 {
             return Ok(None);

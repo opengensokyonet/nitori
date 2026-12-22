@@ -12,7 +12,7 @@ use crate::{
     fields::{FieldError, Fields, fields_checksum, hpack, qpack},
 };
 use bytes::BufMut;
-use std::{hint::black_box, sync::Arc};
+use std::{hint::black_box, io, sync::Arc};
 
 pub struct Message {
     pub fields: Vec<(String, String)>,
@@ -136,8 +136,9 @@ pub trait Protocol: Copy + Default + Send + Sync + 'static {
     /// How many more bytes the frame header beginning with `prefix` needs at
     /// least; 0 once it is complete.
     fn header_needed(prefix: &[u8]) -> usize;
-    /// Parse a complete frame header.
-    fn parse_header(header: &[u8]) -> FrameHeader;
+    /// Parse a complete frame header. A length that does not fit a `usize` is
+    /// an error.
+    fn parse_header(header: &[u8]) -> io::Result<FrameHeader>;
     fn write_header(header: FrameHeader, stream: u32, end_stream: bool, output: &mut impl BufMut);
     /// The frame header in the pieces that a writer writes one after
     /// another.
@@ -182,14 +183,14 @@ impl Protocol for Http2 {
     fn header_needed(prefix: &[u8]) -> usize {
         9 - prefix.len()
     }
-    fn parse_header(header: &[u8]) -> FrameHeader {
+    fn parse_header(header: &[u8]) -> io::Result<FrameHeader> {
         let length = u32::from_be_bytes([0, header[0], header[1], header[2]]) as usize;
         let kind = match header[3] {
             0x0 => Kind::Data,
             0x1 => Kind::Headers,
             other => panic!("unexpected HTTP/2 frame type {other}"),
         };
-        FrameHeader { kind, length }
+        Ok(FrameHeader { kind, length })
     }
     fn write_header(header: FrameHeader, stream: u32, end_stream: bool, output: &mut impl BufMut) {
         output.put_slice(&(header.length as u32).to_be_bytes()[1..]);
@@ -253,14 +254,15 @@ impl Protocol for Http3 {
         }
         type_length + varint_length(prefix[type_length]) - prefix.len()
     }
-    fn parse_header(header: &[u8]) -> FrameHeader {
+    fn parse_header(header: &[u8]) -> io::Result<FrameHeader> {
         let kind = match read_varint(header) {
             0x0 => Kind::Data,
             0x1 => Kind::Headers,
             other => panic!("unexpected HTTP/3 frame type {other}"),
         };
-        let length = read_varint(&header[varint_length(header[0])..]) as usize;
-        FrameHeader { kind, length }
+        let length = read_varint(&header[varint_length(header[0])..]);
+        let length = usize::try_from(length).map_err(|_| io::ErrorKind::InvalidData)?;
+        Ok(FrameHeader { kind, length })
     }
     fn write_header(header: FrameHeader, _: u32, _: bool, output: &mut impl BufMut) {
         write_varint(
@@ -471,8 +473,20 @@ mod tests {
                 assert!(Http3::header_needed(&bytes[..split]) > 0);
             }
             assert_eq!(Http3::header_needed(&bytes), 0);
-            let parsed = Http3::parse_header(&bytes);
+            let parsed = Http3::parse_header(&bytes).unwrap();
             assert_eq!((parsed.kind, parsed.length), (kind, length));
+        }
+    }
+
+    #[test]
+    fn an_http3_length_is_parsed_whole_or_refused() {
+        // DATA of 2^32 bytes.
+        let header = [0x00, 0xc0, 0, 0, 1, 0, 0, 0, 0];
+        assert_eq!(Http3::header_needed(&header), 0);
+        let parsed = Http3::parse_header(&header);
+        match usize::try_from(1u64 << 32) {
+            Ok(length) => assert_eq!(parsed.unwrap().length, length),
+            Err(_) => assert_eq!(parsed.unwrap_err().kind(), io::ErrorKind::InvalidData),
         }
     }
 

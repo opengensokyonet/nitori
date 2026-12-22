@@ -103,7 +103,7 @@ async fn read_frame_header<P: Protocol>(
         }
         filled += count;
     }
-    Ok(Some(P::parse_header(&header[..filled])))
+    P::parse_header(&header[..filled]).map(Some)
 }
 
 /// Read every frame and return the total checksum. The payload is taken out
