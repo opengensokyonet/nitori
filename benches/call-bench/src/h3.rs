@@ -8,7 +8,9 @@
 //! Receiving: the connection task delivers packets of up to [`PACKET`] bytes
 //! at the input's pace, taking the streams in turn, within each stream's flow
 //! control limit. A reader raises the limit once it has consumed the update
-//! threshold since the last raise, as a MAX_STREAM_DATA frame would.
+//! threshold since the last raise, as a MAX_STREAM_DATA frame would. A codec,
+//! which leaves an incomplete item in the buffer, also raises it when the
+//! connection task has delivered up to the limit.
 //!
 //! Sending: each stream may hold [`WINDOW`] bytes; the connection task takes
 //! up to [`PACKET`] bytes at a time from the streams that have some, in turn
@@ -177,9 +179,24 @@ impl ByteSource for RecvStream {
         self.consumed += count;
         self.unreported += count;
         if self.unreported >= self.update {
-            self.unreported = 0;
-            self.limit.store(self.consumed + WINDOW, Ordering::Release);
-            self.connection.wake();
+            self.raise_limit();
+        }
+    }
+}
+impl RecvStream {
+    fn raise_limit(&mut self) {
+        self.unreported = 0;
+        self.limit.store(self.consumed + WINDOW, Ordering::Release);
+        self.connection.wake();
+    }
+    /// Raise the limit before the update threshold if the connection task
+    /// has delivered all it may. A reader calls this when it leaves the
+    /// start of an item in the buffer: the bytes it consumed may be too few
+    /// for the threshold, and the rest of the item does not come otherwise.
+    pub fn raise_limit_if_reached(&mut self) {
+        // Only the reader stores the limit, with the stream locked.
+        if self.unreported > 0 && self.delivered == self.limit.load(Ordering::Relaxed) {
+            self.raise_limit();
         }
     }
 }
@@ -401,6 +418,7 @@ async fn receive<L: Lock<Value = RecvStream>>(
                         ended = true;
                         return Poll::Ready(());
                     }
+                    stream.raise_limit_if_reached();
                     // Ask for a wakeup before unlocking, so that the next
                     // acquisition waits for new bytes.
                     stream.reader = Some(cx.waker().clone());

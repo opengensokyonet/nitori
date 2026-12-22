@@ -1082,6 +1082,7 @@ async fn receive<L: Lock<Value = RecvStream>>(
                         ended = true;
                         return Poll::Ready(ready);
                     }
+                    stream.raise_limit_if_reached();
                     match ready {
                         Some(ready) => Poll::Ready(Some(ready)),
                         None => Poll::Pending,

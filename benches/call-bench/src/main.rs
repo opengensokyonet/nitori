@@ -52,8 +52,9 @@
 //! - `trickle`: yield to the scheduler after each segment or packet received,
 //!   so readers wait for nearly every one;
 //! - `update=N` (`h3-*`, `qpack-encoder-*`): bytes a reader consumes before
-//!   it raises its stream's flow control limit, and the most room a waiting
-//!   writer asks for; default 32768, half the window;
+//!   it raises its stream's flow control limit (a codec raises it earlier
+//!   when it would stall), and the most room a waiting writer asks for;
+//!   default 32768, half the window;
 //! - `contention[=N]` (`h2-read`): a control task locks the shared reader
 //!   once for every N bytes fed, default 32768; report how long it waited;
 //! - `capacity=N` (`qpack-encoder-*`): the dynamic table capacity, default
@@ -582,6 +583,33 @@ mod tests {
                         for variant in h2::SHARED_READS.into_iter().filter(|v| v.supports(lock)) {
                             h2::run_shared_read(runtime, variant, lock, input.clone(), None, false);
                         }
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn the_largest_update_threshold_stalls_no_reader() {
+        ends(|| {
+            let messages = workload::messages(2);
+            let update = h3::WINDOW - 1;
+            let (pace, work) = (Pace::Unlimited, Work::CHECK);
+            let frames = h3::Input::new(messages.clone(), 1, 4096, pace, false, update, work);
+            let instructions = encoder_stream::Input::new(messages, 1, pace, false, update, 4096);
+            for (_, runtime) in &runtimes(None) {
+                for lock in LOCK_KINDS {
+                    for variant in h3::RECVS {
+                        h3::run_recv(runtime, variant, lock, frames.clone(), false);
+                    }
+                    for variant in encoder_stream::RECVS {
+                        encoder_stream::run_recv(
+                            runtime,
+                            variant,
+                            lock,
+                            instructions.clone(),
+                            false,
+                        );
                     }
                 }
             }
