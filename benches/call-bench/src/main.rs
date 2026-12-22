@@ -332,15 +332,21 @@ fn main() {
             .find_map(|argument| argument.strip_prefix(&format!("{name}=")))
             .map_or(default, |value| value.parse().expect("a number"))
     };
+    // Counts and sizes that divide something.
+    let positive = |name: &str, default: usize| {
+        let value = value(name, default);
+        assert!(value > 0, "{name} must be at least 1");
+        value
+    };
     let scenario = arguments.first().map(String::as_str).unwrap_or("h3-recv");
     let trickle = has("trickle");
     let holds = has("holds");
     let only = arguments
         .iter()
         .find_map(|argument| argument.strip_prefix("runtimes="));
-    let streams = value("streams", 8);
-    let chunk = value("chunk", 16 * 1024);
-    let passes = value("passes", if trickle { 2 } else { 8 });
+    let streams = positive("streams", 8);
+    let chunk = positive("chunk", 16 * 1024);
+    let passes = positive("passes", if trickle { 2 } else { 8 });
     let update = value("update", h3::WINDOW / 2);
     let capacity = value("capacity", 4096);
     let work = Work {
@@ -351,7 +357,7 @@ fn main() {
         rate => Pace::Rate(rate as u64 * 1_000_000),
     };
     let contention = (has("contention") || arguments.iter().any(|a| a.starts_with("contention=")))
-        .then(|| value("contention", 32 * 1024));
+        .then(|| positive("contention", 32 * 1024));
     let messages = workload::messages(passes);
     if scenario == "mechanism" {
         let runtime = tokio::runtime::Builder::new_current_thread()
