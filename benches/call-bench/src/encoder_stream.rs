@@ -1459,13 +1459,29 @@ mod tests {
         let mut table = Table::new(4096);
         apply(bytes, &mut table).unwrap();
         assert_eq!(table.checksum, instructions.checksum);
-        // Every split point leaves an incomplete instruction undecided.
+    }
+
+    #[test]
+    fn instructions_split_anywhere_decode_once_the_rest_arrives() {
+        let bytes = encode(workload::messages(1).iter(), 4096).bytes;
+        // Whole instructions, at least 2000 bytes of them.
+        let mut end = 0;
+        while end < 2000 {
+            end += instruction_length(&bytes[end..]).unwrap().unwrap();
+        }
         let mut decoder = InstructionDecoder;
-        for split in 1..64 {
+        for split in 1..end {
             let mut source = BytesMut::from(&bytes[..split]);
-            let ready = decoder.decode(&mut source).unwrap().unwrap_or_default();
-            assert_eq!(ready.len() + source.len(), split);
+            let mut decoded = decoder.decode(&mut source).unwrap().unwrap_or_default();
+            assert_eq!(decoded.len() + source.len(), split);
+            // An incomplete instruction stays undecided.
             assert_eq!(instruction_length(&source).unwrap(), None);
+            source.extend_from_slice(&bytes[split..end]);
+            if let Some(rest) = decoder.decode(&mut source).unwrap() {
+                decoded.extend_from_slice(&rest);
+            }
+            assert_eq!(decoded, bytes[..end], "{split}");
+            assert!(source.is_empty(), "{split}");
         }
     }
 }

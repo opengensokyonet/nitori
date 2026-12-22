@@ -619,6 +619,11 @@ mod tests {
             huffman_decode(&[0x00], &mut Vec::new()),
             Err(FieldError::Huffman)
         );
+        // EOS itself, thirty ones, is not a symbol.
+        assert_eq!(
+            huffman_decode(&[0xff; 4], &mut Vec::new()),
+            Err(FieldError::Huffman)
+        );
         // Eight bits of padding are too many.
         assert_eq!(
             huffman_decode(&[0xff], &mut Vec::new()),
