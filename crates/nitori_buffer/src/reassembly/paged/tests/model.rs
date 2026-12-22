@@ -7,7 +7,7 @@ use alloc::{vec, vec::Vec};
 
 use bytes::{Buf, BufMut, BytesMut};
 
-use super::{TestOffset, off, read_end};
+use super::{TestOffset, contiguous_end, off, read_end};
 use crate::reassembly::ReassemblyBuffer;
 use crate::reassembly::paged::PagedReassemblyBuffer;
 
@@ -165,6 +165,10 @@ fn run<O: TestOffset, const S: usize>(base: u64, seed: u64, seen: &mut Seen) {
             }
         }
         assert_eq!(read_end(&buffer), base + model.read as u64);
+        assert_eq!(
+            contiguous_end(&buffer),
+            base + (model.read + model.run(SPAN + ROOM).len()) as u64
+        );
         assert_eq!(buffer.held_len(), model.held_len());
         // A page is kept only while it holds bytes to read, or is the page
         // at the read position.

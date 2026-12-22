@@ -89,6 +89,10 @@ fn read_end<O: TestOffset, const S: usize>(buffer: &PagedReassemblyBuffer<O, S>)
     buffer.read_end().into()
 }
 
+fn contiguous_end<O: TestOffset, const S: usize>(buffer: &PagedReassemblyBuffer<O, S>) -> u64 {
+    buffer.contiguous_end().into()
+}
+
 /// Everything `read_chunk` hands out below `limit`.
 fn read_all<O: TestOffset, const S: usize>(
     buffer: &mut PagedReassemblyBuffer<O, S>,
@@ -161,6 +165,7 @@ each_case!(
     mod contract_cases => contract;
     out_of_order_then_fill,
     readable_end_stops_at_the_first_gap,
+    the_contiguous_end_follows_writes_and_releases_but_not_reads,
     release_keeps_the_data_below,
     shorter_duplicate_does_not_replace_longer_data,
     overlapping_writes_store_only_uncovered_pieces,

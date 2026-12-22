@@ -274,6 +274,17 @@ fn page_start<const S: usize>(number: u64) -> u64 {
     number << S.trailing_zeros()
 }
 
+/// The read position or the contiguous end `value` of a buffer, as an offset.
+fn position<O: TryFrom<u64>>(value: u64) -> O {
+    match O::try_from(value) {
+        Ok(offset) => offset,
+        // invariant: both positions are at most the end of data that `write`
+        // found `O` can hold, and the offsets of `O` start at 0 without a
+        // gap.
+        Err(_) => unreachable!("a position of the buffer is not an offset"),
+    }
+}
+
 impl<O, const PAGE_SIZE: usize> ReassemblyBuffer<O> for PagedReassemblyBuffer<O, PAGE_SIZE>
 where
     O: Into<u64> + TryFrom<u64>,
@@ -301,13 +312,11 @@ where
     }
 
     fn read_end(&self) -> O {
-        match O::try_from(self.read_end) {
-            Ok(read_end) => read_end,
-            // invariant: the read position is at most the end of data that
-            // `write` found `O` can hold, or a `limit` given as an `O`, and
-            // the offsets of `O` start at 0 without a gap.
-            Err(_) => unreachable!("the read position is not an offset"),
-        }
+        position(self.read_end)
+    }
+
+    fn contiguous_end(&self) -> O {
+        position(self.contiguous_end)
     }
 
     fn read_chunk(&mut self, limit: O) -> Option<PageChunk> {

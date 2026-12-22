@@ -51,6 +51,10 @@ pub struct OffsetOverflowError;
 ///   [`read_end`](Self::read_end) has been handed out, and no byte at or
 ///   above it has. The read position starts at offset 0 and never moves
 ///   back.
+/// - **Contiguous end.** Every byte at an offset below
+///   [`contiguous_end`](Self::contiguous_end) has been handed out or is
+///   held, and the byte at it is not held. It is at or above `read_end`, and
+///   equals it when nothing can be handed out. Only a release moves it back.
 /// - **Reading.** [`read_chunk`](Self::read_chunk) and
 ///   [`read_into`](Self::read_into) hand out only data that is contiguous
 ///   from `read_end` and below the `limit` they are given, each byte at
@@ -65,7 +69,8 @@ pub struct OffsetOverflowError;
 /// - **Release.** [`release_from(end)`](Self::release_from) drops the held
 ///   data at and above `end`. Data below `end` can still be handed out. An
 ///   `end` below `read_end` counts as `read_end`. The dropped offsets hold
-///   nothing afterwards, so data written there later is kept again.
+///   nothing afterwards, so data written there later is kept again, and
+///   `contiguous_end` is at most `end` until then.
 /// - **Offsets.** [`write`](Self::write) fails with [`OffsetOverflowError`]
 ///   when the end of the data, `offset + data.len()`, is not an offset `O`
 ///   can hold, and then writes nothing. No other input makes an
@@ -93,6 +98,10 @@ pub trait ReassemblyBuffer<O> {
     /// How far data has been handed out: every byte below this offset has
     /// been, none at or above it.
     fn read_end(&self) -> O;
+
+    /// How far data has arrived without a gap: every byte below this offset
+    /// has been handed out or is held, and the byte at it is not held.
+    fn contiguous_end(&self) -> O;
 
     /// Hands out the next contiguous block below the offset `limit`, if
     /// data is held at [`read_end`](Self::read_end).

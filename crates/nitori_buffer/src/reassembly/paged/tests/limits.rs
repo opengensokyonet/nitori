@@ -6,7 +6,7 @@ use alloc::{string::ToString, vec::Vec};
 
 use bytes::{BufMut, BytesMut};
 
-use super::{TestOffset, data, off, put, read_all, read_end};
+use super::{TestOffset, contiguous_end, data, off, put, read_all, read_end};
 use crate::reassembly::ReassemblyBuffer;
 use crate::reassembly::paged::PagedReassemblyBuffer;
 
@@ -57,6 +57,7 @@ pub(super) fn data_below_the_largest_offset_reads_back<O: TestOffset, const S: u
     put(&mut buffer, base + 150, 150);
     assert!(buffer.read_chunk(off(max)).is_none());
     put(&mut buffer, base, 157);
+    assert_eq!(contiguous_end(&buffer), max);
     let mut out = Vec::new();
     for limit in [base + 1, base + 17, base + 100, max] {
         out.extend(read_all(&mut buffer, limit));

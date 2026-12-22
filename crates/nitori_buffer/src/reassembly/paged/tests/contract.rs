@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use bytes::{Buf, BufMut, BytesMut};
 
-use super::{TestOffset, data, off, put, read_all, read_end};
+use super::{TestOffset, contiguous_end, data, off, put, read_all, read_end};
 use crate::reassembly::ReassemblyBuffer;
 use crate::reassembly::paged::PagedReassemblyBuffer;
 
@@ -32,6 +32,36 @@ pub(super) fn readable_end_stops_at_the_first_gap<O: TestOffset, const S: usize>
     assert_eq!(read_all(&mut buffer, 1 << 40), data(0, 256));
     assert_eq!(read_end(&buffer), 256);
     assert_eq!(buffer.held_len(), 256);
+}
+
+/// The contiguous end moves over a gap once it is filled, stays while the
+/// data below it is read, and moves back only when that data is released.
+pub(super) fn the_contiguous_end_follows_writes_and_releases_but_not_reads<
+    O: TestOffset,
+    const S: usize,
+>() {
+    let mut buffer = PagedReassemblyBuffer::<O, S>::new();
+    assert_eq!(contiguous_end(&buffer), 0);
+    put(&mut buffer, 100, 100);
+    assert_eq!(contiguous_end(&buffer), 0);
+    put(&mut buffer, 0, 40);
+    assert_eq!(contiguous_end(&buffer), 40);
+    put(&mut buffer, 40, 60);
+    assert_eq!(contiguous_end(&buffer), 200);
+
+    assert_eq!(read_all(&mut buffer, 70), data(0, 70));
+    assert_eq!(contiguous_end(&buffer), 200);
+    buffer.release_from(off(300));
+    assert_eq!(contiguous_end(&buffer), 200);
+    buffer.release_from(off(120));
+    assert_eq!(contiguous_end(&buffer), 120);
+    // A release below the read position goes no lower than it.
+    buffer.release_from(off(10));
+    assert_eq!(contiguous_end(&buffer), 70);
+    put(&mut buffer, 70, 30);
+    assert_eq!(contiguous_end(&buffer), 100);
+    assert_eq!(read_all(&mut buffer, 1 << 40), data(70, 30));
+    assert_eq!(contiguous_end(&buffer), 100);
 }
 
 /// Releasing the tail leaves the data below it to read.
