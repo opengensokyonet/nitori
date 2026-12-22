@@ -71,9 +71,12 @@ pub fn decode_integer(input: &[u8], position: &mut usize, prefix: u8) -> Result<
 
 // Huffman (RFC 7541 Section 5.2 and Appendix B).
 
+/// The length of `bytes` once Huffman-coded; `usize::MAX` if it does not fit a
+/// `usize`, which is never shorter than `bytes`.
 pub fn huffman_length(bytes: &[u8]) -> usize {
-    let bits: usize = bytes.iter().map(|&b| HUFFMAN[b as usize].1 as usize).sum();
-    bits.div_ceil(8)
+    // On a 32-bit target the bits of a long string do not fit a `usize`.
+    let bits: u64 = bytes.iter().map(|&b| HUFFMAN[b as usize].1 as u64).sum();
+    usize::try_from(bits.div_ceil(8)).unwrap_or(usize::MAX)
 }
 
 fn huffman_encode(bytes: &[u8], output: &mut Vec<u8>) {
