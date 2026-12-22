@@ -36,7 +36,7 @@ use crate::{
         encode_string, huffman_length, qpack,
     },
     h3::{
-        Check, RecvStream, SendStream, StreamWriter, check_update, close, deliver, drain,
+        Check, RecvStream, SendStream, StreamWriter, WINDOW, check_update, close, deliver, drain,
         per_stream, recv_conn, send_conn,
     },
     workload::Message,
@@ -665,7 +665,8 @@ pub async fn read_instructions(
 // them after unlocking.
 
 /// The length of the instruction at the start of `bytes`, or `None` if it is
-/// incomplete.
+/// incomplete. One longer than a stream buffer, where a receiver decodes it,
+/// is an error.
 fn instruction_length(bytes: &[u8]) -> io::Result<Option<usize>> {
     /// Skip a prefix integer, returning its value.
     fn integer(bytes: &[u8], position: &mut usize, prefix: u8) -> io::Result<Option<usize>> {
@@ -691,6 +692,11 @@ fn instruction_length(bytes: &[u8]) -> io::Result<Option<usize>> {
         let Some(length) = integer(bytes, position, prefix)? else {
             return Ok(None);
         };
+        // A receiver never gets a longer instruction whole, and its end may
+        // not even be a position.
+        if length > WINDOW.saturating_sub(*position) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
         *position += length;
         Ok((*position <= bytes.len()).then_some(()))
     }
@@ -1340,7 +1346,7 @@ mod tests {
     #[test]
     #[should_panic = "the update threshold must be within the window"]
     fn an_update_threshold_beyond_the_window_is_refused() {
-        let update = crate::h3::WINDOW + 1;
+        let update = WINDOW + 1;
         Input::new(
             workload::messages(0),
             1,
@@ -1349,6 +1355,23 @@ mod tests {
             update,
             4096,
         );
+    }
+
+    #[test]
+    fn an_instruction_longer_than_the_stream_buffer_is_refused() {
+        // Insert with Name Reference and a value of 2^32 - 7 bytes, whose
+        // end after the first seven is 2^32.
+        let bytes = [0xc0, 0x7f, 0xfa, 0xfe, 0xff, 0xff, 0x0f];
+        let error = instruction_length(&bytes).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        // The longest value that fits, after an index and a length of four
+        // bytes, and one byte more.
+        for (length, fits) in [(WINDOW - 5, true), (WINDOW - 4, false)] {
+            let mut bytes = vec![0xc0];
+            encode_integer(length, 7, 0x00, &mut bytes);
+            assert_eq!(bytes.len(), 5);
+            assert_eq!(instruction_length(&bytes).is_ok(), fits, "{length}");
+        }
     }
 
     #[test]

@@ -265,10 +265,9 @@ pub fn decode_string(
 ) -> Result<(), FieldError> {
     let huffman = *input.get(*position).ok_or(FieldError::Truncated)? & (1 << prefix) != 0;
     let length = decode_integer(input, position, prefix)?;
-    let bytes = input
-        .get(*position..*position + length)
-        .ok_or(FieldError::Truncated)?;
-    *position += length;
+    let end = position.checked_add(length).ok_or(FieldError::Truncated)?;
+    let bytes = input.get(*position..end).ok_or(FieldError::Truncated)?;
+    *position = end;
     if huffman {
         huffman_decode(bytes, output)
     } else {
