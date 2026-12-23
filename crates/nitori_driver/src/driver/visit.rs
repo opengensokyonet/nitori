@@ -2,6 +2,7 @@
 //! poll one of its calls, wake one of its components, end it.
 use core::task;
 
+use super::table::KindEntry;
 use crate::{
     call::{
         __pack::{CallList, CompList, KindDesc, KindOps, KindVisit, SlotPoll, TableOf},
@@ -70,14 +71,30 @@ impl<Q: Composition> KindVisit<Q> for KeyRouteOf {
     }
 }
 
-/// Drop the calls of the node `number`.
-pub(super) struct DropCalls {
+/// Take the node `number`, whose components ended, out of the tree and
+/// keep it with its calls among the ended nodes of its kind.
+pub(super) struct TakeOut<'a, Q: Composition> {
+    pub(super) root: &'a mut RootNode<Q>,
     pub(super) number: u32,
 }
-impl<Q: Composition> KindVisit<Q> for DropCalls {
+impl<Q: Composition> KindVisit<Q> for TakeOut<'_, Q> {
     type Out = ();
     fn visit<D: KindDesc<Q>, O: KindOps<Q, D>>(self, table: &mut TableOf<Q, D, O>) {
-        drop(table.nodes.remove(&self.number));
+        let Some(KindEntry { fk, calls }) = table.nodes.remove(&self.number) else {
+            return;
+        };
+        // The root stays: it is the driver's, and goes with it.
+        let data = O::remove(self.root, &fk);
+        table.keep_ended(calls, data);
+    }
+}
+
+/// Drop the node that ended first of those its kind keeps.
+pub(super) struct DropEnded;
+impl<Q: Composition> KindVisit<Q> for DropEnded {
+    type Out = ();
+    fn visit<D: KindDesc<Q>, O: KindOps<Q, D>>(self, table: &mut TableOf<Q, D, O>) {
+        table.drop_ended();
     }
 }
 
@@ -105,13 +122,15 @@ impl<Q: Composition> KindVisit<Q> for EndNode<'_, Q> {
             Ending::Above => EndCause::Above,
             Ending::Dropped => EndCause::Dropped,
         };
-        // The node is in the tree: its reaction runs before its calls
-        // are dropped and its components end.
+        // The node is in the tree: its reaction runs before its
+        // components end.
         let _ = O::ending(self.root, &fk, self.cx);
-        drop(table.nodes.remove(&self.number));
         <O::Comps as CompList<Q, D, D::Comps>>::end_all(self.root, &fk, self.cx, cause);
-        // The root stays: it is the driver's, and goes with it.
-        let _ = O::remove(self.root, &fk);
+        let taken = TakeOut {
+            root: self.root,
+            number: self.number,
+        };
+        taken.visit::<D, O>(table);
         (self.ending == Ending::Above).then(|| O::key_route(&fk))
     }
 }

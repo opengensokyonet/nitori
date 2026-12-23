@@ -398,8 +398,9 @@ where
         ident.number = number;
         Self::insert_reserved(root, at, data, ident).map(|parent| (ident, parent))
     }
-    fn remove(root: &mut RootNode<Q>, at: &FkOf<Q, K>) -> bool {
-        <(RootOf<Q>, RouteOf<Q, K>) as FkPlace<PartsOf<Q>, FkOf<Q, K>>>::remove(root, at).is_some()
+    fn remove(root: &mut RootNode<Q>, at: &FkOf<Q, K>) -> Option<<K as KindFor<PartsOf<Q>>>::Data> {
+        <(RootOf<Q>, RouteOf<Q, K>) as FkPlace<PartsOf<Q>, FkOf<Q, K>>>::remove(root, at)
+            .map(|node| node.data)
     }
     fn build(
         root: &mut RootNode<Q>,

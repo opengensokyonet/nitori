@@ -1,22 +1,52 @@
 //! What the driver keeps of the nodes of one kind: each node's full key
-//! and its calls, by node number.
-use alloc::{collections::BTreeMap, vec::Vec};
+//! and its calls, by node number; and the nodes that ended, until they
+//! are dropped.
+use alloc::{
+    collections::{BTreeMap, VecDeque},
+    vec::Vec,
+};
 
 /// The nodes of one kind as the driver keeps them, by node number: their
-/// full keys `F` and their calls `S`.
-pub struct KindTable<F, S> {
+/// full keys `F` and their calls `S`; and those that ended, with their
+/// calls and the parts' shares `D`.
+pub struct KindTable<F, S, D> {
     pub(crate) nodes: IndexedEntries<KindEntry<F, S>>,
+    /// The nodes that ended and are not dropped yet, in the order they
+    /// ended.
+    ended: VecDeque<EndedNode<S, D>>,
 }
-impl<F: Clone, S> KindTable<F, S> {
+impl<F, S, D> KindTable<F, S, D> {
+    /// Keep a node that ended until it is dropped: its calls, and its
+    /// shares unless the tree still has them, as it has the root's.
+    pub(crate) fn keep_ended(&mut self, calls: S, data: Option<D>) {
+        self.ended.push_back(EndedNode {
+            _calls: calls,
+            _data: data,
+        });
+    }
+    /// Drop the node that ended first of those kept.
+    pub(crate) fn drop_ended(&mut self) {
+        drop(self.ended.pop_front());
+    }
+    /// The nodes that ended, moved into a table of their own.
+    pub(crate) fn take_ended(&mut self) -> Self {
+        Self {
+            nodes: IndexedEntries::new(),
+            ended: core::mem::take(&mut self.ended),
+        }
+    }
+}
+impl<F: Clone, S, D> KindTable<F, S, D> {
     /// The full key of the node under `number`, if this kind keeps it.
     pub(crate) fn clone_key(&self, number: u32) -> Option<F> {
         Some(self.nodes.get(&number)?.fk.clone())
     }
 }
-impl<F, S> Default for KindTable<F, S> {
+impl<F, S, D> Default for KindTable<F, S, D> {
     fn default() -> Self {
         Self {
             nodes: IndexedEntries::new(),
+            ended: VecDeque::new(),
         }
     }
 }
@@ -26,6 +56,12 @@ impl<F, S> Default for KindTable<F, S> {
 pub struct KindEntry<F, S> {
     pub(crate) fk: F,
     pub(crate) calls: S,
+}
+
+/// A node that ended, kept only to be dropped: its calls go first.
+struct EndedNode<S, D> {
+    _calls: S,
+    _data: Option<D>,
 }
 
 /// Numeric node lookup uses one shared map instantiation. The entries and

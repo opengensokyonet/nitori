@@ -71,7 +71,7 @@ impl<Q: Composition> Driver<Q> {
     ///
     /// The closure can borrow fields of the node and its ancestors together.
     /// Requests and wakes are applied after it returns. The driver wakes its
-    /// outer waker if the operation ends the root or leaves work ready.
+    /// outer waker if the operation ends a node or leaves work ready.
     ///
     /// Returns `Ok(None)` when there is no live node at `at`, or
     /// [`OperateError::Ended`] when the root has ended.
@@ -81,7 +81,10 @@ impl<Q: Composition> Driver<Q> {
     ///
     /// A panic in the closure or in the work it starts unwinds through this
     /// entry, wakes the outer waker registered on the last poll, and leaves
-    /// the driver unable to run further operations.
+    /// the driver unable to run further operations. So does one in dropping
+    /// what ended in the entry before and was not
+    /// [taken](Driver::take_ended), which comes before the closure and also
+    /// when no node is at `at`.
     pub fn operate<K: NodeKind, O>(
         &mut self,
         at: &KeyAddress<RootOf<Q>, K>,
@@ -104,12 +107,9 @@ impl<Q: Composition> Driver<Q> {
         at: &KeyAddress<RootOf<Q>, K>,
         f: impl FnOnce(&mut Core<Q>) -> O,
     ) -> Result<Option<O>, OperateError> {
-        if matches!(self.phase, Phase::Ended) {
-            return Err(OperateError::Ended);
-        }
         if self.enter().is_none() {
             return Err(match self.phase {
-                Phase::Ended => OperateError::Ended,
+                Phase::Ended(_) => OperateError::Ended,
                 Phase::Live(_) | Phase::Panicked => OperateError::Panicked,
             });
         }
@@ -117,6 +117,7 @@ impl<Q: Composition> Driver<Q> {
             driver: self,
             armed: true,
         };
+        entry.driver.drop_untaken();
         let Phase::Live(core) = &mut entry.driver.phase else {
             unreachable!("enter succeeded on a live driver");
         };
@@ -124,9 +125,9 @@ impl<Q: Composition> Driver<Q> {
             resolve_ident(&core.root, at.route()).filter(|&ident| core.nodes.has_ident(ident));
         let out = found.map(|_| f(core));
         core.after_lend();
-        let outer = if core.root_ended {
-            core.outer.take()
-        } else if !core.ready.is_empty() {
+        // A poll follows an operation that ended a node: a drop may be what
+        // wakes another call, and it drops what nobody takes.
+        let outer = if core.root_ended || core.tables.has_ended() || !core.ready.is_empty() {
             core.outer.clone()
         } else {
             None

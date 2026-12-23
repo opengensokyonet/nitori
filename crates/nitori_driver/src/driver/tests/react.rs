@@ -513,9 +513,9 @@ fn a_node_added_fires_started_once() {
 }
 
 /// A subtree ends from the nodes below. At each node the reactions run
-/// before its calls are dropped and its components end.
+/// before its components end; its calls are dropped with what ended.
 #[test]
-fn a_subtree_ends_children_first_each_ending_then_call_then_end() {
+fn a_subtree_ends_children_first_each_ending_then_end_then_call_dropped() {
     let mut d = watched();
     ask(
         &mut d,
@@ -539,11 +539,12 @@ fn a_subtree_ends_children_first_each_ending_then_call_then_end() {
             "end twig 11 Above",
             "ending leaf 1",
             "ending leaf here 1",
-            "drop call 1",
             "end 1 Reason(7)",
             "top End(1, 8)",
         ]
     );
+    drop(d.take_ended());
+    assert_eq!(notes(), ["drop call 1"]);
     let leaf = KeyAddress::<Top, Top>::child::<Leaf, _>(1);
     assert_eq!(d.operate(&leaf, |_| ()), Ok(None));
 }
@@ -636,7 +637,8 @@ fn an_ending_loan_gives_each_reaction_an_owned_clone_of_the_key() {
     assert_eq!(Rc::strong_count(&id), 3);
 }
 
-/// a: `replace` ends the node, then adds the new one: both fire.
+/// a: `replace` ends the node, then adds the new one: both fire. The old
+/// node is dropped with what ended, after the new one was built.
 #[test]
 fn replace_fires_ending_and_started() {
     let mut d = watched();
@@ -651,12 +653,13 @@ fn replace_fires_ending_and_started() {
             "top Replace(1, [], 5, Low)",
             "ending leaf 1",
             "ending leaf here 1",
-            "drop call 1",
             "end 1 Reason(5)",
             "started leaf 1",
             "top: Ok(())",
         ]
     );
+    drop(d.take_ended());
+    assert_eq!(notes(), ["drop call 1"]);
 }
 
 /// a: a move changes neither the node's start nor its end.

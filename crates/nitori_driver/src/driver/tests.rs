@@ -20,6 +20,7 @@ mod contributed;
 mod deep;
 mod defer;
 mod edit;
+mod ended;
 mod ending;
 mod fixture;
 mod grouped_build;
@@ -38,7 +39,7 @@ mod wakers;
 pub(crate) fn core<Q: Composition>(d: &mut Driver<Q>) -> &mut Core<Q> {
     match &mut d.phase {
         Phase::Live(core) => core,
-        Phase::Ended | Phase::Panicked => panic!("the driver is not live"),
+        Phase::Ended(_) | Phase::Panicked => panic!("the driver is not live"),
     }
 }
 

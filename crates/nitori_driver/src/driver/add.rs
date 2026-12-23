@@ -105,7 +105,7 @@ impl<Q: Composition> Core<Q> {
             D<Q>,
             <D<Q> as KindDesc<Q>>::Calls,
         >>::start_slots(&mut start);
-        <Q::Pack as PackList<Q, KindsOf<Q>>>::head_table(&mut self.tables)
+        <Q::Pack as PackList<Q, KindsOf<Q>>>::head_table(&mut self.tables.kinds)
             .nodes
             .insert(number, KindEntry { fk: List0, calls });
         self.wake_calls(number, count, p);
@@ -186,7 +186,7 @@ impl<Q: Composition> Core<Q> {
             p,
         );
         let calls = <Calls<Q, I> as CallList<Q, D<Q, I>, Cs<Q, I>>>::start_slots(&mut start);
-        ix_table::<Q, I>(&mut self.tables).nodes.insert(
+        ix_table::<Q, I>(&mut self.tables.kinds).nodes.insert(
             number,
             KindEntry {
                 fk: fk.clone(),

@@ -155,7 +155,7 @@ impl<Q: Composition> Core<Q> {
                     return;
                 };
                 let polled = <Q::Pack as PackList<Q, KindsOf<Q>>>::visit(
-                    tables,
+                    &mut tables.kinds,
                     kind,
                     PollCall {
                         responder,
@@ -178,7 +178,7 @@ impl<Q: Composition> Core<Q> {
                     root, cx, tables, ..
                 } = self;
                 <Q::Pack as PackList<Q, KindsOf<Q>>>::visit(
-                    tables,
+                    &mut tables.kinds,
                     kind,
                     WakeComponent {
                         root,
@@ -288,7 +288,7 @@ impl<Q: Composition> Core<Q> {
                 continue;
             };
             let route = <Q::Pack as PackList<Q, KindsOf<Q>>>::visit(
-                &mut self.tables,
+                &mut self.tables.kinds,
                 kind,
                 KeyRouteOf {
                     number: node.number,

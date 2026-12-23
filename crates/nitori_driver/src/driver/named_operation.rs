@@ -98,13 +98,16 @@ impl<Q: Composition + OperationSet> Driver<Q> {
     }
 
     /// Run a callback with the named operations. A panic that crosses the
-    /// callback stops the driver even outside an individual operation.
+    /// callback stops the driver even outside an individual operation. The
+    /// callback is one entry for [`take_ended`](Driver::take_ended).
     #[doc(hidden)]
     pub fn with_named_operations<R>(&mut self, f: impl FnOnce(Q::Operations<'_>) -> R) -> R {
         let mut entry = NamedEntry {
             driver: self,
             armed: true,
         };
+        entry.driver.drop_untaken();
+        entry.driver.in_named_entry = true;
         let result = f(entry.driver.operate_named());
         entry.armed = false;
         result
@@ -118,6 +121,7 @@ struct NamedEntry<'a, Q: Composition> {
 
 impl<Q: Composition> Drop for NamedEntry<'_, Q> {
     fn drop(&mut self) {
+        self.driver.in_named_entry = false;
         if self.armed
             && let Phase::Live(core) = &mut self.driver.phase
         {

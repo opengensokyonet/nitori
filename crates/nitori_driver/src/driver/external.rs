@@ -137,7 +137,8 @@ impl<Q: Composition> Driver<Q> {
     ///
     /// A panic in the closure or in the work it starts unwinds through this
     /// entry, wakes the outer waker registered on the last poll, and leaves
-    /// the driver unable to run further operations.
+    /// the driver unable to run further operations. So does one in dropping
+    /// what ended in the entry before, as in [`operate`](Driver::operate).
     ///
     /// Also panics when an [`At`](crate::need::At) locator's [`SelectAt`]
     /// selector does not return a live node carrying the target component

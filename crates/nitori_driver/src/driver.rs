@@ -35,10 +35,7 @@ use core::{
 use nitori_clock::MonotonicClock;
 
 use crate::{
-    call::{
-        __pack::PackList, ClockOf, Composition, ContextOf, KindsOf, PartsOf, PriorityOf, RootNode,
-        RootOf, context,
-    },
+    call::{ClockOf, Composition, ContextOf, PartsOf, PriorityOf, RootNode, RootOf, context},
     component::ArgsOf,
     structure::{KeyRoute, NodeKind},
 };
@@ -49,6 +46,7 @@ mod construction_plan;
 pub(crate) mod context;
 mod edit;
 mod end;
+mod ended;
 pub(crate) mod external;
 mod named_operation;
 mod nodes;
@@ -86,6 +84,7 @@ pub use edit::{
     ChildEditAt, ChildOps, ChildOpsList, ChildPos, FkAppend, FkStep, HandlerAt, NoChildEdit,
     NoChildOps, NthChildOps,
 };
+pub use ended::EndedNodes;
 pub use external::{
     AuthorizedCapability, AuthorizedNeed, ExternalAuthority, Lend, Lent, PublicNeed,
 };
@@ -205,6 +204,7 @@ pub use place::FkPlace;
 pub use table::{KindEntry, KindTable};
 pub(crate) use wake::NodeHead;
 
+use ended::NodeTables;
 use nodes::Nodes;
 use ready::{Item, ReadyQueue};
 use wake::{OuterCell, Shared};
@@ -226,8 +226,14 @@ pub(crate) type Tables<Q> = <Q as Composition>::Tables;
 /// registered by the last poll. If the panic is caught, the driver is ready
 /// on its next poll and further operations return [`OperateError::Panicked`].
 /// Dropping it ends nothing.
+///
+/// The nodes that end in an entry are dropped after it, with their
+/// components and calls: by the caller that takes them with
+/// [`take_ended`](Driver::take_ended), or as the next entry begins.
 pub struct Driver<Q: Composition> {
     phase: Phase<Q>,
+    /// A callback runs with the named operations: they are one entry.
+    in_named_entry: bool,
 }
 // The driver pins nothing of its own: every call is in a box of its own.
 impl<Q: Composition> Unpin for Driver<Q> {}
@@ -236,8 +242,9 @@ impl<Q: Composition> Unpin for Driver<Q> {}
 enum Phase<Q: Composition> {
     /// The tree is there.
     Live(alloc::boxed::Box<Core<Q>>),
-    /// The root ended, or the driver was dropped.
-    Ended,
+    /// The root ended, or the driver was dropped: what is left to drop,
+    /// until it is taken or the next entry begins.
+    Ended(Option<EndedNodes<Q>>),
     /// An entry unwound. The tree was dropped without ending it.
     Panicked,
 }
@@ -257,7 +264,7 @@ pub struct Core<Q: Composition> {
     pub(crate) clock: ClockOf<Q>,
     /// What every new node's components are built with.
     pub(crate) args: ArgsOf<PartsOf<Q>>,
-    pub(crate) tables: Tables<Q>,
+    pub(crate) tables: NodeTables<Q>,
     pub(crate) nodes: Nodes<PriorityOf<Q>>,
     pub(crate) ready: ReadyQueue<PriorityOf<Q>>,
     /// The priority inherited by edits in the current batch.
@@ -313,7 +320,7 @@ impl<Q: Composition> Driver<Q> {
             cx: context::<Q>(clock.clone(), now),
             clock,
             args,
-            tables: <Q::Pack as PackList<Q, KindsOf<Q>>>::tables(),
+            tables: NodeTables::new(),
             nodes: Nodes::new(),
             ready: ReadyQueue::new(),
             edit_priority: p,
@@ -333,6 +340,7 @@ impl<Q: Composition> Driver<Q> {
         core.after_lend();
         let mut driver = Self {
             phase: Phase::Live(core),
+            in_named_entry: false,
         };
         // The root may have ended in what its start put in: the driver is
         // done then.
@@ -342,8 +350,13 @@ impl<Q: Composition> Driver<Q> {
 
     /// The live core, for an entry: `None` once the driver is done, or
     /// when the last entry panicked, which the driver then records.
+    ///
+    /// An entry that gets the core drops what was not taken
+    /// ([`drop_untaken`](Self::drop_untaken)) once it is ready for a panic
+    /// there.
     fn enter(&mut self) -> Option<&mut Core<Q>> {
         let Phase::Live(core) = &mut self.phase else {
+            self.drop_untaken();
             return None;
         };
         if core.running {
@@ -367,7 +380,11 @@ impl<Q: Composition> Driver<Q> {
         core.running = false;
         if core.root_ended {
             core.shared.closed.store(true, SeqCst);
-            self.phase = Phase::Ended;
+            // Invariant: matched just above.
+            let Phase::Live(core) = core::mem::replace(&mut self.phase, Phase::Ended(None)) else {
+                unreachable!("the driver is live")
+            };
+            self.phase = Phase::Ended(Some(EndedNodes::tree(core)));
         }
     }
 }
@@ -393,19 +410,36 @@ impl<Q: Composition> Driver<Q> {
     /// A call also resumes to reclaim any unanswered exchange. These
     /// immediate resumptions must be finite and count as one scheduled
     /// item. The driver retains neither the responder nor the borrowed work.
+    ///
+    /// # Panics
+    ///
+    /// A panic in what the poll runs, or in dropping what ended in the entry
+    /// before and was not [taken](Driver::take_ended), unwinds through it
+    /// and stops the driver.
     pub fn poll_with(
         &mut self,
         cx: &mut Context<'_>,
         responder: &mut impl crate::call::Respond<Q>,
     ) -> Poll<()> {
-        let Some(core) = self.enter() else {
+        if self.enter().is_none() {
             return Poll::Ready(());
+        }
+        self.drop_untaken();
+        let Phase::Live(core) = &mut self.phase else {
+            unreachable!("enter succeeded on a live driver")
         };
         let polled = core.poll_round(cx.waker(), responder);
         self.leave();
         match self.phase {
-            Phase::Live(_) => polled,
-            Phase::Ended | Phase::Panicked => Poll::Ready(()),
+            Phase::Live(ref core) => {
+                // A drop may be what wakes another call: have a poll follow
+                // that drops what nobody takes.
+                if core.tables.has_ended() {
+                    cx.waker().wake_by_ref();
+                }
+                polled
+            }
+            Phase::Ended(_) | Phase::Panicked => Poll::Ready(()),
         }
     }
 }

@@ -46,7 +46,7 @@ pub trait KindDesc<Q: Composition> {
     /// root.
     type NewAt;
     /// The parts' shares in a node of it.
-    type Data;
+    type Data: 'static;
     /// The kinds of its calls, in the order they start.
     type Calls: List + ListRest;
     /// Its components, each a [`Comp`](super::Comp), in the order of the
@@ -187,6 +187,7 @@ kind_segment!(List7, List6, 7; A, B, C, D, E, F, G);
 pub type TableOf<Q, D, O> = KindTable<
     <D as KindDesc<Q>>::Fk,
     <<O as KindOps<Q, D>>::Calls as CallList<Q, D, <D as KindDesc<Q>>::Calls>>::Slots,
+    <D as KindDesc<Q>>::Data,
 >;
 
 /// Code that runs on one kind of the structure, whichever it is: what the
@@ -229,6 +230,8 @@ pub trait PackList<Q: Composition, L: KindList<Q>> {
     ) -> (<Self::Rows as PackRows<Q, L>>::Refs<'_>, &mut EmptyTable<Q>);
     /// Run `v` on the kind `kind`, counted from the first.
     fn visit<V: KindVisit<Q>>(tables: &mut Self::Tables, kind: usize, v: V) -> Option<V::Out>;
+    /// The ended nodes of every kind, moved into tables of their own.
+    fn take_ended(tables: &mut Self::Tables) -> Self::Tables;
 }
 
 pub(crate) mod kind_ops {
@@ -295,9 +298,10 @@ pub trait KindOps<Q: Composition, D: KindDesc<Q>>: kind_ops::Sealed<Q, D> {
         data: D::Data,
         number: u32,
     ) -> Result<(NodeIdent, NodeIdent), D::Data>;
-    /// Take the node at `at` out of the tree, with every node below it;
-    /// `false` when it is not there, or it is the root.
-    fn remove(root: &mut RootNode<Q>, at: &D::Fk) -> bool;
+    /// Take the node at `at` out of the tree, with every node below it,
+    /// and give the parts' shares in it; `None` when it is not there, or
+    /// it is the root.
+    fn remove(root: &mut RootNode<Q>, at: &D::Fk) -> Option<D::Data>;
     /// What an edit handle does on each child of the kind.
     type Children: ChildOpsList<Q, D::Fk, <D::Kind as NodeKind>::Children>;
     /// Hand `request` to the kind's handler, for the node `number` with
@@ -364,7 +368,7 @@ impl<Q: Composition> KindOps<Q, NoKind> for NoKindPos {
     fn insert(_: &mut RootNode<Q>, at: &!, _: (), _: u32) -> Result<(NodeIdent, NodeIdent), ()> {
         match *at {}
     }
-    fn remove(_: &mut RootNode<Q>, at: &!) -> bool {
+    fn remove(_: &mut RootNode<Q>, at: &!) -> Option<()> {
         match *at {}
     }
     type Children = List0;

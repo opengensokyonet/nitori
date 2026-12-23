@@ -128,8 +128,8 @@ where
 
 /// A node of the kind `K` is to end: the driver fires it at the node,
 /// with the reactions of `K` and of the kinds above it. The reactions
-/// run while the node is still in the tree, before its calls are dropped
-/// and its components end. Only the driver fires this point.
+/// run while the node is still in the tree, before its components end.
+/// Only the driver fires this point.
 #[derive(Numbered)]
 pub struct NodeEnding<K>(PhantomData<fn() -> K>);
 impl<K: NodeKind> Point for NodeEnding<K>

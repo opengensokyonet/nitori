@@ -442,7 +442,7 @@ enum Then {
     Guard,
 }
 
-/// Notes its drop: a call is dropped before its node's components end.
+/// Notes its drop: a call is dropped with the nodes that ended.
 struct Guard(u32);
 impl Drop for Guard {
     fn drop(&mut self) {

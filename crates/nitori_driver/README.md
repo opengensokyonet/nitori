@@ -45,8 +45,10 @@ and what each kind of node can be asked.
   end of the driver's step for each node it was recorded at (`Defer`),
   before the step's requests. The driver's `NodeStarted` and `NodeEnding`
   both collect reactions from the node's own kind and its ancestors.
-  When a node ends, its reactions run before its calls are dropped, its
-  components end and the node is removed.
+  When a node ends, its reactions run, then its components end and the
+  node is removed from the tree. Its components and calls are dropped
+  after the entry it ended in: by the caller that takes them
+  (`Driver::take_ended`), or as the next entry begins.
 - `call`: kinds of calls (`CallKind`, written with `nitori_call`'s
   `#[call]`). A call sets the priority its standard waker wakes it at
   and uses `settle` to wait for the requests it submitted.

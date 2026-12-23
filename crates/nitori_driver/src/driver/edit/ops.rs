@@ -247,7 +247,7 @@ where
     }
     #[allow(private_interfaces)]
     fn rekey_under(core: &mut Core<Q>, parent: &PF, number: u32) {
-        let Some(old) = ix_table::<Q, IC>(&mut core.tables)
+        let Some(old) = ix_table::<Q, IC>(&mut core.tables.kinds)
             .nodes
             .get(&number)
             .map(|e| S::key(&e.fk))
@@ -261,7 +261,10 @@ where
 /// Give the node `number` of the kind at `IC` the full key `fk`, and the
 /// nodes below it theirs.
 fn rekey<Q: Composition, IC: PackIndex>(core: &mut Core<Q>, number: u32, fk: IxFk<Q, IC>) {
-    if let Some(e) = ix_table::<Q, IC>(&mut core.tables).nodes.get_mut(&number) {
+    if let Some(e) = ix_table::<Q, IC>(&mut core.tables.kinds)
+        .nodes
+        .get_mut(&number)
+    {
         e.fk = fk.clone();
     }
     let children = core

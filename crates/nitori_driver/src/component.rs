@@ -368,9 +368,15 @@ pub trait Component<O: Part<L>, L: PartList<L>, K: NodeKind>: Sized + 'static {
     fn wake<P: Pos>(_view: View<'_, Self::Needs, P>) {}
     /// The node ends for `cause`, after every descendant has ended.
     /// Its [`NodeEnding`](crate::react::NodeEnding) reactions have run and
-    /// its calls have been dropped. The driver ends the node's components
+    /// its calls are not polled again. The driver ends the node's components
     /// in the composition's part order. Once they have all ended, it removes
-    /// the node, dropping its components.
+    /// the node from the tree.
+    ///
+    /// The components and the calls are dropped later: by the caller of
+    /// [`Driver::take_ended`](crate::driver::Driver::take_ended), or as the
+    /// next entry into the driver begins. What must not wait for that, such
+    /// as leaving a queue that others read, is done here. A component built
+    /// in place of this one is built before this one is dropped.
     fn end<P: Pos>(_view: View<'_, Self::Needs, P>, _cause: EndCause<'_, K::EndReason>) {}
 }
 

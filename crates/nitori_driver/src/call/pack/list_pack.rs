@@ -41,6 +41,8 @@ pub trait PackTables<Q: Composition, L: KindList<Q>>: PackRows<Q, L> {
     fn borrow(owned: &mut Self::Owned) -> Self::Refs<'_>;
     /// Run `v` on the kind `kind`, counted from the first.
     fn visit<V: KindVisit<Q>>(owned: &mut Self::Owned, kind: usize, v: V) -> Option<V::Out>;
+    /// The ended nodes of every table, moved into tables of their own.
+    fn take_ended(owned: &mut Self::Owned) -> Self::Owned;
     /// Takes the first queued request for the kind `kind`, counted from the
     /// first, as [`HandleRequests::handle_first`] does.
     #[allow(private_interfaces)]
@@ -62,6 +64,9 @@ impl<Q: Composition> PackTables<Q, List0> for List0 {
     }
     fn visit<V: KindVisit<Q>>(_: &mut List0, _: usize, _: V) -> Option<V::Out> {
         None
+    }
+    fn take_ended(_: &mut List0) -> List0 {
+        List0
     }
     #[allow(private_interfaces)]
     fn handle_first(
@@ -100,6 +105,9 @@ macro_rules! tables_segment {
                     $($index => Some(v.visit::<Desc<$kind>, $op>(&mut owned.$index)),)+
                     n => Ops::visit(&mut owned.$width, n - $width, v),
                 }
+            }
+            fn take_ended(owned: &mut Self::Owned) -> Self::Owned {
+                $shape($(owned.$index.take_ended(),)+ Ops::take_ended(&mut owned.$width))
             }
             #[allow(private_interfaces)]
             fn handle_first(
@@ -148,6 +156,12 @@ impl<Q: Composition, L: KindList<Q>, Rows: PackTables<Q, L>> PackList<Q, L> for 
     }
     fn visit<V: KindVisit<Q>>(tables: &mut Self::Tables, kind: usize, v: V) -> Option<V::Out> {
         Rows::visit(&mut tables.0, kind, v)
+    }
+    fn take_ended(tables: &mut Self::Tables) -> Self::Tables {
+        (
+            Rows::take_ended(&mut tables.0),
+            ::core::default::Default::default(),
+        )
     }
 }
 
@@ -203,7 +217,7 @@ pub fn handle_kind_request<Q, D, O>(
         return;
     };
     // The node is live and every live node has an entry in its kind table.
-    let fk = table(&mut core.tables)
+    let fk = table(&mut core.tables.kinds)
         .clone_key(ident.number)
         .expect("a live node has an entry in its kind table");
     O::handle(core, ident.number, fk, request.request);

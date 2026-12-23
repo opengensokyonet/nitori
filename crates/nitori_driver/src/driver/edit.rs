@@ -254,8 +254,10 @@ impl<'e, K: NodeKind, P: EditPos<K>> Edit<'e, K, P> {
     /// there, end its descendants first and then end it for `reason`.
     /// If the key is already vacant, this does nothing.
     /// For each ending node, the driver runs its
-    /// [`NodeEnding`](crate::react::NodeEnding) reactions, drops its calls,
-    /// ends its components, and then removes it from the tree.
+    /// [`NodeEnding`](crate::react::NodeEnding) reactions, ends its
+    /// components, and then removes it from the tree. Its components and
+    /// calls are dropped after the entry, see
+    /// [`Driver::take_ended`](crate::driver::Driver::take_ended).
     ///
     /// To check whether the child was present, call [`child`](Self::child)
     /// and check `is_some()` before ending it.
@@ -385,8 +387,10 @@ impl<'e, K: NodeKind, P: EditPos<K>> Edit<'e, K, P> {
     }
     /// End the node itself for `reason`, after ending every descendant.
     /// For each ending node, the driver runs its
-    /// [`NodeEnding`](crate::react::NodeEnding) reactions, drops its calls,
-    /// ends its components, and then removes it from the tree.
+    /// [`NodeEnding`](crate::react::NodeEnding) reactions, ends its
+    /// components, and then removes it from the tree. Its components and
+    /// calls are dropped after the entry, see
+    /// [`Driver::take_ended`](crate::driver::Driver::take_ended).
     pub fn end_self(self, reason: K::EndReason) {
         P::end_node(self.core, self.number, &self.fk, &reason);
     }

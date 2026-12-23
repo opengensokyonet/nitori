@@ -1,6 +1,7 @@
 //! Ending a subtree: the nodes below before the node above, each with
-//! `NodeEnding` fired, its calls dropped, its components ended and taken
-//! out of the tree; and the driver dropped.
+//! `NodeEnding` fired, its components ended and it taken out of the tree;
+//! and the driver dropped. A node that ended is kept with its calls until
+//! the caller takes it, or the next entry begins.
 use alloc::vec::Vec;
 
 #[cfg(test)]
@@ -8,11 +9,11 @@ use nitori_hetero::list::Lookup;
 
 use super::{
     Core,
-    visit::{DropCalls, EndNode, Ending},
+    visit::{EndNode, Ending, TakeOut},
 };
 use crate::{
     call::{
-        __pack::{CompList, HandleRequests, KindDesc, KindOps, PackIndex, PackList, RequestQueues},
+        __pack::{CompList, HandleRequests, KindDesc, KindOps, PackIndex, RequestQueues},
         Composition, KindsOf,
         pack_at::{IxDesc, IxEndReason, IxOps, ix_table},
         request_lists, take_wakes,
@@ -70,8 +71,7 @@ impl<Q: Composition> Core<Q> {
         let Self {
             root, cx, tables, ..
         } = self;
-        let ended = <Q::Pack as PackList<Q, KindsOf<Q>>>::visit(
-            tables,
+        let ended = tables.end_node(
             kind,
             EndNode {
                 root,
@@ -108,7 +108,7 @@ impl<Q: Composition> Core<Q> {
     /// `reason`: the nodes below it first, for [`EndCause::Above`], then
     /// the node itself, for [`EndCause::Reason`].
     pub(crate) fn end_at<I: PackIndex>(&mut self, number: u32, reason: &IxEndReason<Q, I>) {
-        let Some(fk) = ix_table::<Q, I>(&mut self.tables).clone_key(number) else {
+        let Some(fk) = ix_table::<Q, I>(&mut self.tables.kinds).clone_key(number) else {
             return;
         };
         self.end_with::<IxDesc<Q, I>, IxOps<Q, I>>(number, &fk, EndCause::Reason(reason));
@@ -132,14 +132,9 @@ impl<Q: Composition> Core<Q> {
         };
         // The node is in the tree: the reaction is fired there.
         let _ = O::ending(&mut self.root, fk, &mut self.cx);
-        let _ = <Q::Pack as PackList<Q, KindsOf<Q>>>::visit(
-            &mut self.tables,
-            kind,
-            DropCalls { number },
-        );
         <O::Comps as CompList<Q, D, D::Comps>>::end_all(&mut self.root, fk, &mut self.cx, cause);
-        // The root stays: it is the driver's, and goes with it.
-        let _ = O::remove(&mut self.root, fk);
+        let root = &mut self.root;
+        self.tables.end_node(kind, TakeOut { root, number });
         self.ended_routes.push(O::key_route(fk));
         self.forget(number);
     }
