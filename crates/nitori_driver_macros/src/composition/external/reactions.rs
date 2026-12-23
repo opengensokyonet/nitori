@@ -1,4 +1,5 @@
-//! Link each eligible reaction to the next one in registration order.
+//! Link each eligible reaction to the next one in registration order, or leave
+//! the types to find them when points are named through `$crate`.
 
 use std::collections::BTreeMap;
 
@@ -12,6 +13,24 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
     let q = &model.composition.target;
     let decl_trail = model.composition.impl_decl_trail();
     let where_clause = model.composition.where_clause();
+    if model.crate_points {
+        return model
+            .nodes
+            .iter()
+            .map(|node| {
+                let kind = &node.view.kind;
+                quote! {
+                    impl<#decl_trail __NitoriPoint: #DriverCrate::react::Point>
+                        __nitori_lending::ReactionsAt<
+                            __nitori_lending::Fact<(#kind, __NitoriPoint)>
+                        > for #q #where_clause
+                    {
+                        type First = __nitori_lending::Declared;
+                    }
+                }
+            })
+            .collect();
+    }
     let mut points = BTreeMap::new();
     for part in model.parts {
         for node in &model.nodes {

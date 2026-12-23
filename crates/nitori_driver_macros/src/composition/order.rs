@@ -24,7 +24,7 @@ pub(super) fn checks(model: &Model<'_>, runners: &FireRunners) -> TokenStream {
     );
     // A point may be reachable only through Driver::lend. Check conditional
     // registrations there too, even when no scoped firing asks for a runner.
-    let mut points = BTreeMap::<_, Vec<_>>::new();
+    let mut points = BTreeMap::new();
     let mut optional = BTreeMap::new();
     // The composition ignores what a part registers for a kind it lacks.
     for item in model.parts.iter().flat_map(|part| {
@@ -38,12 +38,7 @@ pub(super) fn checks(model: &Model<'_>, runners: &FireRunners) -> TokenStream {
             if item.guard.is_some() {
                 optional.insert(name.clone(), &item.point);
             }
-            // Any other spelling than `$crate`'s is one point.
-            let may_differ = spells_crate(&name);
-            let same = points.entry(name).or_default();
-            if same.is_empty() || may_differ {
-                same.push(&item.point);
-            }
+            points.insert(name, &item.point);
         }
     }
     let mut groups = Vec::new();
@@ -76,7 +71,10 @@ pub(super) fn checks(model: &Model<'_>, runners: &FireRunners) -> TokenStream {
                 }
             });
         let additional = optional.iter().filter_map(|(name, point)| {
-            if !model.checks_point(name) || runners.has_runner(index, name) {
+            if !model.composition.check_points
+                || spells_crate(name)
+                || runners.has_runner(index, name)
+            {
                 return None;
             }
             let reactions = model.reactions(index, point);
@@ -97,32 +95,16 @@ pub(super) fn checks(model: &Model<'_>, runners: &FireRunners) -> TokenStream {
             #(#lifecycle)*
         }});
     }
-    let distinct = fires.then(|| {
-        let firsts = points.values().map(|same| same[0]);
-        // The first point of each spelling is compared with the others above;
-        // the rest are compared with every point spelled differently.
-        let rest = points.iter().flat_map(|(name, same)| {
-            let others = points
-                .iter()
-                .filter(move |(other, _)| *other != name)
-                .flat_map(|(_, points)| points)
-                .collect::<Vec<_>>();
-            same[1..].iter().map(move |point| {
-                quote! {
-                    #DriverCrate::__private::distinct_from::<
-                        #point, #DriverCrate::nitori_hetero::List![#(#others),*]
-                    >();
-                }
-            })
-        });
+    // With `$crate` among the points every firing is compared by type instead.
+    let distinct = (fires && !model.crate_points).then(|| {
+        let points = points.values();
         quote! {
             #DriverCrate::__private::distinct_points::<
-                #DriverCrate::nitori_hetero::List![#(#firsts),*]
+                #DriverCrate::nitori_hetero::List![#(#points),*]
             >();
-            #(#rest)*
         }
     });
-    let guards = runners.guard_checks();
+    let guards = runners.type_checks();
     if groups.is_empty() && guards.is_empty() {
         return TokenStream::new();
     }

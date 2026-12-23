@@ -21,7 +21,9 @@ pub use authority::{AuthorizedCapability, AuthorizedNeed, ExternalAuthority, Pub
 
 pub use fields::{LocalField, VisibleField};
 pub use members::{Descendants, MemberCandidates, UniqueMember, lend_members};
-pub use short::{ChildPath, DirectChild, NoReaction, ReactionAt, ReactionIndex, ReactionsAt};
+pub use short::{
+    ChildPath, Declared, DirectChild, NoReaction, ReactionAt, ReactionIndex, ReactionsAt,
+};
 pub use tree::{
     BranchMatch, MemberPath, NodeAt, PathRow, PathSlots, RowSlots, Slot, SlotAt, member_store,
     member_store_ref,

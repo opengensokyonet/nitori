@@ -2,7 +2,7 @@
 
 use crate::composition::driver_crate::DriverCrate;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
@@ -14,7 +14,7 @@ use super::{
 };
 use crate::composition::{
     ReactsTo, answer,
-    declarations::spelling,
+    declarations::{spelling, spells_crate},
     list_value,
     needs::{NeedType, Needs, items, type_word},
     reaction::Guard,
@@ -377,8 +377,10 @@ pub(in crate::composition) struct FireRunners {
     runners: BTreeMap<(usize, String), FireRunner>,
     active: Vec<Active>,
     next_name: usize,
-    guard_checks: TokenStream,
+    type_checks: TokenStream,
     deferred: BTreeMap<(usize, String), DeferredRunner>,
+    /// The first point written with `$crate` in each spelling and kind.
+    crate_points: BTreeMap<(usize, String), TokenStream>,
 }
 
 impl FireRunners {
@@ -486,7 +488,7 @@ impl FireRunners {
             {
                 // Identical spellings from different part callbacks need
                 // not name the same choice. Have Rust verify the identity.
-                self.guard_checks.extend(quote! {
+                self.type_checks.extend(quote! {
                     let _: ::core::marker::PhantomData<#selector> =
                         ::core::marker::PhantomData::<#previous>;
                 });
@@ -496,8 +498,29 @@ impl FireRunners {
         true
     }
 
-    pub(in crate::composition) fn guard_checks(&self) -> &TokenStream {
-        &self.guard_checks
+    pub(in crate::composition) fn type_checks(&self) -> &TokenStream {
+        &self.type_checks
+    }
+
+    /// A runner serves every use spelled alike. Have Rust verify that uses
+    /// through `$crate` name the same point.
+    fn same_point(&mut self, key: &(usize, String), point: &Type) {
+        if !spells_crate(&key.1) {
+            return;
+        }
+        let point = quote!(#point);
+        match self.crate_points.entry(key.clone()) {
+            Entry::Vacant(first) => {
+                first.insert(point);
+            }
+            Entry::Occupied(first) => {
+                let first = first.get();
+                self.type_checks.extend(quote! {
+                    let _: ::core::marker::PhantomData<#first> =
+                        ::core::marker::PhantomData::<#point>;
+                });
+            }
+        }
     }
 
     fn reuse(&mut self, key: &(usize, String), firing: &[String]) -> Option<Ident> {
@@ -634,6 +657,7 @@ fn runner(
     let key = (origin, spelling);
     let cached = answers.fire_runners.borrow_mut().reuse(&key, firing);
     if let Some(name) = cached {
+        answers.fire_runners.borrow_mut().same_point(&key, point);
         return Ok(Some(name));
     }
     let reactions = model.reactions(origin, point);
@@ -648,6 +672,7 @@ fn runner(
     nested.push(key.1.clone());
     let name = {
         let mut runners = answers.fire_runners.borrow_mut();
+        runners.same_point(&key, point);
         let name = if let Some(runner) = runners.runners.get(&key) {
             runner.name.clone()
         } else {

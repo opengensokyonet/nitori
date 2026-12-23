@@ -474,6 +474,11 @@ struct Model<'a> {
     node_kind_spellings: Vec<String>,
     composition: &'a Composition,
     nodes: Vec<Node<'a>>,
+    /// Whether a part registers a reaction to a point named through `$crate`
+    /// ([`spells_crate`]). Spelling then does not identify the points, so each
+    /// firing is compared with the parts by type, and an external loan looks
+    /// its reactions up by type.
+    crate_points: bool,
 }
 impl<'a> Model<'a> {
     fn new(composition: &'a Composition, parts: &'a [Shares]) -> Result<Self> {
@@ -639,12 +644,19 @@ impl<'a> Model<'a> {
         }
         let part_spellings = composition.parts.iter().map(spelling).collect();
         let node_kind_spellings = nodes.iter().map(|node| spelling(&node.view.kind)).collect();
+        let crate_points = parts.iter().any(|part| {
+            nodes
+                .iter()
+                .flat_map(|node| at(&part.reactions, &node.view.kind))
+                .any(|item| spells_crate(&spelling(&item.point)))
+        });
         let model = Self {
             composition,
             part_spellings,
             node_kind_spellings,
             nodes,
             parts,
+            crate_points,
         };
         advanced::validate_locators(&model)?;
         Ok(model)
@@ -705,10 +717,9 @@ impl<'a> Model<'a> {
     }
 
     /// Whether to compare the reactions to the point spelled `point` with the
-    /// parts: comparing spellings does not tell apart points named through
-    /// `$crate` ([`spells_crate`]).
+    /// parts.
     fn checks_point(&self, point: &str) -> bool {
-        self.composition.check_points || spells_crate(point)
+        self.composition.check_points || self.crate_points || spells_crate(point)
     }
 
     fn reactions(&self, origin: usize, point: &Type) -> Vec<&'a ReactsTo> {

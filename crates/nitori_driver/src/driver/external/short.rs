@@ -6,11 +6,12 @@ use nitori_hetero::list::{FullList, List0, NonEmpty, for_list_shapes};
 
 use crate::{
     call::{Composition, PartsOf, RootMut, RootOf},
+    driver::operation_capability::VisibleReactions,
     need::{
         BranchList, BranchSource, EachChild, EmptyPos, Fire, Firing, Need, Pos, Scope, ScopeSource,
         Sequential, SequentialNeeds, View,
     },
-    react::{Immediate, Point, Reaction, ReactionPoint},
+    react::{Immediate, Point, Reaction, ReactionPoint, WithLendPoint, selection::Filter},
     structure::{Address, ChildRef, ChildStorage, KeyAddress, KeyRoute, KindFor, NodeKind},
 };
 
@@ -104,6 +105,55 @@ pub struct ReactionIndex<const I: usize>;
 
 /// The end of the eligible reaction registrations.
 pub struct NoReaction;
+
+/// The reactions the parts declare for a point, found by its type. The macros
+/// of different crates write their own points alike with `$crate`, so a
+/// composition that has such points cannot link the registrations by spelling.
+pub struct Declared;
+
+impl<Q, K, P> Run<Q, K, P> for Declared
+where
+    Q: VisibleReactions<K, WithLendPoint, Declarations: Filter<P, Out: RunAll<Q, K, P>>>,
+    K: NodeKind,
+    P: Point,
+{
+    fn run(loan: &mut Loan<'_, Q>, payload: P::Payload<'_>) {
+        <Q::Declarations as Filter<P>>::Out::run_all(loan, payload);
+    }
+}
+
+/// Runs the reactions of a list in order.
+pub trait RunAll<Q: Composition, K: NodeKind, P: Point> {
+    fn run_all(loan: &mut Loan<'_, Q>, payload: P::Payload<'_>);
+}
+
+macro_rules! run_all {
+    (empty $empty:path) => {
+        impl<Q: Composition, K: NodeKind, P: Point> RunAll<Q, K, P> for $empty {
+            fn run_all(_: &mut Loan<'_, Q>, _: P::Payload<'_>) {}
+        }
+    };
+    (segment $krate:ident::list::$shape:ident; $tail:ident $tail_field:ident;
+        ($head:ident $first:ident) $(($item:ident $field:ident))*
+    ) => {
+        impl<Q, K, P, $head, $($item,)* $tail> RunAll<Q, K, P>
+            for $krate::list::$shape<$head, $($item,)* $tail>
+        where
+            Q: Composition,
+            K: NodeKind,
+            P: Point,
+            $tail: FullList,
+            $head: Reaction<P, Needs: Project<Q, K>>,
+            Self: NonEmpty<Head = $head, Tail: RunAll<Q, K, P>>,
+        {
+            fn run_all(loan: &mut Loan<'_, Q>, payload: P::Payload<'_>) {
+                run_reaction::<Q, K, P, $head>(loan.reborrow(), payload);
+                <Self as NonEmpty>::Tail::run_all(loan, payload);
+            }
+        }
+    };
+}
+for_list_shapes!(run_all);
 
 pub trait Run<Q: Composition, K: NodeKind, P: Point> {
     fn run(loan: &mut Loan<'_, Q>, payload: P::Payload<'_>);

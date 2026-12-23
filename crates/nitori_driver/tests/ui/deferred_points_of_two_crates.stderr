@@ -1,0 +1,26 @@
+error[E0308]: mismatched types
+  --> tests/ui/deferred_points_of_two_crates.rs:41:9
+   |
+41 | /         composition! {
+42 | |             impl for Q: Root, StillClock, ();
+43 | |             parts [Observers];
+44 | |             views { RootView for Root; }
+...  |
+49 | |         }
+   | |_________^ expected `nitori_driver_lend_fixture::Recount`, found `nitori_driver_twin_fixture::Recount`
+...
+57 |   nitori_driver_lend_fixture::with_recount! { with_twin! {} }
+   |   ----------------------------------------------------------- in this macro invocation
+   |
+   = note: `nitori_driver_twin_fixture::Recount` and `nitori_driver_lend_fixture::Recount` have similar names, but are actually distinct types
+note: `nitori_driver_twin_fixture::Recount` is defined in crate `nitori_driver_twin_fixture`
+  --> tests/twin_cross/src/lib.rs
+   |
+   | pub struct Recount;
+   | ^^^^^^^^^^^^^^^^^^
+note: `nitori_driver_lend_fixture::Recount` is defined in crate `nitori_driver_lend_fixture`
+  --> tests/lend_cross/src/lib.rs
+   |
+   | pub struct Recount;
+   | ^^^^^^^^^^^^^^^^^^
+   = note: this error originates in the macro `::nitori_driver::__composition_finish` which comes from the expansion of the macro `nitori_driver_lend_fixture::with_recount` (in Nightly builds, run with -Z macro-backtrace for more info)

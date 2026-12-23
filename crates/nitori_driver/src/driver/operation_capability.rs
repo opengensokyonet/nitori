@@ -155,13 +155,6 @@ for_list_shapes!(points_once);
 #[doc(hidden)]
 pub fn distinct_points<Points: PointsOnce>() {}
 
-/// Checks that the point `P` is none of the points `Others`. Crates' macros
-/// can write their own points alike with `$crate`; each of those is compared
-/// with the points written otherwise, and not with the ones written alike,
-/// which may be one point or several.
-#[doc(hidden)]
-pub fn distinct_from<P, Others: PointNotIn<P>>() {}
-
 impl<K: NodeKind, Declarations> ReactionChecks<K, Declarations> {
     /// Check an immediate or deferred firing, in registration order.
     pub fn point<P: Point, Rs>(&self)
