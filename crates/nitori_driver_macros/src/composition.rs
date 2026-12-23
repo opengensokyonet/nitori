@@ -31,8 +31,8 @@ use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
 use reaction::ReactsTo;
 use syn::{
-    Error, GenericParam, Generics, Ident, Path, Result, Token, Type, Visibility, WhereClause,
-    braced, bracketed,
+    Error, GenericParam, Generics, Ident, Path, PathArguments, Result, Token, Type, TypePath,
+    Visibility, WhereClause, braced, bracketed,
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
 };
@@ -300,7 +300,7 @@ fn parts(composition: &Composition, tokens: TokenStream) -> Result<(Vec<Shares>,
                         guard.resolve(actual, &composition.target, choice);
                         choice += 1;
                     }
-                    reaction.point = substitute.resolve(&reaction.point);
+                    reaction.point = composition.share_point(substitute.resolve(&reaction.point));
                     reaction.reaction = substitute.resolve(&reaction.reaction);
                 }
             }
@@ -423,6 +423,23 @@ impl Composition {
         } else {
             kind
         }
+    }
+
+    /// Name the root in the driver's own points as in the rows, so that a point
+    /// `NodeStarted<RootOf<Q>>` is found at the root.
+    fn share_point(&self, point: Type) -> Type {
+        let mut path = match needs::lifecycle_point(&point) {
+            Ok(Some((_, kind))) if self.is_root(kind) => declarations::type_path(&point)
+                .expect("a lifecycle point is a path")
+                .clone(),
+            _ => return point,
+        };
+        let root = &self.root;
+        path.segments
+            .last_mut()
+            .expect("a type path has a name")
+            .arguments = PathArguments::AngleBracketed(syn::parse_quote!(<#root>));
+        Type::Path(TypePath { qself: None, path })
     }
 
     fn is_root(&self, kind: &Type) -> bool {
