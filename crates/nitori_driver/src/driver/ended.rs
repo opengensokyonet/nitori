@@ -33,11 +33,28 @@ impl<Q: Composition> NodeTables<Q> {
         <Q::Pack as PackList<Q, KindsOf<Q>>>::visit(&mut self.kinds, kind, v)
     }
 
-    /// Drop the ended nodes, in the order they ended.
+    /// Drop the ended nodes, in the order they ended, also when one of the
+    /// drops panics.
     fn drop_ended(&mut self) {
-        while let Some(kind) = self.ended.pop_front() {
-            <Q::Pack as PackList<Q, KindsOf<Q>>>::visit(&mut self.kinds, kind, DropEnded);
+        /// Drops the nodes that a panic leaves.
+        struct Rest<'a, Q: Composition>(&'a mut NodeTables<Q>);
+        impl<Q: Composition> Drop for Rest<'_, Q> {
+            fn drop(&mut self) {
+                while self.0.drop_first() {}
+            }
         }
+        let rest = Rest(self);
+        while rest.0.drop_first() {}
+    }
+
+    /// Drop the node that ended first of those kept; `false` when there is
+    /// none.
+    fn drop_first(&mut self) -> bool {
+        let Some(kind) = self.ended.pop_front() else {
+            return false;
+        };
+        <Q::Pack as PackList<Q, KindsOf<Q>>>::visit(&mut self.kinds, kind, DropEnded);
+        true
     }
 
     /// Whether an ended node is kept.
@@ -61,8 +78,8 @@ impl<Q: Composition> NodeTables<Q> {
 /// They are dropped in the order they ended, the calls of each node before
 /// its components; what the driver kept is dropped last: the parts'
 /// arguments, the clock and the waker of the last poll, for one. When a
-/// drop panics, the others still run, and a second panic among them aborts
-/// the process, as in a collection.
+/// drop panics, the others still run, in the same order, and a second panic
+/// among them aborts the process, as in a collection.
 ///
 /// Calls that returned before their node ended are not in it: each was
 /// dropped as it returned, in the entry. So were the keys, the reasons to
@@ -150,7 +167,8 @@ impl<Q: Composition> Driver<Q> {
 
     /// An entry begins: drop what ended in the one before and was not
     /// taken. A callback with the named operations is one entry, so the
-    /// operations in it drop nothing.
+    /// operations in it drop nothing. When a drop panics, the others still
+    /// run before the panic leaves the entry.
     #[inline]
     pub(super) fn drop_untaken(&mut self) {
         // Most entries find nothing to drop.

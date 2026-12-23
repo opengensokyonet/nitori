@@ -420,7 +420,8 @@ impl<Q: Composition> Driver<Q> {
     ///
     /// A panic in what the poll runs, or in dropping what ended in the entry
     /// before and was not [taken](Driver::take_ended), unwinds through it
-    /// and stops the driver.
+    /// and stops the driver. A second panic in dropping what ended aborts the
+    /// process.
     pub fn poll_with(
         &mut self,
         cx: &mut Context<'_>,

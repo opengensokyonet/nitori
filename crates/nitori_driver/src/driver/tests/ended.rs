@@ -744,6 +744,54 @@ fn a_drop_that_panics_outside_an_entry_or_after_the_root_leaves_the_driver_as_it
     assert_eq!(refused, Err(OperateError::Ended));
 }
 
+/// The leaf whose drop panics ended first, then a leaf with a twig, and
+/// another leaf.
+fn panics_first() -> Driver<QD> {
+    let mut d = driver(false);
+    ask(
+        &mut d,
+        [
+            TopAsk::Add(PANICS, vec![], Level::Low),
+            TopAsk::Add(1, vec![], Level::Low),
+            TopAsk::AddTwig(1, 10, false),
+            TopAsk::Add(2, vec![], Level::Low),
+        ],
+    );
+    d
+}
+
+/// The nodes left keep their order, before what the driver keeps of the
+/// root and for itself.
+#[test]
+fn a_drop_that_panics_leaves_the_other_drops_in_order() {
+    let nodes = ["drop leaf 99", "drop twig 10", "drop leaf 1", "drop leaf 2"];
+
+    let mut d = panics_first();
+    d.end();
+    notes();
+    let ended = d.take_ended();
+    assert!(catch_unwind(AssertUnwindSafe(|| drop(ended))).is_err());
+    assert_eq!(notes(), [&nodes[..], &["drop top", "drop args"]].concat());
+
+    // below a root that lives on: taken, and as the next entry begins
+    let end_leaves = [PANICS, 1, 2].map(|key| TopAsk::End(key, 7));
+    let mut d = panics_first();
+    ask(&mut d, end_leaves);
+    notes();
+    let ended = d.take_ended();
+    assert!(catch_unwind(AssertUnwindSafe(|| drop(ended))).is_err());
+    assert_eq!(notes(), nodes);
+
+    let end_leaves = [PANICS, 1, 2].map(|key| TopAsk::End(key, 7));
+    let mut d = panics_first();
+    ask(&mut d, end_leaves);
+    notes();
+    assert!(catch_unwind(AssertUnwindSafe(|| ask(&mut d, []))).is_err());
+    assert_eq!(notes(), nodes);
+    drop(d);
+    assert_eq!(notes(), ["drop top", "drop args"]);
+}
+
 /// What ended is behind a pointer: a driver is moved for little.
 #[test]
 fn a_driver_stays_small() {
