@@ -102,6 +102,7 @@ impl<Q: Composition + OperationSet> Driver<Q> {
     /// callback is one entry for [`take_ended`](Driver::take_ended).
     #[doc(hidden)]
     pub fn with_named_operations<R>(&mut self, f: impl FnOnce(Q::Operations<'_>) -> R) -> R {
+        self.drop_panicked();
         let mut entry = NamedEntry {
             driver: self,
             armed: true,

@@ -392,6 +392,37 @@ fn nothing_is_taken_after_a_panic() {
     assert!(d.take_ended().is_none());
 }
 
+/// The callback is an entry as any other: it drops the tree of a driver that
+/// panicked before, as it is and as a whole.
+#[test]
+fn a_callback_with_named_operations_after_a_panic_drops_the_tree_first() {
+    let (count, w) = outer();
+    let mut d = waiting(&w);
+    let unwound = catch_unwind(AssertUnwindSafe(|| {
+        ask(&mut d, [TopAsk::End(WAKES, 7), TopAsk::Panic]);
+    }));
+    assert!(unwound.is_err());
+    notes();
+    let before = count.0.load(Ordering::SeqCst);
+
+    d.with_named_operations(|_| note(String::from("callback")));
+    let noted = notes();
+    assert_eq!(noted.last().map(String::as_str), Some("callback"));
+    for line in ["drop leaf 5", "drop leaf 2", "drop top", "drop args"] {
+        assert!(noted.iter().any(|n| n == line), "{line}: {noted:?}");
+    }
+    assert_eq!(
+        count.0.load(Ordering::SeqCst),
+        before,
+        "a drop in the tree wakes nobody any more"
+    );
+
+    let refused =
+        d.with_named_operations(|mut operations| operations.ask_top(&KeyAddress::here(), |_| ()));
+    assert_eq!(refused, Err(OperateError::Panicked));
+    assert!(notes().is_empty());
+}
+
 /// The driver with the leaf 2, whose call waits for the drop of the leaf
 /// `WAKES`.
 fn waiting(w: &core::task::Waker) -> Driver<QD> {

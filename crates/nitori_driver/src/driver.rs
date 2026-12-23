@@ -355,21 +355,24 @@ impl<Q: Composition> Driver<Q> {
     /// ([`drop_untaken`](Self::drop_untaken)) once it is ready for a panic
     /// there.
     fn enter(&mut self) -> Option<&mut Core<Q>> {
+        self.drop_panicked();
         let Phase::Live(core) = &mut self.phase else {
             self.drop_untaken();
             return None;
         };
-        if core.running {
-            core.shared.closed.store(true, SeqCst);
-            self.phase = Phase::Panicked;
-            return None;
-        }
-        // Invariant: matched just above.
-        let Phase::Live(core) = &mut self.phase else {
-            unreachable!("the driver is live")
-        };
         core.running = true;
         Some(core)
+    }
+
+    /// An entry begins: if the last one panicked, record that and drop the
+    /// tree as it is, with what ended in it.
+    fn drop_panicked(&mut self) {
+        if let Phase::Live(core) = &mut self.phase
+            && core.running
+        {
+            core.shared.closed.store(true, SeqCst);
+            self.phase = Phase::Panicked;
+        }
     }
 
     /// Leave an entry: done when the root ended.
