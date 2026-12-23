@@ -107,10 +107,10 @@ impl ReactsTo {
             reaction,
             guard,
         } = self;
-        let point = match needs::type_word(point) {
-            Ok((word, args)) if matches!(word.as_str(), "NodeStarted" | "NodeEnding") => {
-                let name = format_ident!("{word}");
-                quote!(#DriverCrate::react::#name<#(#args),*>)
+        let point = match needs::lifecycle_point(point) {
+            Ok(Some((edge, kind))) => {
+                let name = format_ident!("{}", needs::LIFECYCLE_POINTS[edge]);
+                quote!(#DriverCrate::react::#name<#kind>)
             }
             _ => quote!(#point),
         };

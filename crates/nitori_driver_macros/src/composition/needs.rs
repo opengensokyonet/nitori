@@ -459,13 +459,27 @@ pub(super) fn check_from_part(inner: &Type) -> Result<()> {
     }
 }
 
-pub(super) fn lifecycle_point(point: &Type) -> Result<Option<(usize, String)>> {
-    let (word, args) = type_word(point)?;
-    match (word.as_str(), args.as_slice()) {
-        ("NodeStarted", [kind]) => Ok(Some((0, spelling(kind)))),
-        ("NodeEnding", [kind]) => Ok(Some((1, spelling(kind)))),
-        _ => Ok(None), // Other reaction points have their own declared operations.
-    }
+/// The names of the driver's own points, in the order of `Node::lifecycle`.
+pub(super) const LIFECYCLE_POINTS: [&str; 2] = ["NodeStarted", "NodeEnding"];
+
+/// The driver's own point that `point` names: its place in
+/// [`LIFECYCLE_POINTS`] and its node kind. Such a point has one type argument;
+/// any other is a part's, whatever its name and arguments.
+pub(super) fn lifecycle_point(point: &Type) -> Result<Option<(usize, &Type)>> {
+    let path = type_path(point)
+        .map_err(|_| Error::new_spanned(point, "write the component or context need directly"))?;
+    let last = path.segments.last().expect("a type path has a name");
+    let Some(edge) = LIFECYCLE_POINTS.iter().position(|name| last.ident == name) else {
+        return Ok(None);
+    };
+    let PathArguments::AngleBracketed(args) = &last.arguments else {
+        return Ok(None);
+    };
+    let mut args = args.args.iter();
+    Ok(match (args.next(), args.next()) {
+        (Some(GenericArgument::Type(kind)), None) => Some((edge, kind)),
+        _ => None,
+    })
 }
 
 pub(super) fn part_spelling(model: &Model<'_>, part: &Type) -> Result<String> {

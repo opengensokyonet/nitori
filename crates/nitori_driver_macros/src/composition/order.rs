@@ -56,7 +56,7 @@ pub(super) fn checks(model: &Model<'_>, runners: &FireRunners) -> TokenStream {
             continue;
         }
         fires |= fired;
-        let lifecycle = ["NodeStarted", "NodeEnding"]
+        let lifecycle = needs::LIFECYCLE_POINTS
             .into_iter()
             .zip(&node.lifecycle)
             .filter(|(_, reactions)| !reactions.is_empty())

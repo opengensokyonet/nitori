@@ -36,9 +36,7 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
         for node in &model.nodes {
             for registration in at(&part.reactions, &node.view.kind) {
                 let point = &registration.point;
-                if needs::type_word(point)
-                    .is_ok_and(|(name, _)| matches!(name.as_str(), "NodeStarted" | "NodeEnding"))
-                {
+                if matches!(needs::lifecycle_point(point), Ok(Some(_))) {
                     continue;
                 }
                 points.insert(spelling(point), point);

@@ -634,7 +634,7 @@ impl<'a> Model<'a> {
                 for &source in &ancestors {
                     for registration in at(&part.reactions, &nodes[source].view.kind) {
                         if let Some((edge, target)) = needs::lifecycle_point(&registration.point)?
-                            && target == kind
+                            && spelling(target) == kind
                         {
                             nodes[index].lifecycle[edge].push(registration);
                         }
