@@ -17,7 +17,7 @@ use nitori_driver::{
 };
 
 #[derive(Numbered)]
-struct Root;
+pub struct Root;
 impl NodeKind for Root {
     type Children = List![SlotVec<u32, Leaf>];
     type Request = Add;
@@ -25,18 +25,18 @@ impl NodeKind for Root {
 }
 
 #[derive(Numbered)]
-struct Leaf;
+pub struct Leaf;
 impl NodeKind for Leaf {
     type Children = List![];
     type Start = u32;
 }
 
-struct Add {
+pub struct Add {
     key: u32,
     value: u32,
 }
 
-struct AddLeaf;
+pub struct AddLeaf;
 #[export_needs]
 impl HandleRequest<Root, u8> for AddLeaf {
     type Needs = List![];
@@ -49,7 +49,7 @@ impl HandleRequest<Root, u8> for AddLeaf {
 }
 
 #[derive(Numbered)]
-struct Fields;
+pub struct Fields;
 part! {
     impl<L> Part<L> for Fields {
         type Args = ();
@@ -58,7 +58,7 @@ part! {
 }
 
 #[derive(Numbered)]
-struct RootMark(u32);
+pub struct RootMark(u32);
 
 #[export_needs]
 impl<L: PartList<L>> Build<Fields, L, Root> for RootMark {
@@ -71,7 +71,7 @@ impl<L: PartList<L>> Build<Fields, L, Root> for RootMark {
 impl<L: PartList<L>> Component<Fields, L, Root> for RootMark {}
 
 #[derive(Numbered)]
-struct LeafValue(u32);
+pub struct LeafValue(u32);
 
 #[export_needs]
 impl<L: PartList<L>> Build<Fields, L, Leaf> for LeafValue {
@@ -93,8 +93,9 @@ composition! {
     impl for Q: Root, StillClock, u8;
     parts [Fields];
     views {
-        RootView for Root;
-        LeafView for Leaf under Root key u32;
+        // Public views and kinds do not make the private composition public.
+        pub RootView for Root;
+        pub LeafView for Leaf under Root key u32;
     }
     handlers [Root: AddLeaf];
     locators { [RootMark] on [Root] => |_root, _from| KeyAddress::here(); }

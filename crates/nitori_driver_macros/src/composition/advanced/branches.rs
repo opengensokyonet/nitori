@@ -9,7 +9,8 @@ use quote::{format_ident, quote};
 use syn::{Error, Ident, Result, Type};
 
 use super::{
-    Answers, ExpansionKey, Model, Projection, ProjectionScope, project_in, require_sole_branch,
+    Answers, ExpansionKey, Model, Projection, ProjectionScope, position, project_in,
+    require_sole_branch,
 };
 use crate::composition::{
     ReactsTo, answer,
@@ -187,10 +188,19 @@ fn branches(
             .collect();
         assemble_branch_tree(&tree, &projections, kind, marker, &reborrow)
     };
-    let position = quote!(#DriverCrate::need::BranchPosition<#q, #kind, #positions>);
+    let source =
+        quote!(#DriverCrate::need::BranchPosition<#q, #kind, #DriverCrate::need::EmptyPos>);
+    let position = position::named(
+        model,
+        answers,
+        &quote! {
+            type Branches = #source;
+            type Inner = #positions;
+        },
+    );
     let list_type = expected.project();
     let body = quote!({
-        #DriverCrate::need::Sequential::<#list_type, #positions, #position>::new(state, &#table)
+        #DriverCrate::need::Sequential::<#list_type, #positions, #source>::new(state, &#table)
     });
     Ok(Projection { position, body })
 }

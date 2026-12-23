@@ -343,6 +343,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
     );
     let external_facts = super::external::facts(model);
     let path_loans = &answers.path_loans.borrow().definitions;
+    let positions = &answers.positions.borrow().definitions;
     let fire_runners = answers.fire_runners.borrow().definitions();
     let order_checks = super::order::checks(model, &answers.fire_runners.borrow());
     let (deferred, deferred_runner) = match answers.fire_runners.borrow().deferred_definition(model)
@@ -355,6 +356,7 @@ pub(super) fn composition(model: &Model<'_>, answers: &Answers) -> Result<TokenS
         #order_checks
         #external_facts
         #path_loans
+        #positions
         #fire_runners
         #deferred_runner
         #(#callbacks)*

@@ -9,6 +9,8 @@ pub(super) use emit::{children, edge_storage, member_route};
 mod fixed;
 mod path;
 pub(super) use path::PathLoans;
+mod position;
+pub(super) use position::Positions;
 mod resolve;
 mod route;
 mod sequence;

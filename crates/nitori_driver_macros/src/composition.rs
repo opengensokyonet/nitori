@@ -800,6 +800,7 @@ struct Answers {
     needs_checks: RefCell<BTreeMap<(String, String), TokenStream>>,
     fire_runners: RefCell<advanced::FireRunners>,
     path_loans: RefCell<advanced::PathLoans>,
+    positions: RefCell<advanced::Positions>,
     // Capabilities and contributions are discovered in the instantiated needs.
     requested: RefCell<Vec<Path>>,
 }

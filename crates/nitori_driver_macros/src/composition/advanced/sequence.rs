@@ -7,7 +7,8 @@ use quote::{format_ident, quote};
 use syn::{Error, Result, Type};
 
 use super::{
-    Answers, ExpansionKey, Model, Projection, ProjectionScope, project_in, require_sole_branch,
+    Answers, ExpansionKey, Model, Projection, ProjectionScope, position, project_in,
+    require_sole_branch,
 };
 use crate::composition::{
     declarations::spelling,
@@ -110,7 +111,16 @@ fn build(
         expanding,
         marker,
     )?;
-    let scope_position = quote!(#DriverCrate::need::ChildScopePosition<#q, #anchor_kind, #child_kind, #inner_position>);
+    let scope_position = position::named(
+        model,
+        answers,
+        &quote! {
+            type Inner = #inner_position;
+            type Scope = #DriverCrate::need::ChildScopePosition<
+                #q, #anchor_kind, #child_kind, #DriverCrate::need::EmptyPos
+            >;
+        },
+    );
     let position = if list {
         quote!(#DriverCrate::nitori_hetero::List![#scope_position])
     } else {
