@@ -351,6 +351,8 @@ impl Reachable {
 struct FireRunner {
     name: Ident,
     definition: TokenStream,
+    /// The point and its reactions, if they are compared with the parts.
+    check: Option<TokenStream>,
     reachable: Reachable,
 }
 
@@ -390,6 +392,22 @@ impl FireRunners {
     /// Whether a reaction runs at a lend point, or is a deferred firing's target.
     pub(in crate::composition) fn fires_at(&self, origin: usize) -> bool {
         self.runners.keys().any(|(index, _)| *index == origin)
+    }
+
+    /// The points to compare with the parts at a lend point, including the
+    /// targets of deferred firings.
+    pub(in crate::composition) fn point_checks(
+        &self,
+        origin: usize,
+    ) -> impl Iterator<Item = &TokenStream> {
+        self.runners
+            .range((origin, String::new())..)
+            .take_while(move |((index, _), _)| *index == origin)
+            .filter_map(|(_, runner)| runner.check.as_ref())
+    }
+
+    pub(in crate::composition) fn has_runner(&self, origin: usize, point: &str) -> bool {
+        self.runners.contains_key(&(origin, point.to_owned()))
     }
 
     /// The function that runs a deferred runner by its number, which the
@@ -659,6 +677,10 @@ fn runner(
     }
     let decl_lead = model.composition.impl_decl_lead();
     let where_clause = model.composition.where_clause();
+    let check = model.checks_point(&key.1).then(|| {
+        let selected = crate::composition::reaction::selected(&reactions);
+        quote!(#point, #selected)
+    });
     let definition = quote! {
         #[allow(non_snake_case)]
         #[inline]
@@ -675,6 +697,7 @@ fn runner(
         FireRunner {
             name: name.clone(),
             definition,
+            check,
             reachable,
         },
     );

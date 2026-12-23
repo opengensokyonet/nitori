@@ -95,6 +95,7 @@ composition! {
         member_wakers [MemberWakers] on [Conn1] needs [Under<ConnCore, WakerOf<Planner>>];
         read_planners [ReadPlanners] on [Conn1] needs [Under<ConnCore, Ref<Planner>>];
     }
+    check_points;
 }
 
 fn link_at(path: u32, link: u32) -> KeyAddress<Conn1, LinkPath> {

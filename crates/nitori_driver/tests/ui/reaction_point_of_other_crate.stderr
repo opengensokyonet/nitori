@@ -1,0 +1,26 @@
+error[E0271]: type mismatch resolving `<List1<ReactsTo<Changed, Any>> as Filter<Changed>>::Out == List1<Any>`
+  --> tests/ui/reaction_point_of_other_crate.rs:39:9
+   |
+39 | /         composition! {
+40 | |             impl for $q: Root, StillClock, ();
+41 | |             parts [$($part),+];
+42 | |             views { RootView for Root; }
+43 | |             scoped { [Announce] on [Root] needs [Fire<$crate::Changed>]; }
+44 | |         }
+   | |_________^ expected `List1<Any>`, found `List0`
+...
+49 |   compose!(Q: Foreign);
+   |   -------------------- in this macro invocation
+   |
+   = note: expected struct `List1<Any>`
+              found struct `List0`
+note: required by a bound in `driver::operation_capability::ReactionChecks::<K, Declarations>::point`
+  --> src/driver/operation_capability.rs
+   |
+   | impl<K: NodeKind, Declarations> ReactionChecks<K, Declarations> {
+   |     /// Check an immediate or deferred firing, in registration order.
+   |     pub fn point<P: Point, Rs>(&self)
+   |     where
+   |         Declarations: Filter<P, Out = Rs>,
+   |                                 ^^^^^^^^ required by this bound in `ReactionChecks::<K, Declarations>::point`
+   = note: this error originates in the macro `::nitori_driver::__composition_finish` which comes from the expansion of the macro `compose` (in Nightly builds, run with -Z macro-backtrace for more info)

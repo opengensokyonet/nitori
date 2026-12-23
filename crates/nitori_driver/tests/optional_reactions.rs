@@ -197,6 +197,7 @@ composition! {
         recount [Schedule] on [Leaf] needs [Defer<Recount>];
         read [Read] on [Root] needs [Ref<Trace>];
     }
+    check_points;
 }
 
 struct Select<W, Q, T>(PhantomData<(W, Q, T)>);

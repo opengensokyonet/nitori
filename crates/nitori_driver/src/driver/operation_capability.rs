@@ -128,8 +128,8 @@ impl<P, L: AnyIs<P, Out: OtherPoint<P>>> PointNotIn<P> for L {}
 /// Another point than `P`: [`False`] only.
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
-    message = "the point `{P}` is listed under two spellings in one composition",
-    label = "another spelling has the same point number as `{P}`",
+    message = "the point `{P}` and a point spelled differently have the same number in one composition",
+    label = "another spelling has the number of `{P}`",
     note = "a composition matches a firing to its reactions by the spelling of the point: spell one point the same way in every part and need, and derive `Numbered` for each point type"
 )]
 pub trait OtherPoint<P> {}
@@ -156,6 +156,13 @@ for_list_shapes!(points_once);
 pub fn distinct_points<Points: PointsOnce>() {}
 
 impl<K: NodeKind, Declarations> ReactionChecks<K, Declarations> {
+    /// Check an immediate or deferred firing, in registration order.
+    pub fn point<P: Point, Rs>(&self)
+    where
+        Declarations: Filter<P, Out = Rs>,
+    {
+    }
+
     /// A lifecycle point can share the list only with the same route scope.
     pub fn lifecycle<P: LifecyclePoint<K, Scope = WithLendPoint>, Rs>(&self)
     where

@@ -3,9 +3,10 @@
 //!
 //! The composition picks the reactions of a firing by how the points are
 //! written. That is right if the declarations it read are those on the route,
-//! in order, and no point is written in two ways.
+//! in order, and no point is written in two ways. `Model::checks_point` names
+//! the points whose reactions are compared on their own as well.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
@@ -21,7 +22,7 @@ pub(super) fn checks(model: &Model<'_>, runners: &FireRunners) -> TokenStream {
     // A point may be reachable only through Driver::lend. Check conditional
     // registrations there too, even when no scoped firing asks for a runner.
     let mut points = BTreeMap::new();
-    let mut optional = BTreeSet::new();
+    let mut optional = BTreeMap::new();
     for item in model
         .parts
         .iter()
@@ -31,7 +32,7 @@ pub(super) fn checks(model: &Model<'_>, runners: &FireRunners) -> TokenStream {
         if matches!(needs::lifecycle_point(&item.point), Ok(None)) {
             let name = spelling(&item.point);
             if item.guard.is_some() {
-                optional.insert(name.clone());
+                optional.insert(name.clone(), &item.point);
             }
             points.insert(name, &item.point);
         }
@@ -44,7 +45,7 @@ pub(super) fn checks(model: &Model<'_>, runners: &FireRunners) -> TokenStream {
         let fired = runners.fires_at(index)
             || declared
                 .iter()
-                .any(|item| item.guard.is_some() && optional.contains(&spelling(&item.point)));
+                .any(|item| item.guard.is_some() && optional.contains_key(&spelling(&item.point)));
         // Empty points retain the local type check at the original firing.
         // The driver checks an empty lifecycle list through RunLifecycle for ().
         if !fired && node.lifecycle.iter().all(Vec::is_empty) {
@@ -65,12 +66,25 @@ pub(super) fn checks(model: &Model<'_>, runners: &FireRunners) -> TokenStream {
                     >();
                 }
             });
+        let additional = optional.iter().filter_map(|(name, point)| {
+            if !model.checks_point(name) || runners.has_runner(index, name) {
+                return None;
+            }
+            let reactions = model.reactions(index, point);
+            if !reactions.iter().any(|item| item.guard.is_some()) {
+                return None;
+            }
+            let selected = reaction::selected(&reactions);
+            Some(quote!(#point, #selected))
+        });
+        let points = runners.point_checks(index).cloned().chain(additional);
         let declared = declared.iter().map(|item| item.registered());
         groups.push(quote! {{
             let #checks = #DriverCrate::__private::reaction_checks::<
                 #q, #kind, #DriverCrate::nitori_hetero::List![#(#declared),*]
             >();
             let _ = &#checks;
+            #(#checks.point::<#points>();)*
             #(#lifecycle)*
         }});
     }

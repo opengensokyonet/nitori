@@ -121,6 +121,7 @@ composition! {
         change [Change] on [Root] needs [Fire<Changed>];
         read [Read] on [Root] needs [Ref<Log>];
     }
+    check_points;
 }
 
 fn exercise<C: Choices>() {

@@ -58,6 +58,11 @@ struct Composition {
     locators: Vec<advanced::Locator>,
     budget: Option<Type>,
     service: Option<Type>,
+    /// Compare the reactions of each point with the parts, not only the whole
+    /// list of registrations. The driver's own tests write `check_points;` last,
+    /// so that a mistake in `Model::reactions` fails to compile there. Other
+    /// compositions do not pay for repeating what those tests establish.
+    check_points: bool,
 }
 impl Parse for Composition {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
@@ -147,6 +152,11 @@ impl Parse for Composition {
         } else {
             None
         };
+        let check_points = input.peek(kw::check_points);
+        if check_points {
+            input.parse::<kw::check_points>()?;
+            input.parse::<Token![;]>()?;
+        }
         Ok(Self {
             generics,
             name,
@@ -163,6 +173,7 @@ impl Parse for Composition {
             locators,
             budget,
             service,
+            check_points,
         })
     }
 }
@@ -691,6 +702,13 @@ impl<'a> Model<'a> {
 
     fn chain(&self, index: usize) -> impl DoubleEndedIterator<Item = usize> {
         Self::chain_from(&self.nodes, index)
+    }
+
+    /// Whether to compare the reactions to the point spelled `point` with the
+    /// parts. `$crate` has one spelling for the points of different crates, so
+    /// comparing spellings does not tell those apart.
+    fn checks_point(&self, point: &str) -> bool {
+        self.composition.check_points || point.contains("$crate")
     }
 
     fn reactions(&self, origin: usize, point: &Type) -> Vec<&'a ReactsTo> {

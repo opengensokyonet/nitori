@@ -1,4 +1,4 @@
-error[E0277]: the point `Changed` is listed under two spellings in one composition
+error[E0277]: the point `Changed` and a point spelled differently have the same number in one composition
   --> tests/ui/reaction_order_collision.rs:52:1
    |
 52 | / composition! {
@@ -7,7 +7,7 @@ error[E0277]: the point `Changed` is listed under two spellings in one compositi
 55 | |     views { RootView for Root; }
 56 | |     scoped { [Announce] on [Root] needs [Fire<Changed>]; }
 57 | | }
-   | |_^ another spelling has the same point number as `Changed`
+   | |_^ another spelling has the number of `Changed`
    |
    = help: the trait `driver::operation_capability::OtherPoint<Changed>` is not implemented for `True`
    = note: a composition matches a firing to its reactions by the spelling of the point: spell one point the same way in every part and need, and derive `Numbered` for each point type
