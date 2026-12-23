@@ -155,7 +155,7 @@ impl<Q: Composition> Core<Q> {
         }
     }
 
-    /// The driver is dropped: every node ends, each after the nodes below
+    /// The driver is dropped or told to end: every node ends, each after the nodes below
     /// it, for [`EndCause::Dropped`]. Let each handler receive its queued
     /// requests as undelivered.
     pub(super) fn end_dropped(&mut self) {

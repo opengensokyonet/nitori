@@ -12,8 +12,8 @@
 //! The driver hands a request to its node's kind: the kind names its
 //! handler ([`NodeKind::Handler`]), which gets an edit handle at the
 //! node ([`Edit`]) and changes the node's own subtree with it. If no live
-//! node is at the address or the driver is being dropped, the driver passes
-//! the original request and the reason to [`HandleRequest::undelivered`].
+//! node is at the address, or the driver is being dropped or was told to
+//! [`end`](crate::driver::Driver::end), the driver passes the original request and the reason to [`HandleRequest::undelivered`].
 use core::fmt;
 
 use nitori_hetero::list::List0;
@@ -32,7 +32,8 @@ pub enum UndeliveredReason {
     EndedThisBatch,
     /// There is no node at the address, and none ended there this batch.
     NoNode,
-    /// The driver is being dropped and will deliver no more requests.
+    /// The driver is being dropped, or was told to
+    /// [`end`](crate::driver::Driver::end), and will deliver no more requests.
     DriverDropped,
 }
 
@@ -147,7 +148,8 @@ pub trait HandleRequest<K: NodeKind, Pr>: 'static {
     /// when users reuse keys within a batch or multipath work begins.
     fn handle<P: HandlerFor<K, Self, Pr>>(edit: Edit<'_, K, P>, request: K::Request);
     /// Receive the original request when its address has no live node at
-    /// dispatch or when the driver is dropped. The address is the target's
+    /// dispatch, or when the driver is dropped or told to
+    /// [`end`](crate::driver::Driver::end). The address is the target's
     /// key path from the root of the composition that received the request.
     ///
     /// If a new node occupies the address by dispatch time in the same

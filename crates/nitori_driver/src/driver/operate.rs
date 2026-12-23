@@ -1,5 +1,5 @@
-//! The driver's external operation: a lending at a node by its key
-//! address, from outside every call.
+//! What is done to the driver from outside every call: a lending at a node
+//! by its key address, and ending the tree.
 use super::{Core, Driver, Phase};
 use core::any::type_name;
 
@@ -138,6 +138,44 @@ impl<Q: Composition> Driver<Q> {
             outer.waker.wake_by_ref();
         }
         Ok(out)
+    }
+
+    /// Ends the tree as dropping the driver does, for
+    /// [`EndCause::Dropped`](crate::component::EndCause::Dropped), but keeps
+    /// the nodes: [`take_ended`](Driver::take_ended) gives them, and with
+    /// them those that ended before and were not taken. It is for a caller
+    /// that gives the driver up while it holds something that the drops of
+    /// the components and calls may need.
+    ///
+    /// The driver is done afterwards: polls are ready, and operations give
+    /// [`OperateError::Ended`]. The outer waker registered on the last poll
+    /// is woken. Does nothing when the root ended before, or when a previous
+    /// entry panicked: a tree that panicked is dropped without ending it.
+    ///
+    /// # Panics
+    ///
+    /// A panic in what runs as the nodes end unwinds through this entry,
+    /// wakes the outer waker, and leaves the driver as after any panic in
+    /// an entry.
+    pub fn end(&mut self) {
+        match &mut self.phase {
+            Phase::Live(core) if !core.running => core.running = true,
+            Phase::Live(_) | Phase::Ended(_) | Phase::Panicked => return,
+        }
+        let mut entry = OperateEntry {
+            driver: self,
+            armed: true,
+        };
+        let Phase::Live(core) = &mut entry.driver.phase else {
+            unreachable!("matched a live driver just above");
+        };
+        core.end_dropped();
+        let outer = core.outer.clone();
+        entry.armed = false;
+        entry.driver.leave();
+        if let Some(outer) = outer {
+            outer.waker.wake_by_ref();
+        }
     }
 }
 

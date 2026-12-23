@@ -283,7 +283,8 @@ pub enum EndCause<'a, R> {
     Reason(&'a R),
     /// A node above it ended, and it ends with it.
     Above,
-    /// The driver was dropped before the node ended.
+    /// The driver was dropped, or told to [`end`](crate::driver::Driver::end),
+    /// before the node ended.
     Dropped,
 }
 impl<R> Clone for EndCause<'_, R> {

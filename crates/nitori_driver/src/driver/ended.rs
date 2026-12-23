@@ -123,9 +123,10 @@ impl<Q: Composition> Driver<Q> {
     /// An entry is one [`poll`](core::future::Future::poll),
     /// [`poll_with`](Driver::poll_with), [`operate`](Driver::operate),
     /// [`lend`](Driver::lend), [`lend_authorized`](Driver::lend_authorized),
-    /// [`lend_public`](Driver::lend_public) or named operation;
-    /// [`Driver::new`] counts as one. Nodes not taken are dropped as the
-    /// next entry begins, or with the driver. An entry that leaves some wakes
+    /// [`lend_public`](Driver::lend_public), [`end`](Driver::end) or named
+    /// operation; [`Driver::new`] counts as one. Nodes not taken are dropped
+    /// as the next entry begins, or with the driver; `end` alone keeps them,
+    /// with those it ends. An entry that leaves some wakes
     /// the outer waker, so that a poll follows and drops them if nobody
     /// took them. Once the root ended there may be no next entry: a caller
     /// that keeps the driver then takes them, or they stay as long as the

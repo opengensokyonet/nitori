@@ -103,7 +103,7 @@ impl<Q: Composition> KindVisit<Q> for DropEnded {
 pub(crate) enum Ending {
     /// A node above it ended.
     Above,
-    /// The driver is dropped.
+    /// The driver is dropped or told to end.
     Dropped,
 }
 

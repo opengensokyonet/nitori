@@ -49,6 +49,8 @@ and what each kind of node can be asked.
   node is removed from the tree. Its components and calls are dropped
   after the entry it ended in: by the caller that takes them
   (`Driver::take_ended`), or as the next entry begins.
+  `Driver::end` ends the whole tree from outside and leaves it to take;
+  dropping the driver ends and drops it.
 - `call`: kinds of calls (`CallKind`, written with `nitori_call`'s
   `#[call]`). A call sets the priority its standard waker wakes it at
   and uses `settle` to wait for the requests it submitted.
@@ -62,8 +64,8 @@ and what each kind of node can be asked.
   names its handler (`HandleRequest`), which gets an edit handle
   (`Edit`) that adds, ends, replaces and moves nodes in the node's own
   subtree and lends the handler's needs at the node. When the address has
-  no live node or the driver is being dropped, the handler receives the
-  address, request and reason through `undelivered`. New calls first run
+  no live node, or the driver is dropped or told to end, the handler
+  receives the address, request and reason through `undelivered`. New calls first run
   at the priority of the current item, or at the initial priority passed to
   `Driver::new` during an external operation. Use `add_at` or `replace_at`
   to give the new calls another priority. Addition and replacement report

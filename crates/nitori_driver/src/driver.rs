@@ -14,7 +14,8 @@
 //! ([`Loan::settle`]), and takes the highest item again.
 //!
 //! Dropping the driver ends every node, the nodes below before the node
-//! above, for [`EndCause::Dropped`]. A panic unwinding through any driver
+//! above, for [`EndCause::Dropped`]; [`Driver::end`] does so without
+//! dropping them. A panic unwinding through any driver
 //! entry, including an external operation's closure, stops the driver.
 //! The next poll is ready, and dropping the driver drops the tree without
 //! ending its components.
@@ -216,7 +217,7 @@ pub(crate) type Tables<Q> = <Q as Composition>::Tables;
 /// The driver of a tree of the composition `Q`: a future that runs its
 /// calls and components by priority until the root ends. Returning from
 /// every call leaves the root alive. To end the tree, send an ending
-/// request to the root.
+/// request to the root, or call [`end`](Driver::end) from outside.
 ///
 /// If a driver entry unwinds, no component operations run afterwards.
 /// This includes a panic in the caller's closure of [`operate`](Driver::operate),
@@ -397,7 +398,8 @@ impl<Q: Composition> Future for Driver<Q> {
     /// Handle what was woken, the highest priority first, subject to
     /// the composition's [`PollBudget`]. Ready once the root ended or
     /// after a panic through an entry. The root stays alive after all
-    /// calls return. Send an ending request to the root to end the tree.
+    /// calls return. Send an ending request to the root, or call
+    /// [`end`](Driver::end), to end the tree.
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         self.get_mut()
             .poll_with(cx, &mut crate::call::CompositionResponder)

@@ -19,7 +19,7 @@ use nitori_hetero::{List, list, list_pat};
 
 use super::{fixture::*, outer, poll};
 use crate::{
-    component::{ArgsOf, Build, Component, Part, PartList},
+    component::{ArgsOf, Build, Component, EndCause, Part, PartList},
     composition,
     driver::{Driver, EndedNodes, OperateError},
     export_needs,
@@ -45,6 +45,8 @@ impl Drop for NotedArgs {
 
 /// The key of the leaf whose component panics when dropped.
 const PANICS: u32 = 99;
+/// The key of the leaf whose component panics when it ends.
+const ENDS_WITH_PANIC: u32 = 98;
 /// The key of the leaf whose component, when dropped, wakes the call of
 /// the leaf 2 by the waker it handed out.
 const WAKES: u32 = 5;
@@ -110,7 +112,12 @@ impl<L: PartList<L>> Build<Drops, L, Leaf> for LeafDrop {
     }
 }
 #[export_needs]
-impl<L: PartList<L>> Component<Drops, L, Leaf> for LeafDrop {}
+impl<L: PartList<L>> Component<Drops, L, Leaf> for LeafDrop {
+    type Needs = List![Ref<Self>];
+    fn end<P: Pos>(list_pat![me]: View<'_, Self::Needs, P>, _: EndCause<'_, u8>) {
+        assert_ne!(me.0, ENDS_WITH_PANIC, "the component panics when it ends");
+    }
+}
 
 #[derive(Numbered)]
 struct TwigDrop(u32);
@@ -369,6 +376,109 @@ fn a_root_that_ended_in_new_is_there_to_take() {
     assert_eq!(notes(), ["drop top", "drop args"]);
 }
 
+const TREE_ENDS: [&str; 4] = [
+    "end twig 10 Dropped",
+    "end twig 11 Dropped",
+    "end 1 Dropped",
+    "end top Dropped",
+];
+
+#[test]
+fn a_driver_told_to_end_ends_the_tree_as_its_drop_does_and_keeps_it_to_take() {
+    let mut d = grown();
+    d.end();
+    assert_eq!(notes(), TREE_ENDS);
+    assert_eq!(
+        d.operate(&KeyAddress::here(), |_| ()),
+        Err(OperateError::Ended)
+    );
+    assert_eq!(notes(), TREE_DROPS, "not taken, dropped by the next entry");
+
+    let mut d = grown();
+    d.end();
+    notes();
+    let ended = d.take_ended().expect("the root ended");
+    assert_eq!(
+        format!("{ended:?}"),
+        "EndedNodes { nodes: 4, root: true, .. }"
+    );
+    let (_, w) = outer();
+    assert!(poll(&mut d, &w).is_ready());
+    drop(d);
+    assert!(notes().is_empty(), "the driver has nothing left");
+    drop(ended);
+    assert_eq!(notes(), TREE_DROPS);
+}
+
+/// What ended before and was not taken is not dropped as `end` begins.
+#[test]
+fn what_ended_before_a_driver_was_told_to_end_is_taken_with_the_tree() {
+    let mut d = grown();
+    ask(&mut d, [TopAsk::End(1, 7)]);
+    notes();
+    d.end();
+    assert_eq!(notes(), ["end top Dropped"]);
+    drop(d.take_ended());
+    assert_eq!(notes(), TREE_DROPS);
+}
+
+#[test]
+fn a_driver_that_ended_keeps_its_tree_when_told_to_end() {
+    let mut d = grown();
+    ask(&mut d, [TopAsk::EndSelf]);
+    notes();
+    d.end();
+    assert!(notes().is_empty());
+    drop(d.take_ended().expect("the root ended"));
+    assert_eq!(notes(), TREE_DROPS);
+    d.end();
+    assert!(d.take_ended().is_none());
+}
+
+#[test]
+fn a_driver_that_panicked_ends_nothing_when_told_to_end() {
+    let mut d = grown();
+    let unwound = catch_unwind(AssertUnwindSafe(|| ask(&mut d, [TopAsk::Panic])));
+    assert!(unwound.is_err());
+    notes();
+    d.end();
+    assert!(d.take_ended().is_none());
+    assert!(notes().is_empty(), "the tree is dropped by the next entry");
+    let refused = d.operate(&KeyAddress::here(), |_| ());
+    assert_eq!(refused, Err(OperateError::Panicked));
+    let dropped = notes();
+    assert!(!dropped.iter().any(|n| n.starts_with("end")), "{dropped:?}");
+    assert!(dropped.contains(&String::from("drop top")), "{dropped:?}");
+}
+
+/// Whoever polls the driver learns that it is done.
+#[test]
+fn a_driver_told_to_end_wakes_the_last_poll() {
+    let mut d = driver(false);
+    let (count, w) = outer();
+    assert!(poll(&mut d, &w).is_pending());
+    let before = count.0.load(Ordering::SeqCst);
+    d.end();
+    assert_eq!(count.0.load(Ordering::SeqCst), before + 1);
+    d.end();
+    assert_eq!(count.0.load(Ordering::SeqCst), before + 1);
+    assert!(poll(&mut d, &w).is_ready());
+}
+
+#[test]
+fn an_end_that_panics_when_the_driver_is_told_to_end_stops_it() {
+    let mut d = driver(false);
+    ask(&mut d, [TopAsk::Add(ENDS_WITH_PANIC, vec![], Level::Low)]);
+    let (count, w) = outer();
+    assert!(poll(&mut d, &w).is_pending());
+    let before = count.0.load(Ordering::SeqCst);
+    assert!(catch_unwind(AssertUnwindSafe(|| d.end())).is_err());
+    assert_eq!(count.0.load(Ordering::SeqCst), before + 1);
+    assert!(d.take_ended().is_none());
+    let refused = d.operate(&KeyAddress::here(), |_| ());
+    assert_eq!(refused, Err(OperateError::Panicked));
+}
+
 #[test]
 fn nothing_is_taken_after_a_panic() {
     let mut d = grown();
@@ -484,18 +594,21 @@ fn a_call_woken_by_a_drop_outside_the_driver_wakes_it() {
     assert_eq!(notes(), ["call 2 #2"]);
 }
 
-/// The waker of the last poll goes with the tree when an operation ended
-/// the root: it is not dropped in the operation.
+/// The waker of the last poll goes with the tree when an operation or
+/// `end` ended the root: it is not dropped in the entry.
 #[test]
 fn the_outer_waker_is_dropped_with_the_tree() {
-    let (count, w) = outer();
-    let mut d = grown();
-    assert!(poll(&mut d, &w).is_pending());
-    drop(w);
-    ask(&mut d, [TopAsk::EndSelf]);
-    assert!(alloc::sync::Arc::strong_count(&count) > 1);
-    drop(d.take_ended());
-    assert_eq!(alloc::sync::Arc::strong_count(&count), 1);
+    let ends: [fn(&mut Driver<QD>); 2] = [|d| ask(d, [TopAsk::EndSelf]), Driver::end];
+    for end in ends {
+        let (count, w) = outer();
+        let mut d = grown();
+        assert!(poll(&mut d, &w).is_pending());
+        drop(w);
+        end(&mut d);
+        assert!(alloc::sync::Arc::strong_count(&count) > 1);
+        drop(d.take_ended());
+        assert_eq!(alloc::sync::Arc::strong_count(&count), 1);
+    }
 }
 
 #[test]

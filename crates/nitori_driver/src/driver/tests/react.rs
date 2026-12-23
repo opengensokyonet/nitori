@@ -865,15 +865,16 @@ pub(super) mod dropped_requests {
         handlers [Top: TopHandler, Leaf: LeafHandler, Twig: TwigHandler];
     }
 
-    #[test]
-    fn drop_reports_requests_from_ending_actions_in_queue_order() {
+    /// Runs `end` on a driver with a leaf, and checks that the requests the
+    /// ending actions queue come back undelivered, each once.
+    fn check_requests_from_ending_actions(end: impl FnOnce(Driver<Q>)) {
         let mut driver = Driver::<Q>::new(clock(), (), list![(), ()], Level::Low);
         core(&mut driver)
             .add::<Leaf, _>(list![42], vec![], Level::Low)
             .unwrap();
 
         DELIVERIES.with_borrow_mut(|deliveries| *deliveries = Some(Vec::new()));
-        drop(driver);
+        end(driver);
         let delivered = DELIVERIES.with_borrow_mut(|deliveries| deliveries.take().unwrap());
 
         let root = KeyAddress::<Top, Top>::here();
@@ -890,5 +891,18 @@ pub(super) mod dropped_requests {
             ]
         );
         notes();
+    }
+
+    #[test]
+    fn drop_reports_requests_from_ending_actions_in_queue_order() {
+        check_requests_from_ending_actions(drop);
+    }
+
+    #[test]
+    fn end_reports_requests_from_ending_actions_as_drop_does() {
+        check_requests_from_ending_actions(|mut driver| {
+            driver.end();
+            drop(driver.take_ended());
+        });
     }
 }
