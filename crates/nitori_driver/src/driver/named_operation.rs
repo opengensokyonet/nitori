@@ -123,12 +123,16 @@ struct NamedEntry<'a, Q: Composition> {
 impl<Q: Composition> Drop for NamedEntry<'_, Q> {
     fn drop(&mut self) {
         self.driver.in_named_entry = false;
+        // An operation that panicked through the callback left the core running
+        // and has woken the outer waker.
         if self.armed
             && let Phase::Live(core) = &mut self.driver.phase
+            && !core.running
         {
-            // As after a panic in a lending, the next entry drops the tree.
+            // As after a panic in a lending, the next entry drops the tree, and
+            // the outer waker with it.
             core.running = true;
-            if let Some(outer) = core.outer.take() {
+            if let Some(outer) = &core.outer {
                 outer.waker.wake_by_ref();
             }
         }

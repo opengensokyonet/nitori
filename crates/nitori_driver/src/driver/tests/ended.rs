@@ -611,6 +611,56 @@ fn the_outer_waker_is_dropped_with_the_tree() {
     }
 }
 
+/// The waker of the last poll is woken once by an entry that panicked, and is
+/// not dropped in it: it stays with the tree.
+#[test]
+fn the_outer_waker_is_kept_when_an_entry_panics() {
+    type Entry = fn(&mut Driver<QD>);
+    let entries: [(&str, Entry); 6] = [
+        ("end", Driver::end),
+        ("operate", |d| ask(d, [TopAsk::Panic])),
+        ("lend", |d| {
+            let _ = d.lend::<_, Ref<Hub>, ()>(&KeyAddress::here(), |_| panic!("lend"));
+        }),
+        ("operation", |d| {
+            let _ = d
+                .operate_named()
+                .ask_top(&KeyAddress::here(), |_| -> () { panic!("operation") });
+        }),
+        ("callback", |d| {
+            d.with_named_operations(|_| panic!("callback"));
+        }),
+        ("operation in a callback", |d| {
+            d.with_named_operations(|mut operations| {
+                let _ = operations.ask_top(&KeyAddress::here(), |_| -> () { panic!("operation") });
+            });
+        }),
+    ];
+    for (name, entry) in entries {
+        let mut d = driver(false);
+        let (count, w) = outer();
+        assert!(poll(&mut d, &w).is_pending());
+        drop(w);
+        // Not polled, so that no call of the leaf keeps the waker as well.
+        ask(&mut d, [TopAsk::Add(ENDS_WITH_PANIC, vec![], Level::Low)]);
+        let before = count.0.load(Ordering::SeqCst);
+        let kept = alloc::sync::Arc::strong_count(&count);
+        assert!(
+            catch_unwind(AssertUnwindSafe(|| entry(&mut d))).is_err(),
+            "{name}"
+        );
+        assert_eq!(count.0.load(Ordering::SeqCst), before + 1, "{name}");
+        assert_eq!(alloc::sync::Arc::strong_count(&count), kept, "{name}");
+        assert_eq!(
+            d.operate(&KeyAddress::here(), |_| ()),
+            Err(OperateError::Panicked)
+        );
+        drop(d);
+        assert_eq!(alloc::sync::Arc::strong_count(&count), 1, "{name}");
+        assert_eq!(count.0.load(Ordering::SeqCst), before + 1, "{name}");
+    }
+}
+
 #[test]
 fn a_replaced_node_is_dropped_after_the_new_one_was_built() {
     let mut d = grown();

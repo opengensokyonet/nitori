@@ -189,8 +189,10 @@ impl<Q: Composition> Drop for OperateEntry<'_, Q> {
         if self.armed
             && let Phase::Live(core) = &mut self.driver.phase
         {
-            // Keep `core.running = true` so the next entry drops the tree.
-            if let Some(outer) = core.outer.take() {
+            // Keep `core.running = true` so the next entry drops the tree. The
+            // outer waker stays with it: its drop may borrow what holds the
+            // driver, as those of the components may.
+            if let Some(outer) = &core.outer {
                 outer.waker.wake_by_ref();
             }
         }
