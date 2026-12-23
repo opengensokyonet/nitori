@@ -102,6 +102,10 @@ pub fn reexport_declarations(attr: TokenStream, item: TokenStream) -> TokenStrea
 /// such as `Started => Notify<Started>, Ended => Notify<Ended>`. Use separate
 /// receiver types for reactions with different behavior.
 ///
+/// Spell each node kind as the composition's `views` do. A macro that writes
+/// a part for compositions of other crates takes the kinds as arguments: such
+/// a composition cannot spell a kind the way the macro's `$crate` does.
+///
 /// In a part generic over the composition's choices `C`, write
 /// `Changed => Observe<C> if C::Watch` to register the reaction only when
 /// `C::Watch` is `nitori_driver::id::True`. Write `if !C::Watch` for

@@ -1,10 +1,12 @@
 //! Check the reactions read from the parts' declarations against the parts'
-//! types, once for each lend point.
+//! types, once for each node kind.
 //!
 //! The composition picks the reactions of a firing by how the points are
 //! written. That is right if the declarations it read are those on the route,
-//! in order, and no point is written in two ways. `Model::checks_point` names
-//! the points whose reactions are compared on their own as well.
+//! in order, and no point is written in two ways. An external loan can fire a
+//! point at any kind, so every kind is compared once a part reacts to a point
+//! of its own. `Model::checks_point` names the points whose reactions are
+//! compared on their own as well.
 
 use std::collections::BTreeMap;
 
@@ -41,6 +43,15 @@ pub(super) fn checks(model: &Model<'_>, runners: &FireRunners) -> TokenStream {
             points.insert(name, &item.point);
         }
     }
+    // Look at every row, also one for a kind that no view is spelled like: it
+    // may name a kind of the composition, and is then refused here rather than
+    // at the first loan that fires its point.
+    let reacts = model
+        .parts
+        .iter()
+        .flat_map(|part| &part.reactions)
+        .flat_map(|row| &row.items)
+        .any(|item| matches!(needs::lifecycle_point(&item.point), Ok(None)));
     let mut groups = Vec::new();
     let mut fires = false;
     for (index, node) in model.nodes.iter().enumerate() {
@@ -52,7 +63,7 @@ pub(super) fn checks(model: &Model<'_>, runners: &FireRunners) -> TokenStream {
                 .any(|item| item.guard.is_some() && optional.contains_key(&spelling(&item.point)));
         // Empty points retain the local type check at the original firing.
         // The driver checks an empty lifecycle list through RunLifecycle for ().
-        if !fired && node.lifecycle.iter().all(Vec::is_empty) {
+        if !reacts && !fired && node.lifecycle.iter().all(Vec::is_empty) {
             continue;
         }
         fires |= fired;

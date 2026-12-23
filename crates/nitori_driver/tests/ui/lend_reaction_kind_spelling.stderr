@@ -1,0 +1,15 @@
+error[E0271]: type mismatch resolving `<Q as VisibleReactions<Root, WithLendPoint>>::Declarations == List1<ReactsTo<Changed, Any>>`
+  --> tests/ui/lend_reaction_kind_spelling.rs:61:14
+   |
+61 |     impl for Q: Root, StillClock, ();
+   |              ^ expected `List1<ReactsTo<Changed, Any>>`, found `List2<ReactsTo<Changed, Any>, _>`
+   |
+   = note: expected struct `List1<ReactsTo<Changed, Any>>`
+              found struct `List2<ReactsTo<Changed, Any>, ReactsTo<Changed, Any>>`
+note: required by a bound in `nitori_driver::__private::reaction_checks`
+  --> src/driver/operation_capability.rs
+   |
+   | pub fn reaction_checks<Q, K, Declarations>() -> ReactionChecks<K, Declarations>
+...
+   |     Q: VisibleReactions<K, WithLendPoint, Declarations = Declarations>,
+   |                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `reaction_checks`
