@@ -6,7 +6,7 @@ use syn::{
     parse::{Parse, ParseStream},
 };
 
-use super::{DriverCrate, Model, Shares, needs, registration_spelling, spelling};
+use super::{DriverCrate, Shares, needs, registration_spelling};
 
 pub(super) struct ReactsTo {
     pub point: Type,
@@ -98,25 +98,19 @@ impl Guard {
 }
 
 impl ReactsTo {
-    /// The declaration as a type of the composition `model`: its guard
-    /// resolved, and a lifecycle point named through the driver, because the
-    /// composition need not import it.
-    pub fn registered(&self, model: &Model<'_>) -> TokenStream {
+    /// The declaration as a type of the composition: its guard resolved, and a
+    /// lifecycle point named through the driver, because the composition need
+    /// not import it.
+    pub fn registered(&self) -> TokenStream {
         let Self {
             point,
             reaction,
             guard,
         } = self;
-        let point = match needs::lifecycle_point(point) {
-            Ok(Some((edge, kind))) => {
-                let name = format_ident!("{}", ["NodeStarted", "NodeEnding"][edge]);
-                let kind = model
-                    .nodes
-                    .iter()
-                    .map(|node| &node.view.kind)
-                    .find(|declared| spelling(declared) == kind)
-                    .expect("lifecycle kinds were validated");
-                quote!(#DriverCrate::react::#name<#kind>)
+        let point = match needs::type_word(point) {
+            Ok((word, args)) if matches!(word.as_str(), "NodeStarted" | "NodeEnding") => {
+                let name = format_ident!("{word}");
+                quote!(#DriverCrate::react::#name<#(#args),*>)
             }
             _ => quote!(#point),
         };

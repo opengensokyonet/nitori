@@ -65,7 +65,7 @@ pub(super) fn checks(model: &Model<'_>, runners: &FireRunners) -> TokenStream {
                     >();
                 }
             });
-        let declared = declared.iter().map(|item| item.registered(model));
+        let declared = declared.iter().map(|item| item.registered());
         groups.push(quote! {{
             let #checks = #DriverCrate::__private::reaction_checks::<
                 #q, #kind, #DriverCrate::nitori_hetero::List![#(#declared),*]
