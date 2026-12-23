@@ -351,7 +351,6 @@ impl Reachable {
 struct FireRunner {
     name: Ident,
     definition: TokenStream,
-    order: TokenStream,
     reachable: Reachable,
 }
 
@@ -388,19 +387,9 @@ impl FireRunners {
             .collect()
     }
 
-    /// Point checks at a lend point, including the targets of deferred firings.
-    pub(in crate::composition) fn orders(
-        &self,
-        origin: usize,
-    ) -> impl Iterator<Item = &TokenStream> {
-        self.runners
-            .range((origin, String::new())..)
-            .take_while(move |((index, _), _)| *index == origin)
-            .map(|(_, runner)| &runner.order)
-    }
-
-    pub(in crate::composition) fn has_order(&self, origin: usize, point: &str) -> bool {
-        self.runners.contains_key(&(origin, point.to_owned()))
+    /// Whether a reaction runs at a lend point, or is a deferred firing's target.
+    pub(in crate::composition) fn fires_at(&self, origin: usize) -> bool {
+        self.runners.keys().any(|(index, _)| *index == origin)
     }
 
     /// The function that runs a deferred runner by its number, which the
@@ -670,7 +659,6 @@ fn runner(
     }
     let decl_lead = model.composition.impl_decl_lead();
     let where_clause = model.composition.where_clause();
-    let selected = crate::composition::reaction::selected(&reactions);
     let definition = quote! {
         #[allow(non_snake_case)]
         #[inline]
@@ -687,7 +675,6 @@ fn runner(
         FireRunner {
             name: name.clone(),
             definition,
-            order: quote!(#point, #selected),
             reachable,
         },
     );

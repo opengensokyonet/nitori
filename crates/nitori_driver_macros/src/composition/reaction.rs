@@ -1,12 +1,12 @@
 //! Carry a registration's condition from its part to every use in a composition.
 use proc_macro2::TokenStream;
-use quote::{ToTokens, quote};
+use quote::{ToTokens, format_ident, quote};
 use syn::{
     Error, GenericArgument, Generics, Path, PathArguments, Result, Token, Type,
     parse::{Parse, ParseStream},
 };
 
-use super::{DriverCrate, Shares, registration_spelling};
+use super::{DriverCrate, Model, Shares, needs, registration_spelling, spelling};
 
 pub(super) struct ReactsTo {
     pub point: Type,
@@ -98,6 +98,36 @@ impl Guard {
 }
 
 impl ReactsTo {
+    /// The declaration as a type of the composition `model`: its guard
+    /// resolved, and a lifecycle point named through the driver, because the
+    /// composition need not import it.
+    pub fn registered(&self, model: &Model<'_>) -> TokenStream {
+        let Self {
+            point,
+            reaction,
+            guard,
+        } = self;
+        let point = match needs::lifecycle_point(point) {
+            Ok(Some((edge, kind))) => {
+                let name = format_ident!("{}", ["NodeStarted", "NodeEnding"][edge]);
+                let kind = model
+                    .nodes
+                    .iter()
+                    .map(|node| &node.view.kind)
+                    .find(|declared| spelling(declared) == kind)
+                    .expect("lifecycle kinds were validated");
+                quote!(#DriverCrate::react::#name<#kind>)
+            }
+            _ => quote!(#point),
+        };
+        if let Some(guard) = guard {
+            let choice = guard.choice();
+            quote!(#DriverCrate::__private::Conditional<#point, #reaction, #choice>)
+        } else {
+            quote!(#DriverCrate::react::ReactsTo<#point, #reaction>)
+        }
+    }
+
     pub fn declaration(&self) -> TokenStream {
         let Self {
             point,

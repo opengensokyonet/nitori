@@ -695,14 +695,18 @@ impl<'a> Model<'a> {
 
     fn reactions(&self, origin: usize, point: &Type) -> Vec<&'a ReactsTo> {
         let point = spelling(point);
+        let mut reactions = self.declared_reactions(origin);
+        reactions.retain(|declaration| spelling(&declaration.point) == point);
+        reactions
+    }
+
+    /// The reactions to any point declared on the path to the kind `origin`:
+    /// in part order, and from the root down within each part.
+    fn declared_reactions(&self, origin: usize) -> Vec<&'a ReactsTo> {
         let mut reactions = Vec::new();
         for part in self.parts {
             for kind in self.chain(origin).rev() {
-                for declaration in at(&part.reactions, &self.nodes[kind].view.kind) {
-                    if spelling(&declaration.point) == point {
-                        reactions.push(declaration);
-                    }
-                }
+                reactions.extend(at(&part.reactions, &self.nodes[kind].view.kind));
             }
         }
         reactions

@@ -1,6 +1,11 @@
-//! Check all nonempty reaction lists for a lend point against the same route.
+//! Check the reactions read from the parts' declarations against the parts'
+//! types, once for each lend point.
+//!
+//! The composition picks the reactions of a firing by how the points are
+//! written. That is right if the declarations it read are those on the route,
+//! in order, and no point is written in two ways.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
@@ -15,37 +20,37 @@ pub(super) fn checks(model: &Model<'_>, runners: &FireRunners) -> TokenStream {
     );
     // A point may be reachable only through Driver::lend. Check conditional
     // registrations there too, even when no scoped firing asks for a runner.
-    let mut optional = BTreeMap::new();
+    let mut points = BTreeMap::new();
+    let mut optional = BTreeSet::new();
     for item in model
         .parts
         .iter()
         .flat_map(|part| &part.reactions)
         .flat_map(|row| &row.items)
     {
-        if item.guard.is_some() && matches!(needs::lifecycle_point(&item.point), Ok(None)) {
-            optional.insert(spelling(&item.point), &item.point);
+        if matches!(needs::lifecycle_point(&item.point), Ok(None)) {
+            let name = spelling(&item.point);
+            if item.guard.is_some() {
+                optional.insert(name.clone());
+            }
+            points.insert(name, &item.point);
         }
     }
     let mut groups = Vec::new();
+    let mut fires = false;
     for (index, node) in model.nodes.iter().enumerate() {
         let kind = &node.view.kind;
-        let additional = optional.iter().filter_map(|(key, point)| {
-            if runners.has_order(index, key) {
-                return None;
-            }
-            let reactions = model.reactions(index, point);
-            if !reactions.iter().any(|item| item.guard.is_some()) {
-                return None;
-            }
-            let selected = reaction::selected(&reactions);
-            Some(quote!(#point, #selected))
-        });
-        let mut points = runners.orders(index).cloned().chain(additional).peekable();
+        let declared = model.declared_reactions(index);
+        let fired = runners.fires_at(index)
+            || declared
+                .iter()
+                .any(|item| item.guard.is_some() && optional.contains(&spelling(&item.point)));
         // Empty points retain the local type check at the original firing.
         // The driver checks an empty lifecycle list through RunLifecycle for ().
-        if points.peek().is_none() && node.lifecycle.iter().all(Vec::is_empty) {
+        if !fired && node.lifecycle.iter().all(Vec::is_empty) {
             continue;
         }
+        fires |= fired;
         let lifecycle = ["NodeStarted", "NodeEnding"]
             .into_iter()
             .zip(&node.lifecycle)
@@ -60,17 +65,29 @@ pub(super) fn checks(model: &Model<'_>, runners: &FireRunners) -> TokenStream {
                     >();
                 }
             });
+        let declared = declared.iter().map(|item| item.registered(model));
         groups.push(quote! {{
-            let #checks = #DriverCrate::__private::reaction_checks::<#q, #kind, _>();
-            #(#checks.point::<#points>();)*
+            let #checks = #DriverCrate::__private::reaction_checks::<
+                #q, #kind, #DriverCrate::nitori_hetero::List![#(#declared),*]
+            >();
+            let _ = &#checks;
             #(#lifecycle)*
         }});
     }
+    let distinct = fires.then(|| {
+        let points = points.values();
+        quote! {
+            #DriverCrate::__private::distinct_points::<
+                #DriverCrate::nitori_hetero::List![#(#points),*]
+            >();
+        }
+    });
     let guards = runners.guard_checks();
     if groups.is_empty() && guards.is_empty() {
         return TokenStream::new();
     }
-    model
-        .composition
-        .wrap_check(model.composition.views_span, quote!(#guards #(#groups)*))
+    model.composition.wrap_check(
+        model.composition.views_span,
+        quote!(#guards #distinct #(#groups)*),
+    )
 }

@@ -7,7 +7,7 @@ pub use crate::react::choice::{ChoiceAt, Conditional};
 
 /// Route and point checks used by the generated composition.
 #[doc(hidden)]
-pub use crate::driver::operation_capability::reaction_checks;
+pub use crate::driver::operation_capability::{distinct_points, reaction_checks};
 
 /// Facts and projections consumed by `composition!` for external lending.
 #[doc(hidden)]

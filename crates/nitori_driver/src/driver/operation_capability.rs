@@ -2,14 +2,15 @@
 
 use core::marker::PhantomData;
 
-use nitori_hetero::list::List0;
+use nitori_hetero::list::{FullList, List0, NonEmpty, for_list_shapes};
 
 use crate::{
     call::{
-        __pack::{Desc, KindDesc},
+        __pack::{AnyIs, Desc, KindDesc},
         Composition, ContextOf, PartsOf, RootMut, RootOf,
     },
     capability::{Capability, Contribute, DispatchRun, EachRun},
+    id::{False, Numbered},
     need::{EmptyPos, View},
     react::{
         NodeEnding, NodeStarted, Point, WithLendPoint,
@@ -115,20 +116,51 @@ where
     ReactionChecks(PhantomData)
 }
 
-impl<K: NodeKind, Declarations> ReactionChecks<K, Declarations> {
-    /// Check an immediate or deferred firing, in registration order.
-    pub fn point<P: Point, Rs>(&self)
-    where
-        Declarations: Filter<P, Out = Rs>,
-    {
-    }
+/// Every point of the list `Self` is in it once. A composition matches a
+/// firing to its reactions by how their points are written, so two ways to
+/// write a point must be two points.
+#[doc(hidden)]
+pub trait PointsOnce {}
+/// The point `P` is none of the points `Self`.
+#[doc(hidden)]
+pub trait PointNotIn<P> {}
+impl<P, L: AnyIs<P, Out: OtherPoint<P>>> PointNotIn<P> for L {}
+/// Another point than `P`: [`False`] only.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "the point `{P}` is listed under two spellings in one composition",
+    label = "another spelling has the same point number as `{P}`",
+    note = "a composition matches a firing to its reactions by the spelling of the point: spell one point the same way in every part and need, and derive `Numbered` for each point type"
+)]
+pub trait OtherPoint<P> {}
+impl<P> OtherPoint<P> for False {}
 
+macro_rules! points_once {
+    (empty $empty:path) => {
+        impl PointsOnce for $empty {}
+    };
+    (segment $krate:ident::list::$shape:ident; $tail:ident $value:ident;
+        ($first:ident $head:ident) $(($point:ident $field:ident))*
+    ) => {
+        impl<$first: Numbered, $($point,)* $tail: FullList> PointsOnce
+            for $krate::list::$shape<$first, $($point,)* $tail>
+        where
+            <Self as NonEmpty>::Tail: PointsOnce + PointNotIn<$first>,
+        {}
+    };
+}
+for_list_shapes!(points_once);
+
+/// Checks that the points `Points` are all different.
+#[doc(hidden)]
+pub fn distinct_points<Points: PointsOnce>() {}
+
+impl<K: NodeKind, Declarations> ReactionChecks<K, Declarations> {
     /// A lifecycle point can share the list only with the same route scope.
     pub fn lifecycle<P: LifecyclePoint<K, Scope = WithLendPoint>, Rs>(&self)
     where
         Declarations: Filter<P, Out = Rs>,
     {
-        self.point::<P, Rs>();
     }
 }
 
