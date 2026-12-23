@@ -13,6 +13,20 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
     let q = &model.composition.target;
     let decl_trail = model.composition.impl_decl_trail();
     let where_clause = model.composition.where_clause();
+    // Every registration, though several name one point: points of two crates
+    // can be spelled alike.
+    let registered = model
+        .parts
+        .iter()
+        .flat_map(|part| {
+            model
+                .nodes
+                .iter()
+                .flat_map(|node| at(&part.reactions, &node.view.kind))
+        })
+        .map(|registration| &registration.point)
+        .filter(|point| !matches!(needs::lifecycle_point(point), Ok(Some(_))))
+        .collect::<Vec<_>>();
     if model.crate_points {
         return model
             .nodes
@@ -25,24 +39,18 @@ pub(super) fn facts(model: &Model<'_>) -> TokenStream {
                             __nitori_lending::Fact<(#kind, __NitoriPoint)>
                         > for #q #where_clause
                     {
-                        type First = __nitori_lending::Declared;
+                        type First = __nitori_lending::Declared<
+                            #DriverCrate::nitori_hetero::List![#(#registered),*]
+                        >;
                     }
                 }
             })
             .collect();
     }
-    let mut points = BTreeMap::new();
-    for part in model.parts {
-        for node in &model.nodes {
-            for registration in at(&part.reactions, &node.view.kind) {
-                let point = &registration.point;
-                if matches!(needs::lifecycle_point(point), Ok(Some(_))) {
-                    continue;
-                }
-                points.insert(spelling(point), point);
-            }
-        }
-    }
+    let points = registered
+        .into_iter()
+        .map(|point| (spelling(point), point))
+        .collect::<BTreeMap<_, _>>();
 
     let mut facts = TokenStream::new();
     for (origin, node) in model.nodes.iter().enumerate() {

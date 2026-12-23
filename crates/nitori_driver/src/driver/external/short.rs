@@ -5,8 +5,9 @@ use core::marker::PhantomData;
 use nitori_hetero::list::{FullList, List0, NonEmpty, for_list_shapes};
 
 use crate::{
-    call::{Composition, PartsOf, RootMut, RootOf},
+    call::{__pack::AnyIs, Composition, PartsOf, RootMut, RootOf},
     driver::operation_capability::VisibleReactions,
+    id::True,
     need::{
         BranchList, BranchSource, EachChild, EmptyPos, Fire, Firing, Need, Pos, Scope, ScopeSource,
         Sequential, SequentialNeeds, View,
@@ -109,10 +110,12 @@ pub struct NoReaction;
 /// The reactions the parts declare for a point, found by its type. The macros
 /// of different crates write their own points alike with `$crate`, so a
 /// composition that has such points cannot link the registrations by spelling.
-pub struct Declared;
+/// `Points` are the points of all its registrations: only these can be fired.
+pub struct Declared<Points>(PhantomData<fn() -> Points>);
 
-impl<Q, K, P> Run<Q, K, P> for Declared
+impl<Q, K, P, Points> Run<Q, K, P> for Declared<Points>
 where
+    Points: AnyIs<P, Out = True>,
     Q: VisibleReactions<K, WithLendPoint, Declarations: Filter<P, Out: RunAll<Q, K, P>>>,
     K: NodeKind,
     P: Point,
