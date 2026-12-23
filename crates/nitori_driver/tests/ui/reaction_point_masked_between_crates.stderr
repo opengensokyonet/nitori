@@ -1,0 +1,25 @@
+error[E0277]: the point `nitori_driver_lend_fixture::Changed` and a point spelled differently have the same number in one composition
+  --> tests/ui/reaction_point_masked_between_crates.rs:63:1
+   |
+63 | / composition! {
+64 | |     impl for Q: Root, StillClock, ();
+65 | |     parts [Twin, Lend, Local, ByPath];
+66 | |     views { RootView for Root; }
+67 | |     scoped { [Announce] on [Root] needs [Fire<nitori_driver_lend_fixture::Changed>]; }
+68 | | }
+   | |_^ another spelling has the number of `nitori_driver_lend_fixture::Changed`
+   |
+   = help: the trait `driver::operation_capability::OtherPoint<nitori_driver_lend_fixture::Changed>` is not implemented for `True`
+   = note: a composition matches a firing to its reactions by the spelling of the point: spell one point the same way in every part and need, and derive `Numbered` for each point type
+help: the trait `driver::operation_capability::OtherPoint<P>` is implemented for `False`
+  --> src/driver/operation_capability.rs
+   |
+   | impl<P> OtherPoint<P> for False {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `List1<nitori_driver_lend_fixture::Changed>` to implement `driver::operation_capability::PointNotIn<nitori_driver_lend_fixture::Changed>`
+note: required by a bound in `nitori_driver::__private::distinct_from`
+  --> src/driver/operation_capability.rs
+   |
+   | pub fn distinct_from<P, Others: PointNotIn<P>>() {}
+   |                                 ^^^^^^^^^^^^^ required by this bound in `distinct_from`
+   = note: this error originates in the macro `::nitori_driver::__composition_finish` (in Nightly builds, run with -Z macro-backtrace for more info)

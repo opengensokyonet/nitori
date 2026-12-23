@@ -22,4 +22,5 @@ snafu.workspace = true
 
 [dev-dependencies]
 nitori_driver_lend_fixture = { path = "tests/lend_cross", default-features = false }
+nitori_driver_twin_fixture = { path = "tests/twin_cross", default-features = false }
 trybuild.workspace = true

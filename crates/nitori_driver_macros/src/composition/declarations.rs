@@ -46,6 +46,12 @@ pub(super) fn spelling(ty: &Type) -> String {
     ty.to_token_stream().to_string()
 }
 
+/// Whether `spelling` names something through `$crate`, which every crate's
+/// macros spell alike: equal spellings may then name different types.
+pub(super) fn spells_crate(spelling: &str) -> bool {
+    spelling.contains("$crate")
+}
+
 pub(super) fn display_spelling(spelling: &str) -> String {
     spelling
         .replace(" ::", "::")

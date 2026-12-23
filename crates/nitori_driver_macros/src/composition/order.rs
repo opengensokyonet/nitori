@@ -11,7 +11,10 @@ use std::collections::BTreeMap;
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
 
-use super::{Model, advanced::FireRunners, driver_crate::DriverCrate, needs, reaction, spelling};
+use super::{
+    Model, advanced::FireRunners, at, driver_crate::DriverCrate, needs, reaction, spelling,
+    spells_crate,
+};
 
 pub(super) fn checks(model: &Model<'_>, runners: &FireRunners) -> TokenStream {
     let q = &model.composition.target;
@@ -21,20 +24,26 @@ pub(super) fn checks(model: &Model<'_>, runners: &FireRunners) -> TokenStream {
     );
     // A point may be reachable only through Driver::lend. Check conditional
     // registrations there too, even when no scoped firing asks for a runner.
-    let mut points = BTreeMap::new();
+    let mut points = BTreeMap::<_, Vec<_>>::new();
     let mut optional = BTreeMap::new();
-    for item in model
-        .parts
-        .iter()
-        .flat_map(|part| &part.reactions)
-        .flat_map(|row| &row.items)
-    {
+    // The composition ignores what a part registers for a kind it lacks.
+    for item in model.parts.iter().flat_map(|part| {
+        model
+            .nodes
+            .iter()
+            .flat_map(|node| at(&part.reactions, &node.view.kind))
+    }) {
         if matches!(needs::lifecycle_point(&item.point), Ok(None)) {
             let name = spelling(&item.point);
             if item.guard.is_some() {
                 optional.insert(name.clone(), &item.point);
             }
-            points.insert(name, &item.point);
+            // Any other spelling than `$crate`'s is one point.
+            let may_differ = spells_crate(&name);
+            let same = points.entry(name).or_default();
+            if same.is_empty() || may_differ {
+                same.push(&item.point);
+            }
         }
     }
     let mut groups = Vec::new();
@@ -89,11 +98,28 @@ pub(super) fn checks(model: &Model<'_>, runners: &FireRunners) -> TokenStream {
         }});
     }
     let distinct = fires.then(|| {
-        let points = points.values();
+        let firsts = points.values().map(|same| same[0]);
+        // The first point of each spelling is compared with the others above;
+        // the rest are compared with every point spelled differently.
+        let rest = points.iter().flat_map(|(name, same)| {
+            let others = points
+                .iter()
+                .filter(move |(other, _)| *other != name)
+                .flat_map(|(_, points)| points)
+                .collect::<Vec<_>>();
+            same[1..].iter().map(move |point| {
+                quote! {
+                    #DriverCrate::__private::distinct_from::<
+                        #point, #DriverCrate::nitori_hetero::List![#(#others),*]
+                    >();
+                }
+            })
+        });
         quote! {
             #DriverCrate::__private::distinct_points::<
-                #DriverCrate::nitori_hetero::List![#(#points),*]
+                #DriverCrate::nitori_hetero::List![#(#firsts),*]
             >();
+            #(#rest)*
         }
     });
     let guards = runners.guard_checks();

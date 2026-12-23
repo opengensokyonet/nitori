@@ -23,7 +23,7 @@ use callback_batch::CallbackBatch;
 use collect::{group, parse_answers};
 use declarations::{
     Constructor, Shares, at, bracket_list, callback_path, display_spelling, kw,
-    registration_spelling, spelling,
+    registration_spelling, spelling, spells_crate,
 };
 use driver_crate::DriverCrate;
 use generate::list_value;
@@ -705,10 +705,10 @@ impl<'a> Model<'a> {
     }
 
     /// Whether to compare the reactions to the point spelled `point` with the
-    /// parts. `$crate` has one spelling for the points of different crates, so
-    /// comparing spellings does not tell those apart.
+    /// parts: comparing spellings does not tell apart points named through
+    /// `$crate` ([`spells_crate`]).
     fn checks_point(&self, point: &str) -> bool {
-        self.composition.check_points || point.contains("$crate")
+        self.composition.check_points || spells_crate(point)
     }
 
     fn reactions(&self, origin: usize, point: &Type) -> Vec<&'a ReactsTo> {
