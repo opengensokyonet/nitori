@@ -40,8 +40,8 @@ mod tests;
 /// number and made when data for them first arrives, from zeroed memory.
 /// Each page records which of its bytes are written, so data already held is
 /// never replaced by later input and the end of the contiguous data is
-/// known. Once every byte of a page is written, the record is dropped and
-/// the page is only marked full.
+/// known. A page written from its start in order needs only where the written
+/// bytes end; one with a gap keeps a bitmap until the gap is filled.
 ///
 /// Reading takes the data from the read position up to the end of the
 /// contiguous data, the `limit` given and the end of the page:
@@ -125,8 +125,8 @@ impl<O, const PAGE_SIZE: usize> PagedReassemblyBuffer<O, PAGE_SIZE> {
     /// The number of pages currently held.
     ///
     /// The buffer's payload memory is this many times `PAGE_SIZE`, plus a
-    /// bitmap of one bit per byte, in whole 64-bit words, for each page not
-    /// yet full.
+    /// bitmap of one bit per byte, in whole 64-bit words, for each page with
+    /// written bytes past one not written.
     #[must_use]
     pub fn held_page_count(&self) -> usize {
         self.by_number.len()

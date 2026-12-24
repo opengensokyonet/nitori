@@ -23,13 +23,28 @@ pub(super) struct Page<const S: usize> {
 ///      └──────── unwrite_from ────┘
 /// ```
 enum Written {
-    /// Some bytes are not written: bit `i % 64` of word `i / 64` is set when
-    /// byte `i` is written; `count` is the number of bits set. Bits past the
-    /// page size, in the last word of a page smaller than 64 bytes, stay
-    /// clear.
-    Partial { bits: Box<[u64]>, count: usize },
-    /// Every byte is written; the bitmap is gone.
+    /// Some bytes are not written.
+    Partial {
+        /// The first byte not written, below the page size: every byte
+        /// before it is written.
+        prefix: usize,
+        /// The written bytes after `prefix`; `None` when there are none, as
+        /// for data that arrives in order.
+        above: Option<Above>,
+    },
+    /// Every byte is written.
     Full,
+}
+
+/// The written bytes of a page past the first one not written.
+struct Above {
+    /// Bit `i % 64` of word `i / 64` is set when byte `i` is written, for the
+    /// bytes after the prefix. The bits before it mean nothing, and those
+    /// past the page size, in the last word of a page smaller than 64 bytes,
+    /// stay clear.
+    bits: Box<[u64]>,
+    /// The number of bytes after the prefix that are written, at least one.
+    count: usize,
 }
 
 impl<const S: usize> Page<S> {
@@ -39,15 +54,13 @@ impl<const S: usize> Page<S> {
     /// A page of zeroed bytes in which only `[0, written_below)` counts as
     /// written; `written_below` is below `S`.
     pub(super) fn new(written_below: usize) -> Self {
-        let mut bits = vec![0u64; Self::WORDS].into_boxed_slice();
-        set_range(&mut bits, 0, written_below);
         Self {
             // Zeroed memory: the bytes between written runs are read by no
             // one, but safe Rust needs them initialized.
             bytes: vec![0u8; S].into_boxed_slice(),
             written: Written::Partial {
-                bits,
-                count: written_below,
+                prefix: written_below,
+                above: None,
             },
         }
     }
@@ -73,22 +86,36 @@ impl<const S: usize> Page<S> {
     pub(super) fn write(&mut self, from: usize, source: &[u8]) {
         let to = from + source.len();
         let Self { bytes, written } = self;
-        let Written::Partial { bits, count } = written else {
+        let Written::Partial { prefix, above } = written else {
             return;
         };
-        let mut at = from;
-        while at < to {
-            let start = next_with(bits, at, to, false);
-            if start == to {
-                break;
-            }
-            let end = next_with(bits, start, to, true);
-            bytes[start..end].copy_from_slice(&source[start - from..end - from]);
-            set_range(bits, start, end);
-            *count += end - start;
-            at = end;
+        let start = from.max(*prefix);
+        if start >= to {
+            return;
         }
-        if *count == S {
+        let source = &source[start - from..];
+        match above {
+            None if start == *prefix => {
+                bytes[start..to].copy_from_slice(source);
+                *prefix = to;
+            }
+            _ => {
+                let held = above.get_or_insert_with(|| Above {
+                    bits: vec![0u64; Self::WORDS].into_boxed_slice(),
+                    count: 0,
+                });
+                held.write(bytes, start, source);
+                if start == *prefix {
+                    let end = next_with(&held.bits, start, S, false);
+                    held.count -= end - start;
+                    *prefix = end;
+                    if held.count == 0 {
+                        *above = None;
+                    }
+                }
+            }
+        }
+        if *prefix == S {
             *written = Written::Full;
         }
     }
@@ -97,7 +124,11 @@ impl<const S: usize> Page<S> {
     /// from `from` on are.
     pub(super) fn written_until(&self, from: usize) -> usize {
         match &self.written {
-            Written::Partial { bits, .. } => next_with(bits, from, S, false),
+            Written::Partial { prefix, .. } if from <= *prefix => *prefix,
+            Written::Partial { above: None, .. } => from,
+            Written::Partial {
+                above: Some(above), ..
+            } => next_with(&above.bits, from, S, false),
             Written::Full => S,
         }
     }
@@ -105,7 +136,12 @@ impl<const S: usize> Page<S> {
     /// Whether any byte at or after `from` is written.
     pub(super) fn any_written_from(&self, from: usize) -> bool {
         match &self.written {
-            Written::Partial { bits, .. } => next_with(bits, from, S, true) < S,
+            Written::Partial { prefix, above } => {
+                from < *prefix
+                    || above
+                        .as_ref()
+                        .is_some_and(|above| next_with(&above.bits, from, S, true) < S)
+            }
             Written::Full => from < S,
         }
     }
@@ -114,9 +150,14 @@ impl<const S: usize> Page<S> {
     #[cfg(test)]
     pub(super) fn written_len_from(&self, from: usize) -> usize {
         match &self.written {
-            Written::Partial { bits, .. } => (from..S)
-                .filter(|&at| bits[at / 64] & (1 << (at % 64)) != 0)
-                .count(),
+            Written::Partial { prefix, above } => {
+                prefix.saturating_sub(from)
+                    + above.as_ref().map_or(0, |above| {
+                        (from.max(*prefix)..S)
+                            .filter(|&at| above.bits[at / 64] & (1 << (at % 64)) != 0)
+                            .count()
+                    })
+            }
             Written::Full => S.saturating_sub(from),
         }
     }
@@ -125,15 +166,47 @@ impl<const S: usize> Page<S> {
     /// they count as not written again.
     pub(super) fn unwrite_from(&mut self, from: usize) {
         match &mut self.written {
-            Written::Partial { bits, count } => {
-                clear_range(bits, from, S);
-                *count = bits.iter().map(|word| word.count_ones() as usize).sum();
+            Written::Partial { prefix, above } => {
+                if from <= *prefix {
+                    *prefix = from;
+                    *above = None;
+                } else if let Some(held) = above {
+                    held.count = word_masks(*prefix, from)
+                        .map(|(word, mask)| (held.bits[word] & mask).count_ones() as usize)
+                        .sum();
+                    if held.count == 0 {
+                        *above = None;
+                    } else {
+                        clear_range(&mut held.bits, from, S);
+                    }
+                }
             }
             Written::Full => {
-                let mut bits = vec![0u64; Self::WORDS].into_boxed_slice();
-                set_range(&mut bits, 0, from);
-                self.written = Written::Partial { bits, count: from };
+                self.written = Written::Partial {
+                    prefix: from,
+                    above: None,
+                };
             }
+        }
+    }
+}
+
+impl Above {
+    /// Copies the bytes of `source`, which go to `bytes` from `from` on, into
+    /// those of them not written yet, and marks them written.
+    fn write(&mut self, bytes: &mut [u8], from: usize, source: &[u8]) {
+        let to = from + source.len();
+        let mut at = from;
+        while at < to {
+            let start = next_with(&self.bits, at, to, false);
+            if start == to {
+                break;
+            }
+            let end = next_with(&self.bits, start, to, true);
+            bytes[start..end].copy_from_slice(&source[start - from..end - from]);
+            set_range(&mut self.bits, start, end);
+            self.count += end - start;
+            at = end;
         }
     }
 }
@@ -141,7 +214,9 @@ impl<const S: usize> Page<S> {
 impl<const S: usize> fmt::Debug for Page<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let written = match &self.written {
-            Written::Partial { count, .. } => *count,
+            Written::Partial { prefix, above } => {
+                prefix + above.as_ref().map_or(0, |above| above.count)
+            }
             Written::Full => S,
         };
         f.debug_struct("Page")
