@@ -140,7 +140,8 @@ type MemberLoans<'a, Q, A, M, V> =
     <<<Q as MemberPath<Fact<(A, M)>>>::Route as MemberRoute>::Shape as Shape>::Out<'a, V>;
 
 /// Borrow a member's local data through the same checked route as an external
-/// loan. The caller selects the fields in the member's actual storage row.
+/// loan. The anchor is on the lend point's `route`; `None` means that it is
+/// not live. The caller selects the fields in the member's actual storage row.
 #[inline]
 pub fn lend_members<'a, Q, A, M, V>(
     root: crate::call::RootMut<'a, Q>,
@@ -153,11 +154,6 @@ where
     M: KindFor<PartsOf<Q>>,
     V: 'a,
 {
-    let address = crate::structure::resolve_node(&root, route)?;
-    let node = Q::node_at(root, address);
-    Some(Q::members(
-        node,
-        BranchMatch::Below(Q::route_at(route)),
-        project,
-    ))
+    let (anchor, own) = <Q as NodeAt<Fact<A>>>::Route::descend_mut(root.into_parts(), route)?;
+    Some(Q::members(anchor, BranchMatch::Below(own), project))
 }

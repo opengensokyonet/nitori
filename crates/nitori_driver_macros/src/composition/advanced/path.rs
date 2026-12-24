@@ -116,7 +116,7 @@ pub(super) fn projection(
     scope: ProjectionScope,
 ) -> Option<TokenStream> {
     if !plan.needs.iter().all(on_path) {
-        return members(model, plan, scope);
+        return members(model, origin, plan, scope);
     }
     let sources = plan
         .defers
@@ -211,7 +211,12 @@ fn value(model: &Model<'_>, need: &Selection<'_>) -> TokenStream {
 
 // For a single Under of local fields the composition already supplies the
 // route, including how it tracks the lend point. Don't emit a second walk.
-fn members(model: &Model<'_>, plan: &Plan<'_>, scope: ProjectionScope) -> Option<TokenStream> {
+fn members(
+    model: &Model<'_>,
+    origin: usize,
+    plan: &Plan<'_>,
+    scope: ProjectionScope,
+) -> Option<TokenStream> {
     let [
         Selection::Under {
             anchor,
@@ -223,14 +228,27 @@ fn members(model: &Model<'_>, plan: &Plan<'_>, scope: ProjectionScope) -> Option
         return None;
     };
     let q = &model.composition.target;
-    let anchor = &model.nodes[*anchor].view.kind;
+    let anchor_kind = &model.nodes[*anchor].view.kind;
     let member_kind = &model.nodes[*member].view.kind;
     let body = member_value(model, *member, need)?;
     let list = list_value([quote!(members)]);
-    let lookup = quote! {
-        #DriverCrate::__private::lending::lend_members::<#q, #anchor, #member_kind, _>(
+    let members = quote! {
+        #DriverCrate::__private::lending::lend_members::<#q, #anchor_kind, #member_kind, _>(
             root, at.route(), |_data| #body,
         )
+    };
+    // The loan descends only to the anchor.
+    let lookup = if *anchor == origin {
+        members
+    } else {
+        let live = live(model, origin);
+        quote! {
+            if ::core::option::Option::is_some(&#live) {
+                #members
+            } else {
+                ::core::option::Option::None
+            }
+        }
     };
     Some(loan(
         scope,

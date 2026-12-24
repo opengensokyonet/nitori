@@ -199,6 +199,18 @@ pub trait RouteWalk<P> {
     where
         P: 'a;
 
+    /// Follows `route` to the end kind, exclusive.
+    #[allow(
+        clippy::type_complexity,
+        reason = "the result names the end node and the rest of the route, each tied to a lifetime"
+    )]
+    fn descend_mut<'a, 'r>(
+        node: NodeMut<'a, Self::Start, P>,
+        route: &'r KeyRoute<Self::Start>,
+    ) -> Option<(NodeMut<'a, Self::End, P>, &'r KeyRoute<Self::End>)>
+    where
+        P: 'a;
+
     /// Prefixes `below` with the keys `route` takes along this route.
     fn rebase<X>(
         route: &KeyRoute<Self::Start>,
@@ -333,6 +345,17 @@ impl<P, K0: KindFor<P>> RouteWalk<P> for Stop<K0> {
     }
 
     #[inline]
+    fn descend_mut<'a, 'r>(
+        node: NodeMut<'a, K0, P>,
+        route: &'r KeyRoute<K0>,
+    ) -> Option<(NodeMut<'a, K0, P>, &'r KeyRoute<K0>)>
+    where
+        P: 'a,
+    {
+        Some((node, route))
+    }
+
+    #[inline]
     fn rebase<X>(_: &KeyRoute<K0>, below: KeyAddress<K0, X>) -> Option<KeyAddress<K0, X>> {
         Some(below)
     }
@@ -457,6 +480,19 @@ where
         let key = store.key(handle)?;
         let child = store.get(handle)?;
         Tail::descend_ref(child, key, step.below)
+    }
+
+    #[inline]
+    fn descend_mut<'a, 'r>(
+        node: NodeMut<'a, Parent, P>,
+        route: &'r KeyRoute<Parent>,
+    ) -> Option<(NodeMut<'a, Self::End, P>, &'r KeyRoute<Self::End>)>
+    where
+        P: 'a,
+    {
+        let store = child_store_mut::<Parent, Child, P>(node.children);
+        let (child, below) = descend_store_mut::<Parent, Child, P>(store, route)?;
+        Tail::descend_mut(child, below)
     }
 
     #[inline]
