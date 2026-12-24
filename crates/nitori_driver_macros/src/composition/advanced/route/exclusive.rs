@@ -244,9 +244,9 @@ impl<'m, 'a> Exclusive<'m, 'a> {
         ))
     }
 
-    /// The plan's first statement: whether the lend point is live. When
-    /// owned values read the lend point's node, the descent that finds it
-    /// is the check.
+    /// The first statement of a plan whose loan does not find the lend point
+    /// live itself: whether it is. When owned values read the lend point's
+    /// node, the descent that finds it is the check.
     fn lend_descent(&self) -> TokenStream {
         let lend = self.origin;
         match self.lend_nodes.get(&lend) {
@@ -254,7 +254,7 @@ impl<'m, 'a> Exclusive<'m, 'a> {
                 let descend = self.descend_to(lend);
                 quote!(let (#node, #key, _) = #descend;)
             }
-            None => self.c.check_lend(),
+            None => self.c.check_lend(self.origin),
         }
     }
 

@@ -118,7 +118,7 @@ impl<'m, 'a> Shared<'m, 'a> {
                 self.prelude.insert(0, descent);
                 TokenStream::new()
             }
-            _ => self.c.check_lend(),
+            _ => self.c.check_lend(self.origin),
         };
         let (early, prelude) = (&self.early, &self.prelude);
         quote! {

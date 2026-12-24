@@ -20,7 +20,7 @@ mod wrappers;
 pub use authority::{AuthorizedCapability, AuthorizedNeed, ExternalAuthority, PublicNeed};
 
 pub use fields::{LocalField, VisibleField};
-pub use members::{Descendants, MemberCandidates, UniqueMember, lend_members};
+pub use members::{Descendants, MemberCandidates, UniqueMember, lend_members, live};
 pub use short::{
     ChildPath, Declared, DirectChild, NoReaction, ReactionAt, ReactionIndex, ReactionsAt,
 };

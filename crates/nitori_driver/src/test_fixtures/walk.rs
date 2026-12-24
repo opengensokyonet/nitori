@@ -11,15 +11,32 @@ use nitori_hetero::{List, list, list_pat};
 
 use super::{fixtures::*, parts::*};
 use crate::{
+    capability::Capability,
     component::{Held, Part},
     composition,
-    driver::{Driver, ViewField, child_key_step, child_storage_ref, test_core},
+    driver::{Driver, ScopedOperation, ViewField, child_key_step, child_storage_ref, test_core},
     id::Numbered,
-    need::{At, EachChild, Mut, OwnKey, OwnSplit, Ref, SequentialNeeds, Under, WakerOf},
+    need::{
+        At, Cap, EachChild, Mut, OwnKey, OwnSplit, Pos, Ref, SequentialNeeds, Under, View, WakerOf,
+    },
     structure::{KeyAddress, NodeKind, SlotVec},
 };
 
 struct WalkComposition;
+
+/// Changes the credit when it is assembled.
+struct AddCredit;
+
+#[crate::export_needs]
+impl Capability for AddCredit {
+    type Needs = Mut<Credit>;
+    type Object<'a, P: Pos> = &'a mut Credit;
+
+    fn assemble<'a, P: Pos>(credit: View<'a, Self::Needs, P>) -> &'a mut Credit {
+        credit.available += 1000;
+        credit
+    }
+}
 
 fn matching_entry(
     root: &crate::call::RootMut<'_, WalkComposition>,
@@ -88,6 +105,13 @@ composition! {
         read_planners_and_records [ReadPlannersAndRecords] on [Conn1]
             needs [List![Under<ConnCore, Ref<Planner>>, Under<ConnCore, Ref<SentRecords>>]];
         shared_keys [SharedKeys] on [LinkPath] needs [List![Ref<Keys>, Ref<Keys>]];
+        row_beside_an_under_below_it [RowAndBelow] on [LinkPath]
+            needs [List![Mut<LinkCore>, Under<LinkCore, Mut<Congestion>>]];
+        members_below_the_lend_point [BelowLink] on [LinkPath] needs [Under<LinkCore, Mut<Congestion>>];
+        row_above_beside_an_under_above [RowsAbove] on [LinkPath]
+            needs [List![Mut<ConnCore>, Under<SentRecords, Mut<Credit>>]];
+        row_beside_a_capability_above_it [RowAndCapabilityAbove] on [LinkPath]
+            needs [List![Mut<LinkCore>, Under<SentRecords, List![Ref<LinkLimit>, Cap<AddCredit>]>]];
         waker_reborrows [WakerReborrows] on [LinkPath]
             needs [SequentialNeeds<List![WakerOf<Planner>, WakerOf<Planner>]>];
         descend_to_links [DescendToLinks] on [LogicalPath] needs [Under<ConnCore, Mut<LinkCore>>];
@@ -213,6 +237,71 @@ fn a_lend_point_missing_on_the_way_down() {
         .a_lend_point_missing_on_the_way_down(&link_at(30, 1), |_| ())
         .unwrap();
     assert_eq!(got, None);
+}
+
+/// `operate_named` resolves the address before it calls a plan. Here the
+/// plans run alone, so `None` is their own answer.
+fn lends<K, Plan>(driver: &mut Driver<WalkComposition>, at: &KeyAddress<Conn1, K>) -> bool
+where
+    K: NodeKind,
+    Plan: ScopedOperation<WalkComposition, K>,
+{
+    let core = test_core(driver);
+    Plan::lend(core.root.view_root_mut(), at, &mut core.cx, |_| ()).is_some()
+}
+
+#[test]
+fn a_plan_run_alone_lends_nothing_at_a_missing_node() {
+    let mut driver = walk_driver();
+    let mut at_link = |at: KeyAddress<Conn1, LinkPath>| {
+        [
+            lends::<_, TwoAnchors>(&mut driver, &at),
+            lends::<_, MissingLendPoint>(&mut driver, &at),
+            lends::<_, DirectBesideUnders>(&mut driver, &at),
+            lends::<_, PlusBesideUnder>(&mut driver, &at),
+            lends::<_, NestedAnchorAbove>(&mut driver, &at),
+            lends::<_, NestedUndersAtLink>(&mut driver, &at),
+            lends::<_, SharedKeys>(&mut driver, &at),
+            lends::<_, WakerReborrows>(&mut driver, &at),
+            lends::<_, AscendToPaths>(&mut driver, &at),
+            lends::<_, RowAndBelow>(&mut driver, &at),
+            lends::<_, BelowLink>(&mut driver, &at),
+            lends::<_, RowsAbove>(&mut driver, &at),
+        ]
+    };
+    assert_eq!(at_link(link_at(10, 1)), [true; 12]);
+    // The path is missing, then only the link.
+    assert_eq!(at_link(link_at(30, 1)), [false; 12]);
+    assert_eq!(at_link(link_at(10, 9)), [false; 12]);
+
+    let path = |key| KeyAddress::<Conn1, Conn1>::child::<LogicalPath, _>(PathKey(key));
+    assert!(lends::<_, DescendToLinks>(&mut driver, &path(10)));
+    assert!(!lends::<_, DescendToLinks>(&mut driver, &path(30)));
+}
+
+#[test]
+fn a_plan_run_alone_at_a_missing_node_assembles_nothing_above_it() {
+    let mut driver = walk_driver();
+    let entry = KeyAddress::<Conn1, Conn1>::below::<LogicalPath, _, _>(
+        PathKey(10),
+        KeyAddress::child::<Entry, _>(LinkId(1)),
+    );
+    let available = |driver: &mut Driver<_>| {
+        driver
+            .operate(&entry, |row| ViewField::<Credit>::field(&row).available)
+            .unwrap()
+    };
+    // The path is there and the link is not.
+    assert!(!lends::<_, RowAndCapabilityAbove>(
+        &mut driver,
+        &link_at(10, 9)
+    ));
+    assert_eq!(available(&mut driver), Some(10));
+    assert!(lends::<_, RowAndCapabilityAbove>(
+        &mut driver,
+        &link_at(10, 1)
+    ));
+    assert_eq!(available(&mut driver), Some(1010));
 }
 
 #[test]

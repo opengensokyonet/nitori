@@ -304,8 +304,9 @@ impl Exclusive<'_, '_> {
                 let data = format_ident!("_d_{level}");
                 // Invariant: `reach` and the `off_route` check give the walk
                 // the kinds of the lend point's route down to its member, and
-                // the plan's first statement found the lend point alive
-                // (`resolve_node`, or the descent to it), so the walk
+                // the plan's first statement found the lend point alive: the
+                // loan's own descent stops at the anchor of this walk, above
+                // the lend point, so that check is there. The walk then
                 // visits the route's node at this level with
                 // `BranchMatch::Below` and fills the slot.
                 after.push(quote!(

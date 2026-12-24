@@ -243,7 +243,23 @@ impl Exclusive<'_, '_> {
             }
         }
         let early = &self.early;
-        let live = self.lend_descent();
+        // Without values computed before the loan, a descent of the loan
+        // that ends at the lend point finds it live. A walk anchored above
+        // the lend point runs before the descent ends, and with it the code
+        // that the members' needs call, so it needs the check first.
+        let live = if self.descent.is_none()
+            && early.is_empty()
+            && group_early.is_empty()
+            && last + 1 == self.chain.len()
+            && self
+                .groups
+                .iter()
+                .all(|group| group.trunk.is_some() || group.level == last)
+        {
+            TokenStream::new()
+        } else {
+            self.lend_descent()
+        };
         quote! {
             #live
             #(#early)*

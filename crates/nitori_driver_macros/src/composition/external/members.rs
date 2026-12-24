@@ -9,7 +9,7 @@ use quote::{format_ident, quote};
 use syn::Type;
 
 use super::{Model, kind, spelling, unique};
-use crate::composition::advanced::{children, edge_storage, member_route};
+use crate::composition::advanced::{children, edge_storage, member_route, route_type};
 
 pub(super) fn facts(model: &Model<'_>) -> TokenStream {
     let q = &model.composition.target;
@@ -106,6 +106,7 @@ fn node_at(model: &Model<'_>, index: usize) -> TokenStream {
     let decl_trail = model.composition.impl_decl_trail();
     let where_clause = model.composition.where_clause();
     let root = &model.composition.root;
+    let route = route_type(model, 0, index);
     let anchor = kind(model, index);
     let kinds: Vec<_> = model.chain(index).rev().map(|i| kind(model, i)).collect();
     let mutable = kinds.windows(2).map(|edge| {
@@ -144,6 +145,8 @@ fn node_at(model: &Model<'_>, index: usize) -> TokenStream {
 
     quote! {
         impl<#decl_trail> __nitori_lending::NodeAt<__nitori_lending::Fact<#anchor>> for #q #where_clause {
+            type Route = #route;
+
             #[inline]
             fn node_at(
                 root: __nitori_call::RootMut<'_, Self>,

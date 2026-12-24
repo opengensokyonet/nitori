@@ -16,6 +16,6 @@ pub mod lending {
         BranchMatch, ChildPath, Declared, Descendants, DirectChild, Fact, Fact1, Fact2, Fact3,
         LocalField, MemberCandidates, MemberPath, NoReaction, NodeAt, PathRow, PathSlots,
         ReactionAt, ReactionIndex, ReactionsAt, RequestFor, RowSlots, SelectAt, Slot, SlotAt,
-        UniqueMember, VisibleField, lend_members, member_store, member_store_ref,
+        UniqueMember, VisibleField, lend_members, live, member_store, member_store_ref,
     };
 }

@@ -310,7 +310,7 @@ fn parts(model: &Model<'_>) -> TokenStream {
 }
 
 /// The typed route from `from` down to `to`.
-pub(super) fn route_type(model: &Model<'_>, from: usize, to: usize) -> TokenStream {
+pub(in crate::composition) fn route_type(model: &Model<'_>, from: usize, to: usize) -> TokenStream {
     let walk = walk();
     let end = &model.nodes[to].view.kind;
     let mut route = quote!(#walk::Stop<#end>);
@@ -325,6 +325,13 @@ pub(super) fn route_type(model: &Model<'_>, from: usize, to: usize) -> TokenStre
         child = parent;
     }
     route
+}
+
+/// `Some(())` if the lend point `at`, of the kind `origin`, is live.
+pub(super) fn live(model: &Model<'_>, origin: usize) -> TokenStream {
+    let q = &model.composition.target;
+    let kind = &model.nodes[origin].view.kind;
+    quote!(#DriverCrate::__private::lending::live::<#q, #kind>(&root, at.route()))
 }
 
 /// Kinds from the root down to `kind`.
@@ -383,9 +390,9 @@ impl Common<'_, '_> {
         }
     }
 
-    fn check_lend(&self) -> TokenStream {
-        let live =
-            self.require_live(quote!(#DriverCrate::structure::resolve_node(&root, at.route())));
+    /// Checks that the lend point, of the kind `origin`, is live.
+    fn check_lend(&self, origin: usize) -> TokenStream {
+        let live = self.require_live(live(self.model, origin));
         quote!(#live;)
     }
 

@@ -2,7 +2,7 @@
 
 use crate::{
     call::{Composition, PartsOf, RootMut, RootOf},
-    driver::child_key_step,
+    driver::{child_key_step, route_walk::RouteWalk},
     need::{MemberRoute, Shape},
     structure::{
         Address, ChildAt, ChildMut, ChildOfKind, ChildRef, ChildStores, KeyAt, KeyRoute, KindFor,
@@ -98,6 +98,9 @@ pub trait NodeAt<F: Fact1>: Composition
 where
     F::First: KindFor<PartsOf<Self>>,
 {
+    /// The typed route from the root to the chosen ancestor.
+    type Route: RouteWalk<PartsOf<Self>, Start = RootOf<Self>, End = F::First>;
+
     /// Borrows the chosen ancestor.
     fn node_at(
         root: RootMut<'_, Self>,

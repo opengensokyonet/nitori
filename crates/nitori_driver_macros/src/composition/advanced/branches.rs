@@ -10,7 +10,7 @@ use syn::{Error, Ident, Result, Type};
 
 use super::{
     Answers, ExpansionKey, Model, Projection, ProjectionScope, position, project_in,
-    require_sole_branch,
+    require_sole_branch, route,
 };
 use crate::composition::{
     ReactsTo, answer,
@@ -54,7 +54,7 @@ pub(super) fn project(
             )?,
             _ => fire(model, answers, origin, argument, firing)?,
         };
-        return Ok(Some(wrap(scope, checked, needs.list)));
+        return Ok(Some(wrap(scope, model, origin, checked, needs.list)));
     }
     Ok(None)
 }
@@ -62,6 +62,8 @@ pub(super) fn project(
 /// Shapes a single holding item in the same way as a scalar need or a one-item list.
 fn wrap(
     scope: ProjectionScope,
+    model: &Model<'_>,
+    origin: usize,
     Projection { position, body }: Projection,
     list: bool,
 ) -> Projection {
@@ -71,7 +73,7 @@ fn wrap(
         position
     };
     let values = list_value([quote!(loan)]);
-    let resolve = quote!(#DriverCrate::structure::resolve_node(&root, at.route()));
+    let resolve = route::live(model, origin);
     let success = quote! {
         let state = #DriverCrate::need::ScopeState::owned(root, context, at.clone());
         let loan = #body;

@@ -13,6 +13,7 @@ mod position;
 pub(super) use position::Positions;
 mod resolve;
 mod route;
+pub(super) use route::route_type;
 mod sequence;
 mod wrapped;
 

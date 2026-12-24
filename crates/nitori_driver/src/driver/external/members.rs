@@ -4,7 +4,7 @@ use nitori_hetero::list::{FullList, List0, NonEmpty, for_list_shapes};
 
 use crate::{
     call::{Composition, PartsOf},
-    driver::operation_context,
+    driver::{operation_context, route_walk::RouteWalk},
     id::And,
     need::{MemberNeed, MemberRoute, Mut, Ref, Shape, TreePosition, Under, View},
     structure::{KindFor, NodeKind},
@@ -120,6 +120,25 @@ where
     }
 }
 
+/// Whether the lend point `route` leads to, of the kind `K`, is live. Finding
+/// it by its key address alone would match the address against every child kind
+/// at each level.
+#[inline]
+pub fn live<Q, K>(
+    root: &crate::call::RootMut<'_, Q>,
+    route: &crate::structure::KeyRoute<crate::call::RootOf<Q>>,
+) -> Option<()>
+where
+    Q: NodeAt<Fact<K>>,
+    K: KindFor<PartsOf<Q>>,
+{
+    Q::Route::descend_ref(root.node_ref(), &(), route).map(drop)
+}
+
+/// The views of the members `M` below the anchor `A`, in the route's shape.
+type MemberLoans<'a, Q, A, M, V> =
+    <<<Q as MemberPath<Fact<(A, M)>>>::Route as MemberRoute>::Shape as Shape>::Out<'a, V>;
+
 /// Borrow a member's local data through the same checked route as an external
 /// loan. The caller selects the fields in the member's actual storage row.
 #[inline]
@@ -127,7 +146,7 @@ pub fn lend_members<'a, Q, A, M, V>(
     root: crate::call::RootMut<'a, Q>,
     route: &crate::structure::KeyRoute<crate::call::RootOf<Q>>,
     project: impl Fn(&'a mut M::Data) -> V + Copy,
-) -> Option<<<Q::Route as MemberRoute>::Shape as Shape>::Out<'a, V>>
+) -> Option<MemberLoans<'a, Q, A, M, V>>
 where
     Q: NodeAt<Fact<A>> + MemberPath<Fact<(A, M)>>,
     A: KindFor<PartsOf<Q>>,

@@ -15,7 +15,7 @@ use super::{
         wake_box,
     },
     resolve::{Borrow, Column, Plan, Selection},
-    route::route_type,
+    route::{live, route_type},
 };
 use crate::composition::{driver_crate::DriverCrate, list_value};
 
@@ -125,10 +125,7 @@ pub(super) fn projection(
         .chain(plan.wakers.iter().map(|column| column.kind))
         .collect::<BTreeSet<_>>();
     let (pattern, lookup) = if plan.fields.is_empty() && sources.is_empty() {
-        (
-            quote!(_),
-            quote!(#DriverCrate::structure::resolve_node(&root, at.route())),
-        )
+        (quote!(()), live(model, origin))
     } else {
         let bindings = plan
             .fields

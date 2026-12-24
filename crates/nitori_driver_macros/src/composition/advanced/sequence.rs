@@ -8,7 +8,7 @@ use syn::{Error, Result, Type};
 
 use super::{
     Answers, ExpansionKey, Model, Projection, ProjectionScope, position, project_in,
-    require_sole_branch,
+    require_sole_branch, route,
 };
 use crate::composition::{
     declarations::spelling,
@@ -143,9 +143,10 @@ fn build(
     let origin_kind = &model.nodes[origin].view.kind;
     let child_needs = inputs.ty().project();
     let values = list_value([quote!(scope)]);
+    let live = route::live(model, origin);
     let body = quote! {
         let _: &#DriverCrate::structure::KeyAddress<_, #origin_kind> = at;
-        #DriverCrate::structure::resolve_node(&root, at.route())?;
+        #live?;
         let anchor = {
             let _route = at.route();
             #extract_anchor
@@ -181,12 +182,12 @@ fn build(
     Ok(Projection { position, body })
 }
 
-fn route(model: &Model<'_>, kind: usize) -> Vec<usize> {
+fn path_to(model: &Model<'_>, kind: usize) -> Vec<usize> {
     model.chain(kind).rev().collect()
 }
 
 fn steps(model: &Model<'_>, kind: usize, read: bool) -> (TokenStream, Vec<Ident>) {
-    let path = route(model, kind);
+    let path = path_to(model, kind);
     let mut keys = Vec::new();
     let steps = path
         .windows(2)
@@ -212,7 +213,7 @@ fn steps(model: &Model<'_>, kind: usize, read: bool) -> (TokenStream, Vec<Ident>
 }
 
 pub(super) fn address(model: &Model<'_>, kind: usize, keys: &[Ident]) -> TokenStream {
-    let path = route(model, kind);
+    let path = path_to(model, kind);
     let target = &model.nodes[kind].view.kind;
     let mut address = quote!(#DriverCrate::structure::KeyAddress::<#target, #target>::here());
     for (edge, key) in path.windows(2).zip(keys).rev() {

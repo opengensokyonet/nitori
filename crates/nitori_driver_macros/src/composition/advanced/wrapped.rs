@@ -8,7 +8,7 @@ use syn::{Result, Type};
 
 use super::{
     Answers, ExpansionKey, Model, Projection, ProjectionScope, check_expansion, contribution, emit,
-    locator, project_in, require_sole_branch, selector_name,
+    locator, project_in, require_sole_branch, route, selector_name,
 };
 use crate::composition::{
     NeedsFor, answer, list_value,
@@ -61,7 +61,7 @@ pub(super) fn project(
                 }
                 require_sole_branch(needs, &need.declared)?;
                 relocate(
-                    scope, model, answers, target, &inputs, firing, expanding, marker,
+                    scope, model, answers, origin, target, &inputs, firing, expanding, marker,
                 )
                 .map_err(at_need)?
             }
@@ -222,6 +222,7 @@ fn relocate(
     scope: ProjectionScope,
     model: &Model<'_>,
     answers: &Answers,
+    origin: usize,
     target: &Type,
     inputs: &Needs,
     firing: &[String],
@@ -242,7 +243,7 @@ fn relocate(
         expanding,
         marker,
     )?;
-    let resolve = quote!(#DriverCrate::structure::resolve_node(&root, at.route()));
+    let resolve = route::live(model, origin);
     let success = quote! {
         let selected = #name(&root, at.route());
         let at = &selected;
