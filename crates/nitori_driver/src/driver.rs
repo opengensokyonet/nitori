@@ -521,6 +521,25 @@ impl<T> ProjectionVec<T> {
         })
     }
 
+    /// Replaces every element with the elements `f` makes of it, keeping the
+    /// order.
+    #[inline]
+    pub(crate) fn flat_map<U>(self, mut f: impl FnMut(T) -> ProjectionVec<U>) -> ProjectionVec<U> {
+        match self.0 {
+            ProjectionStorage::Empty => ProjectionVec::new(),
+            ProjectionStorage::One(value) => f(value),
+            ProjectionStorage::Many(values) => {
+                let mut joined = ProjectionVec::new();
+                for value in values {
+                    for element in f(value) {
+                        joined.push(element);
+                    }
+                }
+                joined
+            }
+        }
+    }
+
     /// Splits every element in two, keeping the order in both halves.
     #[inline]
     pub fn split_with<A, B>(

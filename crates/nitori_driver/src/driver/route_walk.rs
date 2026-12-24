@@ -930,13 +930,9 @@ where
     Trunk: Concat<Sub> + Clone,
     Sub: List,
 {
-    let mut joined = ProjectionVec::new();
-    for (trunk, members, _) in walked {
-        for (keys, value, own) in members {
-            joined.push((trunk.clone().concat(keys), value, own));
-        }
-    }
-    joined
+    walked.flat_map(|(trunk, members, _)| {
+        members.map(|(keys, value, own)| (trunk.clone().concat(keys), value, own))
+    })
 }
 
 /// The members of `R`, a route below a member of an earlier walk, in the
