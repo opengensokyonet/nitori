@@ -371,10 +371,10 @@ pub trait ReceiveItem: nitori_call::ReceiverFamily {
 /// so an operation dropped while it waits leaves the item with the caller.
 ///
 /// `None` means nothing was accepted: the slot was empty, or the sink accepts
-/// no item, such as a composed budget at its boundary, which [`calls::send`]
-/// reports as a failure. Waiting is `Pending`. An empty request still reaches
-/// the host, which can report its terminal error first, and it is never
-/// answered with `Some`.
+/// no item, such as a composed budget at its boundary, which
+/// [`calls::send`](fn@calls::send) reports as a failure. Waiting is
+/// `Pending`. An empty request still reaches the host, which can report its
+/// terminal error first, and it is never answered with `Some`.
 ///
 /// Acceptance does not imply flushing or remote delivery; a sink that keeps
 /// accepted items hands them on with [`Flush`]. The slot and options borrows
