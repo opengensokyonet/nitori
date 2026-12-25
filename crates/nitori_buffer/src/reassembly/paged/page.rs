@@ -4,13 +4,23 @@
 use alloc::{boxed::Box, vec};
 use core::fmt;
 
+use bytes::{Buf, BytesMut};
+
 /// The bytes of one aligned page and the record of which of them are
 /// written.
 ///
 /// A byte is written once: [`write`](Self::write) copies only into bytes not
 /// written yet, so held data is never replaced by later input.
+///
+/// What was read can be cut off the front ([`cut_to`](Self::cut_to)); the
+/// page keeps the rest, in the same allocation. Positions are those of the
+/// whole page still.
 pub(super) struct Page<const S: usize> {
-    bytes: Box<[u8]>,
+    /// The bytes from `cut` on.
+    bytes: BytesMut,
+    /// Where the page starts now: the bytes before were cut off. Every one
+    /// of them is written.
+    cut: usize,
     written: Written,
 }
 
@@ -57,7 +67,8 @@ impl<const S: usize> Page<S> {
         Self {
             // Zeroed memory: the bytes between written runs are read by no
             // one, but safe Rust needs them initialized.
-            bytes: vec![0u8; S].into_boxed_slice(),
+            bytes: BytesMut::zeroed(S),
+            cut: 0,
             written: Written::Partial {
                 prefix: written_below,
                 above: None,
@@ -70,14 +81,27 @@ impl<const S: usize> Page<S> {
         matches!(self.written, Written::Full)
     }
 
-    /// The page's bytes, written or not.
-    pub(super) fn bytes(&self) -> &[u8] {
-        &self.bytes
+    /// The bytes `[from, to)`, written or not; none of them was cut off.
+    pub(super) fn bytes(&self, from: usize, to: usize) -> &[u8] {
+        &self.bytes[from - self.cut..to - self.cut]
     }
 
-    /// The page's bytes, handed over whole.
-    pub(super) fn into_bytes(self) -> Box<[u8]> {
-        self.bytes
+    /// The bytes `[from, to)`, all written, cut off without copying together
+    /// with those before; none of them was cut off before.
+    pub(super) fn cut_to(&mut self, from: usize, to: usize) -> BytesMut {
+        debug_assert!(self.written_until(from) >= to);
+        let mut bytes = self.bytes.split_to(to - self.cut);
+        bytes.advance(from - self.cut);
+        self.cut = to;
+        bytes
+    }
+
+    /// The bytes from `from` on, with the page's allocation; none of them was
+    /// cut off.
+    pub(super) fn into_bytes(self, from: usize) -> BytesMut {
+        let mut bytes = self.bytes;
+        bytes.advance(from - self.cut);
+        bytes
     }
 
     /// Copies the bytes of `source`, which go to `[from, from + len)`, into
@@ -85,7 +109,11 @@ impl<const S: usize> Page<S> {
     /// within the page.
     pub(super) fn write(&mut self, from: usize, source: &[u8]) {
         let to = from + source.len();
-        let Self { bytes, written } = self;
+        let Self {
+            bytes,
+            cut,
+            written,
+        } = self;
         let Written::Partial { prefix, above } = written else {
             return;
         };
@@ -94,9 +122,11 @@ impl<const S: usize> Page<S> {
             return;
         }
         let source = &source[start - from..];
+        // invariant: the bytes cut off are written, so `start` is behind them.
+        let base = *cut;
         match above {
             None if start == *prefix => {
-                bytes[start..to].copy_from_slice(source);
+                bytes[start - base..to - base].copy_from_slice(source);
                 *prefix = to;
             }
             _ => {
@@ -104,7 +134,7 @@ impl<const S: usize> Page<S> {
                     bits: vec![0u64; Self::WORDS].into_boxed_slice(),
                     count: 0,
                 });
-                held.write(bytes, start, source);
+                held.write(bytes, base, start, source);
                 if start == *prefix {
                     let end = next_with(&held.bits, start, S, false);
                     held.count -= end - start;
@@ -192,9 +222,10 @@ impl<const S: usize> Page<S> {
 }
 
 impl Above {
-    /// Copies the bytes of `source`, which go to `bytes` from `from` on, into
-    /// those of them not written yet, and marks them written.
-    fn write(&mut self, bytes: &mut [u8], from: usize, source: &[u8]) {
+    /// Copies the bytes of `source`, which go to the page from `from` on,
+    /// into those of them not written yet, and marks them written. `bytes`
+    /// are those of the page from `base` on.
+    fn write(&mut self, bytes: &mut [u8], base: usize, from: usize, source: &[u8]) {
         let to = from + source.len();
         let mut at = from;
         while at < to {
@@ -203,7 +234,7 @@ impl Above {
                 break;
             }
             let end = next_with(&self.bits, start, to, true);
-            bytes[start..end].copy_from_slice(&source[start - from..end - from]);
+            bytes[start - base..end - base].copy_from_slice(&source[start - from..end - from]);
             set_range(&mut self.bits, start, end);
             self.count += end - start;
             at = end;

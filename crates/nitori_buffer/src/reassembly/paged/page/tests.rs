@@ -32,7 +32,7 @@ fn small_page_fills_without_the_unused_bits() {
     page.write(1, &[9, 9, 9]);
     assert!(page.is_full());
     // Byte 1 was already written: the later input does not replace it.
-    assert_eq!(page.bytes(), &[0, 0, 9, 9, 4, 5, 6, 7]);
+    assert_eq!(page.bytes(0, 8), &[0, 0, 9, 9, 4, 5, 6, 7]);
     page.unwrite_from(6);
     assert!(!page.is_full());
     assert_eq!(page.written_until(0), 6);
@@ -72,7 +72,7 @@ fn only_a_gap_needs_a_bitmap() {
         .into_iter()
         .flat_map(|(byte, len)| core::iter::repeat_n(byte, len))
         .collect();
-    assert_eq!(&page.bytes()[..160], expected);
+    assert_eq!(page.bytes(0, 160), expected);
 }
 
 #[test]
@@ -112,5 +112,5 @@ fn unwriting_keeps_what_lies_before() {
     assert_eq!(page.written_until(0), 5);
     page.write(5, &[4; 251]);
     assert!(page.is_full());
-    assert_eq!(page.bytes()[20], 4);
+    assert_eq!(page.bytes(20, 21)[0], 4);
 }

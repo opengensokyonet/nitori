@@ -13,9 +13,10 @@
 //! offsets written, rounded out to whole pages, however the peer cuts its
 //! data.
 //!
-//! A page whose bytes have all arrived is handed to the reader whole,
-//! without copying, and leaves the buffer; data of a page that is not full
-//! is copied out. Both come as a [`PageChunk`].
+//! A page read to its end is handed to the reader without copying, and leaves
+//! the buffer. A run that ends within a page is cut off it, without copying
+//! too, unless it is short: then it is copied out. All come as a
+//! [`PageChunk`].
 
 use alloc::collections::BTreeMap;
 use core::{fmt, marker::PhantomData};
@@ -33,6 +34,11 @@ pub use chunk::PageChunk;
 #[cfg(test)]
 mod tests;
 
+/// The fewest bytes ending within a page that are cut off it rather than
+/// copied: copying fewer costs less than what a block that shares the page
+/// keeps of it.
+const LEAST_CUT: usize = 512;
+
 /// A [`ReassemblyBuffer`] that copies data into pages of `PAGE_SIZE` bytes
 /// aligned to offsets.
 ///
@@ -46,12 +52,18 @@ mod tests;
 /// Reading takes the data from the read position up to the end of the
 /// contiguous data, the `limit` given and the end of the page:
 ///
-/// - When that reaches the end of a full page, the page is handed out whole
-///   as a [`PageChunk`], without copying, starting at the read position, and
-///   is no longer the buffer's.
-/// - Otherwise the data is copied: [`read_chunk`](ReassemblyBuffer::read_chunk)
-///   into a [`PageChunk`] of its own,
-///   [`read_into`](ReassemblyBuffer::read_into) into the caller's buffer.
+/// - [`read_chunk`](ReassemblyBuffer::read_chunk) hands out data that reaches
+///   the end of the page with the page, without copying: what is left of the
+///   page, from the read position on, is no longer the buffer's.
+/// - It cuts data that ends before that off the page, without copying either,
+///   if there are at least 512 bytes. The buffer keeps the rest of the page,
+///   and data goes on arriving there. The two share the allocation, which
+///   stays until every block cut from it is dropped and the buffer has let go
+///   of the page: read to its end, released, or dropped with the buffer. A
+///   block that is kept keeps `PAGE_SIZE` bytes.
+/// - It copies less than that into a block of its own length.
+/// - [`read_into`](ReassemblyBuffer::read_into) copies into the caller's
+///   buffer.
 ///
 /// Besides the pages the buffer keeps two numbers: the read position and the
 /// end of the contiguous data. It keeps no record of which ranges arrived
@@ -328,7 +340,7 @@ where
         let from = in_page::<PAGE_SIZE>(self.read_end);
         // invariant: the byte at the read position is written, so its page
         // is held.
-        let Some(entry) = self.by_number.get(&number) else {
+        let Some(entry) = self.by_number.get_mut(&number) else {
             debug_assert!(false, "the page at the read position is missing");
             return None;
         };
@@ -343,13 +355,17 @@ where
         // At most `available`, so an offset.
         self.read_end += (to - from) as u64;
         if to < PAGE_SIZE {
-            return Some(PageChunk::copied(&entry.bytes()[from..to]));
+            return Some(if to - from < LEAST_CUT {
+                PageChunk::copied(entry.bytes(from, to))
+            } else {
+                PageChunk::cut(entry.cut_to(from, to))
+            });
         }
         // Every byte of the page is written: those before the read position
         // were handed out, the rest are contiguous.
         debug_assert!(entry.is_full());
         let page = self.by_number.remove(&number)?;
-        Some(PageChunk::new(page.into_bytes(), from))
+        Some(PageChunk::cut(page.into_bytes(from)))
     }
 
     fn read_into<T: BufMut + ?Sized>(&mut self, limit: O, target: &mut T) -> usize {
@@ -369,7 +385,7 @@ where
                 .map_or(page_room, |run| run.min(page_room))
                 .min(target.remaining_mut());
             let to = from + count;
-            target.put_slice(&page.bytes()[from..to]);
+            target.put_slice(page.bytes(from, to));
             if to == PAGE_SIZE {
                 self.by_number.remove(&number);
             }

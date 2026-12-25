@@ -9,7 +9,7 @@ use bytes::{Buf, BufMut, BytesMut};
 
 use super::{TestOffset, contiguous_end, off, read_end};
 use crate::reassembly::ReassemblyBuffer;
-use crate::reassembly::paged::PagedReassemblyBuffer;
+use crate::reassembly::paged::{LEAST_CUT, PagedReassemblyBuffer};
 
 /// The offsets the model covers, from the start of its range.
 const SPAN: usize = 256;
@@ -42,9 +42,9 @@ struct Model {
 }
 
 impl Model {
-    fn new() -> Self {
+    fn new(len: usize) -> Self {
         Self {
-            held: vec![None; SPAN + ROOM],
+            held: vec![None; len],
             read: 0,
         }
     }
@@ -82,33 +82,46 @@ impl Model {
     }
 }
 
-/// What the run showed: reads that ended at a page end, and reads across
-/// one.
+/// What the run showed.
 #[derive(Default)]
 struct Seen {
+    /// Reads that ended at a page end.
     whole_pages: usize,
+    /// Reads across one.
     across_pages: usize,
+    /// Blocks cut off a page.
+    cut: usize,
+    /// Of these, those cut off one that was cut before.
+    cut_again: usize,
+    /// Reads to the end of a page that was cut before.
+    ends_behind_a_cut: usize,
 }
 
-fn run<O: TestOffset, const S: usize>(base: u64, seed: u64, seen: &mut Seen) {
+/// All lengths are `scale` times those of the constants.
+fn run<O: TestOffset, const S: usize>(base: u64, seed: u64, scale: usize, seen: &mut Seen) {
+    let (span, room_above) = (SPAN * scale, ROOM * scale);
     let mut random = XorShift(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let mut buffer = if base == 0 {
         PagedReassemblyBuffer::<O, S>::new()
     } else {
         PagedReassemblyBuffer::<O, S>::starting_at(base)
     };
-    let mut model = Model::new();
+    let mut model = Model::new(span + room_above);
+    // Every block, with what it is to hold however the buffer goes on, and
+    // the page cut last.
+    let mut blocks = Vec::new();
+    let mut last_cut = None;
     let at = |relative: usize| off::<O>(base + relative as u64);
     for _ in 0..STEPS {
         match random.below(10) {
             0..=4 => {
-                // Half of the writes start near the read position.
+                // Half of the writes start at the read position or near it.
                 let start = if random.below(2) == 0 {
-                    model.read + random.below(40)
+                    model.read + random.below(40).saturating_sub(20) * scale
                 } else {
-                    random.below(SPAN)
+                    random.below(span)
                 };
-                let len = random.below(64);
+                let len = random.below(64 * scale);
                 let salt = random.below(256);
                 let payload: Vec<u8> = (0..len)
                     .map(|i| u8::try_from((salt + i * 7) % 256).unwrap())
@@ -122,7 +135,7 @@ fn run<O: TestOffset, const S: usize>(base: u64, seed: u64, seen: &mut Seen) {
                 }
             }
             5 | 6 => {
-                let limit = random.below(SPAN + 64);
+                let limit = random.below(span + 64 * scale);
                 let expected = model.run(limit);
                 let before = model.read;
                 match buffer.read_chunk(at(limit)) {
@@ -130,17 +143,25 @@ fn run<O: TestOffset, const S: usize>(base: u64, seed: u64, seen: &mut Seen) {
                         assert!(chunk.has_remaining(), "a chunk is never empty");
                         assert!(chunk.len() <= expected.len());
                         assert_eq!(&*chunk, &expected[..chunk.len()]);
-                        if (base + before as u64) % S as u64 + chunk.len() as u64 == S as u64 {
+                        let start = base + before as u64;
+                        let page = Some(start / S as u64);
+                        if start % S as u64 + chunk.len() as u64 == S as u64 {
                             seen.whole_pages += 1;
+                            seen.ends_behind_a_cut += usize::from(last_cut == page);
+                        } else if chunk.len() >= LEAST_CUT {
+                            seen.cut += 1;
+                            seen.cut_again += usize::from(last_cut == page);
+                            last_cut = page;
                         }
                         model.consume(chunk.len());
+                        blocks.push((chunk, expected));
                     }
                     None => assert!(expected.is_empty(), "a chunk was available"),
                 }
             }
             7 | 8 => {
-                let limit = random.below(SPAN + 64);
-                let room = random.below(48);
+                let limit = random.below(span + 64 * scale);
+                let room = random.below(48 * scale);
                 let expected = model.run(limit);
                 let before = base + model.read as u64;
                 let mut target = BytesMut::with_capacity(room).limit(room);
@@ -157,7 +178,7 @@ fn run<O: TestOffset, const S: usize>(base: u64, seed: u64, seen: &mut Seen) {
                 model.consume(copied);
             }
             _ => {
-                let end = random.below(SPAN + 64);
+                let end = random.below(span + 64 * scale);
                 buffer.release_from(at(end));
                 let from = end.max(model.read);
                 model.held[from..].fill(None);
@@ -166,7 +187,7 @@ fn run<O: TestOffset, const S: usize>(base: u64, seed: u64, seen: &mut Seen) {
         assert_eq!(read_end(&buffer), base + model.read as u64);
         assert_eq!(
             contiguous_end(&buffer),
-            base + (model.read + model.run(SPAN + ROOM).len()) as u64
+            base + (model.read + model.run(span + room_above).len()) as u64
         );
         assert_eq!(buffer.held_len(), model.held_len());
         // A page is kept only while it holds bytes to read, or is the page
@@ -174,17 +195,20 @@ fn run<O: TestOffset, const S: usize>(base: u64, seed: u64, seen: &mut Seen) {
         assert!(buffer.held_page_count() <= model.page_count(base, S) + 1);
     }
     // Whatever was held, filling the rest reads back as the whole range.
-    let filler = vec![0xaa; SPAN + ROOM];
+    let filler = vec![0xaa; span + room_above];
     buffer.write(at(0), &filler).unwrap();
     let mut out = Vec::new();
-    while let Some(chunk) = buffer.read_chunk(at(SPAN + ROOM)) {
+    while let Some(chunk) = buffer.read_chunk(at(span + room_above)) {
         out.extend_from_slice(&chunk);
     }
-    assert_eq!(out.len(), SPAN + ROOM - model.read);
+    assert_eq!(out.len(), span + room_above - model.read);
     for (i, byte) in out.iter().enumerate() {
         assert_eq!(*byte, model.held[model.read + i].unwrap_or(0xaa));
     }
-    assert_eq!(read_end(&buffer), base + (SPAN + ROOM) as u64);
+    assert_eq!(read_end(&buffer), base + (span + room_above) as u64);
+    for (block, expected) in &blocks {
+        assert_eq!(&**block, &expected[..block.len()], "a block changed");
+    }
 }
 
 fn follows_the_model<O: TestOffset, const S: usize>(base: u64) {
@@ -193,7 +217,7 @@ fn follows_the_model<O: TestOffset, const S: usize>(base: u64) {
     let runs = if cfg!(miri) { 1 } else { 150 };
     let mut seen = Seen::default();
     for seed in 1..=runs {
-        run::<O, S>(base, seed, &mut seen);
+        run::<O, S>(base, seed, 1, &mut seen);
     }
     if S <= 64 && !cfg!(miri) {
         assert!(seen.whole_pages > 0, "no page was handed out whole");
@@ -209,4 +233,22 @@ pub(super) fn follows_the_model_from_zero<O: TestOffset, const S: usize>() {
 /// boundary.
 pub(super) fn follows_the_model_near_the_largest_offset<O: TestOffset, const S: usize>() {
     follows_the_model::<O, S>(O::MAX - (SPAN + ROOM) as u64 - 13);
+}
+
+/// Runs long enough to be cut off a page, and data that goes on arriving
+/// there.
+pub(super) fn follows_the_model_with_long_runs<O: TestOffset>() {
+    let runs = if cfg!(miri) { 1 } else { 40 };
+    let mut seen = Seen::default();
+    for seed in 1..=runs {
+        run::<O, 1024>(0, seed, 16, &mut seen);
+        run::<O, 2048>(0, seed, 16, &mut seen);
+        run::<O, 4096>(0, seed, 16, &mut seen);
+    }
+    if !cfg!(miri) {
+        assert!(seen.whole_pages > 0, "no page was handed out whole");
+        assert!(seen.cut > 100, "little was cut off a page");
+        assert!(seen.cut_again > 10, "few pages were cut again");
+        assert!(seen.ends_behind_a_cut > 10, "few cut pages were read out");
+    }
 }

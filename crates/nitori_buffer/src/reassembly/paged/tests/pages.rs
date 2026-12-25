@@ -206,3 +206,71 @@ pub(super) fn pages_of_one_byte<O: TestOffset>() {
     put(&mut buffer, 5, 2);
     assert_eq!(read_all(&mut buffer, MAX), data(5, 2));
 }
+
+/// A run of 512 bytes or more that ends within its page is cut off it, one
+/// that is shorter is copied, and one that reaches the end takes the page.
+pub(super) fn a_long_run_is_cut_off_its_page<O: TestOffset>() {
+    let mut buffer = PagedReassemblyBuffer::<O, 4096>::new();
+    put(&mut buffer, 0, 600);
+    let page = page_address(&buffer, 0);
+    let first = buffer.read_chunk(off(MAX)).unwrap();
+    assert_eq!(first.chunk().as_ptr(), page);
+    assert_eq!(buffer.held_page_count(), 1);
+
+    put(&mut buffer, 600, 511);
+    let short = buffer.read_chunk(off(MAX)).unwrap();
+    assert_ne!(short.chunk().as_ptr(), page.wrapping_add(600));
+
+    // What was read before is skipped, and the limit cuts too.
+    put(&mut buffer, 1111, 1500);
+    let mut out = [0u8; 9];
+    assert_eq!(buffer.read_into(off(MAX), &mut &mut out[..]), 9);
+    let second = buffer.read_chunk(off(1120 + 512)).unwrap();
+    assert_eq!(second.chunk().as_ptr(), page.wrapping_add(1120));
+    assert_eq!(second.remaining(), 512);
+
+    put(&mut buffer, 2611, 4096 - 2611);
+    let last = buffer.read_chunk(off(MAX)).unwrap();
+    assert_eq!(last.chunk().as_ptr(), page.wrapping_add(1632));
+    assert_eq!(buffer.held_page_count(), 0);
+
+    // Each block keeps its bytes, whatever was written behind it.
+    assert_eq!(&*first, &data(0, 600)[..]);
+    assert_eq!(&*short, &data(600, 511)[..]);
+    assert_eq!(&out[..], &data(1111, 9)[..]);
+    assert_eq!(&*second, &data(1120, 512)[..]);
+    assert_eq!(&*last, &data(1632, 4096 - 1632)[..]);
+    let mut second = second;
+    assert_eq!(second.copy_to_bytes(512).as_ptr(), page.wrapping_add(1120));
+}
+
+/// Data with a gap, repeated data and a release behind bytes that were cut
+/// off are kept as in a whole page.
+pub(super) fn a_page_is_filled_behind_what_was_cut_off<O: TestOffset>() {
+    let mut buffer = PagedReassemblyBuffer::<O, 4096>::new();
+    put(&mut buffer, 0, 1000);
+    put(&mut buffer, 1500, 100);
+    let mut held = Vec::new();
+    held.push(buffer.read_chunk(off(MAX)).unwrap());
+    assert_eq!(held[0].remaining(), 1000);
+    assert_eq!(buffer.held_len(), 100);
+    // The gap, over what was cut off and what is there.
+    put(&mut buffer, 900, 650);
+    assert_eq!(buffer.held_len(), 600);
+    held.push(buffer.read_chunk(off(MAX)).unwrap());
+    assert_eq!(held[1].remaining(), 600);
+
+    put(&mut buffer, 1600, 1400);
+    buffer.release_from(off(2200));
+    put(&mut buffer, 2300, 700);
+    held.push(buffer.read_chunk(off(MAX)).unwrap());
+    assert_eq!(held[2].remaining(), 600);
+    // All that is left is released: the page goes, and is made again.
+    buffer.release_from(off(0));
+    assert_eq!(buffer.held_page_count(), 0);
+    put(&mut buffer, 2200, 4096 - 2200);
+    held.push(buffer.read_chunk(off(MAX)).unwrap());
+    assert_eq!(buffer.held_page_count(), 0);
+    let read: Vec<u8> = held.iter().flat_map(|chunk| chunk.to_vec()).collect();
+    assert_eq!(read, data(0, 4096));
+}

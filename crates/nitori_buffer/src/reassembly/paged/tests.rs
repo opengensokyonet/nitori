@@ -108,7 +108,7 @@ fn read_all<O: TestOffset, const S: usize>(
 
 /// Where the bytes of page `number` live.
 fn page_address<O, const S: usize>(buffer: &PagedReassemblyBuffer<O, S>, number: u64) -> *const u8 {
-    buffer.by_number[&number].bytes().as_ptr()
+    buffer.by_number[&number].bytes(0, S).as_ptr()
 }
 
 /// Runs each test of `$path`, which is generic over an offset type and a
@@ -201,6 +201,8 @@ each_offset!(
     read_into_across_pages,
     release_drops_pages,
     chunk_into_bytes_without_copying,
+    a_long_run_is_cut_off_its_page,
+    a_page_is_filled_behind_what_was_cut_off,
     pages_of_one_byte,
 );
 
@@ -208,4 +210,9 @@ each_case!(
     mod model_cases => model;
     follows_the_model_from_zero,
     follows_the_model_near_the_largest_offset,
+);
+
+each_offset!(
+    mod scaled_model_cases => model;
+    follows_the_model_with_long_runs,
 );

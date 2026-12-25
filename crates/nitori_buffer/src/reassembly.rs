@@ -16,8 +16,8 @@
 //! One implementation keeps the bytes in pages:
 //!
 //! - [`PagedReassemblyBuffer`](paged::PagedReassemblyBuffer) copies data
-//!   into pages aligned to offsets, and hands a page out whole when all of
-//!   it has arrived.
+//!   into pages aligned to offsets. It hands out data that reaches the end
+//!   of a page with the page, and cuts longer runs off it, without copying.
 //!
 //! A buffer takes `&mut self`; sharing one between tasks is up to the holder.
 

@@ -1,52 +1,42 @@
 //! The block a [`PagedReassemblyBuffer`](super::PagedReassemblyBuffer) hands
 //! out.
 
-use alloc::boxed::Box;
 use core::{fmt, mem, ops::Deref};
 
-use bytes::{Buf, Bytes};
+use bytes::{Buf, Bytes, BytesMut};
 
 /// A block of data handed out by a
-/// [`PagedReassemblyBuffer`](super::PagedReassemblyBuffer): owned bytes and
-/// the position the data starts at.
+/// [`PagedReassemblyBuffer`](super::PagedReassemblyBuffer), owned.
 ///
-/// A full page is handed out whole, without copying: the block owns the
-/// page's allocation and starts where reading stood in the page, so the
-/// bytes before it, already read, stay in the allocation until the block is
-/// dropped. Data of a page that is not full is copied into a block of its
-/// own length, starting at 0.
+/// Data that reaches the end of its page comes with the page, and a longer
+/// run that does not is cut off it, both without copying: the page's
+/// allocation, and with it the bytes read before, stays until every block cut
+/// from it is dropped and the buffer has let go of the page. A short run is
+/// copied into a block of its own length.
 ///
 /// The block is a [`Buf`]; it also dereferences to its remaining bytes, and
 /// compares by them.
-pub struct PageChunk {
-    bytes: Box<[u8]>,
-    /// Where the remaining data starts in `bytes`; at most `bytes.len()`.
-    start: usize,
-}
+pub struct PageChunk(BytesMut);
 
 impl PageChunk {
-    /// The data of `bytes` from `start` on; `start` is at most the length.
-    pub(super) fn new(bytes: Box<[u8]>, start: usize) -> Self {
-        debug_assert!(start <= bytes.len());
-        Self { bytes, start }
+    /// The data `bytes`, cut off a page.
+    pub(super) fn cut(bytes: BytesMut) -> Self {
+        Self(bytes)
     }
 
     /// A copy of `data`.
     pub(super) fn copied(data: &[u8]) -> Self {
-        Self {
-            bytes: Box::from(data),
-            start: 0,
-        }
+        Self(BytesMut::from(data))
     }
 }
 
 impl Buf for PageChunk {
     fn remaining(&self) -> usize {
-        self.bytes.len() - self.start
+        self.0.len()
     }
 
     fn chunk(&self) -> &[u8] {
-        &self.bytes[self.start..]
+        &self.0
     }
 
     /// Skips `count` bytes.
@@ -61,7 +51,7 @@ impl Buf for PageChunk {
             "cannot advance {count} bytes past the {} remaining",
             self.remaining()
         );
-        self.start += count;
+        self.0.advance(count);
     }
 
     /// Takes the first `len` bytes as [`Bytes`]: all that remains without
@@ -74,11 +64,10 @@ impl Buf for PageChunk {
     /// [`Buf::copy_to_bytes`] allows.
     fn copy_to_bytes(&mut self, len: usize) -> Bytes {
         if len == self.remaining() {
-            let start = mem::take(&mut self.start);
-            return Bytes::from(mem::take(&mut self.bytes)).slice(start..);
+            return mem::take(&mut self.0).freeze();
         }
-        let taken = Bytes::copy_from_slice(&self.chunk()[..len]);
-        self.start += len;
+        let taken = Bytes::copy_from_slice(&self.0[..len]);
+        self.0.advance(len);
         taken
     }
 }
