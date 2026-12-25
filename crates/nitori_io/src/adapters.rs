@@ -3,7 +3,7 @@
 //! and buffering writes into units.
 use crate::{
     ChunkResult, Filled, Flush, LentBuffer, PollReadExt as _, PollWriteExt as _, Read, ReadChunk,
-    ReadResult, Skip, Write, WriteLent, WriteLentResult, WriteResult,
+    ReadResult, ReceiveItem, SendItem, Skip, Value, Write, WriteLent, WriteLentResult, WriteResult,
     helpers::poll_chunk_from_read,
 };
 use bytes::{Buf, BufMut, Bytes, BytesMut};
@@ -239,6 +239,45 @@ where
     }
 }
 
+/// Receives from the inner source: items are not cut into chunks.
+impl<T: Receiver> ReceiveItem for Direct<Chunked<T>>
+where
+    T::Family: ReceiveItem,
+{
+    type Item = <T::Family as ReceiveItem>::Item;
+    type Metadata = <T::Family as ReceiveItem>::Metadata;
+    type Error = <T::Family as ReceiveItem>::Error;
+    fn poll_receive_item<'visit>(
+        host: Pin<&mut Self::ReceiverView<'visit>>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<Option<Value<Self::Item, Self::Metadata>>, Self::Error>>
+    where
+        Self: 'visit,
+    {
+        let inner = host.get_pin_mut().project().inner;
+        <T::Family as ReceiveItem>::poll_receive_item(core::pin::pin!(inner.view()), cx)
+    }
+}
+/// Sends to the inner sink.
+impl<T: Receiver, Item, O> SendItem<Item, O> for Direct<Chunked<T>>
+where
+    T::Family: SendItem<Item, O>,
+{
+    type Report = <T::Family as SendItem<Item, O>>::Report;
+    type Error = <T::Family as SendItem<Item, O>>::Error;
+    fn poll_send_item<'visit>(
+        host: Pin<&mut Self::ReceiverView<'visit>>,
+        cx: &mut Context<'_>,
+        value: &mut Option<Value<Item, &O>>,
+    ) -> Poll<Result<Option<Self::Report>, Self::Error>>
+    where
+        Self: 'visit,
+    {
+        let inner = host.get_pin_mut().project().inner;
+        <T::Family as SendItem<Item, O>>::poll_send_item(core::pin::pin!(inner.view()), cx, value)
+    }
+}
+
 nitori_call::direct_receiver!(impl [T] for Chunked<T>);
 
 // Implemented above, each through the inner receiver.
@@ -251,6 +290,8 @@ crate::declare_capabilities!(for [T: Receiver] Direct<Chunked<T>>, inner T::Fami
     Write: own,
     WriteLent: own,
     Flush: own,
+    ReceiveItem: own,
+    SendItem: own,
 });
 
 // A loan forwards the capabilities of the view it lends, through the loan
@@ -264,6 +305,8 @@ crate::declare_capabilities!(for [F] Lent<F>, inner F {
     Write: own,
     WriteLent: own,
     Flush: own,
+    ReceiveItem: own,
+    SendItem: own,
 });
 
 /// Reads from the lent view.
@@ -386,5 +429,37 @@ impl<F: crate::ExactLen> crate::ExactLen for Lent<F> {
     {
         host.get_mut()
             .with(|parent| F::poll_remaining_len(parent.into_pin(), cx))
+    }
+}
+/// Receives from the lent view.
+impl<F: ReceiveItem> ReceiveItem for Lent<F> {
+    type Item = F::Item;
+    type Metadata = F::Metadata;
+    type Error = F::Error;
+    fn poll_receive_item<'v>(
+        host: Pin<&mut Self::ReceiverView<'v>>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<Option<Value<F::Item, F::Metadata>>, F::Error>>
+    where
+        Self: 'v,
+    {
+        host.get_mut()
+            .with(|parent| F::poll_receive_item(parent.into_pin(), cx))
+    }
+}
+/// Sends to the lent view.
+impl<F: SendItem<Item, O>, Item, O> SendItem<Item, O> for Lent<F> {
+    type Report = F::Report;
+    type Error = F::Error;
+    fn poll_send_item<'v>(
+        host: Pin<&mut Self::ReceiverView<'v>>,
+        cx: &mut Context<'_>,
+        value: &mut Option<Value<Item, &O>>,
+    ) -> Poll<Result<Option<F::Report>, F::Error>>
+    where
+        Self: 'v,
+    {
+        host.get_mut()
+            .with(|parent| F::poll_send_item(parent.into_pin(), cx, value))
     }
 }

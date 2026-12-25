@@ -260,7 +260,8 @@ where
     }
 }
 
-// The buffer is a sink of its own: it writes and flushes, and reads nothing.
+// The buffer is a sink of its own: it writes and flushes, reads nothing, and
+// takes no items, which would pass the bytes it holds.
 crate::declare_capabilities!(for [W: Receiver<Family: WriteUnit>, B] Direct<UnitWriteBuffer<W, B>>, inner W::Family {
     Write: own,
     Flush: own,
@@ -270,4 +271,6 @@ crate::declare_capabilities!(for [W: Receiver<Family: WriteUnit>, B] Direct<Unit
     Skip: none,
     AtEnd: none,
     ExactLen: none,
+    ReceiveItem: none,
+    SendItem: none,
 });

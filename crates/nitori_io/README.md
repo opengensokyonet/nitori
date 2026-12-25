@@ -1,13 +1,14 @@
 # nitori_io
 
-Experimental byte IO built on `nitori_call`. Requires Rust nightly; the toolchain this
+Experimental IO of bytes and of discrete items built on `nitori_call`. Requires Rust nightly; the toolchain this
 repository builds and tests with is pinned in the root `rust-toolchain.toml`.
 
 ## Capabilities and operations
 
-`Read`, `ReadChunk`, `Skip`, `Write`, `WriteLent`, and `Flush` are capabilities on `ReceiverFamily` types.
+`Read`, `ReadChunk`, `Skip`, `Write`, `WriteLent`, `Flush`, `ReceiveItem`, and
+`SendItem` are capabilities on `ReceiverFamily` types.
 Each method accepts a pinned `Self::ReceiverView<'visit>` for any valid visit lifetime;
-errors and chunks are stable associated types independent of that visit.
+errors, chunks and items are stable associated types independent of that visit.
 `Read` fills any `BufMut`; `ReadChunk: Read` additionally returns owned `Buf`
 chunks from the same cursor, and `Skip: Read` advances that cursor without
 delivering the bytes (see [Skipping](#skipping)). `AtEnd` and `ExactLen`
@@ -17,21 +18,25 @@ and writes it with the write options `O`, `()` for a sink that takes none;
 `WriteLent<O>: Write<O>` lends the sink's own storage to be filled in place (see
 [Lending storage](#lending-storage)). Acceptance does not imply flushing:
 `Flush` hands every byte a sink layer accepted on to the layer below it and
-flushes that layer too (see [Writing in units](#writing-in-units)). Reads report their bytes in segments with
+flushes that layer too (see [Writing in units](#writing-in-units)).
+`ReceiveItem` and `SendItem<Item, O>` move whole owned items, such as
+datagrams, instead of bytes (see [Items](#items)). Reads report their bytes in segments with
 metadata and writes with a report (see [Metadata and reports](#metadata-and-reports)),
 and each segment is written with its options (see [Write options](#write-options)). Buffer generics belong
 to the methods. Neither hosts nor buffers require `Send`, `Sync`, `Unpin`, or
 `'static`. These traits are not dyn-compatible; buffer arguments can be unsized.
 
 `#[capability]` generates a primitive operation for each poll method: `read::Read`,
-`read_chunk::ReadChunk`, `skip::Skip`, `write::Write` and `flush::Flush`. Each borrows its buffer and completes
+`read_chunk::ReadChunk`, `skip::Skip`, `write::Write`, `flush::Flush`,
+`receive_item::ReceiveItem` and `send_item::SendItem`. Each borrows its buffer or slot, if it has one, and completes
 with the poll's result. `WriteLent` has none: its fill runs within one poll and
 is dropped on `Pending`, so an operation that lends calls `poll_write_lent`
 inside the sink access's `poll_access`, as `calls::copy_into_lent` does. The operations derived from them live in `calls`,
 together with their errors. Import the generated extension traits to call them:
-`ReadExt`, `ReadChunkExt`, `SkipExt`, `WriteExt`, `FlushExt` and `calls::{Name}Ext` on receiver
+`ReadExt`, `ReadChunkExt`, `SkipExt`, `WriteExt`, `FlushExt`, `ReceiveItemExt`,
+`SendItemExt` and `calls::{Name}Ext` on receiver
 accesses inside operations, and `ReadHostExt`, `ReadChunkHostExt`, `SkipHostExt`,
-`WriteHostExt`, `FlushHostExt` and
+`WriteHostExt`, `FlushHostExt`, `ReceiveItemHostExt`, `SendItemHostExt` and
 `calls::{Name}HostExt` on executors such as memory buffers and bridges.
 `use nitori_io::prelude::*` imports all of them anonymously, together with the
 capabilities.
@@ -75,7 +80,8 @@ generated host methods needs no features. Local buffers and their cursor views
 may stay borrowed across Pending.
 
 In the table `M` is `F::Metadata`, and for writes with options of type `O`,
-`R` is `<F as Write<O>>::Report` and `F::Error` is `<F as Write<O>>::Error`.
+`R` is `<F as Write<O>>::Report` and `F::Error` is `<F as Write<O>>::Error`;
+for sends they are those of `F as SendItem<Item, O>`.
 
 | Operation | Final value |
 | --- | --- |
@@ -83,6 +89,8 @@ In the table `M` is `F::Metadata`, and for writes with options of type `O`,
 | `read_chunk::ReadChunk::new(nonzero_maximum)` | `Result<Option<ChunkSegment<F::Chunk, M>>, F::Error>` |
 | `skip::Skip::new(maximum)` | `Result<Option<F::Count>, F::Error>` |
 | `write::Write::new(&mut input, &options)` | `Result<Option<WriteSegment<R>>, F::Error>` |
+| `receive_item::ReceiveItem::new()` | `Result<Option<Value<F::Item, M>>, F::Error>` |
+| `send_item::SendItem::new(&mut slot)` | `Result<Option<R>, F::Error>` |
 | `ReadExact::new(&mut destination, length)` | `Result<M, ReadExactError<F::Error>>` |
 | `ReadToEnd::new(&mut destination)` | `Result<ReadTotal<M>, ReadToEndError<F::Error>>` |
 | `ReadChunks::new(maximum, nonzero_chunk_maximum)` | yields `ChunkSegment`s; `Result<usize, ReadChunksError<F::Error>>` |
@@ -95,12 +103,13 @@ In the table `M` is `F::Metadata`, and for writes with options of type `O`,
 | `ReadBe::<T>::new()` | `Result<Value<T, M>, ReadBeError<F::Error>>` |
 | `WriteArray::<LENGTH>::new(bytes, options)` | `Result<R, WriteArrayError<F::Error>>` |
 | `WriteLe::new(value, options)`, `WriteBe::new(value, options)` | `Result<R, WriteLeError<F::Error>>`, `Result<R, WriteBeError<F::Error>>` |
+| `calls::send::Send::new(item, options)` | `Result<R, SendError<F::Error>>` |
 
 The operations that combine segments need `M: Combine` or `R: Combine`. The
 writes take their options by value, keep them across Pending and lend each
 segment's poll `&options`; call `io.write_all(input, ())` on a sink without
 options. `Value { value, metadata }`, at the crate root, is a value with the
-metadata of its bytes. The copies, which take a source and a sink, are listed
+metadata of its bytes, or an item with its own. The copies, which take a source and a sink, are listed
 under [Copying](#copying).
 
 The derived operations are also functions, such as `calls::read_exact(io,
@@ -131,6 +140,7 @@ wrapper families define their own views. Host methods also work on custom
 | `VecDeque<u8>` | consume front | append | — | consume front | — |
 | `std::io::Cursor<T>` | when `T: AsRef<[u8]> + Unpin` | when the cursor implements `std::io::Write` and `T: Unpin` | — | when `T: AsRef<[u8]> + Unpin` | — |
 
+None of these hosts, nor the bridges below, sends or receives items.
 Memory hosts take no write options and have no metadata and no report:
 they write with `Write<()>` and `WriteLent<()>`, and the rest are `()`. Memory
 operations use `!`, except cursor writes which preserve
@@ -284,7 +294,8 @@ cancellation. `into_parts` returns `io` and the remaining `quota` or `budget` in
 struct. `borrowing(io, &mut budget)` updates a budget stored by the caller.
 Each adapter of this crate forwards the capabilities it does not change: a
 read budget writes, a write budget reads, a metadata merger writes and an
-options mapping reads, as the wrapped IO does.
+options mapping reads, as the wrapped IO does. Both budgets count bytes only:
+items pass through them uncounted, at a spent budget too.
 
 `ReadLimit<IO, L = usize, B = L>` uses a logical quota of type `L`. All
 unsigned integer widths, `Infinite`, and custom quotas are supported. A
@@ -356,7 +367,8 @@ Wrap a reader with `ReadSkip::new(io)` to skip by reading up to 8 KiB into
 a stack buffer on each poll and dropping the bytes. `ReadChunkSkip::new(io)`
 takes a chunk of at most the maximum and drops it without copying. Both
 wrappers skip with `Count = usize` and forward the inner family's `Read`,
-`ReadChunk`, `AtEnd`, `ExactLen`, `Write` and `WriteLent` when available.
+`ReadChunk`, `AtEnd`, `ExactLen`, `Write`, `WriteLent`, `Flush`, `ReceiveItem`
+and `SendItem` when available.
 
 `calls::skip_exact(io, length)` skips exactly `length`, asking for at most
 the remainder on each poll; on EOF or a host failure its `SkipExactError`
@@ -407,8 +419,8 @@ skipping what does not belong to the stream, or records the end or a failure
 in the source's state. `adapters::SegmentJoin` runs that operation when the
 current segment is used up, before each read, chunk read, skip and end query,
 and then lets the source answer. The errors are the source's, which take the
-error of moving into the next segment with `From`. Exact remaining lengths
-and writes are not offered.
+error of moving into the next segment with `From`. Exact remaining lengths,
+writes and items are not offered.
 
 The running operation stays in a `nitori_call::CallSlot` across cancellation.
 `SegmentJoin::new(io)` holds the slot inline, which makes the wrapper
@@ -498,7 +510,7 @@ async fn request<F: Read<Metadata = Early>>(
 
 `MergedMetadata::new(io, accumulator)` presents a source with
 `Metadata = ()` and combines successful reads' metadata into the
-accumulator. This includes chunk reads. Skipping, end queries and length
+accumulator. This includes chunk reads and received items. Skipping, end queries and length
 queries pass through. The accumulator persists across calls on a wrapped receiver.
 Use `into_parts` to recover it or `MergedMetadata::borrowing(io, &mut accumulator)`
 to update a caller-owned value.
@@ -554,6 +566,8 @@ several options types, for example `Write<()>` beside `Write<O>` when `O`
 has a default. Memory sinks and bridges take none: `Write<()>`. An adapter
 that forwards a sink, such as a loan of a view, `Chunked`, a write budget
 or `ReadSkip`, forwards every options type of the sink.
+
+An item is sent with options in the same way (see [Items](#items)).
 
 A written value carries its options as a `Value { value, metadata }`,
 whose `metadata` is the options of its bytes, as it is the metadata of
@@ -631,11 +645,12 @@ assert_eq!(sent.0, [(b"ab".to_vec(), Priority(0)), (b"c".to_vec(), Priority(7))]
 `MappedOptions::new(sink, FixedOptions(o))` gives every segment the sink
 options `o`, so the wrapped sink implements `Write<M>` for every `M`,
 including `()`. `MappedOptions` can own its mapping or borrow it mutably
-and can wrap a view, receiver, or access. It supports `Write` and `WriteLent` when the sink does. The mapping is called on every write of a segment, a write that
+and can wrap a view, receiver, or access. It supports `Write`, `WriteLent` and `SendItem` when the sink does. The mapping is called on every write of a segment, a write that
 waits included; a fill's options are mapped when it returns `Filled`, not
 when it gives up, and the sink
 gets a clone of the options the mapping lends, so lending needs
-`Options: Clone`.
+`Options: Clone`. For an item the mapping is called on every poll that offers
+one, a poll that waits included, and its options are lent, not cloned.
 
 ```rust
 #![feature(impl_trait_in_assoc_type)]
@@ -692,6 +707,118 @@ let mut sink = Sent::default();
 sink.sync_urgent_greeting_unpin();
 assert_eq!(sink.0, [(b"hello".to_vec(), Priority(0))]);
 ```
+
+## Items
+
+`ReceiveItem` and `SendItem<Item, O>` move discrete items, such as datagrams.
+An item keeps its boundaries: one poll delivers or accepts a whole owned
+item, or none. They are independent of `Read` and `Write`.
+
+`receive_item()` completes with `Some(Value { value, metadata })`, an item and
+its `ReceiveItem::Metadata`, or with `None` once the source has ended normally;
+it answers `None` from then on. A source that never ends normally answers no
+`None`. Waiting and failing consume no item, so dropping an operation that
+waits loses none.
+
+`calls::send(io, item, options)` sends an item the operation owns and
+returns the sink's `SendItem::Report`. When it fails or is dropped before it
+completes, an item the sink did not accept is dropped with it. A sink that
+answers that it accepts nothing is a `SendError::SendZero`. To keep the item
+instead, hold it in a slot, an `Option<Value<Item, &O>>` whose `metadata`
+borrows the options, and call `send_item(&mut slot)`: the slot is empty once
+the item is accepted, and still holds it after waiting, a failure, `None` or a
+cancellation. An empty slot still reaches the host, which can report its
+terminal error or answer `None`.
+
+A sink may implement `SendItem` for several item and options types, each with
+its own `Report` and `Error`. `()` is no options. Acceptance does not imply
+flushing or remote delivery; a sink that keeps items hands them on with
+`Flush`.
+
+```rust
+#![feature(impl_trait_in_assoc_type)]
+use nitori_call::{ReceiverAccess, call, family_receiver};
+use nitori_io::{Value, calls::SendError, prelude::*};
+use std::{collections::VecDeque, pin::Pin, task::{Context, Poll}};
+
+/// Receives the items it was made with, and sends at most two.
+struct Endpoint {
+    incoming: VecDeque<String>,
+    sent: Vec<String>,
+}
+family_receiver!(impl [] for Endpoint);
+
+impl ReceiveItem for Endpoint {
+    type Item = String;
+    type Metadata = ();
+    type Error = !;
+    fn poll_receive_item<'v>(
+        host: Pin<&mut Self::ReceiverView<'v>>,
+        _: &mut Context<'_>,
+    ) -> Poll<Result<Option<Value<String, ()>>, !>>
+    where
+        Self: 'v,
+    {
+        // No item is added later: empty is the end, and there is no waiting.
+        let item = host.get_pin_mut().get_mut().incoming.pop_front();
+        Poll::Ready(Ok(item.map(|value| Value { value, metadata: () })))
+    }
+}
+
+impl SendItem<String, ()> for Endpoint {
+    /// How many items were sent, this one included.
+    type Report = usize;
+    type Error = !;
+    fn poll_send_item<'v>(
+        host: Pin<&mut Self::ReceiverView<'v>>,
+        _: &mut Context<'_>,
+        value: &mut Option<Value<String, &()>>,
+    ) -> Poll<Result<Option<usize>, !>>
+    where
+        Self: 'v,
+    {
+        let sent = &mut host.get_pin_mut().get_mut().sent;
+        if sent.len() == 2 {
+            return Poll::Ready(Ok(None));
+        }
+        Poll::Ready(Ok(value.take().map(|Value { value, .. }| {
+            sent.push(value);
+            sent.len()
+        })))
+    }
+}
+
+/// Receive one item and send it back in upper case.
+#[call(sync)]
+async fn shout<F>(io: &mut impl ReceiverAccess<Family = F>)
+where
+    F: ReceiveItem<Item = String, Error = !> + SendItem<String, (), Error = !>,
+{
+    if let Ok(Some(item)) = io.receive_item().await {
+        io.send(item.value.to_uppercase(), ()).await.unwrap();
+    }
+}
+
+let mut io = Endpoint { incoming: ["a".to_owned()].into(), sent: Vec::new() };
+io.sync_shout_unpin();
+assert_eq!(io.sent, ["A"]);
+assert_eq!(io.sync_receive_item_unpin(), Ok(None));
+assert_eq!(io.sync_send_unpin("b".to_owned(), ()).unwrap(), 2);
+
+// It sends no more: `send` drops the item, a slot keeps it.
+let refused = io.sync_send_unpin("c".to_owned(), ());
+assert!(matches!(refused, Err(SendError::SendZero)));
+let mut slot = Some(Value { value: "c".to_owned(), metadata: &() });
+assert_eq!(io.sync_send_item_unpin(&mut slot), Ok(None));
+assert_eq!(slot.unwrap().value, "c");
+```
+
+The adapters pass items through as they pass bytes they do not change:
+a loan of a view, `Chunked`, both budgets and both skipping wrappers forward
+both capabilities, `MergedMetadata` merges the metadata of the received
+items and forwards sends, and `MappedOptions` maps the options of the sent
+items and forwards receives. `SegmentJoin` and `UnitWriteBuffer`, which make a
+stream of bytes, offer neither.
 
 ## Lending storage
 
@@ -781,6 +908,13 @@ Basic polls report a completed prefix before a later error. `Pending` and `Err`
 consume no new input and do not advance buffer cursors. Hosts register wakeups
 before Pending and may not retain pointers into a poll's temporary buffer borrow.
 Resource registration and its cleanup remain the host's responsibility.
+The host is not told when a waiting operation is dropped, so the waker of that
+wait can stay registered. A host of items keeps at most one for each receiver
+or sender, that of its latest wait: the next poll replaces it, and a poll that
+answers or dropping the receiver or sender withdraws it. An event that several
+of them wait for, such as an arrival, a close or the end of the layer below,
+wakes them all, since a single wake-up could go to a wait that no longer
+exists.
 
 `ReadExact` checks full destination capacity on its first poll, before touching
 the source, and limits subsequent reads to the remaining length. `ReadToEnd`

@@ -410,12 +410,14 @@ impl<A: ReceiverAccess> ProvideAccess for TrackedAccess<'_, A> {
 /// The family of a [`TrackedAccess`]: the capabilities of `F`, each called
 /// as the value's own and recording whether it moved bytes.
 ///
-/// This crate implements the capabilities of `nitori_io` for it: a read, a
+/// This crate implements the byte capabilities of `nitori_io` for it: a read, a
 /// read of a chunk or a write that gives something moved bytes, as does a
 /// skip that gives a nonzero count and a loan whose bytes the sink kept;
 /// `AtEnd` and `ExactLen` move none. [`Skip`] needs `F`'s count to compare
 /// with `usize`, as the integer counts do, so that the `Some(0)` a zero
-/// maximum gets is not taken for moved bytes. A crate that defines another
+/// maximum gets is not taken for moved bytes. It does not receive or send
+/// items: a value is decoded from and encoded to bytes, and an item moves none
+/// of them. A crate that defines another
 /// capability implements it for `Tracked<F>` with [`TrackedView::track`].
 pub struct Tracked<F>(PhantomData<fn(F) -> F>);
 
@@ -616,6 +618,8 @@ nitori_io::declare_capabilities!(for [F: Poison] Tracked<F>, inner F {
     Write: with(track_write_with),
     WriteLent: with(track_lent_with),
     Flush: with(track_query_with),
+    ReceiveItem: none,
+    SendItem: none,
 });
 
 /// A tracked view passes the visit on; around the visitor, `scope` holds

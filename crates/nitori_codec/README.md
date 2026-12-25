@@ -180,10 +180,11 @@ structure that must not is itself `Whole`. A `#[call]` operation bounds
 only the family, as in `F: Read + Poison` with
 `io: &mut impl ReceiverAccess<Family = F>`.
 
-`whole::Tracked<F>` implements the capabilities of `nitori_io`: a read, a
+`whole::Tracked<F>` implements the byte capabilities of `nitori_io`: a read, a
 skip or a write that gives something moved bytes (a skip that gives
 `Some(0)` does not), as does a loan whose bytes the sink kept; `AtEnd` and
-`ExactLen` move none. A crate that defines another capability implements it
+`ExactLen` move none. It does not receive or send items, which move no bytes
+of a value. A crate that defines another capability implements it
 for `Tracked<F>` with `TrackedView::track`, which makes the call as the
 value's and records whether it moved bytes.
 

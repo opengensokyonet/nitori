@@ -35,7 +35,8 @@ pin_project_lite::pin_project! {
     /// including empty ones.
     /// The budget is spent only on accepted writes and persists between calls
     /// on a wrapped receiver. The budget limits only [`Write`] and
-    /// [`WriteLent`]; flushes reach the inner sink without spending it.
+    /// [`WriteLent`]; flushes and items reach the inner sink without spending
+    /// it.
     pub struct WriteLimit<IO, B = usize> {
         #[pin]
         io: IO,
@@ -214,5 +215,7 @@ crate::declare_capabilities!(for [F] WriteLimited<F>, inner F {
     Skip: pass,
     AtEnd: pass,
     ExactLen: pass,
+    ReceiveItem: pass,
+    SendItem: pass,
 });
-// The limit counts what is written; flushes and reads pass through.
+// The limit counts the bytes written; flushes, reads and items pass through.

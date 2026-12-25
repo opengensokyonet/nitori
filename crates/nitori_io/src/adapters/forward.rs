@@ -131,6 +131,42 @@ macro_rules! forward {
             }
         }
     };
+    (ReceiveItem for [$($g:tt)*] $fam:ty, inner $F:ty , Metadata = $meta:ty, $how:ident $($h:ident)? $(, where [$($w:tt)*])?) => {
+        impl<$($g)*> $crate::ReceiveItem for $fam $(where $($w)*)? {
+            type Item = <$F as $crate::ReceiveItem>::Item;
+            type Metadata = $meta;
+            type Error = <$F as $crate::ReceiveItem>::Error;
+            fn poll_receive_item<'v>(
+                host: ::core::pin::Pin<&mut Self::ReceiverView<'v>>,
+                cx: &mut ::core::task::Context<'_>,
+            ) -> ::core::task::Poll<::core::result::Result<::core::option::Option<$crate::Value<Self::Item, Self::Metadata>>, Self::Error>>
+            where
+                Self: 'v,
+            {
+                $crate::forward!(@call $how $($h)?; host, cx, (),
+                    |io, cx| <$F as $crate::ReceiveItem>::poll_receive_item(io, cx))
+            }
+        }
+    };
+    // Only for a family that sends with the inner family's options: the slot
+    // goes to the inner sink as it is.
+    (SendItem<$Item:ty, $O:ty> for [$($g:tt)*] $fam:ty, inner $F:ty, $how:ident $($h:ident)? $(, where [$($w:tt)*])?) => {
+        impl<$($g)*> $crate::SendItem<$Item, $O> for $fam $(where $($w)*)? {
+            type Report = <$F as $crate::SendItem<$Item, $O>>::Report;
+            type Error = <$F as $crate::SendItem<$Item, $O>>::Error;
+            fn poll_send_item<'v>(
+                host: ::core::pin::Pin<&mut Self::ReceiverView<'v>>,
+                cx: &mut ::core::task::Context<'_>,
+                value: &mut ::core::option::Option<$crate::Value<$Item, &$O>>,
+            ) -> ::core::task::Poll<::core::result::Result<::core::option::Option<Self::Report>, Self::Error>>
+            where
+                Self: 'v,
+            {
+                $crate::forward!(@call $how $($h)?; host, cx, (value),
+                    |io, cx, value| <$F as $crate::SendItem<$Item, $O>>::poll_send_item(io, cx, value))
+            }
+        }
+    };
     // Only for a family that lends the inner storage with the same options:
     // the fill goes to the inner sink as it is.
     (WriteLent<$O:ty> for [$($g:tt)*] $fam:ty, inner $F:ty, $how:ident $($h:ident)? $(, where [$($w:tt)*])?) => {
@@ -158,8 +194,8 @@ macro_rules! forward {
 ///
 /// - `pass` forwards it to the inner view, and `with(helper)` through the
 ///   view's method `helper`, as [`forward!`] does; the inner family gets the
-///   capability as a bound, and `where [...]` adds others; `Read` takes
-///   `Metadata = ...` when it is not the inner family's;
+///   capability as a bound, and `where [...]` adds others; `Read` and
+///   `ReceiveItem` take `Metadata = ...` when it is not the inner family's;
 /// - `own`: the family implements it itself, by hand or with [`forward!`];
 /// - `none`: the family does not offer it.
 ///
@@ -185,6 +221,8 @@ macro_rules! forward {
 ///     Write: none,
 ///     WriteLent: none,
 ///     Flush: none,
+///     ReceiveItem: none,
+///     SendItem: none,
 /// });
 /// ```
 ///
@@ -205,6 +243,8 @@ macro_rules! forward {
 ///     ExactLen: own,
 ///     Write: none,
 ///     WriteLent: none,
+///     ReceiveItem: none,
+///     SendItem: none,
 /// });
 /// ```
 ///
@@ -248,6 +288,19 @@ macro_rules! declare_capabilities {
         $crate::declare_capabilities!(@declare [$($g)*] $fam, WriteLent);
         $crate::forward!(WriteLent<__O> for [__O, $($g)*] $fam, inner $F,
             $how $($h)?, where [$F: $crate::WriteLent<__O>, $($($w)*)?]);
+        $crate::declare_capabilities!(@each [$($g)*] $fam, $F; $($($rest)*)?);
+    };
+    (@each [$($g:tt)*] $fam:ty, $F:ty; ReceiveItem: $how:ident $(($h:ident))? $(Metadata = $meta:ty)? $(where [$($w:tt)*])?$(, $($rest:tt)*)?) => {
+        $crate::declare_capabilities!(@declare [$($g)*] $fam, ReceiveItem);
+        $crate::forward!(ReceiveItem for [$($g)*] $fam, inner $F,
+            Metadata = $crate::declare_capabilities!(@or [$($meta)?] <$F as $crate::ReceiveItem>::Metadata),
+            $how $($h)?, where [$F: $crate::ReceiveItem, $($($w)*)?]);
+        $crate::declare_capabilities!(@each [$($g)*] $fam, $F; $($($rest)*)?);
+    };
+    (@each [$($g:tt)*] $fam:ty, $F:ty; SendItem: $how:ident $(($h:ident))? $(where [$($w:tt)*])?$(, $($rest:tt)*)?) => {
+        $crate::declare_capabilities!(@declare [$($g)*] $fam, SendItem);
+        $crate::forward!(SendItem<__Item, __O> for [__Item, __O, $($g)*] $fam, inner $F,
+            $how $($h)?, where [$F: $crate::SendItem<__Item, __O>, $($($w)*)?]);
         $crate::declare_capabilities!(@each [$($g)*] $fam, $F; $($($rest)*)?);
     };
     // The capabilities without parameters.

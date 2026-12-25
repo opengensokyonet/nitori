@@ -48,7 +48,16 @@ pub mod __private {
         // Every capability of this crate. A new one goes here, and gets a
         // rule in `declare_capabilities!` if it takes parameters.
         capabilities!(
-            Read, ReadChunk, Skip, AtEnd, ExactLen, Write, WriteLent, Flush
+            Read,
+            ReadChunk,
+            Skip,
+            AtEnd,
+            ExactLen,
+            Write,
+            WriteLent,
+            Flush,
+            ReceiveItem,
+            SendItem
         );
     }
 }
@@ -249,6 +258,9 @@ pub trait Write<O>: nitori_call::ReceiverFamily {
 /// bytes are handed on. `Pending` waits, and the bytes handed on so far stay
 /// handed on; `Err` reports why they could not be. Register the waker before
 /// returning `Pending`.
+///
+/// A sink of items ([`SendItem`]) that keeps what it accepted hands its items
+/// on here in the same way.
 #[nitori_call::capability(sync)]
 pub trait Flush: nitori_call::ReceiverFamily {
     type Error;
@@ -307,6 +319,88 @@ pub trait WriteLent<O>: Write<O> {
     where
         Self: 'visit,
         Fill: for<'l> FnOnce(&mut LentBuffer<Self::Buffer<'l>>) -> Result<Filled<T, O>, A>;
+}
+
+/// Receive discrete items, one per poll, such as datagrams.
+///
+/// `Some` delivers one whole item with its [`Metadata`](ReceiveItem::Metadata).
+/// The item is owned and borrows nothing from this poll's host access.
+/// `None` means the source ended normally: no further item will come, and
+/// every later poll answers `None` again. It does not say that every item was
+/// delivered, since a host may discard some, as when its queue is cleared. A
+/// source that never ends normally answers no `None`. `Pending` and `Err`
+/// consume no item, so an operation dropped while it waits loses none.
+///
+/// Register the waker before returning `Pending`. The host is not told when a
+/// waiting operation is dropped, so the waker of that wait can stay
+/// registered. A receiver keeps at most one, that of its latest wait: the next
+/// poll replaces it, and a poll that answers or dropping the receiver
+/// withdraws it. Where several receivers wait for the same items, an arrival,
+/// a close and the end of the layer below therefore wake every one of them: a
+/// single wake-up could go to a wait that no longer exists.
+///
+/// This capability is separate from [`Read`]: items keep their boundaries and
+/// have no byte cursor. [`AtEnd`] is not required either, since a queue shared
+/// by several receivers may be unable to tell whether another item will come.
+#[nitori_call::capability(sync)]
+pub trait ReceiveItem: nitori_call::ReceiverFamily {
+    /// What one poll delivers.
+    type Item;
+    /// The attributes of one item, such as whether it arrived in 0-RTT; `()`
+    /// for a source whose items have none. An adapter that forwards a source
+    /// names the source's metadata.
+    type Metadata;
+    /// Why an item could not be received. A source that never fails uses `!`.
+    type Error;
+    #[allow(clippy::type_complexity)]
+    fn poll_receive_item<'visit>(
+        host: Pin<&mut Self::ReceiverView<'visit>>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<Option<Value<Self::Item, Self::Metadata>>, Self::Error>>
+    where
+        Self: 'visit;
+}
+
+/// Accept one whole item of the type `Item`, sent with the options `O`.
+///
+/// `value` is the caller's slot. An item in it comes with a borrow of its
+/// options, the [`metadata`](Value::metadata) of the [`Value`]; an empty slot
+/// has none. An item is accepted whole or not at all: `Some` carries the
+/// [`Report`](SendItem::Report) of the item this poll took out of the slot,
+/// which is then empty. `Pending`, `Err` and `None` leave the slot as it was,
+/// so an operation dropped while it waits leaves the item with the caller.
+///
+/// `None` means nothing was accepted: the slot was empty, or the sink accepts
+/// no item, such as a composed budget at its boundary, which [`calls::send`]
+/// reports as a failure. Waiting is `Pending`. An empty request still reaches
+/// the host, which can report its terminal error first, and it is never
+/// answered with `Some`.
+///
+/// Acceptance does not imply flushing or remote delivery; a sink that keeps
+/// accepted items hands them on with [`Flush`]. The slot and options borrows
+/// last only for this poll. Register the waker before returning `Pending`; it
+/// is kept, replaced and withdrawn as [`ReceiveItem`] describes, and an event
+/// that several senders wait for wakes every one of them.
+///
+/// A sink can implement this capability for several item and options types,
+/// each with its own [`Error`](SendItem::Error) and
+/// [`Report`](SendItem::Report). An adapter that forwards a sink forwards each
+/// of them.
+#[nitori_call::capability(sync)]
+pub trait SendItem<Item, O>: nitori_call::ReceiverFamily {
+    /// What one accepted item produced; `()` for a sink that reports nothing.
+    /// An adapter that forwards a sink names the sink's report.
+    type Report;
+    /// Why the item cannot be accepted. A sink that never fails uses `!`.
+    type Error;
+    #[allow(clippy::type_complexity)]
+    fn poll_send_item<'visit>(
+        host: Pin<&mut Self::ReceiverView<'visit>>,
+        cx: &mut Context<'_>,
+        value: &mut Option<Value<Item, &O>>,
+    ) -> Poll<Result<Option<Self::Report>, Self::Error>>
+    where
+        Self: 'visit;
 }
 
 mod combine;

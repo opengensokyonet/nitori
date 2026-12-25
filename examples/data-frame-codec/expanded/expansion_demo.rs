@@ -216,6 +216,7 @@ trait ReadPairHostExt: ::nitori_call::CallExecutor where
         where Self: ::core::marker::Unpin, ReadPair<>: '__d {
         Self::read_pair(::core::pin::Pin::new(self))
     }
+    #[allow(clippy :: type_complexity)]
     fn sync_read_pair<'__d>(self: ::core::pin::Pin<&'__d mut Self>)
         ->
             <ReadPair<> as
@@ -224,6 +225,7 @@ trait ReadPairHostExt: ::nitori_call::CallExecutor where
         ReadPair<>: '__d {
         ::nitori_call::__private::run_sync(Self::read_pair(self))
     }
+    #[allow(clippy :: type_complexity)]
     fn sync_read_pair_unpin<'__d>(&'__d mut self)
         ->
             <ReadPair<> as

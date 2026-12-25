@@ -1,21 +1,28 @@
 //! Each adapter forwards the capabilities it does not change: a read limit
 //! writes, a write limit reads, a metadata merger writes, an options mapping
-//! reads.
+//! reads, and all of them pass items through.
 #![feature(impl_trait_in_assoc_type)]
 use bytes::{BufMut as _, BytesMut};
 use core::{
     fmt::Debug,
+    marker::PhantomData,
     num::NonZeroUsize,
     pin::Pin,
     task::{Context, Poll, Waker},
 };
-use nitori_call::{Receiver, ReceiverAccess, call};
+use nitori_call::{Receiver, ReceiverAccess, ReceiverFamily, call};
 use nitori_io::{
-    Combine, Filled, LentOutcome,
-    adapters::{FixedOptions, MappedOptions, MergedMetadata, ReadLimit, WriteLimit},
+    Combine, Filled, LentOutcome, Value,
+    adapters::{
+        Chunked, FixedOptions, MappedOptions, MergedMetadata, ReadChunkSkip, ReadLimit, ReadSkip,
+        WriteLimit,
+    },
     calls::{ReadArrayError, WriteAllError},
     prelude::*,
 };
+
+mod item_hosts;
+use item_hosts::{Arrival, ClosedError, Endpoint, Priority};
 
 #[call(sync)]
 async fn read_two<F: Read<Metadata: Combine>>(
@@ -143,4 +150,168 @@ fn a_write_limit_skips_and_answers_queries_on_its_source() {
     assert_eq!(limited.sync_query_end_unpin(), Ok(true));
     assert_eq!(limited.sync_query_len_unpin(), Ok(0));
     assert_eq!(limited.sync_skip_unpin(3usize), Ok(None));
+}
+
+/// Receive one item and send it back, and one more to the end of the source.
+#[call(sync)]
+async fn return_item<F>(io: &mut impl ReceiverAccess<Family = F>) -> Arrival
+where
+    F: ReceiveItem<Item = Box<str>, Metadata = Arrival, Error = ClosedError>
+        + SendItem<Box<str>, Priority, Report = usize, Error = ClosedError>,
+{
+    let item = io.receive_item().await.unwrap().unwrap();
+    assert_eq!(io.send(item.value, Priority(2)).await.unwrap(), 1);
+    assert_eq!(io.receive_item().await, Ok(None));
+    item.metadata
+}
+
+/// Check that a wrapper of an [`Endpoint`] passes items through.
+macro_rules! passes_items {
+    ($($test:ident: |$io:ident| $wrapper:expr;)+) => {
+        $(
+            #[test]
+            fn $test() {
+                // Around the receiver.
+                let mut endpoint = Endpoint::receiving(["ab"]);
+                let $io = &mut endpoint;
+                assert_eq!($wrapper.sync_return_item_unpin(), Arrival(vec![0]));
+                assert_eq!(endpoint.sent, [("ab".into(), 2)]);
+
+                // Around an access inside an operation, through a loan.
+                #[call(sync)]
+                async fn wrapped<F>($io: &mut impl ReceiverAccess<Family = F>) -> Arrival
+                where
+                    F: ReceiveItem<Item = Box<str>, Metadata = Arrival, Error = ClosedError>
+                        + SendItem<Box<str>, Priority, Report = usize, Error = ClosedError>,
+                {
+                    return_item(&mut $wrapper).await
+                }
+                let mut endpoint = Endpoint::receiving(["ab"]);
+                assert_eq!(endpoint.sync_wrapped_unpin(), Arrival(vec![0]));
+                assert_eq!(endpoint.sent, [("ab".into(), 2)]);
+            }
+        )+
+    };
+}
+
+passes_items! {
+    a_spent_read_limit_passes_items: |io| ReadLimit::new(io, 0usize);
+    a_spent_write_limit_passes_items: |io| WriteLimit::new(io, 0);
+    a_read_skip_passes_items: |io| ReadSkip::new(io);
+    a_read_chunk_skip_passes_items: |io| ReadChunkSkip::new(io);
+}
+
+/// `Chunked` wraps receivers only.
+#[test]
+fn a_chunked_source_passes_items() {
+    let mut chunked = Chunked::new(Endpoint::receiving(["ab"]), NonZeroUsize::MIN);
+    assert_eq!(chunked.sync_return_item_unpin(), Arrival(vec![0]));
+    assert_eq!(chunked.get_ref().sent, [("ab".into(), 2)]);
+}
+
+#[test]
+fn an_options_mapping_receives_items() {
+    let mut mapped = MappedOptions::new(Endpoint::receiving(["ab"]), FixedOptions(()));
+    let item = mapped.sync_receive_item_unpin().unwrap().unwrap();
+    assert_eq!((&*item.value, item.metadata), ("ab", Arrival(vec![0])));
+}
+
+#[test]
+fn a_metadata_merger_sends_items() {
+    let mut merged = MergedMetadata::new(Endpoint::new(), Arrival::default());
+    assert_eq!(
+        merged
+            .sync_send_unpin(Box::from("ab"), Priority(3))
+            .unwrap(),
+        1
+    );
+    assert_eq!(merged.get_ref().sent, [("ab".into(), 3)]);
+}
+
+pin_project_lite::pin_project! {
+    /// A sink, or with `N = &mut usize` a view of one, that counts the items
+    /// it accepts through a helper of the view.
+    struct CountedSends<IO, N> {
+        #[pin]
+        io: IO,
+        accepted: N,
+    }
+}
+
+impl<IO> CountedSends<IO, &mut usize> {
+    fn poll_send_item_with<Item, O, R, E>(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        value: &mut Option<Value<Item, &O>>,
+        send: impl FnOnce(
+            Pin<&mut IO>,
+            &mut Context<'_>,
+            &mut Option<Value<Item, &O>>,
+        ) -> Poll<Result<Option<R>, E>>,
+    ) -> Poll<Result<Option<R>, E>> {
+        let this = self.project();
+        let polled = send(this.io, cx, value);
+        if let Poll::Ready(Ok(Some(_))) = polled {
+            **this.accepted += 1;
+        }
+        polled
+    }
+}
+
+struct CountingSends<F>(PhantomData<F>);
+impl<F: ReceiverFamily> ReceiverFamily for CountingSends<F> {
+    type ReceiverView<'v>
+        = CountedSends<F::ReceiverView<'v>, &'v mut usize>
+    where
+        Self: 'v;
+}
+impl<R: Receiver> Receiver for CountedSends<R, usize> {
+    type Family = CountingSends<R::Family>;
+    fn view<'v>(self: Pin<&'v mut Self>) -> <Self::Family as ReceiverFamily>::ReceiverView<'v>
+    where
+        Self::Family: 'v,
+    {
+        let this = self.project();
+        CountedSends {
+            io: this.io.view(),
+            accepted: this.accepted,
+        }
+    }
+}
+nitori_io::declare_capabilities!(for [F: ReceiverFamily] CountingSends<F>, inner F {
+    Read: none,
+    ReadChunk: none,
+    Skip: none,
+    AtEnd: none,
+    ExactLen: none,
+    Write: none,
+    WriteLent: none,
+    Flush: none,
+    ReceiveItem: none,
+    SendItem: with(poll_send_item_with),
+});
+
+#[test]
+fn a_wrapper_observes_the_items_sent_through_its_helper() {
+    let mut counted = CountedSends {
+        io: Endpoint::new(),
+        accepted: 0,
+    };
+    assert_eq!(
+        counted
+            .sync_send_unpin(Box::from("ab"), Priority(2))
+            .unwrap(),
+        1
+    );
+    assert_eq!(counted.accepted, 1);
+    assert_eq!(counted.io.sent, [("ab".into(), 2)]);
+
+    counted.io.full = true;
+    let mut slot = Some(Value {
+        value: Box::from("cd"),
+        metadata: &Priority(3),
+    });
+    assert_eq!(counted.sync_send_item_unpin(&mut slot), Ok(None));
+    assert_eq!(&*slot.unwrap().value, "cd");
+    assert_eq!(counted.accepted, 1);
 }

@@ -525,11 +525,15 @@ impl Operation {
             let sync = format_ident!("sync_{}", name);
             let sync_unpin = format_ident!("sync_{}_unpin", name);
             methods.extend(quote! {
+                // The output repeats a type of the caller's code, which cannot
+                // allow the lint in here.
+                #[allow(clippy::type_complexity)]
                 fn #sync<'__d, #(#lifetimes,)* #parameters>(self: ::core::pin::Pin<&'__d mut Self>, #(#names: #types),*) -> #output
                 where #path<#arguments>: '__d, #(#predicates,)*
                 {
                     #runtime::__private::run_sync(Self::#name(self, #(#names),*))
                 }
+                #[allow(clippy::type_complexity)]
                 fn #sync_unpin<'__d, #(#lifetimes,)* #parameters>(&'__d mut self, #(#names: #types),*) -> #output
                 where Self: ::core::marker::Unpin, #path<#arguments>: '__d, #(#predicates,)*
                 {

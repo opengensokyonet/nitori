@@ -22,8 +22,10 @@ const SCRATCH_LEN: usize = 8192;
 /// to skip by dropping chunks. The IO parameter of the marker is `()`.
 ///
 /// Both forward [`Read`], [`ReadChunk`], [`AtEnd`](crate::AtEnd),
-/// [`ExactLen`](crate::ExactLen), [`Write`](crate::Write) and
-/// [`WriteLent`](crate::WriteLent) when `F` supports them.
+/// [`ExactLen`](crate::ExactLen), [`Write`](crate::Write),
+/// [`WriteLent`](crate::WriteLent), [`Flush`](crate::Flush),
+/// [`ReceiveItem`](crate::ReceiveItem) and [`SendItem`](crate::SendItem)
+/// when `F` supports them.
 pub struct Skippable<F, S>(PhantomData<fn(F) -> F>, PhantomData<S>);
 
 macro_rules! skip_wrapper {
@@ -110,6 +112,8 @@ macro_rules! skip_wrapper {
             Write: pass,
             WriteLent: pass,
             Flush: pass,
+            ReceiveItem: pass,
+            SendItem: pass,
         });
     };
 }

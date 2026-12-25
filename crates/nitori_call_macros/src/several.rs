@@ -484,6 +484,9 @@ fn host_trait(host: HostTrait<'_>) -> Tokens {
         let sync_name = format_ident!("sync_{}", function);
         let sync_unpin = format_ident!("sync_{}_unpin", function);
         methods.extend(quote! {
+            // The output repeats a type of the caller's code, which cannot allow
+            // the lint in here.
+            #[allow(clippy::type_complexity)]
             fn #sync_name<'__d, #(#lifetimes,)* #method_parameters>(
                 self: ::core::pin::Pin<&'__d mut Self>,
                 #(#names: #types),*
@@ -492,6 +495,7 @@ fn host_trait(host: HostTrait<'_>) -> Tokens {
             {
                 #runtime::__private::run_sync(Self::#function(self, #(#names),*))
             }
+            #[allow(clippy::type_complexity)]
             fn #sync_unpin<'__d, #(#lifetimes,)* #method_parameters>(
                 &'__d mut self,
                 #(#names: #types),*

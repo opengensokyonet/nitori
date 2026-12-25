@@ -37,6 +37,7 @@ pin_project_lite::pin_project! {
     /// with the quota, a length query reports their minimum.
     /// The quota type is independent of the size of an individual read. Use a
     /// typed literal such as `6u8` when the quota type is otherwise unknown.
+    /// Items received with [`ReceiveItem`](crate::ReceiveItem) are not counted.
     pub struct ReadLimit<IO, L = usize, B = L> {
         #[pin]
         io: IO,
@@ -210,7 +211,7 @@ where
     }
 }
 
-// The limit counts what is read; writes and flushes pass through.
+// The limit counts the bytes read; writes, flushes and items pass through.
 crate::declare_capabilities!(for [F, L] Limited<F, L>, inner F {
     Read: with(poll_read_with)
         where [L: Clone + Min<usize, Output = usize> + SubAssign<<usize as Min<L>>::Output>, usize: Min<L>],
@@ -222,6 +223,8 @@ crate::declare_capabilities!(for [F, L] Limited<F, L>, inner F {
     Write: pass,
     WriteLent: pass,
     Flush: pass,
+    ReceiveItem: pass,
+    SendItem: pass,
 });
 
 impl<F: AtEnd, L: Clone + Min<usize, Output = usize>> AtEnd for Limited<F, L> {

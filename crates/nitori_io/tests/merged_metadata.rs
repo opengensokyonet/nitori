@@ -14,6 +14,9 @@ use nitori_io::{
     prelude::*,
 };
 
+mod item_hosts;
+use item_hosts::{Arrival, ClosedError, Endpoint};
+
 /// Whether any of the bytes arrived in 0-RTT.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct ZeroRtt(bool);
@@ -426,4 +429,58 @@ fn a_borrowed_quota_and_accumulator_survive_a_call_on_a_generic_receiver() {
     assert_eq!(source.data, b"c".as_slice());
     assert_eq!(quota, 1);
     assert_eq!(merged, ZeroRtt(true));
+}
+
+/// Receive every item from a source without metadata.
+#[call(sync)]
+async fn receive_all<F>(io: &mut impl ReceiverAccess<Family = F>) -> Vec<Box<str>>
+where
+    F: ReceiveItem<Item = Box<str>, Metadata = (), Error = ClosedError>,
+{
+    let mut items = Vec::new();
+    while let Some(item) = io.receive_item().await.unwrap() {
+        items.push(item.value);
+    }
+    items
+}
+
+#[test]
+fn received_items_merge_their_metadata_in_order() {
+    let mut merging = MergedMetadata::new(Endpoint::receiving(["a", "b"]), Arrival::default());
+    assert_eq!(merging.sync_receive_all_unpin(), ["a".into(), "b".into()]);
+    assert_eq!(merging.merged(), &Arrival(vec![0, 1]));
+}
+
+#[test]
+fn a_receive_that_waits_or_fails_merges_nothing() {
+    let mut endpoint = Endpoint::receiving(["a"]);
+    endpoint.pending = 1;
+    let mut merging = MergedMetadata::new(endpoint, Arrival::default());
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(
+        pin!(merging.receive_item_unpin())
+            .poll(&mut cx)
+            .is_pending()
+    );
+    merging.get_mut().closed = true;
+    assert_eq!(merging.sync_receive_item_unpin(), Err(ClosedError));
+    assert_eq!(merging.merged(), &Arrival::default());
+    merging.get_mut().closed = false;
+    assert_eq!(merging.sync_receive_all_unpin(), ["a".into()]);
+    assert_eq!(merging.merged(), &Arrival(vec![0]));
+}
+
+#[test]
+fn a_merging_wrapper_of_an_access_merges_items_through_the_loan() {
+    #[call(sync)]
+    async fn merged_items<F>(io: &mut impl ReceiverAccess<Family = F>) -> Arrival
+    where
+        F: ReceiveItem<Item = Box<str>, Metadata = Arrival, Error = ClosedError>,
+    {
+        let mut merging = MergedMetadata::new(io, Arrival::default());
+        receive_all(&mut merging).await;
+        merging.into_parts().merged
+    }
+    let mut endpoint = Endpoint::receiving(["a", "b"]);
+    assert_eq!(endpoint.sync_merged_items_unpin(), Arrival(vec![0, 1]));
 }

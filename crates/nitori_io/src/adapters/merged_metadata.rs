@@ -1,5 +1,5 @@
-//! Combine the metadata of successful reads.
-use crate::{ChunkSegment, Combine, Read, ReadChunk, ReadSegment, Skip};
+//! Combine the metadata of successful reads and received items.
+use crate::{ChunkSegment, Combine, Read, ReadChunk, ReadSegment, ReceiveItem, Skip, Value};
 use core::{
     borrow::BorrowMut,
     fmt,
@@ -15,6 +15,7 @@ use nitori_call::{
 
 type ReadPoll<E, M> = Poll<Result<Option<ReadSegment<M>>, E>>;
 type ChunkPoll<C, E, M> = Poll<Result<Option<ChunkSegment<C, M>>, E>>;
+type ItemPoll<T, E, M> = Poll<Result<Option<Value<T, M>>, E>>;
 
 /// The inner IO and the accumulated metadata returned by [`MergedMetadata::into_parts`].
 #[derive(Debug)]
@@ -26,9 +27,10 @@ pub struct MergedMetadataParts<IO, B> {
 }
 
 pin_project_lite::pin_project! {
-    /// A source that combines the metadata from successful reads and reports `()`.
+    /// A source that combines the metadata from successful reads and received
+    /// items and reports `()`.
     ///
-    /// Read and chunk metadata are combined in order with [`Combine`]. Skips
+    /// Read, chunk and item metadata are combined in order with [`Combine`]. Skips
     /// and remainder queries pass through without updating the accumulated metadata.
     /// The accumulated metadata persists between calls on a wrapped receiver.
     pub struct MergedMetadata<IO, M, B = M> {
@@ -130,6 +132,25 @@ impl<IO, M, B> MergedMetadata<IO, M, B> {
             }
         })))
     }
+    fn poll_receive_item_with<T, E>(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        receive: impl FnOnce(Pin<&mut IO>, &mut Context<'_>) -> ItemPoll<T, E, M>,
+    ) -> ItemPoll<T, E, ()>
+    where
+        B: BorrowMut<M>,
+        M: Combine,
+    {
+        let this = self.project();
+        let item = ready!(receive(this.io, cx))?;
+        Poll::Ready(Ok(item.map(|Value { value, metadata }| {
+            merge(this.merged.borrow_mut(), metadata);
+            Value {
+                value,
+                metadata: (),
+            }
+        })))
+    }
 }
 
 impl<IO, M, B: fmt::Debug> fmt::Debug for MergedMetadata<IO, M, B> {
@@ -204,4 +225,7 @@ crate::declare_capabilities!(for [F, M] Merging<F, M>, inner F {
     Write: pass,
     WriteLent: pass,
     Flush: pass,
+    ReceiveItem: with(poll_receive_item_with) Metadata = ()
+        where [F: ReceiveItem<Metadata = M>, M: Combine],
+    SendItem: pass,
 });
