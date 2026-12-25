@@ -1,0 +1,19 @@
+# Runs the waking of nitori_driver under loom: its source file is compiled
+# here against loom's atomics.
+[package]
+name = "driver-wake-loom"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0 OR MIT"
+description = "Loom models of how the calls of nitori_driver wake it"
+
+[lib]
+doctest = false
+
+# Not a member of the nitori workspace: its dependency graph stays out of the
+# repository's lockfile, and no package of the workspace depends on it.
+[workspace]
+
+[dev-dependencies]
+loom = "0.7.3"

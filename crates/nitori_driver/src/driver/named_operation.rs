@@ -133,7 +133,7 @@ impl<Q: Composition> Drop for NamedEntry<'_, Q> {
             // the outer waker with it.
             core.running = true;
             if let Some(outer) = &core.outer {
-                outer.waker.wake_by_ref();
+                outer.wake_by_ref();
             }
         }
     }

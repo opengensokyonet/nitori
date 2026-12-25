@@ -13,7 +13,7 @@ use super::{
     nodes::NodeSlot,
     ready::{Item, Target},
     visit::{KeyRouteOf, PollCall, WakeComponent},
-    wake::{CallWaker, OuterCell},
+    wake::CallWaker,
 };
 use crate::call::{
     __pack::{HandleRequests, PackList, RequestQueues, SlotPoll},
@@ -31,17 +31,10 @@ impl<Q: Composition> Core<Q> {
         responder: &mut impl crate::call::Respond<Q>,
     ) -> Poll<()> {
         match &self.outer {
-            Some(outer) if outer.waker.will_wake(waker) => {
-                outer.notified.store(false, SeqCst);
-            }
-            _ => {
-                // Re-poll every call so it gets a waker for the new outer waker.
-                self.outer = Some(Arc::new(OuterCell::new(waker)));
-                for (_, n) in self.nodes.iter_live() {
-                    self.shared.mark(&n.head, n.all_calls(), None);
-                }
-            }
+            Some(outer) if outer.will_wake(waker) => {}
+            _ => self.outer = Some(waker.clone()),
         }
+        self.shared.begin_poll(waker);
         let outside_priority = self.edit_priority;
         self.poll_work = PollWork::default();
         loop {
@@ -108,25 +101,17 @@ impl<Q: Composition> Core<Q> {
         self.marked = ids;
     }
 
-    /// The waker of the call `j` of the node `number`, made with the
-    /// current outer waker.
+    /// The waker of the call `j` of the node `number`, made once.
     fn call_waker(&mut self, number: u32, j: u32) -> Option<Waker> {
-        let outer = self.outer.as_ref()?;
         let n = self.nodes.live_mut(number)?;
-        let slot = n.wakers.get_mut(j as usize)?;
-        if let Some(cached) = slot
-            && Arc::ptr_eq(&cached.outer, outer)
-        {
-            return Some(Waker::from(cached.clone()));
-        }
-        let waker = Arc::new(CallWaker {
-            shared: self.shared.clone(),
-            head: n.head.clone(),
-            bit: 1 << j,
-            outer: outer.clone(),
+        let waker = n.wakers.get_mut(j as usize)?.get_or_insert_with(|| {
+            Arc::new(CallWaker {
+                shared: self.shared.clone(),
+                head: n.head.clone(),
+                bit: 1 << j,
+            })
         });
-        *slot = Some(waker.clone());
-        Some(Waker::from(waker))
+        Some(Waker::from(waker.clone()))
     }
 
     /// Handle one item: poll the call, or wake the component.

@@ -30,7 +30,7 @@ use core::{
     future::Future,
     pin::Pin,
     sync::atomic::Ordering::SeqCst,
-    task::{Context, Poll},
+    task::{Context, Poll, Waker},
 };
 
 use nitori_clock::MonotonicClock;
@@ -42,6 +42,13 @@ use crate::{
 };
 
 mod add;
+/// The atomics of [`wake`], in one place for the loom models of
+/// `verification/driver-wake-loom` to give their own.
+mod atomic {
+    pub(super) use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, fence};
+
+    pub(super) use futures_util::task::AtomicWaker;
+}
 mod budget;
 mod construction_plan;
 pub(crate) mod context;
@@ -208,7 +215,7 @@ pub(crate) use wake::NodeHead;
 use ended::NodeTables;
 use nodes::Nodes;
 use ready::{Item, ReadyQueue};
-use wake::{OuterCell, Shared};
+use wake::Shared;
 
 /// What the driver of a composition `Q` keeps tables of: what was proved
 /// of every kind.
@@ -286,8 +293,10 @@ pub struct Core<Q: Composition> {
     /// for its room.
     pub(crate) marked: Vec<usize>,
     pub(crate) shared: Arc<Shared>,
-    /// The waker of the last poll.
-    pub(crate) outer: Option<Arc<OuterCell>>,
+    /// The waker of the last poll. What is left to do by an operation, an
+    /// end or a panic wakes it, whether or not a call has since; the calls
+    /// wake the one in `shared`.
+    pub(crate) outer: Option<Waker>,
     /// The requests handled: each one's place in the order, its kind, and
     /// whether its node was there.
     #[cfg(test)]

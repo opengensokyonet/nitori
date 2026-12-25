@@ -1,7 +1,8 @@
 //! Wakers: a component's waker of a node that ended does not wake the
-//! node added again under its key; an old outer waker woken first does
-//! not take the new outer waker's notification.
+//! node added again under its key; a call's waker wakes the outer waker of
+//! the last poll, whichever it was handed out under.
 use alloc::vec;
+use core::sync::atomic::Ordering::SeqCst;
 
 use nitori_hetero::list;
 
@@ -86,72 +87,45 @@ fn an_old_component_waker_does_not_wake_a_new_node() {
     assert_eq!(notes(), ["ctl 5"]);
 }
 
+/// Nothing tells the driver that two outer wakers are of one task: a runtime
+/// may hand out one that `will_wake` never recognizes.
 #[test]
-fn a_new_outer_waker_polls_every_call_again() {
+fn an_unfamiliar_outer_waker_polls_no_call_that_was_not_woken() {
+    const LEAVES: u32 = 8;
+
     notes();
     let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
-    core(&mut d)
-        .add::<Leaf, _>(
-            nitori_hetero::list![1],
-            vec![Step::Hand(Level::Low), Step::Hand(Level::Low)],
-            Level::Low,
-        )
-        .unwrap();
-    let (_, w1) = outer();
-    let _ = poll(&mut d, &w1);
-    let (count2, w2) = outer();
-    let _ = poll(&mut d, &w2);
-    assert_eq!(notes(), ["call 1 #1", "call 1 #2"]);
-    // the call's new waker wakes the new outer waker
-    take_wakers(1).remove(0).wake();
-    assert_eq!(count2.0.load(core::sync::atomic::Ordering::SeqCst), 1);
+    for leaf in 0..LEAVES {
+        core(&mut d)
+            .add::<Leaf, _>(
+                list![leaf],
+                vec![Step::Hand(Level::Low), Step::Hand(Level::Low)],
+                Level::Low,
+            )
+            .unwrap();
+    }
+    let (_, first) = outer();
+    let _ = poll(&mut d, &first);
+    assert_eq!(notes().len(), LEAVES as usize);
+    for _ in 0..3 {
+        let (_, next) = outer();
+        let _ = poll(&mut d, &next);
+        assert_eq!(notes(), [""; 0]);
+    }
+    take_wakers(3).remove(0).wake();
+    let (_, next) = outer();
+    let _ = poll(&mut d, &next);
+    assert_eq!(notes(), ["call 3 #2"]);
 }
 
 #[test]
-fn an_old_waker_woken_first_leaves_the_new_outer_waker_to_be_woken() {
+fn a_call_waker_wakes_the_outer_waker_of_the_last_poll_once() {
     notes();
     let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     core(&mut d)
-        .add::<Leaf, _>(
-            nitori_hetero::list![1],
-            vec![Step::Hand(Level::Low), Step::Hand(Level::Low)],
-            Level::Low,
-        )
-        .unwrap();
-    let (count1, w1) = outer();
-    let _ = poll(&mut d, &w1);
-    let (count2, w2) = outer();
-    let _ = poll(&mut d, &w2);
-    notes();
-    // a resource keeps the waker made with the old outer waker, and the
-    // new one
-    let mut handed = take_wakers(1);
-    let new = handed.remove(0);
-    let old = handed.remove(0);
-    let before = count1.0.load(core::sync::atomic::Ordering::SeqCst);
-    old.wake_by_ref();
-    assert_eq!(
-        count1.0.load(core::sync::atomic::Ordering::SeqCst),
-        before + 1
-    );
-    new.wake_by_ref();
-    assert_eq!(count2.0.load(core::sync::atomic::Ordering::SeqCst), 1);
-    let _ = poll(&mut d, &w2);
-    assert_eq!(notes(), ["call 1 #3"]);
-}
-
-#[test]
-fn outer_wakers_keep_independent_notification_flags() {
-    use core::sync::atomic::Ordering::SeqCst;
-
-    notes();
-    let mut driver = Driver::<QT>::new(clock(), (), list![()], Level::Low);
-    core(&mut driver)
         .add::<Leaf, _>(
             list![1],
             vec![
-                Step::Hand(Level::Low),
-                Step::Hand(Level::Low),
                 Step::Hand(Level::Low),
                 Step::Hand(Level::Low),
                 Step::Hand(Level::Low),
@@ -159,36 +133,53 @@ fn outer_wakers_keep_independent_notification_flags() {
             Level::Low,
         )
         .unwrap();
+    let (count1, w1) = outer();
+    let _ = poll(&mut d, &w1);
+    let first = take_wakers(1).remove(0);
+    let (count2, w2) = outer();
+    let _ = poll(&mut d, &w2);
+    notes();
 
-    let (ancient_count, ancient_outer) = outer();
-    let _ = poll(&mut driver, &ancient_outer);
-    let ancient = take_wakers(1).remove(0);
-    let (_, preceding_outer) = outer();
-    let _ = poll(&mut driver, &preceding_outer);
-    take_wakers(1);
+    // a resource keeps the waker handed out under the first outer waker
+    first.wake_by_ref();
+    first.wake_by_ref();
+    assert_eq!(count1.0.load(SeqCst), 0);
+    assert_eq!(count2.0.load(SeqCst), 1);
 
-    let (last_count, last_outer) = outer();
-    let _ = poll(&mut driver, &last_outer);
-    let last = take_wakers(1).remove(0);
-    last.wake_by_ref();
-    assert_eq!(last_count.0.load(SeqCst), 1);
+    // woken, and then polled with another outer waker before the first
+    // task ran
+    let (count3, w3) = outer();
+    let _ = poll(&mut d, &w3);
+    assert_eq!(notes(), ["call 1 #2"]);
+    let second = take_wakers(1).remove(0);
+    assert!(second.will_wake(&first));
+    second.wake();
+    first.wake();
+    assert_eq!(count1.0.load(SeqCst), 0);
+    assert_eq!(count2.0.load(SeqCst), 1);
+    assert_eq!(count3.0.load(SeqCst), 1);
+    let _ = poll(&mut d, &w3);
+    assert_eq!(notes(), ["call 1 #3"]);
+}
 
-    let (current_count, current_outer) = outer();
-    let _ = poll(&mut driver, &current_outer);
-    let current = take_wakers(1).remove(0);
-    assert!(!current.will_wake(&ancient));
-    assert!(!current.will_wake(&last));
-
-    ancient.wake_by_ref();
-    current.wake_by_ref();
-    last.wake_by_ref();
-    current.wake_by_ref();
-    assert_eq!(ancient_count.0.load(SeqCst), 1);
-    assert_eq!(last_count.0.load(SeqCst), 1);
-    assert_eq!(current_count.0.load(SeqCst), 1);
-    let _ = poll(&mut driver, &current_outer);
-    let repolled = take_wakers(1).remove(0);
-    assert!(current.will_wake(&repolled));
-    repolled.wake_by_ref();
-    assert_eq!(current_count.0.load(SeqCst), 2);
+/// What an operation leaves to do wakes the outer waker even when a call
+/// woke it before.
+#[test]
+fn an_operation_wakes_the_outer_waker_a_call_has_woken() {
+    notes();
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
+    core(&mut d)
+        .add::<Leaf, _>(list![1], vec![Step::Hand(Level::Low)], Level::Low)
+        .unwrap();
+    let (count, w) = outer();
+    let _ = poll(&mut d, &w);
+    take_wakers(1).remove(0).wake();
+    assert_eq!(count.0.load(SeqCst), 1);
+    let at = KeyAddress::<Top, Top>::child::<Leaf, _>(1);
+    let asked = d.operate(&at, |view| {
+        view.wakes
+            .wake(&ViewField::<Ctl>::waker(&view), Level::High);
+    });
+    assert_eq!(asked, Ok(Some(())));
+    assert_eq!(count.0.load(SeqCst), 2);
 }

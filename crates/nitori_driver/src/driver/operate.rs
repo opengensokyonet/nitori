@@ -136,7 +136,7 @@ impl<Q: Composition> Driver<Q> {
         entry.armed = false;
         entry.driver.leave();
         if let Some(outer) = outer {
-            outer.waker.wake_by_ref();
+            outer.wake();
         }
         Ok(out)
     }
@@ -175,7 +175,7 @@ impl<Q: Composition> Driver<Q> {
         entry.armed = false;
         entry.driver.leave();
         if let Some(outer) = outer {
-            outer.waker.wake_by_ref();
+            outer.wake();
         }
     }
 }
@@ -194,7 +194,7 @@ impl<Q: Composition> Drop for OperateEntry<'_, Q> {
             // outer waker stays with it: its drop may borrow what holds the
             // driver, as those of the components may.
             if let Some(outer) = &core.outer {
-                outer.waker.wake_by_ref();
+                outer.wake_by_ref();
             }
         }
     }

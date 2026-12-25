@@ -16,18 +16,8 @@ pub(crate) struct LiveNode<P> {
     pub(crate) children: Vec<u32>,
     /// What the driver keeps of each of its calls, by place.
     pub(crate) hosts: Vec<CallHost<P>>,
-    /// The waker of each of its calls, with the outer waker it was made for.
+    /// The waker of each of its calls, made when the call is first polled.
     pub(crate) wakers: Vec<Option<Arc<CallWaker>>>,
-}
-impl<P> LiveNode<P> {
-    /// The bits of every call.
-    pub(crate) fn all_calls(&self) -> u64 {
-        // Invariant: a kind has at most 64 calls (`FewCalls`).
-        match self.hosts.len() {
-            64 => u64::MAX,
-            n => (1u64 << n) - 1,
-        }
-    }
 }
 
 /// A number of the table.

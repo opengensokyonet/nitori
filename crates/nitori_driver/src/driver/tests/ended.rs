@@ -641,7 +641,6 @@ fn the_outer_waker_is_kept_when_an_entry_panics() {
         let (count, w) = outer();
         assert!(poll(&mut d, &w).is_pending());
         drop(w);
-        // Not polled, so that no call of the leaf keeps the waker as well.
         ask(&mut d, [TopAsk::Add(ENDS_WITH_PANIC, vec![], Level::Low)]);
         let before = count.0.load(Ordering::SeqCst);
         let kept = alloc::sync::Arc::strong_count(&count);
