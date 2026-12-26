@@ -253,7 +253,7 @@ macro_rules! forward {
 #[macro_export]
 macro_rules! declare_capabilities {
     (for [$($g:tt)*] $fam:ty, inner $F:ty { $($body:tt)* }) => {
-        $crate::declare_capabilities!(@params [] [$($g)*] $fam, $F; $($body)*);
+        $crate::declare_capabilities!(@each [$($g)*] $fam, $F; $($body)*);
         const _: () = {
             #[allow(dead_code)]
             fn __check<$($g)*>() {
@@ -261,19 +261,14 @@ macro_rules! declare_capabilities {
             }
         };
     };
-    // End a nonempty parameter list with a comma so the options and item
-    // types can follow it. Lifetimes must come before generated types.
-    (@params [$($g:tt)*] [] $($tail:tt)*) => {
-        $crate::declare_capabilities!(@each [$($g)*] $($tail)*);
+    // Insert generated types after the leading lifetime parameters. Keep
+    // the rest intact, regardless of the number or length of its bounds.
+    (@forward [$($lts:tt)*] [$(#[$attr:meta])* $lt:lifetime $(: $($bound:lifetime)+* $(+)?)? $(, $($rest:tt)*)?] $($tail:tt)*) => {
+        $crate::declare_capabilities!(@forward
+            [$($lts)* $(#[$attr])* $lt $(: $($bound)+*)?,] [$($($rest)*)?] $($tail)*);
     };
-    (@params [$($g:tt)*] [,] $($tail:tt)*) => {
-        $crate::declare_capabilities!(@each [$($g)* ,] $($tail)*);
-    };
-    (@params [$($g:tt)*] [$last:tt] $($tail:tt)*) => {
-        $crate::declare_capabilities!(@each [$($g)* $last,] $($tail)*);
-    };
-    (@params [$($g:tt)*] [$next:tt $($rest:tt)+] $($tail:tt)*) => {
-        $crate::declare_capabilities!(@params [$($g)* $next] [$($rest)+] $($tail)*);
+    (@forward [$($lts:tt)*] [$($g:tt)*] $cap:ident<$($param:ident),+> $($tail:tt)*) => {
+        $crate::forward!($cap<$($param),+> for [$($lts)* $($param,)+ $($g)*] $($tail)*);
     };
     (@each [$($g:tt)*] $fam:ty, $F:ty;) => {};
     // `own` and `none`: declared, nothing generated.
@@ -294,13 +289,13 @@ macro_rules! declare_capabilities {
     };
     (@each [$($g:tt)*] $fam:ty, $F:ty; Write: $how:ident $(($h:ident))? $(where [$($w:tt)*])?$(, $($rest:tt)*)?) => {
         $crate::declare_capabilities!(@declare [$($g)*] $fam, Write);
-        $crate::forward!(Write<__O> for [$($g)* __O] $fam, inner $F, options __O,
+        $crate::declare_capabilities!(@forward [] [$($g)*] Write<__O> $fam, inner $F, options __O,
             $how $($h)?, where [$F: $crate::Write<__O>, $($($w)*)?]);
         $crate::declare_capabilities!(@each [$($g)*] $fam, $F; $($($rest)*)?);
     };
     (@each [$($g:tt)*] $fam:ty, $F:ty; WriteLent: $how:ident $(($h:ident))? $(where [$($w:tt)*])?$(, $($rest:tt)*)?) => {
         $crate::declare_capabilities!(@declare [$($g)*] $fam, WriteLent);
-        $crate::forward!(WriteLent<__O> for [$($g)* __O] $fam, inner $F,
+        $crate::declare_capabilities!(@forward [] [$($g)*] WriteLent<__O> $fam, inner $F,
             $how $($h)?, where [$F: $crate::WriteLent<__O>, $($($w)*)?]);
         $crate::declare_capabilities!(@each [$($g)*] $fam, $F; $($($rest)*)?);
     };
@@ -313,7 +308,7 @@ macro_rules! declare_capabilities {
     };
     (@each [$($g:tt)*] $fam:ty, $F:ty; SendItem: $how:ident $(($h:ident))? $(where [$($w:tt)*])?$(, $($rest:tt)*)?) => {
         $crate::declare_capabilities!(@declare [$($g)*] $fam, SendItem);
-        $crate::forward!(SendItem<__Item, __O> for [$($g)* __Item, __O] $fam, inner $F,
+        $crate::declare_capabilities!(@forward [] [$($g)*] SendItem<__Item, __O> $fam, inner $F,
             $how $($h)?, where [$F: $crate::SendItem<__Item, __O>, $($($w)*)?]);
         $crate::declare_capabilities!(@each [$($g)*] $fam, $F; $($($rest)*)?);
     };

@@ -349,6 +349,56 @@ fn a_borrowed_family_can_forward_generic_capabilities() {
         SendItem: pass,
     });
 
+    struct Fixed;
+    impl ReceiverFamily for Fixed {
+        type ReceiverView<'v> = View<nitori_call::DirectView<'v, Vec<u8>>>;
+    }
+    nitori_io::declare_capabilities!(for [] Fixed, inner nitori_call::Direct<Vec<u8>> {
+        Read: none,
+        ReadChunk: none,
+        Skip: none,
+        AtEnd: none,
+        ExactLen: none,
+        Write: pass,
+        WriteLent: none,
+        Flush: none,
+        ReceiveItem: none,
+        SendItem: none,
+    });
+
     fn writes<W: Write<()>>() {}
+    writes::<Fixed>();
     writes::<Borrowed<'_, nitori_call::Direct<Vec<u8>>>>();
+}
+
+#[test]
+fn long_bounds_do_not_consume_the_macro_recursion_limit() {
+    trait Flag<const N: usize> {}
+    struct Wrapper<F>(PhantomData<F>);
+    impl<F: ReceiverFamily> ReceiverFamily for Wrapper<F> {
+        type ReceiverView<'v>
+            = nitori_call::DirectView<'v, F::ReceiverView<'v>>
+        where
+            Self: 'v;
+    }
+    nitori_io::declare_capabilities!(for [
+        F: ReceiverFamily
+            + Flag<0> + Flag<1> + Flag<2> + Flag<3> + Flag<4>
+            + Flag<5> + Flag<6> + Flag<7> + Flag<8> + Flag<9>
+            + Flag<10> + Flag<11> + Flag<12> + Flag<13> + Flag<14>
+            + Flag<15> + Flag<16> + Flag<17> + Flag<18> + Flag<19>
+            + Flag<20> + Flag<21> + Flag<22> + Flag<23> + Flag<24>
+            + Flag<25> + Flag<26> + Flag<27> + Flag<28> + Flag<29>
+    ] Wrapper<F>, inner F {
+        Read: own,
+        ReadChunk: own,
+        Skip: own,
+        AtEnd: own,
+        ExactLen: own,
+        Write: pass,
+        WriteLent: none,
+        Flush: none,
+        ReceiveItem: none,
+        SendItem: none,
+    });
 }
