@@ -30,6 +30,46 @@ fn a_lifetime_used_only_in_a_where_clause_is_in_scope() {
     assert_eq!(receivers.sync_shared_len_unpin(|| &*text), 4);
 }
 
+mod inner_item {
+    use super::*;
+
+    #[call]
+    #[expect(
+        clippy::needless_lifetimes,
+        reason = "the alias must reuse the receiver's lifetime name"
+    )]
+    pub async fn probe<'b>(_: &'b mut impl ReceiverAccess)
+    where
+        [u8; {
+            type Callback = for<'b> fn(&'b u8);
+            core::mem::size_of::<Callback>()
+        }]: Copy,
+    {
+    }
+
+    pub struct Saved(pub Probe);
+
+    #[test]
+    fn an_inner_item_does_not_add_operation_parameters_or_fields() {
+        let Saved(_probe) = Saved(Probe {});
+    }
+}
+
+#[call(sync)]
+async fn mapped_len<'a, T>(_: &mut impl ReceiverAccess, map: T) -> usize
+where
+    T: for<'b> Fn(&'b str) -> &'a str,
+{
+    map("input").len()
+}
+
+#[test]
+fn a_higher_ranked_bound_keeps_its_outer_lifetime() {
+    let text = String::from("word");
+    let mut bytes = Vec::<u8>::new();
+    assert_eq!(bytes.sync_mapped_len_unpin(|_| &*text), 4);
+}
+
 macro_rules! event_ty {
     ($lt:lifetime) => {
         u8

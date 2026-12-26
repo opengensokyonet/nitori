@@ -14,6 +14,21 @@ fn expand_op(attr: Tokens, item: Tokens) -> Result<Tokens> {
 }
 
 #[test]
+fn only_free_lifetimes_are_collected_across_higher_ranked_scopes() {
+    // Exercise name collisions directly, since Rust rejects shadowing in a signature.
+    let mut generics: Generics = parse_quote!(<'a, 'b, 'c, 'd, 'e, T>);
+    generics.where_clause = Some(parse_quote!(where
+        for<'b> &'b T: Fn(&'b str),
+        T: for<'c> Fn(&'c str),
+        T: for<'e> Fn(&'e str),
+        &'e T: Copy,
+    ));
+    let yielded = parse_quote!(for<'d> fn(&'d u8) -> &'a str);
+    let kept = call_lifetimes(&mut [], &mut generics, &parse_quote!(()), Some(&yielded));
+    assert_eq!(kept, [parse_quote!('a), parse_quote!('e)]);
+}
+
+#[test]
 fn capability_rejects_keyword_derived_method_name() {
     for method in [
         quote!(

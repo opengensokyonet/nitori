@@ -1807,21 +1807,56 @@ fn call_lifetimes(
 
     // Preserve the existing treatment of parameters and output. In the
     // where clause and yield type, a macro may discard any of its tokens.
-    struct Uses(Vec<String>);
-    impl Visit<'_> for Uses {
-        fn visit_lifetime(&mut self, lifetime: &Lifetime) {
-            self.0.push(lifetime.to_string());
+    #[derive(Default)]
+    struct Uses<'ast> {
+        names: Vec<String>,
+        bound: Vec<&'ast Lifetime>,
+    }
+    impl<'ast> Uses<'ast> {
+        fn with_bindings(
+            &mut self,
+            bindings: &'ast Option<syn::BoundLifetimes>,
+            visit: impl FnOnce(&mut Self),
+        ) {
+            let depth = self.bound.len();
+            if let Some(bindings) = bindings {
+                for param in &bindings.lifetimes {
+                    if let GenericParam::Lifetime(param) = param {
+                        self.bound.push(&param.lifetime);
+                    }
+                }
+            }
+            visit(self);
+            self.bound.truncate(depth);
         }
     }
-    let mut used = Uses(Vec::new());
-    collect_names(quote!(#generics #output), &mut used.0);
+    impl<'ast> Visit<'ast> for Uses<'ast> {
+        fn visit_item(&mut self, _: &'ast syn::Item) {}
+
+        fn visit_predicate_type(&mut self, node: &'ast syn::PredicateType) {
+            self.with_bindings(&node.lifetimes, |v| visit::visit_predicate_type(v, node));
+        }
+        fn visit_trait_bound(&mut self, node: &'ast syn::TraitBound) {
+            self.with_bindings(&node.lifetimes, |v| visit::visit_trait_bound(v, node));
+        }
+        fn visit_type_bare_fn(&mut self, node: &'ast TypeBareFn) {
+            self.with_bindings(&node.lifetimes, |v| visit::visit_type_bare_fn(v, node));
+        }
+        fn visit_lifetime(&mut self, lifetime: &'ast Lifetime) {
+            if !self.bound.contains(&lifetime) {
+                self.names.push(lifetime.to_string());
+            }
+        }
+    }
+    let mut used = Uses::default();
+    collect_names(quote!(#generics #output), &mut used.names);
     if let Some(clause) = &generics.where_clause {
         used.visit_where_clause(clause);
     }
     if let Some(item) = yield_type {
         used.visit_type(item);
     }
-    name_lifetimes(arguments, &declared, used.0)
+    name_lifetimes(arguments, &declared, used.names)
 }
 
 /// Name elided argument lifetimes and keep declared lifetimes used
