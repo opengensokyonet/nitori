@@ -177,7 +177,6 @@ impl<'__s, __A, F: ::nitori_call::ReceiverFamily + Read<Metadata = ()>>
     #[allow(unused_mut, unused_variables)]
     fn start(self, __io: __A, __emitter: ::nitori_call::Emitter<'__s, !>)
         -> Self::Fut {
-        let Self { .. } = self;
         async move
             {
             let mut __io = __io;
@@ -401,7 +400,6 @@ fn main() {
                 #[allow(unused_mut, unused_variables)]
                 fn start(self, __io: __A,
                     __emitter: ::nitori_call::Emitter<'__s, !>) -> Self::Fut {
-                    let Self { .. } = self;
                     async move
                         {
                         let mut __io = __io;
