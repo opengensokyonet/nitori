@@ -345,11 +345,10 @@ pub(crate) fn expand(
                 (#(#locals,)*): (#(#access_parameters,)*),
                 __emitter: #runtime::Emitter<'__s, #yield_tokens>,
             ) -> Self::Fut {
-                let Self { #(#names,)* .. } = self;
                 async move {
                     #(let mut #locals = #locals;)*
                     let mut __emitter = __emitter;
-                    #function #turbofish(#(&mut #locals,)* #(#names,)* #emitter_argument).await
+                    #function #turbofish(#(&mut #locals,)* #(self.#names,)* #emitter_argument).await
                 }
             }
         }

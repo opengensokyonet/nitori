@@ -1177,11 +1177,10 @@ fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
                 __io: __A,
                 __emitter: #runtime::Emitter<'__s, #emitter_type>,
             ) -> Self::Fut {
-                let Self { #(#names,)* .. } = self;
                 async move {
                     let mut __io = __io;
                     let mut __emitter = __emitter;
-                    #function_path #turbofish(&mut __io, #(#names,)* #emitter_argument).await
+                    #function_path #turbofish(&mut __io, #(self.#names,)* #emitter_argument).await
                 }
             }
         }
