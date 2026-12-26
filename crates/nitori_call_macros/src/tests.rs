@@ -29,6 +29,39 @@ fn only_free_lifetimes_are_collected_across_higher_ranked_scopes() {
 }
 
 #[test]
+fn closure_binders_hide_only_their_own_lifetimes() {
+    let mut generics: Generics = parse_quote!(<'a, 'b>);
+    generics.where_clause = Some(parse_quote!(where
+        [u8; {
+            let _ = for<'b> |x: &'b u8| -> &'b u8 {
+                let _: Option<&'a u8> = None;
+                x
+            };
+            0
+        }]: Copy,
+    ));
+    let kept = call_lifetimes(&mut [], &mut generics, &parse_quote!(()), None);
+    assert_eq!(kept, [parse_quote!('a)]);
+}
+
+#[test]
+fn loop_targets_are_ignored_but_break_values_are_visited() {
+    let mut generics: Generics = parse_quote!(<'a, 'b>);
+    let yielded = parse_quote!(
+        [u8; {
+            'b: loop {
+                if false {
+                    continue 'b;
+                }
+                break 'b core::mem::size_of::<&'a u8>();
+            }
+        }]
+    );
+    let kept = call_lifetimes(&mut [], &mut generics, &parse_quote!(()), Some(&yielded));
+    assert_eq!(kept, [parse_quote!('a)]);
+}
+
+#[test]
 fn capability_rejects_keyword_derived_method_name() {
     for method in [
         quote!(

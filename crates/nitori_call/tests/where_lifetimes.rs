@@ -30,6 +30,34 @@ fn a_lifetime_used_only_in_a_where_clause_is_in_scope() {
     assert_eq!(receivers.sync_shared_len_unpin(|| &*text), 4);
 }
 
+mod loop_label {
+    #![expect(clippy::never_loop, reason = "exercise a label and its break target")]
+
+    use super::*;
+
+    #[call]
+    #[expect(
+        clippy::needless_lifetimes,
+        reason = "the label must reuse the receiver's lifetime name"
+    )]
+    pub async fn probe<'b>(_: &'b mut impl ReceiverAccess)
+    where
+        [u8; {
+            'b: loop {
+                break 'b 1usize;
+            }
+        }]: Copy,
+    {
+    }
+
+    pub struct Saved(pub Probe);
+
+    #[test]
+    fn a_loop_label_does_not_add_operation_parameters_or_fields() {
+        let Saved(_probe) = Saved(Probe {});
+    }
+}
+
 mod inner_item {
     use super::*;
 

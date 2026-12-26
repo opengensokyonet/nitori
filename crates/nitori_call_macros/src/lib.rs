@@ -1833,6 +1833,25 @@ fn call_lifetimes(
     impl<'ast> Visit<'ast> for Uses<'ast> {
         fn visit_item(&mut self, _: &'ast syn::Item) {}
 
+        // syn represents label names and jump targets as lifetimes.
+        fn visit_label(&mut self, _: &'ast syn::Label) {}
+        fn visit_expr_break(&mut self, node: &'ast syn::ExprBreak) {
+            for attr in &node.attrs {
+                self.visit_attribute(attr);
+            }
+            if let Some(expr) = &node.expr {
+                self.visit_expr(expr);
+            }
+        }
+        fn visit_expr_continue(&mut self, node: &'ast syn::ExprContinue) {
+            for attr in &node.attrs {
+                self.visit_attribute(attr);
+            }
+        }
+
+        fn visit_expr_closure(&mut self, node: &'ast syn::ExprClosure) {
+            self.with_bindings(&node.lifetimes, |v| visit::visit_expr_closure(v, node));
+        }
         fn visit_predicate_type(&mut self, node: &'ast syn::PredicateType) {
             self.with_bindings(&node.lifetimes, |v| visit::visit_predicate_type(v, node));
         }
