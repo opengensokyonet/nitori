@@ -273,9 +273,13 @@ macro_rules! declare_capabilities {
     };
     // Insert generated types after the leading lifetime parameters. Keep
     // the rest intact, regardless of the number or length of its bounds.
-    (@forward [$($lts:tt)*] [$(#[$attr:meta])* $lt:lifetime $(: $($bound:lifetime)+* $(+)?)? $(, $($rest:tt)*)?] $($tail:tt)*) => {
+    (@forward [$($lts:tt)*] [$(#[$attr:meta])* $lt:lifetime : $first:lifetime $(+ $more:lifetime)* $(+)? $(, $($rest:tt)*)?] $($tail:tt)*) => {
         $crate::declare_capabilities!(@forward
-            [$($lts)* $(#[$attr])* $lt $(: $($bound)+*)?,] [$($($rest)*)?] $($tail)*);
+            [$($lts)* $(#[$attr])* $lt: $first $(+ $more)*,] [$($($rest)*)?] $($tail)*);
+    };
+    (@forward [$($lts:tt)*] [$(#[$attr:meta])* $lt:lifetime $(:)? $(, $($rest:tt)*)?] $($tail:tt)*) => {
+        $crate::declare_capabilities!(@forward
+            [$($lts)* $(#[$attr])* $lt,] [$($($rest)*)?] $($tail)*);
     };
     (@forward [$($lts:tt)*] [$($g:tt)*] $cap:ident<$($param:ident),+> $($tail:tt)*) => {
         $crate::forward!($cap<$($param),+> for [$($lts)* $($param,)+ $($g)*] $($tail)*);

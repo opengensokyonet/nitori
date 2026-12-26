@@ -372,6 +372,43 @@ fn a_borrowed_family_can_forward_generic_capabilities() {
 }
 
 #[test]
+fn bounded_lifetimes_precede_generated_capability_parameters() {
+    fn writes<W: Write<()> + WriteLent<()>>() {}
+    fn sends<S: SendItem<u32, ()>>() {}
+
+    macro_rules! check {
+        ([$($generics:tt)*] $($lt:lifetime),+) => {{
+            struct Borrowed<$($lt,)+ F>(PhantomData<($(&$lt (),)+ F)>);
+            impl<$($lt,)+ F: ReceiverFamily> ReceiverFamily for Borrowed<$($lt,)+ F> {
+                type ReceiverView<'view> = nitori_call::DirectView<'view, F::ReceiverView<'view>>
+                where
+                    Self: 'view;
+            }
+            nitori_io::declare_capabilities!(for [$($generics)*] Borrowed<$($lt,)+ F>, inner F {
+                Read: none,
+                ReadChunk: none,
+                Skip: none,
+                AtEnd: none,
+                ExactLen: none,
+                Write: pass,
+                WriteLent: pass,
+                Flush: none,
+                ReceiveItem: none,
+                SendItem: pass,
+            });
+            writes::<Borrowed<nitori_call::Direct<Vec<u8>>>>();
+            sends::<Borrowed<Endpoint>>();
+        }};
+    }
+
+    check!(['v: 'static, F: ReceiverFamily + 'v,] 'v);
+    check!(['a, 'b: 'a, F: ReceiverFamily] 'a, 'b);
+    check!(['a: 'b + 'c, 'b, 'c, F: ReceiverFamily] 'a, 'b, 'c);
+    check!(['a: 'b +, 'b, F: ReceiverFamily] 'a, 'b);
+    check!(['a:, F: ReceiverFamily] 'a);
+}
+
+#[test]
 fn long_bounds_do_not_consume_the_macro_recursion_limit() {
     trait Flag<const N: usize> {}
     struct Wrapper<F>(PhantomData<F>);
