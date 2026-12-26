@@ -22,13 +22,13 @@ macro_rules! forward {
         impl<$($g)*> $crate::Read for $fam $(where $($w)*)? {
             type Error = <$F as $crate::Read>::Error;
             type Metadata = $meta;
-            fn poll_read<'v, Output: $crate::__private::bytes::BufMut + ?Sized>(
-                host: ::core::pin::Pin<&mut Self::ReceiverView<'v>>,
+            fn poll_read<'__nitori_view, __Output: $crate::__private::bytes::BufMut + ?Sized>(
+                host: ::core::pin::Pin<&mut Self::ReceiverView<'__nitori_view>>,
                 cx: &mut ::core::task::Context<'_>,
-                output: &mut Output,
+                output: &mut __Output,
             ) -> ::core::task::Poll<$crate::ReadResult<Self>>
             where
-                Self: 'v,
+                Self: '__nitori_view,
             {
                 $crate::forward!(@call $how $($h)?; host, cx, (output),
                     |io, cx, output| <$F as $crate::Read>::poll_read(io, cx, output))
@@ -38,13 +38,13 @@ macro_rules! forward {
     (ReadChunk for [$($g:tt)*] $fam:ty, inner $F:ty, $how:ident $($h:ident)? $(, where [$($w:tt)*])?) => {
         impl<$($g)*> $crate::ReadChunk for $fam $(where $($w)*)? {
             type Chunk = <$F as $crate::ReadChunk>::Chunk;
-            fn poll_read_chunk<'v>(
-                host: ::core::pin::Pin<&mut Self::ReceiverView<'v>>,
+            fn poll_read_chunk<'__nitori_view>(
+                host: ::core::pin::Pin<&mut Self::ReceiverView<'__nitori_view>>,
                 cx: &mut ::core::task::Context<'_>,
                 maximum: ::core::num::NonZeroUsize,
             ) -> ::core::task::Poll<$crate::ChunkResult<Self>>
             where
-                Self: 'v,
+                Self: '__nitori_view,
             {
                 $crate::forward!(@call $how $($h)?; host, cx, (maximum),
                     |io, cx, maximum| <$F as $crate::ReadChunk>::poll_read_chunk(io, cx, maximum))
@@ -54,14 +54,14 @@ macro_rules! forward {
     (Skip for [$($g:tt)*] $fam:ty, inner $F:ty, $how:ident $($h:ident)? $(, where [$($w:tt)*])?) => {
         impl<$($g)*> $crate::Skip for $fam $(where $($w)*)? {
             type Count = <$F as $crate::Skip>::Count;
-            fn poll_skip<'v, Maximum>(
-                host: ::core::pin::Pin<&mut Self::ReceiverView<'v>>,
+            fn poll_skip<'__nitori_view, __Maximum>(
+                host: ::core::pin::Pin<&mut Self::ReceiverView<'__nitori_view>>,
                 cx: &mut ::core::task::Context<'_>,
-                maximum: Maximum,
+                maximum: __Maximum,
             ) -> ::core::task::Poll<::core::result::Result<::core::option::Option<Self::Count>, <Self as $crate::Read>::Error>>
             where
-                Self: 'v,
-                Maximum: $crate::Min<Self::Count, Output = Self::Count> + ::core::clone::Clone,
+                Self: '__nitori_view,
+                __Maximum: $crate::Min<Self::Count, Output = Self::Count> + ::core::clone::Clone,
             {
                 $crate::forward!(@call $how $($h)?; host, cx, (maximum),
                     |io, cx, maximum| <$F as $crate::Skip>::poll_skip(io, cx, maximum))
@@ -71,12 +71,12 @@ macro_rules! forward {
     (AtEnd for [$($g:tt)*] $fam:ty, inner $F:ty, $how:ident $($h:ident)? $(, where [$($w:tt)*])?) => {
         impl<$($g)*> $crate::AtEnd for $fam $(where $($w)*)? {
             type RemainderError = <$F as $crate::AtEnd>::RemainderError;
-            fn poll_at_end<'v>(
-                host: ::core::pin::Pin<&mut Self::ReceiverView<'v>>,
+            fn poll_at_end<'__nitori_view>(
+                host: ::core::pin::Pin<&mut Self::ReceiverView<'__nitori_view>>,
                 cx: &mut ::core::task::Context<'_>,
             ) -> ::core::task::Poll<::core::result::Result<bool, Self::RemainderError>>
             where
-                Self: 'v,
+                Self: '__nitori_view,
             {
                 $crate::forward!(@call $how $($h)?; host, cx, (),
                     |io, cx| <$F as $crate::AtEnd>::poll_at_end(io, cx))
@@ -86,12 +86,12 @@ macro_rules! forward {
     (ExactLen for [$($g:tt)*] $fam:ty, inner $F:ty, $how:ident $($h:ident)? $(, where [$($w:tt)*])?) => {
         impl<$($g)*> $crate::ExactLen for $fam $(where $($w)*)? {
             type Length = <$F as $crate::ExactLen>::Length;
-            fn poll_remaining_len<'v>(
-                host: ::core::pin::Pin<&mut Self::ReceiverView<'v>>,
+            fn poll_remaining_len<'__nitori_view>(
+                host: ::core::pin::Pin<&mut Self::ReceiverView<'__nitori_view>>,
                 cx: &mut ::core::task::Context<'_>,
             ) -> ::core::task::Poll<::core::result::Result<Self::Length, Self::RemainderError>>
             where
-                Self: 'v,
+                Self: '__nitori_view,
             {
                 $crate::forward!(@call $how $($h)?; host, cx, (),
                     |io, cx| <$F as $crate::ExactLen>::poll_remaining_len(io, cx))
@@ -102,14 +102,14 @@ macro_rules! forward {
         impl<$($g)*> $crate::Write<$O> for $fam $(where $($w)*)? {
             type Error = <$F as $crate::Write<$IO>>::Error;
             type Report = <$F as $crate::Write<$IO>>::Report;
-            fn poll_write<'v, I: $crate::__private::bytes::Buf + ?Sized>(
-                host: ::core::pin::Pin<&mut Self::ReceiverView<'v>>,
+            fn poll_write<'__nitori_view, __Input: $crate::__private::bytes::Buf + ?Sized>(
+                host: ::core::pin::Pin<&mut Self::ReceiverView<'__nitori_view>>,
                 cx: &mut ::core::task::Context<'_>,
-                input: &mut I,
+                input: &mut __Input,
                 options: &$O,
             ) -> ::core::task::Poll<$crate::WriteResult<Self, $O>>
             where
-                Self: 'v,
+                Self: '__nitori_view,
             {
                 $crate::forward!(@call $how $($h)?; host, cx, (input, options),
                     |io, cx, input, options| <$F as $crate::Write<$IO>>::poll_write(io, cx, input, options))
@@ -119,12 +119,12 @@ macro_rules! forward {
     (Flush for [$($g:tt)*] $fam:ty, inner $F:ty, $how:ident $($h:ident)? $(, where [$($w:tt)*])?) => {
         impl<$($g)*> $crate::Flush for $fam $(where $($w)*)? {
             type Error = <$F as $crate::Flush>::Error;
-            fn poll_flush<'v>(
-                host: ::core::pin::Pin<&mut Self::ReceiverView<'v>>,
+            fn poll_flush<'__nitori_view>(
+                host: ::core::pin::Pin<&mut Self::ReceiverView<'__nitori_view>>,
                 cx: &mut ::core::task::Context<'_>,
             ) -> ::core::task::Poll<::core::result::Result<(), Self::Error>>
             where
-                Self: 'v,
+                Self: '__nitori_view,
             {
                 $crate::forward!(@call $how $($h)?; host, cx, (),
                     |io, cx| <$F as $crate::Flush>::poll_flush(io, cx))
@@ -136,12 +136,12 @@ macro_rules! forward {
             type Item = <$F as $crate::ReceiveItem>::Item;
             type Metadata = $meta;
             type Error = <$F as $crate::ReceiveItem>::Error;
-            fn poll_receive_item<'v>(
-                host: ::core::pin::Pin<&mut Self::ReceiverView<'v>>,
+            fn poll_receive_item<'__nitori_view>(
+                host: ::core::pin::Pin<&mut Self::ReceiverView<'__nitori_view>>,
                 cx: &mut ::core::task::Context<'_>,
             ) -> ::core::task::Poll<::core::result::Result<::core::option::Option<$crate::Value<Self::Item, Self::Metadata>>, Self::Error>>
             where
-                Self: 'v,
+                Self: '__nitori_view,
             {
                 $crate::forward!(@call $how $($h)?; host, cx, (),
                     |io, cx| <$F as $crate::ReceiveItem>::poll_receive_item(io, cx))
@@ -154,13 +154,13 @@ macro_rules! forward {
         impl<$($g)*> $crate::SendItem<$Item, $O> for $fam $(where $($w)*)? {
             type Report = <$F as $crate::SendItem<$Item, $O>>::Report;
             type Error = <$F as $crate::SendItem<$Item, $O>>::Error;
-            fn poll_send_item<'v>(
-                host: ::core::pin::Pin<&mut Self::ReceiverView<'v>>,
+            fn poll_send_item<'__nitori_view>(
+                host: ::core::pin::Pin<&mut Self::ReceiverView<'__nitori_view>>,
                 cx: &mut ::core::task::Context<'_>,
                 value: &mut ::core::option::Option<$crate::Value<$Item, &$O>>,
             ) -> ::core::task::Poll<::core::result::Result<::core::option::Option<Self::Report>, Self::Error>>
             where
-                Self: 'v,
+                Self: '__nitori_view,
             {
                 $crate::forward!(@call $how $($h)?; host, cx, (value),
                     |io, cx, value| <$F as $crate::SendItem<$Item, $O>>::poll_send_item(io, cx, value))
@@ -171,16 +171,16 @@ macro_rules! forward {
     // the fill goes to the inner sink as it is.
     (WriteLent<$O:ty> for [$($g:tt)*] $fam:ty, inner $F:ty, $how:ident $($h:ident)? $(, where [$($w:tt)*])?) => {
         impl<$($g)*> $crate::WriteLent<$O> for $fam $(where $($w)*)? {
-            type Buffer<'l> = <$F as $crate::WriteLent<$O>>::Buffer<'l>;
-            fn poll_write_lent<'v, T, A, Fill>(
-                host: ::core::pin::Pin<&mut Self::ReceiverView<'v>>,
+            type Buffer<'__nitori_loan> = <$F as $crate::WriteLent<$O>>::Buffer<'__nitori_loan>;
+            fn poll_write_lent<'__nitori_view, __Value, __Abort, __Fill>(
+                host: ::core::pin::Pin<&mut Self::ReceiverView<'__nitori_view>>,
                 cx: &mut ::core::task::Context<'_>,
                 wanted: ::core::num::NonZeroUsize,
-                fill: Fill,
-            ) -> ::core::task::Poll<$crate::WriteLentResult<Self, $O, T, A>>
+                fill: __Fill,
+            ) -> ::core::task::Poll<$crate::WriteLentResult<Self, $O, __Value, __Abort>>
             where
-                Self: 'v,
-                Fill: for<'l> ::core::ops::FnOnce(&mut $crate::LentBuffer<Self::Buffer<'l>>) -> ::core::result::Result<$crate::Filled<T, $O>, A>,
+                Self: '__nitori_view,
+                __Fill: for<'__nitori_loan> ::core::ops::FnOnce(&mut $crate::LentBuffer<Self::Buffer<'__nitori_loan>>) -> ::core::result::Result<$crate::Filled<__Value, $O>, __Abort>,
             {
                 $crate::forward!(@call $how $($h)?; host, cx, (wanted),
                     |io, cx, wanted| <$F as $crate::WriteLent<$O>>::poll_write_lent(io, cx, wanted, fill))

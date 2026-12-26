@@ -336,7 +336,7 @@ fn a_borrowed_family_can_forward_generic_capabilities() {
         where
             Self: 'a;
     }
-    nitori_io::declare_capabilities!(for ['b, F: ReceiverFamily + 'b,] Borrowed<'b, F>, inner F {
+    nitori_io::declare_capabilities!(for ['v, I: ReceiverFamily + 'v,] Borrowed<'v, I>, inner I {
         Read: pass,
         ReadChunk: pass,
         Skip: pass,
