@@ -1,4 +1,4 @@
-#![feature(impl_trait_in_assoc_type)]
+#![feature(impl_trait_in_assoc_type, yield_expr)]
 use nitori_call::{ReceiverAccess, call};
 
 #[call(sync)]
@@ -28,4 +28,52 @@ fn a_lifetime_used_only_in_a_where_clause_is_in_scope() {
     assert_eq!(bytes.sync_borrowed_len_unpin(|| &*text), 4);
     let mut receivers = (bytes, Vec::<u8>::new());
     assert_eq!(receivers.sync_shared_len_unpin(|| &*text), 4);
+}
+
+macro_rules! event_ty {
+    ($lt:lifetime) => {
+        u8
+    };
+}
+
+#[call(yields = event_ty!('a))]
+pub async fn emit_tag<'a>(_: &'a mut impl ReceiverAccess) {
+    yield 1u8;
+}
+
+pub struct Saved(pub EmitTag);
+
+#[call(yields = event_ty!('a))]
+pub async fn emit_pair<'a>(_: &'a mut impl ReceiverAccess, _: &mut impl ReceiverAccess) {
+    yield 2u8;
+}
+
+#[call]
+pub async fn check_tag<'a>(_: &'a mut impl ReceiverAccess, _: &'a mut impl ReceiverAccess)
+where
+    event_ty!('a): Copy,
+{
+}
+
+#[test]
+fn opaque_macro_inputs_do_not_add_operation_parameters_or_fields() {
+    let _saved = Saved(EmitTag {});
+    let _pair = EmitPair {};
+    let _check = CheckTag {};
+}
+
+#[call(yields = &'a str)]
+pub async fn emit_text<'a>(_: &mut impl ReceiverAccess) {
+    yield "text";
+}
+
+#[call(yields = &'a str)]
+pub async fn share_text<'a>(_: &mut impl ReceiverAccess, _: &mut impl ReceiverAccess) {
+    yield "shared";
+}
+
+#[test]
+fn a_lifetime_used_only_in_the_yield_type_is_in_scope() {
+    let _one: EmitText<'_> = EmitText::new();
+    let _two: ShareText<'_> = ShareText::new();
 }

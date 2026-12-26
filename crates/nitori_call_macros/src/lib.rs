@@ -831,7 +831,7 @@ fn primitive(
     };
     // The view and the context come first.
     let mut arguments = arguments(inputs, 2)?;
-    let lifetimes = name_lifetimes(&mut arguments, &[], Tokens::new());
+    let lifetimes = name_lifetimes(&mut arguments, &[], Vec::new());
     let family_parameter = family_parameter(&arguments, &item.generics, None)?;
     let output = poll_output(&signature.output)?;
 
@@ -1102,19 +1102,7 @@ fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
 
     // Lifetimes belong to the struct; argument-position `impl Trait` becomes
     // a parameter of the struct and of the access method.
-    let declared: Vec<LifetimeParam> = generics.lifetimes().cloned().collect();
-    generics.params = generics
-        .params
-        .into_iter()
-        .filter(|parameter| !matches!(parameter, GenericParam::Lifetime(_)))
-        .collect();
-    // Generics prints its parameters without the where clause.
-    let clause = &generics.where_clause;
-    let lifetimes = name_lifetimes(
-        &mut arguments,
-        &declared,
-        quote!(#generics #clause #output #yield_type),
-    );
+    let lifetimes = call_lifetimes(&mut arguments, &mut generics, &output, yield_type.as_ref());
     let anonymous = name_impl_traits(&mut arguments);
     let family_parameter = family_parameter(&arguments, &signature.generics, family_name.as_ref())?;
     let (trait_generics, mut method_generics) = split_generics(generics, &family_bounds);
@@ -1804,26 +1792,53 @@ fn arguments<'a>(inputs: impl Iterator<Item = &'a FnArg>, first: usize) -> Resul
         .collect()
 }
 
-/// Name elided lifetimes in argument types; return them with the declared
-/// lifetimes the arguments use.
-/// Name elided lifetimes of the arguments and keep the declared lifetimes
-/// that the arguments or `elsewhere` (bounds and output) use, directly or
-/// through the bounds of another kept lifetime.
+/// Move the lifetimes needed by a call from the function to the operation.
+fn call_lifetimes(
+    arguments: &mut [Argument],
+    generics: &mut Generics,
+    output: &Type,
+    yield_type: Option<&Type>,
+) -> Vec<LifetimeParam> {
+    let declared: Vec<LifetimeParam> = generics.lifetimes().cloned().collect();
+    generics.params = core::mem::take(&mut generics.params)
+        .into_iter()
+        .filter(|parameter| !matches!(parameter, GenericParam::Lifetime(_)))
+        .collect();
+
+    // Preserve the existing treatment of parameters and output. In the
+    // where clause and yield type, a macro may discard any of its tokens.
+    struct Uses(Vec<String>);
+    impl Visit<'_> for Uses {
+        fn visit_lifetime(&mut self, lifetime: &Lifetime) {
+            self.0.push(lifetime.to_string());
+        }
+    }
+    let mut used = Uses(Vec::new());
+    collect_names(quote!(#generics #output), &mut used.0);
+    if let Some(clause) = &generics.where_clause {
+        used.visit_where_clause(clause);
+    }
+    if let Some(item) = yield_type {
+        used.visit_type(item);
+    }
+    name_lifetimes(arguments, &declared, used.0)
+}
+
+/// Name elided argument lifetimes and keep declared lifetimes used
+/// directly or through the bounds of another kept lifetime.
 fn name_lifetimes(
     arguments: &mut [Argument],
     declared: &[LifetimeParam],
-    elsewhere: Tokens,
+    mut used: Vec<String>,
 ) -> Vec<LifetimeParam> {
     let mut namer = LifetimeNamer { fresh: Vec::new() };
     for argument in arguments.iter_mut() {
         namer.visit_type_mut(&mut argument.ty);
     }
-    let mut used = Vec::new();
     for argument in arguments.iter() {
         let ty = &argument.ty;
         collect_names(quote!(#ty), &mut used);
     }
-    collect_names(elsewhere, &mut used);
     let mut kept: Vec<&LifetimeParam> = Vec::new();
     loop {
         let before = kept.len();

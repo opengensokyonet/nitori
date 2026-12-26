@@ -1,7 +1,7 @@
 //! `#[call]` for functions whose leading parameters are several accesses.
 use crate::{
     AccessBounds, AccessKind, Module, Options, RewriteYield, access_trait, arguments,
-    collect_names, name_impl_traits, name_lifetimes, operation_struct_name, reject_hosted_lent,
+    call_lifetimes, collect_names, name_impl_traits, operation_struct_name, reject_hosted_lent,
     reject_undeclared_yield, replace_access_family_in_signature, require_async, runtime,
     split_generics, take_access_bounds, take_type_parameter,
 };
@@ -172,19 +172,7 @@ pub(crate) fn expand(
 
     // Lifetimes belong to the struct; argument-position `impl Trait` becomes
     // a parameter of the struct and of the host method.
-    let declared: Vec<LifetimeParam> = generics.lifetimes().cloned().collect();
-    generics.params = generics
-        .params
-        .into_iter()
-        .filter(|parameter| !matches!(parameter, GenericParam::Lifetime(_)))
-        .collect();
-    // Generics prints its parameters without the where clause.
-    let clause = &generics.where_clause;
-    let lifetimes = name_lifetimes(
-        &mut arguments,
-        &declared,
-        quote!(#generics #clause #output #yield_type),
-    );
+    let lifetimes = call_lifetimes(&mut arguments, &mut generics, &output, yield_type.as_ref());
     let anonymous = name_impl_traits(&mut arguments);
     let mut all_bounds = Punctuated::<TypeParamBound, syn::Token![+]>::new();
     for access in &accesses {
