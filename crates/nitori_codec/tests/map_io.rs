@@ -111,3 +111,14 @@ fn mapping_works_with_raw_identifier_fields() {
         }
     );
 }
+
+#[test]
+fn mapping_keeps_a_type_parameter_named_like_the_replacement() {
+    #[derive(MapIo)]
+    #[map_io(I)]
+    struct Pair<I, __MapIoTo>(I, __MapIoTo);
+
+    let Pair(io, other) = Pair(4, "kept").map_io(|value| value.to_string());
+    assert_eq!(io, "4");
+    assert_eq!(other, "kept");
+}

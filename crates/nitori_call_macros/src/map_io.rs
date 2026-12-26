@@ -105,7 +105,15 @@ pub fn expand(input: DeriveInput) -> Result<Tokens> {
         ));
     }
     let runtime = quote!(::nitori_codec::staged::MapIo);
-    let u = format_ident!("__MapIoTo");
+    // The replacement parameter must not shadow a name in the original
+    // generic list or in the field types used by the generated method.
+    let mut names = Vec::new();
+    crate::collect_names(quote!(#input), &mut names);
+    let mut target = String::from("__MapIoTo");
+    while names.iter().any(|name| crate::strip_raw(name) == target) {
+        target.push('_');
+    }
+    let u = format_ident!("{target}");
     let f = format_ident!("__map");
     let (source, with_param): (Tokens, Tokens) = match &place {
         Place::Io(_) => (quote!(#param), quote!(#u)),
