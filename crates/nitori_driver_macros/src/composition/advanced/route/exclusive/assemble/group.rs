@@ -45,6 +45,17 @@ pub(super) struct GroupCode {
     pub values: Ident,
 }
 
+/// Match the order in which `finish_group` takes the walk apart:
+/// three values are returned as `(first, (second, third))`.
+fn nested_values<T: quote::ToTokens>(
+    values: impl DoubleEndedIterator<Item = T>,
+) -> Option<TokenStream> {
+    values
+        .rev()
+        .map(|value| quote!(#value))
+        .reduce(|rest, value| quote!((#value, #rest)))
+}
+
 impl Exclusive<'_, '_> {
     /// Whether the group's walk goes through the lend point's route.
     pub(super) fn is_through(&self, index: usize) -> bool {
@@ -204,6 +215,20 @@ impl Exclusive<'_, '_> {
         }
     }
 
+    /// Only the subgroup following the lend point's route can reach deeper groups.
+    fn subgroup_code(
+        &self,
+        index: usize,
+        below: &[usize],
+        store_name: impl FnOnce(usize) -> Ident,
+        route: &Ident,
+        mode: Mode,
+    ) -> GroupCode {
+        let store = store_name(self.groups[index].first);
+        let deeper = if self.is_through(index) { below } else { &[] };
+        self.group_code(index, deeper, &store, route, mode)
+    }
+
     /// The code that walks the group `index` from `store`, with the groups in
     /// `deeper` walked inside the member on the lend point's route. In a
     /// [`Mode::Deposit`] or [`Mode::Fork`] walk, which runs inside the
@@ -353,33 +378,17 @@ impl Exclusive<'_, '_> {
                     .iter()
                     .map(|&other| self.groups[other].first)
                     .collect::<Vec<_>>();
+                let store_name = |child: usize| format_ident!("_s_{member_depth}_{child}");
                 on_branch.push(quote!(let #children = _member.children;));
-                on_branch.extend(
-                    self.split_stores(group.member, &children, &firsts, &|child| {
-                        format_ident!("_s_{member_depth}_{child}")
-                    }),
-                );
-                let mut inner_after = Vec::new();
+                on_branch.extend(self.split_stores(group.member, &children, &firsts, &store_name));
                 for &other in &direct {
-                    let first = self.groups[other].first;
-                    let below_other = if self.is_through(other) {
-                        &below[..]
-                    } else {
-                        &[]
-                    };
-                    let code = self.group_code(
-                        other,
-                        below_other,
-                        &format_ident!("_s_{member_depth}_{first}"),
-                        &route_member,
-                        Mode::Deposit,
-                    );
+                    let code =
+                        self.subgroup_code(other, &below, store_name, &route_member, Mode::Deposit);
                     before.extend(code.before);
                     decls.extend(code.decls);
                     on_branch.push(code.walk);
-                    inner_after.extend(code.after);
+                    after.extend(code.after);
                 }
-                after.extend(inner_after);
             }
             if !on_branch.is_empty() {
                 inside = quote! {
@@ -411,16 +420,10 @@ impl Exclusive<'_, '_> {
             fork_walks.push(quote!(let #children = _member.children;));
             fork_walks.extend(self.split_stores(group.member, &children, &firsts, &store_name));
             for &fork in &forks {
-                let first = self.groups[fork].first;
-                let below_fork = if self.is_through(fork) {
-                    &below[..]
-                } else {
-                    &[]
-                };
-                let code = self.group_code(
+                let code = self.subgroup_code(
                     fork,
-                    below_fork,
-                    &store_name(first),
+                    &below,
+                    store_name,
                     &format_ident!("_branch"),
                     Mode::Fork,
                 );
@@ -432,22 +435,8 @@ impl Exclusive<'_, '_> {
             }
         }
 
-        // The members of several needs over one route are returned nested
-        // as `(first, (second, third))` and split one need at a time.
-        let lead = group.unders.iter().rev().fold(None, |rest, under| {
-            let value = &under.value;
-            match rest {
-                None => Some(quote!(#value)),
-                Some(rest) => Some(quote!((#value, #rest))),
-            }
-        });
-        let forked = fork_values
-            .iter()
-            .rev()
-            .fold(None, |rest, name| match rest {
-                None => Some(quote!(#name)),
-                Some(rest) => Some(quote!((#name, #rest))),
-            });
+        let lead = nested_values(group.unders.iter().map(|under| &under.value));
+        let forked = nested_values(fork_values.iter());
         let result = match (&lead, &forked) {
             (Some(lead), Some(forked)) => quote!((#lead, #forked)),
             (Some(single), None) | (None, Some(single)) => single.clone(),

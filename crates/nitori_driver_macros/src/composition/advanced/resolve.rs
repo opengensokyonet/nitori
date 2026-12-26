@@ -302,58 +302,15 @@ impl<'a> Plan<'a> {
                         matched.component.ty,
                     ));
                 }
-                let mut direct = Vec::new();
-                let mut nested = Vec::new();
-                subjects(model, inner, None, &mut direct, &mut nested)?;
-                let subjects = if direct.is_empty() { nested } else { direct };
-                if subjects.is_empty() {
-                    return Err(Error::new_spanned(
-                        ty,
-                        "an Under member must be chosen by a component",
-                    ));
-                }
-                let candidates = (0..model.nodes.len())
-                    .filter(|&index| within(model, index, anchor))
-                    .filter(|&index| {
-                        subjects.iter().all(|(ty, owner)| {
-                            model.nodes[index].components.iter().any(|component| {
-                                spelling(component.ty) == *ty
-                                    && owner.as_ref().is_none_or(|owner| {
-                                        spelling(&model.composition.parts[component.owner])
-                                            == *owner
-                                    })
-                            })
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                let [member] = candidates.as_slice() else {
-                    let names = candidates
-                        .iter()
-                        .map(|&index| spelling(&model.nodes[index].view.kind))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    return Err(Error::new_spanned(
-                        ty,
-                        format!(
-                            "Under requires one member kind under `{}` carrying all of its component needs; found {}{}",
-                            spelling(anchor_type),
-                            candidates.len(),
-                            if names.is_empty() {
-                                String::new()
-                            } else {
-                                format!(" ({names})")
-                            }
-                        ),
-                    ));
-                };
+                let member = under_member(model, anchor, anchor_type, inner, ty)?;
                 if let Some(child) = self.building {
-                    if within(model, *member, child) {
+                    if within(model, member, child) {
                         return Err(Error::new_spanned(
                             ty,
                             "BuildNeeds cannot borrow the node under construction or its descendants",
                         ));
                     }
-                    if within(model, at, *member) {
+                    if within(model, at, member) {
                         return Err(Error::new_spanned(
                             ty,
                             "Under in BuildNeeds must select another branch; borrow ancestor components directly",
@@ -361,10 +318,10 @@ impl<'a> Plan<'a> {
                     }
                 }
                 let mut nested = members.to_vec();
-                nested.push(*member);
+                nested.push(member);
                 let need = self.resolve(
                     model,
-                    *member,
+                    member,
                     inner,
                     &nested,
                     None,
@@ -373,7 +330,7 @@ impl<'a> Plan<'a> {
                 check_scope(model, ty, members, anchor, &need)?;
                 Ok(Selection::Under {
                     anchor,
-                    member: *member,
+                    member,
                     need: Box::new(need),
                 })
             }
@@ -546,6 +503,61 @@ pub(super) fn list_type(ty: &Type) -> bool {
     matches!(ty, Type::Macro(mac) if mac.mac.path.segments.last().is_some_and(|name| name.ident == "List"))
 }
 
+/// Direct component needs choose the member together. Only in their absence
+/// do the anchors of nested needs choose it.
+fn under_member(
+    model: &Model<'_>,
+    anchor: usize,
+    anchor_type: &Type,
+    inner: &Type,
+    ty: &Type,
+) -> Result<usize> {
+    let mut direct = Vec::new();
+    let mut nested = Vec::new();
+    subjects(model, inner, None, &mut direct, &mut nested)?;
+    let subjects = if direct.is_empty() { nested } else { direct };
+    if subjects.is_empty() {
+        return Err(Error::new_spanned(
+            ty,
+            "an Under member must be chosen by a component",
+        ));
+    }
+    let candidates = (0..model.nodes.len())
+        .filter(|&index| within(model, index, anchor))
+        .filter(|&index| {
+            subjects.iter().all(|(ty, owner)| {
+                model.nodes[index].components.iter().any(|component| {
+                    spelling(component.ty) == *ty
+                        && owner.as_ref().is_none_or(|owner| {
+                            spelling(&model.composition.parts[component.owner]) == *owner
+                        })
+                })
+            })
+        })
+        .collect::<Vec<_>>();
+    let [member] = candidates.as_slice() else {
+        let names = candidates
+            .iter()
+            .map(|&index| spelling(&model.nodes[index].view.kind))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(Error::new_spanned(
+            ty,
+            format!(
+                "Under requires one member kind under `{}` carrying all of its component needs; found {}{}",
+                spelling(anchor_type),
+                candidates.len(),
+                if names.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({names})")
+                }
+            ),
+        ));
+    };
+    Ok(*member)
+}
+
 type Subject = (String, Option<String>);
 
 fn subjects(
@@ -591,4 +603,67 @@ fn column(model: &Model<'_>, kind: usize, field: &Component<'_>) -> Column {
         .position(|component| component.field == field.field)
         .expect("selected component belongs to its node kind");
     Column { kind, slot }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Model, under_member};
+    use syn::{Type, parse_quote};
+
+    fn member(inner: Type) -> syn::Result<usize> {
+        let composition = parse_quote! {
+            impl for Q: Root, Clock, Priority;
+            parts [Left, Right];
+            views {
+                RootView for Root;
+                ZView for Z under Root;
+                AView for A under Root;
+            }
+        };
+        let parts = [
+            parse_quote!(components [Root: [Anchor], Z: [Shared, First]];),
+            parse_quote!(components [A: [Shared, Second]];),
+        ];
+        let model = Model::new(&composition, &parts).unwrap();
+        under_member(
+            &model,
+            0,
+            &parse_quote!(Anchor),
+            &inner,
+            &parse_quote!(Under<Anchor, #inner>),
+        )
+    }
+
+    #[test]
+    fn direct_components_take_precedence_over_nested_anchors() {
+        assert_eq!(
+            member(parse_quote!(List![Under<Second, Ref<X>>, Mut<First>])).unwrap(),
+            1
+        );
+        assert_eq!(member(parse_quote!(Under<Second, Ref<X>>)).unwrap(), 2);
+        assert_eq!(
+            member(parse_quote!(FromPart<Right, Ref<Shared>>)).unwrap(),
+            2
+        );
+    }
+
+    #[test]
+    fn all_components_must_select_a_single_kind_in_view_order() {
+        let message =
+            "Under requires one member kind under `Anchor` carrying all of its component needs";
+        assert_eq!(
+            member(parse_quote!(List![Ref<First>, Mut<Second>]))
+                .unwrap_err()
+                .to_string(),
+            format!("{message}; found 0")
+        );
+        assert_eq!(
+            member(parse_quote!(Ref<Shared>)).unwrap_err().to_string(),
+            format!("{message}; found 2 (Z, A)")
+        );
+        assert_eq!(
+            member(parse_quote!(OwnKey)).unwrap_err().to_string(),
+            "an Under member must be chosen by a component"
+        );
+    }
 }
