@@ -15,6 +15,11 @@ pub struct Secret {
     len: u8,
 }
 
+fn total_len(lengths: impl Iterator<Item = usize>) -> usize {
+    // Parts may overlap, so their combined length need not fit in usize.
+    lengths.fold(0, usize::saturating_add)
+}
+
 impl Secret {
     /// The longest secret a `Secret` holds: the 66-byte shared secret of
     /// ECDH over P-521.
@@ -35,7 +40,7 @@ impl Secret {
     ///
     /// Fails when the parts together are longer than [`Secret::CAPACITY`].
     pub fn from_parts(parts: &[&[u8]]) -> Result<Self, SecretTooLongError> {
-        let len: usize = parts.iter().map(|part| part.len()).sum();
+        let len = total_len(parts.iter().map(|part| part.len()));
         if len > Self::CAPACITY {
             return SecretTooLongSnafu { len }.fail();
         }
@@ -109,9 +114,23 @@ pub struct SecretTooLongError {
 }
 
 impl SecretTooLongError {
-    /// The length that was given, always above [`Secret::CAPACITY`].
+    /// The length that was given, always above [`Secret::CAPACITY`],
+    /// capped at [`usize::MAX`] if the sum does not fit.
     #[must_use]
     pub fn requested_len(&self) -> usize {
         self.len
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::total_len;
+
+    #[test]
+    fn repeated_parts_can_exceed_the_address_space() {
+        // Count the lengths without allocating the underlying slices.
+        let part = usize::MAX / 2;
+        assert_eq!(total_len([part, part, 2].into_iter()), usize::MAX);
+        assert_eq!(total_len([part, part].into_iter()), usize::MAX - 1);
     }
 }
