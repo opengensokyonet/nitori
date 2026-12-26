@@ -269,7 +269,18 @@ impl Intercept {
         }
         self.replaying.swap(true, Ordering::AcqRel);
         let _done = Done(&self.replaying);
-        for branch in branches {
+        // Keep replaying until every branch has had its wake, even
+        // when one unwinds. Done clears the flag after the last wake.
+        struct Remaining(alloc::vec::IntoIter<Waker>);
+        impl Drop for Remaining {
+            fn drop(&mut self) {
+                for branch in &mut self.0 {
+                    branch.wake();
+                }
+            }
+        }
+        let mut remaining = Remaining(branches.into_iter());
+        for branch in &mut remaining.0 {
             branch.wake();
         }
     }
@@ -404,6 +415,11 @@ type CallState<R, Op> = State<Op, Running<R, Op>, Output<R, Op>>;
 /// A call over a tuple of families gives its operation a slot for each, and
 /// is polled with [`poll_with_views`](Self::poll_with_views): each slot is
 /// lent a view, or not, on its own.
+///
+/// If waking a branch waiting for a view or an answer panics, the call
+/// wakes the other branches answered by this poll as it unwinds. A second
+/// panic then aborts the process. The call cannot be polled after a panic
+/// during replay.
 pub struct Call<R, Op>
 where
     R: Receivers,
