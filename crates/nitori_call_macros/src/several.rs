@@ -178,7 +178,13 @@ pub(crate) fn expand(
         .into_iter()
         .filter(|parameter| !matches!(parameter, GenericParam::Lifetime(_)))
         .collect();
-    let lifetimes = name_lifetimes(&mut arguments, &declared, quote!(#generics #output));
+    // Generics prints its parameters without the where clause.
+    let clause = &generics.where_clause;
+    let lifetimes = name_lifetimes(
+        &mut arguments,
+        &declared,
+        quote!(#generics #clause #output #yield_type),
+    );
     let anonymous = name_impl_traits(&mut arguments);
     let mut all_bounds = Punctuated::<TypeParamBound, syn::Token![+]>::new();
     for access in &accesses {

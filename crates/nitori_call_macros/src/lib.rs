@@ -1108,7 +1108,13 @@ fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
         .into_iter()
         .filter(|parameter| !matches!(parameter, GenericParam::Lifetime(_)))
         .collect();
-    let lifetimes = name_lifetimes(&mut arguments, &declared, quote!(#generics #output));
+    // Generics prints its parameters without the where clause.
+    let clause = &generics.where_clause;
+    let lifetimes = name_lifetimes(
+        &mut arguments,
+        &declared,
+        quote!(#generics #clause #output #yield_type),
+    );
     let anonymous = name_impl_traits(&mut arguments);
     let family_parameter = family_parameter(&arguments, &signature.generics, family_name.as_ref())?;
     let (trait_generics, mut method_generics) = split_generics(generics, &family_bounds);
