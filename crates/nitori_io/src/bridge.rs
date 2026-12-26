@@ -6,7 +6,7 @@
 //! across polls. Writes offer the input's first contiguous chunk and advance it
 //! only after success; the adapted writers take no write options, so they
 //! are sinks of `Write<()>`. The Tokio and futures writers also flush with
-//! [`Flush`]. The original `std::io::Error` is preserved.
+//! [`crate::Flush`]. The original `std::io::Error` is preserved.
 #[cfg(any(feature = "tokio", feature = "futures"))]
 use crate::Flush;
 use crate::{Read, ReadSegment, Write, WriteSegment};
