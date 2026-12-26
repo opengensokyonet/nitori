@@ -411,92 +411,77 @@ impl<K, V> KeyedView<'_, K, V> {
     /// no own branch.
     pub fn split_own(&mut self) -> OwnSplit<'_, K, V> {
         let [first, second] = self.segments_mut();
-        let first_len = first.len();
-        let total = first_len + second.len();
-        let members = || first.iter().chain(second.iter());
-        // The own branch is one run of the members in the order they are
-        // kept: a walk visits a node's subtree depth first, and the own
-        // branch is the subtree of the lend point together with the nodes
-        // above it, which `BranchMatch` (`driver/external/tree.rs`) tells
-        // apart from the rest. The run is where it starts (`start`) up to
-        // the first member that is not in it (`end`).
-        let start = members().position(|m| m.2).unwrap_or(total);
-        let end = start + members().skip(start).take_while(|m| m.2).count();
-        debug_assert!(
-            members().skip(end).all(|m| !m.2),
-            "the own branch of a keyed view is not one run of its members",
-        );
-        // Each segment keeps the part of the run it holds. The others are
-        // what lies before and after it, and fit in two segments unless the
-        // members are not in one run.
-        let cut_at = |offset: usize, len: usize| {
-            (
-                start.saturating_sub(offset).min(len),
-                end.saturating_sub(offset).min(len),
-            )
-        };
-        let (first_from, first_to) = cut_at(0, first_len);
-        let (second_from, second_to) = cut_at(first_len, total - first_len);
-        let leftovers = [
-            first_from,
-            first_len - first_to,
-            second_from,
-            total - first_len - second_to,
-        ];
-        let fits = leftovers.into_iter().filter(|&n| n > 0).count() <= 2;
-        debug_assert!(
-            fits,
-            "the others of a keyed view do not fit in two segments"
-        );
-        let (first_range, second_range) = if fits {
-            ((first_from, first_to), (second_from, second_to))
+        let run = own_run(first, second);
+        if second.is_empty() {
+            return split_slice(first, run);
+        }
+        if first.is_empty() {
+            return split_slice(second, run);
+        }
+
+        // With two nonempty segments, the run either meets their boundary
+        // or touches an outer end. Otherwise the others need three slices.
+        let boundary = first.len();
+        if run.start <= boundary && boundary <= run.end {
+            let (before, left) = first.split_at_mut(run.start);
+            let (right, after) = second.split_at_mut(run.end - boundary);
+            OwnSplit::borrowed([left, right], [before, after])
+        } else if run.start == 0 {
+            let (own, after) = first.split_at_mut(run.end);
+            OwnSplit::borrowed([own, &mut []], [after, second])
+        } else if run.end == boundary + second.len() {
+            let (before, own) = second.split_at_mut(run.start - boundary);
+            OwnSplit::borrowed([&mut [], own], [first, before])
         } else {
-            // Not reachable: a view borrowed from another one is made only
-            // by this method, with every member in the own branch or none.
-            // Keep the members together and treat none as own.
-            (
-                (first_len, first_len),
-                (total - first_len, total - first_len),
-            )
-        };
-        let (first_before, first_own, first_after) = cut(first, first_range);
-        let (second_before, second_own, second_after) = cut(second, second_range);
-        OwnSplit {
+            debug_assert!(
+                false,
+                "the others of a keyed view do not fit in two segments"
+            );
+            // Keep every member if the walk invariant was violated.
+            OwnSplit::borrowed([&mut [], &mut []], [first, second])
+        }
+    }
+}
+
+impl<'s, K, V> OwnSplit<'s, K, V> {
+    fn borrowed(own: [&'s mut [(K, V, bool)]; 2], others: [&'s mut [(K, V, bool)]; 2]) -> Self {
+        Self {
             own: KeyedView {
-                members: Store::Borrowed([first_own, second_own]),
+                members: Store::Borrowed(own),
             },
             others: KeyedView {
-                members: Store::Borrowed(gather([
-                    first_before,
-                    first_after,
-                    second_before,
-                    second_after,
-                ])),
+                members: Store::Borrowed(others),
             },
         }
     }
 }
 
-/// Cuts a slice into what lies before `from`, from `from` to `to`, and
-/// after `to`.
-fn cut<T>(members: &mut [T], (from, to): (usize, usize)) -> (&mut [T], &mut [T], &mut [T]) {
-    let (before, rest) = members.split_at_mut(from);
-    let (inside, after) = rest.split_at_mut(to - from);
-    (before, inside, after)
+/// A depth-first walk keeps the own branch in one run. A borrowed view
+/// may have a segment boundary inside that run.
+fn own_run<K, V>(first: &[(K, V, bool)], second: &[(K, V, bool)]) -> core::ops::Range<usize> {
+    let mut members = first.iter().chain(second);
+    let Some(start) = members.position(|m| m.2) else {
+        let total = first.len() + second.len();
+        return total..total;
+    };
+    let end = start + 1 + members.by_ref().take_while(|m| m.2).count();
+    debug_assert!(
+        members.all(|m| !m.2),
+        "the own branch of a keyed view is not one run of its members",
+    );
+    start..end
 }
 
-/// The non-empty slices of `pieces` in two slots, in order.
-///
-/// At most two of them are non-empty: the caller counted them.
-fn gather<T>(pieces: [&mut [T]; 4]) -> [&mut [T]; 2] {
-    let mut gathered = [<&mut [T]>::default(), <&mut [T]>::default()];
-    let mut slots = gathered.iter_mut();
-    for piece in pieces.into_iter().filter(|piece| !piece.is_empty()) {
-        // Internal invariant: `split_own` checked the count beforehand.
-        *slots.next().expect("at most two non-empty pieces") = piece;
-    }
-    gathered
+/// A freshly collected view has just one slice.
+fn split_slice<K, V>(
+    members: &mut [(K, V, bool)],
+    run: core::ops::Range<usize>,
+) -> OwnSplit<'_, K, V> {
+    let (before, rest) = members.split_at_mut(run.start);
+    let (own, after) = rest.split_at_mut(run.len());
+    OwnSplit::borrowed([own, &mut []], [before, after])
 }
+
 impl<K: PartialEq, V> KeyedView<'_, K, V> {
     /// The member under `key`.
     pub fn get(&self, key: &K) -> Option<&V> {
@@ -1027,6 +1012,36 @@ mod tests {
             (values(&own), values(&others)),
             (vec![20, 31], vec![10, 41])
         );
+    }
+
+    #[test]
+    fn every_run_in_two_pairs_keeps_order_and_writes_in_place() {
+        // A pair cannot contain a run with leftovers on both sides.
+        for start in 0..=4 {
+            for end in start..=4 {
+                let run = start..end;
+                let mut members = [0, 1, 2, 3].map(|key| (key, 0, run.contains(&key)));
+                let (head, tail) = members.split_at_mut(2);
+                let mut view = KeyedView {
+                    members: Store::Borrowed([head, tail]),
+                };
+                let OwnSplit {
+                    mut own,
+                    mut others,
+                } = view.split_own();
+                assert_eq!(keys(&own), run.clone().collect::<Vec<_>>());
+                assert_eq!(keys(&others), (0..start).chain(end..4).collect::<Vec<_>>());
+                for (_, value) in own.split_own().own.iter_mut() {
+                    *value = 1;
+                }
+                for (_, value) in others.split_own().others.iter_mut() {
+                    *value = 2;
+                }
+                for (key, value, _) in members {
+                    assert_eq!(value, if run.contains(&key) { 1 } else { 2 });
+                }
+            }
+        }
     }
 
     #[cfg(debug_assertions)]
