@@ -1,10 +1,12 @@
-//! A panic in a request handler (through `operate`) and in a component's
-//! operation (through a poll): the driver then refuses `operate`, is
-//! ready, and ends no component when dropped.
+//! Panics that stop the driver and a panic caught by a waiting branch.
 extern crate std;
 
-use alloc::vec;
-use core::sync::atomic::Ordering;
+use alloc::{sync::Arc, task::Wake, vec};
+use core::{
+    pin::Pin,
+    sync::atomic::Ordering,
+    task::{Context, Waker},
+};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use nitori_hetero::list;
@@ -15,11 +17,60 @@ use super::{
     outer, poll,
 };
 use crate::{
+    call::tests::host,
     driver::{Driver, OperateError},
     need::Ref,
     request::NodeRequest,
     structure::KeyAddress,
 };
+
+struct PanicOnDrop;
+#[expect(clippy::manual_noop_waker, reason = "its drop panics")]
+impl Wake for PanicOnDrop {
+    fn wake(self: Arc<Self>) {}
+}
+impl Drop for PanicOnDrop {
+    fn drop(&mut self) {
+        panic!("dropping the old branch waker");
+    }
+}
+
+#[test]
+fn a_panic_dropping_the_old_waker_affects_only_that_wait() {
+    let mut host = host(0);
+    let mut wait = host.state().settle(1);
+    let old = Waker::from(Arc::new(PanicOnDrop));
+    assert!(
+        Pin::new(&mut wait)
+            .poll(&mut Context::from_waker(&old))
+            .is_pending()
+    );
+    drop(old);
+
+    let (branch, waker) = outer();
+    let mut cx = Context::from_waker(&waker);
+    let result = catch_unwind(AssertUnwindSafe(|| Pin::new(&mut wait).poll(&mut cx)));
+    assert!(result.is_err());
+    for n in 1..=2 {
+        assert!(Pin::new(&mut wait).poll(&mut cx).is_pending());
+        assert_eq!(branch.0.load(Ordering::SeqCst), n);
+    }
+    let waits = host.take_settles(true).unwrap();
+    assert_eq!(waits.finish(Some(&mut host)), Some(1));
+    assert!(Pin::new(&mut wait).poll(&mut cx).is_ready());
+    assert_eq!(branch.0.load(Ordering::SeqCst), 2);
+    drop(wait);
+
+    let mut next = host.state().settle(2);
+    assert!(Pin::new(&mut next).poll(&mut cx).is_pending());
+    assert_eq!(branch.0.load(Ordering::SeqCst), 2);
+    let waits = host.take_settles(true).unwrap();
+    assert_eq!(waits.finish(Some(&mut host)), Some(2));
+    assert_eq!(branch.0.load(Ordering::SeqCst), 3);
+    assert!(Pin::new(&mut next).poll(&mut cx).is_ready());
+    drop(waker);
+    assert_eq!(Arc::strong_count(&branch), 1);
+}
 
 /// What a driver that panicked does: refuse, be ready, end nothing.
 fn assert_dead(mut d: Driver<QT>) {

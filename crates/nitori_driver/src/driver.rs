@@ -210,11 +210,13 @@ pub use operation_view::{
 pub use place::FkPlace;
 #[doc(hidden)]
 pub use table::{KindEntry, KindTable};
+#[cfg(test)]
 pub(crate) use wake::NodeHead;
+pub(crate) use wake::{CallWaker, SettleSlot};
 
 use ended::NodeTables;
 use nodes::Nodes;
-use ready::{Item, ReadyQueue};
+use ready::ReadyQueue;
 use wake::Shared;
 
 /// What the driver of a composition `Q` keeps tables of: what was proved
@@ -281,9 +283,6 @@ pub struct Core<Q: Composition> {
     pub(crate) poll_work: PollWork,
     /// Key addresses at which nodes ended during the current batch.
     pub(crate) ended_routes: Vec<KeyRoute<RootOf<Q>>>,
-    /// The calls that settled in the lending being handled, at their
-    /// priorities.
-    pub(crate) settles: Vec<(Item, PriorityOf<Q>)>,
     /// The requests queued after a lending, each with its place in the
     /// order and its kind; kept for its room.
     pub(crate) order: Vec<(u64, usize)>,
@@ -337,7 +336,6 @@ impl<Q: Composition> Driver<Q> {
             budget: Q::Budget::default(),
             poll_work: PollWork::default(),
             ended_routes: Vec::new(),
-            settles: Vec::new(),
             order: Vec::new(),
             wakes: Vec::new(),
             marked: Vec::new(),

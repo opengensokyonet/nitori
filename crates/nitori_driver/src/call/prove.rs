@@ -445,10 +445,8 @@ where
     C::Work: super::CallWork<Q, K, C, CallPosition<Q, K, C>>,
     C::Op: RunsOn<Lent<Q, K, C, CallPosition<Q, K, C>>> + 'static,
 {
-    // The host is restored after the poll. It borrows nothing from the view.
-    let lent = host.clone();
-    let (polled, lent) =
-        <C::Plan as LendCall<Q, K, C::Needs>>::lend(root, at, context, move |view| {
+    <C::Plan as LendCall<Q, K, C::Needs>>::lend(root, at, context, |view| {
+        host.lend(|lent| {
             let mut loan = Loan::<Q, K, C, CallPosition<Q, K, C>> {
                 view,
                 host: lent,
@@ -478,9 +476,8 @@ where
                 }
             };
             (polled, loan.host)
-        })?;
-    *host = lent;
-    Some(polled)
+        })
+    })
 }
 
 fn poll_declared_slot<Q, K, C>(

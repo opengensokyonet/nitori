@@ -4,7 +4,7 @@ use core::{marker::PhantomData, pin::Pin};
 
 use nitori_call::{Access, LentSlot, Operation, ReceiverFamily, Start};
 
-use super::{Composition, PriorityOf, host::CallHost};
+use super::{Composition, PriorityOf, host::CallState};
 use crate::{
     need::{Need, Pos, View},
     structure::NodeKind,
@@ -77,7 +77,7 @@ pub struct Lent<Q, K, C, KP>(PhantomData<fn() -> (Q, K, C, KP)>);
 /// driver's side of the call.
 pub struct Loan<'v, Q: Composition, K: NodeKind, C: CallKind<Q, K>, KP: Pos> {
     pub(crate) view: CallView<'v, Q, K, C, KP>,
-    pub(crate) host: CallHost<PriorityOf<Q>>,
+    pub(crate) host: CallState<PriorityOf<Q>>,
     pub(crate) exchange: Option<C::Exchange>,
 }
 impl<Q: Composition, K: NodeKind, C: CallKind<Q, K>, KP: Pos> Loan<'_, Q, K, C, KP> {
@@ -98,11 +98,21 @@ impl<Q: Composition, K: NodeKind, C: CallKind<Q, K>, KP: Pos> Loan<'_, Q, K, C, 
     pub fn set_wake_priority(&self, p: PriorityOf<Q>) {
         self.host.set_wake_priority(p);
     }
-    /// The wait for the requests the call put in: awaited, outside
-    /// `host.with`, it gives way once, the driver handles every request
-    /// put in so far, and the call goes on at `p`. The requests are
-    /// handled first; after them, what runs next is decided by priority
-    /// only. See [`Settle`](super::Settle).
+    /// Wait for the driver to handle this loan's requests. Await the
+    /// returned [`Settle`](super::Settle) outside `host.with`. It stays
+    /// pending until the driver finishes the batch, even across repeated
+    /// polls. It becomes ready even if the batch ends this node.
+    ///
+    /// A direct `.await` queues the suspended call at `p` without waking
+    /// the outer task. When an intermediate executor such as
+    /// `FuturesUnordered` forwards the branch wake to the call's standard
+    /// waker, the call competes at the higher of `p` and its
+    /// [wake priority](Self::set_wake_priority), and the outer task may
+    /// be woken once more. Multiple pending waits on the same call use
+    /// the highest of their priorities.
+    ///
+    /// Dropping the wait releases its waker without withdrawing any
+    /// requests or cancelling other waits.
     pub fn settle(&self, p: PriorityOf<Q>) -> super::Settle {
         self.host.settle(p)
     }
@@ -210,7 +220,9 @@ impl<W: CallFamily> LoanExchange<W> for Access<'_, '_, W> {
 pub trait LoanHost<W: CallFamily> {
     /// [`Loan::set_wake_priority`].
     fn set_wake_priority(&mut self, p: PriorityOf<W::Q>);
-    /// [`Loan::settle`]: the wait, to await outside `host.with`.
+    /// Like [`Loan::settle`], wait outside `host.with` until the driver
+    /// has handled this loan's requests. Dropping the wait cancels only
+    /// that wait and releases its waker.
     fn settle(&mut self, p: PriorityOf<W::Q>) -> super::Settle;
 }
 impl<W: CallFamily> LoanHost<W> for Access<'_, '_, W> {

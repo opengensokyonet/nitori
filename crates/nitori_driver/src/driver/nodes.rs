@@ -2,8 +2,8 @@
 //! place among the others, and what the driver keeps of their calls.
 use alloc::{sync::Arc, vec::Vec};
 
-use super::wake::{CallWaker, NodeHead};
-use crate::call::CallHost;
+use super::wake::NodeHead;
+use crate::call::HostedCall;
 
 /// A node the driver keeps.
 pub(crate) struct LiveNode<P> {
@@ -14,10 +14,10 @@ pub(crate) struct LiveNode<P> {
     pub(crate) head: Arc<NodeHead>,
     pub(crate) parent: Option<u32>,
     pub(crate) children: Vec<u32>,
-    /// What the driver keeps of each of its calls, by place.
-    pub(crate) hosts: Vec<CallHost<P>>,
-    /// The waker of each of its calls, made when the call is first polled.
-    pub(crate) wakers: Vec<Option<Arc<CallWaker>>>,
+    /// The wake priority until a call sets its own.
+    pub(crate) initial_priority: P,
+    /// Each call's host and waker, made when the call is first polled.
+    pub(crate) hosts: Vec<Option<HostedCall<P>>>,
 }
 
 /// A number of the table.

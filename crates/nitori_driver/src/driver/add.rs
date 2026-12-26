@@ -1,6 +1,6 @@
 //! Adding a node: its key checked, its shares built, put in the tree,
 //! given a number, its calls started and woken, and `NodeStarted` fired.
-use alloc::{sync::Arc, vec, vec::Vec};
+use alloc::{sync::Arc, vec::Vec};
 
 use nitori_hetero::list::List0;
 #[cfg(test)]
@@ -16,7 +16,7 @@ use super::{
 use crate::{
     call::{
         __pack::{CallList, KindDesc, KindList, KindOps, PackIndex, PackList, PackRows},
-        CallHost, Composition, KindOpsInternal, KindsOf, PriorityOf,
+        Composition, KindOpsInternal, KindsOf, PriorityOf,
         pack_at::{IxDesc, IxFk, IxOps, IxStart, RowsOf, ix_table},
     },
     driver::SerialsExhaustedError,
@@ -50,9 +50,6 @@ impl<Q: Composition> Core<Q> {
         p: PriorityOf<Q>,
     ) {
         let head = Arc::new(NodeHead::new(number as usize));
-        let hosts: Vec<CallHost<PriorityOf<Q>>> = (0..count)
-            .map(|j| CallHost::new(p, head.clone(), 1 << j))
-            .collect();
         self.nodes.put(
             number,
             LiveNode {
@@ -61,8 +58,8 @@ impl<Q: Composition> Core<Q> {
                 head,
                 parent,
                 children: Vec::new(),
-                hosts,
-                wakers: vec![None; count as usize],
+                initial_priority: p,
+                hosts: (0..count).map(|_| None).collect(),
             },
         );
         self.poll_work.nodes_added = self.poll_work.nodes_added.saturating_add(1);

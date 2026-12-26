@@ -47,7 +47,6 @@ impl<Q: Composition> Core<Q> {
     /// queue, and it gone from its parent's children.
     fn forget(&mut self, number: u32) {
         self.ready.remove_node(number);
-        self.settles.retain(|(item, _)| item.node != number);
         let Some(node) = self.nodes.retire(number) else {
             return;
         };
@@ -182,6 +181,5 @@ impl<Q: Composition> Core<Q> {
         }
         drop(take_wakes::<Q>(&mut self.cx));
         self.ready.clear();
-        self.settles.clear();
     }
 }

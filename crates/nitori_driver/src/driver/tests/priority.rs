@@ -2,6 +2,7 @@
 //! than once, woken by a standard waker at the call's priority, settled,
 //! woken by itself, and a call that never stops waking itself.
 use alloc::{vec, vec::Vec};
+use core::{pin::Pin, sync::atomic::Ordering::SeqCst, task::Context};
 
 use nitori_hetero::list;
 
@@ -121,6 +122,177 @@ fn settling_goes_on_after_the_requests_by_priority() {
         ]
     );
     assert_eq!(core(&mut d).trace, [(0, 1, false)]);
+}
+
+#[test]
+fn settling_in_futures_unordered_sees_the_result_without_another_wake_source() {
+    use super::fixture::TopAsk;
+
+    let add = Ask::Top(TopAsk::AddTwig(1, 7, false));
+    let mut d = with_leaves(vec![(1, vec![Step::SettleBranch(add, Level::Low)])]);
+    let (_, w) = outer();
+    assert!(poll(&mut d, &w).is_pending());
+    assert_eq!(
+        notes(),
+        [
+            "call 1 #1",
+            "top AddTwig(1, 7, false)",
+            "top: Ok(())",
+            "call 1 sees twigs [7]"
+        ]
+    );
+}
+
+#[test]
+fn repolling_a_settle_in_the_same_loan_still_waits() {
+    let mut d = with_leaves(vec![(
+        1,
+        vec![Step::RepollSettle(Ask::Leaf(1, 7), Level::Low)],
+    )]);
+    let (_, w) = outer();
+    assert!(poll(&mut d, &w).is_pending());
+    assert_eq!(
+        notes(),
+        ["call 1 #1", "leaf 1 asked 7", "call 1 settled", "call 1 #2"]
+    );
+}
+
+#[test]
+fn cancelling_one_settle_preserves_the_other_waker_and_priority() {
+    let mut d = with_leaves(vec![
+        (1, vec![Step::CancelSettle(Ask::Leaf(1, 7), Level::Low)]),
+        (2, vec![Step::Pend]),
+    ]);
+    raise(&mut d, 1, Level::High);
+    raise(&mut d, 2, Level::Mid);
+    let (_, w) = outer();
+    assert!(poll(&mut d, &w).is_pending());
+    assert_eq!(
+        notes(),
+        [
+            "call 1 #1",
+            "leaf 1 asked 7",
+            "call 2 #1",
+            "call 1 settled",
+            "call 1 #2"
+        ]
+    );
+}
+
+#[test]
+fn a_direct_settle_neither_wakes_the_task_nor_overtakes_a_mid_priority_call() {
+    let mut d = with_leaves(vec![
+        (
+            1,
+            vec![
+                Step::Hand(Level::High),
+                Step::Settle(Ask::Leaf(1, 7), Level::Low),
+            ],
+        ),
+        (2, vec![Step::Hand(Level::Mid)]),
+    ]);
+    let (_, first) = outer();
+    assert!(poll(&mut d, &first).is_pending());
+    assert_eq!(notes(), ["call 1 #1", "call 2 #1"]);
+    take_wakers(1).remove(0).wake();
+    take_wakers(2).remove(0).wake();
+
+    let (count, w) = outer();
+    assert!(poll(&mut d, &w).is_pending());
+    assert_eq!(
+        notes(),
+        [
+            "call 1 #2",
+            "leaf 1 asked 7",
+            "call 2 #2",
+            "call 1 settled",
+            "call 1 #3"
+        ]
+    );
+    assert_eq!(count.0.load(SeqCst), 0);
+    assert_eq!(core(&mut d).poll_work.items, 3);
+}
+
+#[test]
+fn waits_outside_the_call_complete_when_the_batch_ends_its_node() {
+    let mut d = with_leaves(vec![(1, vec![Step::HandSettles(Ask::Leaf(1, 200))])]);
+    let (_, w) = outer();
+    assert!(poll(&mut d, &w).is_pending());
+    assert_eq!(
+        notes(),
+        [
+            "call 1 #1",
+            "leaf 1 asked 200",
+            "end 1 Reason(200)",
+            "branch woken"
+        ]
+    );
+    assert_eq!(core(&mut d).poll_work.items, 1);
+    let mut waits = super::fixture::HANDED_SETTLES.take().unwrap();
+    let mut cx = Context::from_waker(&w);
+    assert!(Pin::new(&mut waits.polled).poll(&mut cx).is_ready());
+    assert!(Pin::new(&mut waits.unpolled).poll(&mut cx).is_ready());
+}
+
+#[test]
+fn a_wait_outside_a_returned_call_wakes_without_requeuing_the_call() {
+    let mut host = crate::call::tests::host(0);
+    let mut wait = host.state().settle(1);
+    let (count, waker) = outer();
+    let mut cx = Context::from_waker(&waker);
+    assert!(Pin::new(&mut wait).poll(&mut cx).is_pending());
+    let waits = host.take_settles(false).unwrap();
+    assert_eq!(waits.finish(Some(&mut host)), None);
+    assert_eq!(count.0.load(SeqCst), 1);
+    assert!(Pin::new(&mut wait).poll(&mut cx).is_ready());
+}
+
+#[test]
+fn both_live_branches_wake_and_the_highest_priority_wins() {
+    for (p, q) in [(2, 1), (1, 2)] {
+        let mut host = crate::call::tests::host(0);
+        let mut first = host.state().settle(p);
+        let mut second = host.state().settle(q);
+        let (a, wa) = outer();
+        let (b, wb) = outer();
+        let mut ca = Context::from_waker(&wa);
+        let mut cb = Context::from_waker(&wb);
+        assert!(Pin::new(&mut first).poll(&mut ca).is_pending());
+        assert!(Pin::new(&mut second).poll(&mut cb).is_pending());
+        let waits = host.take_settles(true).unwrap();
+        assert_eq!(waits.finish(Some(&mut host)), Some(2));
+        assert_eq!(a.0.load(SeqCst), 1);
+        assert_eq!(b.0.load(SeqCst), 1);
+        assert!(Pin::new(&mut second).poll(&mut cb).is_ready());
+        assert!(Pin::new(&mut first).poll(&mut ca).is_ready());
+    }
+}
+
+#[test]
+fn a_late_poll_observes_its_own_loan_and_only_the_latest_waker_fires() {
+    let mut host = crate::call::tests::host(0);
+    let mut previous = host.state().settle(3);
+    // Neither creating nor completing an unpolled wait schedules a call.
+    let waits = host.take_settles(true).unwrap();
+    assert_eq!(waits.finish(Some(&mut host)), None);
+
+    let mut current = host.state().settle(1);
+    let (old, old_waker) = outer();
+    let (new, new_waker) = outer();
+    let mut cx = Context::from_waker(&old_waker);
+    assert!(Pin::new(&mut current).poll(&mut cx).is_pending());
+    assert!(Pin::new(&mut previous).poll(&mut cx).is_ready());
+    drop(previous);
+
+    let mut cx = Context::from_waker(&new_waker);
+    assert!(Pin::new(&mut current).poll(&mut cx).is_pending());
+    let waits = host.take_settles(true).unwrap();
+    assert!(Pin::new(&mut current).poll(&mut cx).is_pending());
+    assert_eq!(new.0.load(SeqCst), 0);
+    assert_eq!(waits.finish(Some(&mut host)), Some(1));
+    assert_eq!(old.0.load(SeqCst), 0);
+    assert_eq!(new.0.load(SeqCst), 1);
+    assert!(Pin::new(&mut current).poll(&mut cx).is_ready());
 }
 
 #[test]

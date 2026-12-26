@@ -54,14 +54,11 @@ impl Default for Shared {
     }
 }
 
-/// The head of a node: the marks of its calls, the calls that wait in a
-/// [`Settle`](crate::call::Settle), and its link in the ready stack.
+/// The head of a node: the marks of its calls and its link in the ready stack.
 #[derive(Debug)]
 pub(crate) struct NodeHead {
     pub(crate) id: usize,
     pub(crate) marks: AtomicU64,
-    /// The calls polled in a `Settle` since the driver last looked.
-    pub(crate) settles: AtomicU64,
     next: AtomicUsize,
     pub(crate) dead: AtomicBool,
 }
@@ -70,7 +67,6 @@ impl NodeHead {
         Self {
             id,
             marks: AtomicU64::new(0),
-            settles: AtomicU64::new(0),
             next: AtomicUsize::new(0),
             dead: AtomicBool::new(false),
         }
@@ -143,9 +139,22 @@ impl Shared {
 
 /// The waker of one call of a node.
 pub(crate) struct CallWaker {
-    pub(crate) shared: Arc<Shared>,
-    pub(crate) head: Arc<NodeHead>,
-    pub(crate) bit: u64,
+    shared: Arc<Shared>,
+    head: Arc<NodeHead>,
+    bit: u64,
+    /// Reused by successive waits, shared with the future without a
+    /// separate allocation.
+    pub(crate) settle: SettleSlot,
+}
+impl CallWaker {
+    pub(crate) fn new(shared: Arc<Shared>, head: Arc<NodeHead>, bit: u64) -> Self {
+        Self {
+            shared,
+            head,
+            bit,
+            settle: SettleSlot::default(),
+        }
+    }
 }
 impl Wake for CallWaker {
     fn wake(self: Arc<Self>) {
@@ -153,5 +162,20 @@ impl Wake for CallWaker {
     }
     fn wake_by_ref(self: &Arc<Self>) {
         self.shared.mark(&self.head, self.bit);
+    }
+}
+
+/// One wait for the driver to finish a loan. Only an intermediate
+/// executor needs a waker in addition to the call's own.
+pub(crate) struct SettleSlot {
+    pub(crate) state: AtomicUsize,
+    pub(crate) branch: AtomicWaker,
+}
+impl Default for SettleSlot {
+    fn default() -> Self {
+        Self {
+            state: AtomicUsize::new(0),
+            branch: AtomicWaker::new(),
+        }
     }
 }

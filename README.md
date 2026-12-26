@@ -18,7 +18,7 @@ Each package documents itself in its own README or crate documentation. Dependen
 - [`crates/nitori_iter`](crates/nitori_iter/src/lib.rs) lets an iterator lend an item for a single step and adapts ordinary iterators. It uses only `core`.
 - [`crates/nitori_hetero`](crates/nitori_hetero/src/lib.rs): canonical heterogeneous lists, sums and short indices, using only `core`.
 - [`crates/nitori_driver_timer`](crates/nitori_driver_timer/README.md): the timer component of `nitori_driver`, which wakes components at the instants they set, and the part that keeps it at the root; depends on `nitori_driver`, `nitori_call` and `nitori_clock`.
-- [`verification/driver-wake-loom`](verification/driver-wake-loom/README.md): loom models of how the calls of `nitori_driver` wake it. It is a workspace of its own, which `scripts/check.sh` does not run.
+- [`verification/driver-wake-loom`](verification/driver-wake-loom/README.md) uses loom to check how calls wake `nitori_driver` and how it completes their `Settle` waits. It is a workspace of its own, which `scripts/check.sh` does not run.
 
 ### IO
 

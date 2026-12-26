@@ -1,16 +1,12 @@
 # driver-wake-loom
 
-Explores how the calls of `nitori_driver` wake it, with
-[loom](https://github.com/tokio-rs/loom): calls are woken on other threads
-while the driver is polled, each time with another outer waker or with the
-same one.
-
-The package compiles `crates/nitori_driver/src/driver/wake.rs` itself, with
-loom's atomics in place of those of `core`. The `AtomicWaker` it uses comes
-from `futures-core`, which has no loom support, so `src/atomic_waker.rs` is a
-copy of it over loom's atomics and cell. A poll here does what
-`Core::poll_round` begins with: it puts its outer waker in place, then takes
-the marks. Handling the calls is not part of the models.
+This package uses [loom](https://github.com/tokio-rs/loom) to explore how
+calls wake `nitori_driver` and how the driver completes their `Settle` waits.
+It compiles `driver/wake.rs` and `call/host.rs` from `crates/nitori_driver/src`
+with loom's atomics in place of those of `core`. The driver uses
+`AtomicWaker` from `futures-core`, which has no loom support.
+`src/atomic_waker.rs` models its registration, take and wake operations
+with loom's atomics and cell.
 
 Loom treats `SeqCst` accesses as `AcqRel`, so the models do not rely on a
 single order of all accesses.
@@ -27,11 +23,33 @@ cargo test --release
 
 ## What the models check
 
-Once the threads are done and the task that polled last has been polled for as
-long as it was woken, the driver has seen every wake, with what the waking
-thread wrote before it:
+### Calls waking the driver
 
-- of two calls of one node, and of two nodes, woken on two threads during a
-  poll with another outer waker;
-- of a call woken twice while the driver is polled with two more outer wakers;
-- of the same with one outer waker for every poll.
+Each poll registers the outer waker and takes the marks, as at the start
+of `Core::poll_round`. Once the waking threads have finished and the last
+task has polled for as long as it was woken, the driver must have seen
+every wake and what the waking thread wrote before it.
+
+- Two threads wake two calls of one node during a poll with a new outer waker.
+- Two threads wake calls of separate nodes during such a poll.
+- A call wakes twice while the driver polls with two more outer wakers.
+- A call wakes twice while every poll uses the same outer waker.
+
+### The driver completing a loan
+
+The driver finishes the loan while another thread polls or drops a
+`Settle`. A poll that returns ready must see the request handler's write.
+A pending poll must leave its branch woken. The slot must release the
+branch waker in either case.
+
+- A wait moves to another thread before its first poll, with either the
+  inline slot or a separate slot.
+- A wait polled directly with the call's waker moves to a branch.
+- A branch polls again with a different waker. A pending poll must get a
+  wake through the new waker.
+- A wait is dropped while the driver finishes its loan and claims a slot
+  for the next loan. The new wait must complete with its own wake and priority.
+
+A separate test makes the clone callback panic during registration.
+The affected wait wakes itself on pending polls. The next wait of the same
+call registers a branch that wakes only when its own loan ends.

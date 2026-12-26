@@ -19,6 +19,8 @@ const WAKING: usize = 0b10;
 pub(crate) struct AtomicWaker {
     state: AtomicUsize,
     waker: UnsafeCell<Option<Waker>>,
+    /// The clone callback can unwind while the slot holds REGISTERING.
+    pub(crate) clone_waker: fn(&Waker) -> Waker,
 }
 
 // SAFETY: `state` lets one thread at a time at the cell, which loom checks,
@@ -32,6 +34,7 @@ impl AtomicWaker {
         Self {
             state: AtomicUsize::new(WAITING),
             waker: UnsafeCell::new(None),
+            clone_waker: Waker::clone,
         }
     }
 
@@ -47,7 +50,7 @@ impl AtomicWaker {
                     let slot = unsafe { &mut *slot };
                     match slot {
                         Some(old) if old.will_wake(waker) => {}
-                        _ => *slot = Some(waker.clone()),
+                        _ => *slot = Some((self.clone_waker)(waker)),
                     }
                 });
                 if let Err(actual) =
@@ -62,19 +65,25 @@ impl AtomicWaker {
                 }
             }
             WAKING => waker.wake_by_ref(),
-            state => unreachable!("only the driver registers: {state}"),
+            state => assert!(state == REGISTERING || state == (REGISTERING | WAKING)),
         }
     }
 
     pub(crate) fn wake(&self) {
+        if let Some(waker) = self.take() {
+            waker.wake();
+        }
+    }
+
+    pub(crate) fn take(&self) -> Option<Waker> {
         if self.state.fetch_or(WAKING, AcqRel) == WAITING {
             // SAFETY: `WAKING` is held.
             let waker = self.waker.with_mut(|slot| unsafe { (*slot).take() });
             let old = self.state.swap(WAITING, Release);
             assert_eq!(old, WAKING);
-            if let Some(waker) = waker {
-                waker.wake();
-            }
+            waker
+        } else {
+            None
         }
     }
 }

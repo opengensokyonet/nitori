@@ -1,4 +1,4 @@
-//! Loom models of how the calls of `nitori_driver` wake it; see the README.
+//! Loom models of call wakes and waits for requests in `nitori_driver`.
 #![cfg(test)]
 
 extern crate alloc;
@@ -14,6 +14,14 @@ mod atomic {
 #[path = "../../../crates/nitori_driver/src/driver/wake.rs"]
 mod wake;
 
+mod driver {
+    pub(crate) use crate::wake::{CallWaker, SettleSlot};
+}
+#[allow(dead_code, reason = "the models exercise only the waits of a loan")]
+#[path = "../../../crates/nitori_driver/src/call/host.rs"]
+mod host;
+mod settle;
+
 use std::{
     sync::Arc,
     task::{Wake, Waker},
@@ -28,7 +36,7 @@ use loom::{
 };
 use wake::{CallWaker, NodeHead, Shared};
 
-/// A task that polls the driver.
+/// A task that polls the driver or a branch.
 struct Task {
     woken: AtomicBool,
 }
@@ -82,11 +90,11 @@ impl Driver {
     fn wake_elsewhere(&self, call: usize, times: usize) -> thread::JoinHandle<()> {
         let call = &self.calls[call];
         let written = call.written.clone();
-        let waker = Waker::from(Arc::new(CallWaker {
-            shared: self.shared.clone(),
-            head: self.heads[call.node].clone(),
-            bit: call.bit,
-        }));
+        let waker = Waker::from(Arc::new(CallWaker::new(
+            self.shared.clone(),
+            self.heads[call.node].clone(),
+            call.bit,
+        )));
         thread::spawn(move || {
             for step in 1..=times {
                 written.store(step, Relaxed);

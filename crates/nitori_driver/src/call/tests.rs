@@ -38,6 +38,11 @@ mod ready;
 mod requests;
 mod start;
 
+const _: () = {
+    const fn assert_unwind_safe<T: core::panic::UnwindSafe + core::panic::RefUnwindSafe>() {}
+    assert_unwind_safe::<super::Settle>();
+};
+
 pub(crate) mod one {
     use super::*;
 
@@ -193,7 +198,10 @@ pub fn cx<Q: Composition<Clock = TestClock>>() -> ContextOf<Q> {
 /// What the driver keeps of a call, for a call polled with no driver:
 /// woken at `p`, on a head of its own.
 pub fn host(p: u8) -> crate::call::CallHost<u8> {
-    crate::call::CallHost::new(p, alloc::sync::Arc::new(crate::driver::NodeHead::new(0)), 1)
+    use crate::driver::{CallWaker, NodeHead};
+    use alloc::sync::Arc;
+    let call = CallWaker::new(Arc::default(), Arc::new(NodeHead::new(0)), 1);
+    crate::call::HostedCall::new(p, Arc::new(call)).host
 }
 
 /// A context of a poll whose waker does nothing.

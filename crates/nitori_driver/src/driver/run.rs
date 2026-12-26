@@ -17,7 +17,7 @@ use super::{
 };
 use crate::call::{
     __pack::{HandleRequests, PackList, RequestQueues, SlotPoll},
-    Composition, KindsOf, request_lists, set_now, swap_wakes,
+    Composition, HostedCall, KindsOf, PriorityOf, Settles, request_lists, set_now, swap_wakes,
 };
 #[cfg(test)]
 use crate::structure::resolve_ident;
@@ -54,8 +54,18 @@ impl<Q: Composition> Core<Q> {
             };
             set_now::<Q>(&mut self.cx, now);
             self.edit_priority = priority;
-            self.handle(item, responder);
+            let waits = self.handle(item, responder);
             self.after_lend();
+            if let (Target::Call(j), Some(waits)) = (item.target, waits) {
+                let host = self
+                    .nodes
+                    .live_mut(item.node)
+                    .and_then(|node| node.hosts.get_mut(j as usize)?.as_mut())
+                    .map(|call| &mut call.host);
+                if let Some(p) = waits.finish(host) {
+                    self.ready.wake(item, p);
+                }
+            }
             self.edit_priority = outside_priority;
             self.poll_work.items = self.poll_work.items.saturating_add(1);
             if self.root_ended {
@@ -87,76 +97,52 @@ impl<Q: Composition> Core<Q> {
             let Some(n) = self.nodes.live(number) else {
                 continue;
             };
-            for (j, host) in n.hosts.iter().enumerate() {
-                if bits & (1 << j) != 0 {
+            for (j, call) in n.hosts.iter().enumerate() {
+                if bits & (1 << j) != 0
+                    && let Some(HostedCall { host, .. }) = call
+                {
                     let item = Item {
                         node: number,
                         // Invariant: at most 64 calls.
                         target: Target::Call(j as u32),
                     };
-                    self.ready.wake(item, host.wake_priority());
+                    self.ready.wake(item, host.state().wake_priority());
                 }
             }
         }
         self.marked = ids;
     }
 
-    /// The waker of the call `j` of the node `number`, made once.
-    fn call_waker(&mut self, number: u32, j: u32) -> Option<Waker> {
-        let n = self.nodes.live_mut(number)?;
-        let waker = n.wakers.get_mut(j as usize)?.get_or_insert_with(|| {
-            Arc::new(CallWaker {
-                shared: self.shared.clone(),
-                head: n.head.clone(),
-                bit: 1 << j,
-            })
-        });
-        Some(Waker::from(waker.clone()))
-    }
-
-    /// Handle one item: poll the call, or wake the component.
-    fn handle(&mut self, item: Item, responder: &mut impl crate::call::Respond<Q>) {
-        let Some(kind) = self.nodes.live(item.node).map(|n| n.kind) else {
-            return;
-        };
+    /// Handle one item, keeping its waits until after the loan's requests.
+    fn handle(
+        &mut self,
+        item: Item,
+        responder: &mut impl crate::call::Respond<Q>,
+    ) -> Option<Settles<PriorityOf<Q>>> {
+        let n = self.nodes.live_mut(item.node)?;
+        let kind = n.kind;
         match item.target {
             Target::Call(j) => {
-                let Some(waker) = self.call_waker(item.node, j) else {
-                    return;
-                };
-                let mut wcx = Context::from_waker(&waker);
-                let Self {
-                    root,
-                    cx,
-                    tables,
-                    nodes,
-                    settles,
-                    ..
-                } = self;
-                let Some(host) = nodes
-                    .live_mut(item.node)
-                    .and_then(|n| n.hosts.get_mut(j as usize))
-                else {
-                    return;
-                };
+                let HostedCall { waker, host } =
+                    n.hosts.get_mut(j as usize)?.get_or_insert_with(|| {
+                        let call = CallWaker::new(self.shared.clone(), n.head.clone(), 1 << j);
+                        HostedCall::new(n.initial_priority, Arc::new(call))
+                    });
+                let mut wcx = Context::from_waker(waker);
                 let polled = <Q::Pack as PackList<Q, KindsOf<Q>>>::visit(
-                    &mut tables.kinds,
+                    &mut self.tables.kinds,
                     kind,
                     PollCall {
                         responder,
-                        root,
-                        cx,
+                        root: &mut self.root,
+                        cx: &mut self.cx,
                         number: item.node,
                         j,
                         host,
                         wcx: &mut wcx,
                     },
                 );
-                if polled == Some(SlotPoll::Pending)
-                    && let Some(p) = host.take_settle()
-                {
-                    settles.push((item, p));
-                }
+                host.take_settles(polled == Some(SlotPoll::Pending))
             }
             Target::Component(slot) => {
                 let Self {
@@ -172,6 +158,7 @@ impl<Q: Composition> Core<Q> {
                         slot,
                     },
                 );
+                None
             }
         }
     }
@@ -180,7 +167,7 @@ impl<Q: Composition> Core<Q> {
     /// in the order they were first recorded; then the requests put in,
     /// in the order they were put in across every kind, each handed to
     /// its kind's handler; then the wakes; again until none of the three
-    /// was put in. Then the calls that settled, each at its priority.
+    /// was put in. Only then may the caller complete any waits.
     ///
     /// The handler gets a reason for requests that reach no live node.
     /// Requests a handler puts in run after those put in before them.
@@ -189,11 +176,7 @@ impl<Q: Composition> Core<Q> {
     /// room from one lending to the next.
     pub(super) fn after_lend(&mut self) {
         // RequestBox assigns an order to every request before queuing it.
-        if self.cx.order == 0
-            && self.cx.wakes.is_empty()
-            && self.settles.is_empty()
-            && self.cx.deferred.is_empty()
-        {
+        if self.cx.order == 0 && self.cx.wakes.is_empty() && self.cx.deferred.is_empty() {
             self.ended_routes.clear();
             return;
         }
@@ -249,13 +232,6 @@ impl<Q: Composition> Core<Q> {
         self.ended_routes.clear();
         self.order = order;
         self.wakes = wakes;
-        let mut settles = core::mem::take(&mut self.settles);
-        for (item, p) in settles.drain(..) {
-            if self.nodes.live(item.node).is_some() {
-                self.ready.wake(item, p);
-            }
-        }
-        self.settles = settles;
     }
 
     /// Run the reactions to every deferred point waiting, and to those

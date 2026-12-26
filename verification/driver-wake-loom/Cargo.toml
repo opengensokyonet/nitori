@@ -1,12 +1,11 @@
-# Runs the waking of nitori_driver under loom: its source file is compiled
-# here against loom's atomics.
+# Compile the driver's call wakes and waits against loom's atomics.
 [package]
 name = "driver-wake-loom"
 version = "0.0.0"
 edition = "2024"
 publish = false
 license = "Apache-2.0 OR MIT"
-description = "Loom models of how the calls of nitori_driver wake it"
+description = "Loom models of call wakes and waits in nitori_driver"
 
 [lib]
 doctest = false

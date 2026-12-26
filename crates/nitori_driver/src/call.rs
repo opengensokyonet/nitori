@@ -125,8 +125,8 @@ pub use composition::{
     ClockOf, Composition, ContextOf, KindsOf, PartsOf, PriorityOf, RootMut, RootNode, RootOf,
 };
 pub(crate) use composition::{context, request_lists, set_now, swap_wakes, take_wakes};
-pub(crate) use host::CallHost;
 pub use host::Settle;
+pub(crate) use host::{CallHost, HostedCall, Settles};
 pub use kind::{
     CallFamily, CallKind, CallView, Lent, Loan, LoanExchange, LoanHost, LoanNeeds, RunsOn,
 };

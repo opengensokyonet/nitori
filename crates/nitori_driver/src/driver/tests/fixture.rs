@@ -8,10 +8,11 @@
 
 extern crate std;
 
-use alloc::{collections::VecDeque, format, string::String, vec::Vec};
-use core::{future::poll_fn, task::Poll};
+use alloc::{collections::VecDeque, format, string::String, sync::Arc, task::Wake, vec::Vec};
+use core::{future::poll_fn, pin::Pin, task::Poll};
 use std::{cell::RefCell, task::Waker};
 
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use nitori_call::{LentAccess, call};
 use nitori_hetero::{List, list_pat};
 
@@ -34,7 +35,22 @@ use crate::{
 std::thread_local! {
     static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static WAKERS: RefCell<Vec<(u32, Waker)>> = const { RefCell::new(Vec::new()) };
+    pub(super) static HANDED_SETTLES: std::cell::Cell<Option<HandedSettles>> =
+        const { std::cell::Cell::new(None) };
 }
+
+pub(super) struct HandedSettles {
+    pub(super) polled: crate::call::Settle,
+    pub(super) unpolled: crate::call::Settle,
+}
+
+struct RecordBranchWake;
+impl Wake for RecordBranchWake {
+    fn wake(self: Arc<Self>) {
+        note("branch woken".into());
+    }
+}
+
 /// Note `line`.
 pub fn note(line: String) {
     LOG.with(|l| l.borrow_mut().push(line));
@@ -251,6 +267,14 @@ pub enum Step {
     /// Like `Settle`, noting the keys of the twigs its leaf has, before
     /// and after the settling.
     SettleSee(Ask, Level),
+    /// Await the request in a branch, read the twigs and return.
+    SettleBranch(Ask, Level),
+    /// Poll the wait twice before giving the loan back.
+    RepollSettle(Ask, Level),
+    /// Poll two waits with distinct wakers and cancel one of them.
+    CancelSettle(Ask, Level),
+    /// Hand two waits to the test, one with a registered waker.
+    HandSettles(Ask),
     /// Wake its own waker on every poll from now on.
     Spin,
     /// Panic.
@@ -438,6 +462,9 @@ enum Then {
     Hand,
     Settle(crate::call::Settle),
     SettleSee(crate::call::Settle),
+    SettleBranch(crate::call::Settle),
+    RepollSettle(crate::call::Settle),
+    CancelSettle(crate::call::Settle, crate::call::Settle),
     Spin,
     Guard,
 }
@@ -525,6 +552,34 @@ pub async fn script<
                     put(ask, *leaves, *tops);
                     Then::SettleSee(view.settle(p))
                 }
+                Step::SettleBranch(ask, p) => {
+                    let list_pat![_, _, _, leaves, tops, _] = view.needs();
+                    put(ask, *leaves, *tops);
+                    Then::SettleBranch(view.settle(p))
+                }
+                Step::RepollSettle(ask, p) => {
+                    let list_pat![_, _, _, leaves, tops, _] = view.needs();
+                    put(ask, *leaves, *tops);
+                    Then::RepollSettle(view.settle(p))
+                }
+                Step::CancelSettle(ask, p) => {
+                    let list_pat![_, _, _, leaves, tops, _] = view.needs();
+                    put(ask, *leaves, *tops);
+                    Then::CancelSettle(view.settle(p), view.settle(Level::High))
+                }
+                Step::HandSettles(ask) => {
+                    let list_pat![_, _, _, leaves, tops, _] = view.needs();
+                    put(ask, *leaves, *tops);
+                    let mut polled = view.settle(Level::High);
+                    let waker = Waker::from(Arc::new(RecordBranchWake));
+                    let mut cx = core::task::Context::from_waker(&waker);
+                    assert!(Pin::new(&mut polled).poll(&mut cx).is_pending());
+                    HANDED_SETTLES.set(Some(HandedSettles {
+                        polled,
+                        unpolled: view.settle(Level::Low),
+                    }));
+                    Then::Wait
+                }
                 Step::Spin => Then::Spin,
                 Step::Panic => panic!("the script panics"),
                 Step::Guard => Then::Guard,
@@ -543,6 +598,51 @@ pub async fn script<
                     let list_pat![_, _, _, _, _, twigs] = view.needs();
                     note(format!("call {key} sees twigs {:?}", twig_keys(twigs)));
                 });
+                note(format!("call {key} settled"));
+            }
+            Then::SettleBranch(s) => {
+                let mut branches = FuturesUnordered::new();
+                branches.push(s);
+                assert_eq!(branches.next().await, Some(()));
+                host.with(|mut view| {
+                    let list_pat![_, _, _, _, _, twigs] = view.needs();
+                    note(format!("call {key} sees twigs {:?}", twig_keys(twigs)));
+                });
+                return;
+            }
+            Then::RepollSettle(mut s) => {
+                poll_fn(|cx| {
+                    assert!(Pin::new(&mut s).poll(cx).is_pending());
+                    assert!(Pin::new(&mut s).poll(cx).is_pending());
+                    Poll::Ready(())
+                })
+                .await;
+                s.await;
+                note(format!("call {key} settled"));
+            }
+            Then::CancelSettle(mut kept, mut cancelled) => {
+                use core::{sync::atomic::Ordering::SeqCst, task::Context};
+
+                let (live, w) = super::outer();
+                let (gone, other) = super::outer();
+                assert!(
+                    Pin::new(&mut kept)
+                        .poll(&mut Context::from_waker(&w))
+                        .is_pending()
+                );
+                assert!(
+                    Pin::new(&mut cancelled)
+                        .poll(&mut Context::from_waker(&other))
+                        .is_pending()
+                );
+                drop(cancelled);
+                drop(other);
+                assert_eq!(Arc::strong_count(&gone), 1);
+                assert_eq!(live.0.load(SeqCst), 0);
+                once_pending().await;
+                assert_eq!(gone.0.load(SeqCst), 0);
+                assert_eq!(live.0.load(SeqCst), 1);
+                kept.await;
                 note(format!("call {key} settled"));
             }
             Then::Spin | Then::WakeSelf => {
