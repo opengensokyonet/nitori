@@ -402,3 +402,28 @@ fn long_bounds_do_not_consume_the_macro_recursion_limit() {
         SendItem: none,
     });
 }
+
+#[test]
+fn forwarding_methods_do_not_shadow_the_wrappers_parameters() {
+    struct Borrowed<'v, I>(PhantomData<&'v I>);
+    impl<I: ReceiverFamily> ReceiverFamily for Borrowed<'_, I> {
+        type ReceiverView<'a>
+            = nitori_call::DirectView<'a, I::ReceiverView<'a>>
+        where
+            Self: 'a;
+    }
+
+    nitori_io::forward!(Write<()> for [__Input: Write<()> + 'static]
+        Borrowed<'static, __Input>, inner __Input, options (), pass);
+    nitori_io::forward!(Read for ['__nitori_view, __Output: Read + '__nitori_view]
+        Borrowed<'__nitori_view, __Output>, inner __Output, Metadata = __Output::Metadata, pass);
+    nitori_io::forward!(Skip for ['view, __Maximum: Skip + 'view]
+        Borrowed<'view, __Maximum>, inner __Maximum, pass);
+    nitori_io::forward!(Write<bool> for ['view, Input: Write<bool> + 'view]
+        Borrowed<'view, Input>, inner Input, options bool, pass);
+    nitori_io::forward!(WriteLent<bool> for ['__nitori_loan, __Fill: WriteLent<bool> + '__nitori_loan]
+        Borrowed<'__nitori_loan, __Fill>, inner __Fill, pass);
+
+    fn writes<W: Write<()>>() {}
+    writes::<Borrowed<'static, nitori_call::Direct<Vec<u8>>>>();
+}
