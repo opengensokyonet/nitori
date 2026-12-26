@@ -10,7 +10,7 @@
 use core::{
     any::TypeId,
     fmt,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 /// A value that no other allocation in this process returns.
@@ -35,18 +35,43 @@ impl UniqueId {
     /// years.
     #[must_use]
     pub fn allocate() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
+        static IDS: Counter = Counter {
+            next: AtomicU64::new(0),
+            last_taken: AtomicBool::new(false),
+        };
+        IDS.allocate()
+    }
+}
+
+struct Counter {
+    next: AtomicU64,
+    // Once next reaches MAX it stays there. Distinguish MAX being
+    // available from all 2^64 values having been issued.
+    last_taken: AtomicBool,
+}
+
+impl Counter {
+    fn allocate(&self) -> UniqueId {
         // Uniqueness is the only requirement: no other memory is published
         // through the counter, so relaxed ordering suffices. Unlike
         // `fetch_add`, the exchange leaves the counter at its last value once
         // it is exhausted instead of wrapping it to an earlier one.
-        let mut current = NEXT.load(Ordering::Relaxed);
+        let mut current = self.next.load(Ordering::Relaxed);
         loop {
-            let next = current
-                .checked_add(1)
-                .expect("process-unique values are exhausted");
-            match NEXT.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed) {
-                Ok(_) => return Self(current),
+            let Some(next) = current.checked_add(1) else {
+                assert!(
+                    !self.last_taken.swap(true, Ordering::Relaxed),
+                    "process-unique values are exhausted"
+                );
+                return UniqueId(current);
+            };
+            match self.next.compare_exchange_weak(
+                current,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return UniqueId(current),
                 Err(actual) => current = actual,
             }
         }
@@ -132,6 +157,19 @@ pub struct CompileFail;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_value_is_allocated_once() {
+        let ids = Counter {
+            next: AtomicU64::new(u64::MAX - 1),
+            last_taken: AtomicBool::new(false),
+        };
+        assert_eq!(ids.allocate().0, u64::MAX - 1);
+        assert_eq!(ids.allocate().0, u64::MAX);
+        for _ in 0..2 {
+            assert!(std::panic::catch_unwind(|| ids.allocate()).is_err());
+        }
+    }
 
     #[test]
     fn type_separates_equal_unique_values() {
