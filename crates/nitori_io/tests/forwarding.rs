@@ -315,3 +315,40 @@ fn a_wrapper_observes_the_items_sent_through_its_helper() {
     assert_eq!(&*slot.unwrap().value, "cd");
     assert_eq!(counted.accepted, 1);
 }
+
+#[test]
+fn a_borrowed_family_can_forward_generic_capabilities() {
+    struct Borrowed<'v, I>(PhantomData<&'v I>);
+    pin_project_lite::pin_project! {
+        struct View<V> {
+            #[pin]
+            inner: V,
+        }
+    }
+    impl<V> View<V> {
+        fn get_pin_mut(self: Pin<&mut Self>) -> Pin<&mut V> {
+            self.project().inner
+        }
+    }
+    impl<I: ReceiverFamily> ReceiverFamily for Borrowed<'_, I> {
+        type ReceiverView<'a>
+            = View<I::ReceiverView<'a>>
+        where
+            Self: 'a;
+    }
+    nitori_io::declare_capabilities!(for ['b, F: ReceiverFamily + 'b,] Borrowed<'b, F>, inner F {
+        Read: pass,
+        ReadChunk: pass,
+        Skip: pass,
+        AtEnd: pass,
+        ExactLen: pass,
+        Write: pass,
+        WriteLent: pass,
+        Flush: pass,
+        ReceiveItem: pass,
+        SendItem: pass,
+    });
+
+    fn writes<W: Write<()>>() {}
+    writes::<Borrowed<'_, nitori_call::Direct<Vec<u8>>>>();
+}
