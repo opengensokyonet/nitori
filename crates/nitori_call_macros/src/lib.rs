@@ -494,6 +494,7 @@ impl Operation {
         let unpin = format_ident!("{}_unpin", name);
         let lifetimes = &self.lifetimes;
         let parameters = &self.method_generics.params;
+        let forward = turbofish(&self.method_generics);
         let mut predicates = self.predicates(&self.method_generics, &family, Place::Outside);
         // The other bounds of the access hold for the executor's slots only
         // as the family allows: the method asks for them.
@@ -518,7 +519,7 @@ impl Operation {
             ) -> <Self as #runtime::CallExecutor>::Execution<'__d, #path<#arguments>>
             where Self: ::core::marker::Unpin, #path<#arguments>: '__d, #(#predicates,)*
             {
-                Self::#name(::core::pin::Pin::new(self), #(#names),*)
+                Self::#name #forward(::core::pin::Pin::new(self), #(#names),*)
             }
         };
         if self.sync {
@@ -531,18 +532,32 @@ impl Operation {
                 fn #sync<'__d, #(#lifetimes,)* #parameters>(self: ::core::pin::Pin<&'__d mut Self>, #(#names: #types),*) -> #output
                 where #path<#arguments>: '__d, #(#predicates,)*
                 {
-                    #runtime::__private::run_sync(Self::#name(self, #(#names),*))
+                    #runtime::__private::run_sync(Self::#name #forward(self, #(#names),*))
                 }
                 #[allow(clippy::type_complexity)]
                 fn #sync_unpin<'__d, #(#lifetimes,)* #parameters>(&'__d mut self, #(#names: #types),*) -> #output
                 where Self: ::core::marker::Unpin, #path<#arguments>: '__d, #(#predicates,)*
                 {
-                    #runtime::__private::run_sync(Self::#name(::core::pin::Pin::new(self), #(#names),*))
+                    #runtime::__private::run_sync(Self::#name #forward(::core::pin::Pin::new(self), #(#names),*))
                 }
             });
         }
         methods
     }
+}
+
+/// Forward type and const parameters even when the arguments do not determine them.
+fn turbofish(generics: &Generics) -> Option<Tokens> {
+    let names: Vec<&Ident> = generics
+        .params
+        .iter()
+        .filter_map(|parameter| match parameter {
+            GenericParam::Type(parameter) => Some(&parameter.ident),
+            GenericParam::Const(parameter) => Some(&parameter.ident),
+            GenericParam::Lifetime(_) => None,
+        })
+        .collect();
+    (!names.is_empty()).then(|| quote!(::<#(#names),*>))
 }
 
 /// `generics`, whose predicates name the family of `subject` where they say
@@ -863,6 +878,7 @@ fn primitive(
 
     let struct_name = &operation.struct_name;
     let poll = &signature.ident;
+    let forward = turbofish(&signature.generics);
     let parameters = operation.parameters();
     let arguments = operation.arguments();
     let names = operation.names();
@@ -925,7 +941,7 @@ fn primitive(
                 let __this = ::core::pin::Pin::get_mut(self);
                 #(#bindings)*
                 #runtime::ReceiverAccess::poll_access(&mut __this.__access, __cx, move |__access, __cx| {
-                    <<__A as #runtime::ReceiverAccess>::Family as #inside>::#poll(
+                    <<__A as #runtime::ReceiverAccess>::Family as #inside>::#poll #forward(
                         __access.into_pin(), __cx, #(#names),*
                     )
                 })

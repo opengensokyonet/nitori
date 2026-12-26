@@ -1,6 +1,6 @@
 //! `#[capability]` for synchronous methods: those taking a view but no
 //! context, which become methods of lent accesses and of views.
-use crate::{Argument, SelfAsFamily, arguments, mentions, runtime};
+use crate::{Argument, SelfAsFamily, arguments, mentions, runtime, turbofish};
 use proc_macro2::{Span, TokenStream as Tokens};
 use quote::{format_ident, quote};
 use syn::{
@@ -135,21 +135,6 @@ impl VisitMut for ViewLifetimeAs<'_> {
             *lifetime = self.access.clone();
         }
     }
-}
-
-/// Names of a method's type and const parameters, for a turbofish: one of them
-/// may appear only in the output.
-fn turbofish(generics: &Generics) -> Option<Tokens> {
-    let names: Vec<&Ident> = generics
-        .params
-        .iter()
-        .filter_map(|parameter| match parameter {
-            GenericParam::Type(parameter) => Some(&parameter.ident),
-            GenericParam::Const(parameter) => Some(&parameter.ident),
-            GenericParam::Lifetime(_) => None,
-        })
-        .collect();
-    (!names.is_empty()).then(|| quote!(::<#(#names),*>))
 }
 
 impl SynchronousMethod {

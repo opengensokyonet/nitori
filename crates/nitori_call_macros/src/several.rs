@@ -454,6 +454,7 @@ fn host_trait(host: HostTrait<'_>) -> Tokens {
         .flat_map(|clause| clause.predicates.iter())
         .collect();
     let method_parameters = &method_generics.params;
+    let forward = crate::turbofish(method_generics);
     let method_predicates: Vec<&WherePredicate> = method_generics
         .where_clause
         .iter()
@@ -476,7 +477,7 @@ fn host_trait(host: HostTrait<'_>) -> Tokens {
         ) -> <Self as #runtime::CallExecutor>::Execution<'__d, #operation_type>
         where Self: ::core::marker::Unpin, #operation_type: '__d, #(#method_predicates,)*
         {
-            Self::#function(::core::pin::Pin::new(self), #(#names),*)
+            Self::#function #forward(::core::pin::Pin::new(self), #(#names),*)
         }
     };
     if sync {
@@ -492,7 +493,7 @@ fn host_trait(host: HostTrait<'_>) -> Tokens {
             ) -> #output
             where #operation_type: '__d, #(#method_predicates,)*
             {
-                #runtime::__private::run_sync(Self::#function(self, #(#names),*))
+                #runtime::__private::run_sync(Self::#function #forward(self, #(#names),*))
             }
             #[allow(clippy::type_complexity)]
             fn #sync_unpin<'__d, #(#lifetimes,)* #method_parameters>(
@@ -501,7 +502,7 @@ fn host_trait(host: HostTrait<'_>) -> Tokens {
             ) -> #output
             where Self: ::core::marker::Unpin, #operation_type: '__d, #(#method_predicates,)*
             {
-                #runtime::__private::run_sync(Self::#function(::core::pin::Pin::new(self), #(#names),*))
+                #runtime::__private::run_sync(Self::#function #forward(::core::pin::Pin::new(self), #(#names),*))
             }
         });
     }
