@@ -1999,6 +1999,9 @@ impl VisitMut for NamedFamilyAsSelf<'_> {
             && first.arguments.is_empty()
         {
             first.ident = Ident::new("Self", first.ident.span());
+            for segment in &mut path.path.segments {
+                self.visit_path_arguments_mut(&mut segment.arguments);
+            }
             return;
         }
         visit_mut::visit_type_mut(self, ty);
@@ -2110,6 +2113,11 @@ impl VisitMut for SelfAsFamily<'_> {
                 .first()
                 .is_some_and(|segment| segment.ident == "Self")
         {
+            // Rewrite nested projections before substituting the outer
+            // path, so we never visit the family we just inserted.
+            for segment in &mut path.path.segments {
+                self.visit_path_arguments_mut(&mut segment.arguments);
+            }
             let family = self.family;
             let rest: Vec<_> = path.path.segments.iter().skip(1).cloned().collect();
             *ty = match (rest.is_empty(), self.capability) {
