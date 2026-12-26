@@ -223,3 +223,44 @@ fn replace_access_family_rewrites_nested_generic_args_and_mentions_strips_raw() 
     assert!(mentions(quote!(r#A), "A"));
     assert!(mentions(quote!(A), "r#A"));
 }
+
+#[test]
+fn malformed_first_access_keeps_diagnostic_priority() {
+    for (item, expected) in [
+        (
+            quote!(
+                fn run(a: u8) {
+                    yield 1;
+                }
+            ),
+            "declare the item type",
+        ),
+        (
+            quote!(
+                fn run(a: u8) {}
+            ),
+            "#[call] applies to async functions",
+        ),
+        (
+            quote!(
+                async fn run() {}
+            ),
+            "the first parameter must be a mutable receiver access",
+        ),
+        (
+            quote!(
+                async fn run(a: u8, _: u8, argument_1: u8) {}
+            ),
+            "`argument_1` names the destructured argument",
+        ),
+        (
+            quote!(
+                async fn run(a: u8) {}
+            ),
+            "the access must be a mutable reference",
+        ),
+    ] {
+        let error = expand_op(quote!(), item).unwrap_err();
+        assert!(error.to_string().starts_with(expected), "{error}");
+    }
+}

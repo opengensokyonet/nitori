@@ -490,11 +490,6 @@ impl Operation {
         } else {
             self.substitute(self.output.clone(), &family, Place::Outside)
         };
-        let name = &self.name;
-        let unpin = format_ident!("{}_unpin", name);
-        let lifetimes = &self.lifetimes;
-        let parameters = &self.method_generics.params;
-        let forward = turbofish(&self.method_generics);
         let mut predicates = self.predicates(&self.method_generics, &family, Place::Outside);
         // The other bounds of the access hold for the executor's slots only
         // as the family allows: the method asks for them.
@@ -504,46 +499,97 @@ impl Operation {
                 for<'__s> <#family as #runtime::Receivers>::Slots<'__s>: #(#bounds)+*
             ));
         }
-        let mut methods = quote! {
-            fn #name<'__d, #(#lifetimes,)* #parameters>(
+        host_methods(HostMethods {
+            function: &self.name,
+            lifetimes: &self.lifetimes,
+            method_generics: &self.method_generics,
+            method_predicates: &predicates,
+            operation_type: quote!(#path<#arguments>),
+            path,
+            names: &names,
+            types: &types,
+            output: &output,
+            sync: self.sync,
+        })
+    }
+}
+
+/// Host methods share a signature and forwarding rules across receiver counts.
+struct HostMethods<'a, T, P> {
+    function: &'a Ident,
+    lifetimes: &'a [LifetimeParam],
+    method_generics: &'a Generics,
+    method_predicates: &'a [P],
+    operation_type: Tokens,
+    path: Tokens,
+    names: &'a [&'a Ident],
+    types: &'a [T],
+    output: &'a Type,
+    sync: bool,
+}
+
+fn host_methods(methods: HostMethods<'_, impl quote::ToTokens, impl quote::ToTokens>) -> Tokens {
+    let HostMethods {
+        function,
+        lifetimes,
+        method_generics,
+        method_predicates,
+        operation_type,
+        path,
+        names,
+        types,
+        output,
+        sync,
+    } = methods;
+    let runtime = runtime();
+    let unpin = format_ident!("{}_unpin", function);
+    let method_parameters = &method_generics.params;
+    let forward = turbofish(method_generics);
+    let mut methods = quote! {
+        fn #function<'__d, #(#lifetimes,)* #method_parameters>(
+            self: ::core::pin::Pin<&'__d mut Self>,
+            #(#names: #types),*
+        ) -> <Self as #runtime::CallExecutor>::Execution<'__d, #operation_type>
+        where #operation_type: '__d, #(#method_predicates,)*
+        {
+            #runtime::CallExecutor::execute(self, #path::new(#(#names),*))
+        }
+        fn #unpin<'__d, #(#lifetimes,)* #method_parameters>(
+            &'__d mut self,
+            #(#names: #types),*
+        ) -> <Self as #runtime::CallExecutor>::Execution<'__d, #operation_type>
+        where Self: ::core::marker::Unpin, #operation_type: '__d, #(#method_predicates,)*
+        {
+            Self::#function #forward(::core::pin::Pin::new(self), #(#names),*)
+        }
+    };
+    if sync {
+        let sync_name = format_ident!("sync_{}", function);
+        let sync_unpin = format_ident!("sync_{}_unpin", function);
+        methods.extend(quote! {
+            // The output repeats a type of the caller's code, which cannot allow
+            // the lint in here.
+            #[allow(clippy::type_complexity)]
+            fn #sync_name<'__d, #(#lifetimes,)* #method_parameters>(
                 self: ::core::pin::Pin<&'__d mut Self>,
                 #(#names: #types),*
-            ) -> <Self as #runtime::CallExecutor>::Execution<'__d, #path<#arguments>>
-            where #path<#arguments>: '__d, #(#predicates,)*
+            ) -> #output
+            where #operation_type: '__d, #(#method_predicates,)*
             {
-                #runtime::CallExecutor::execute(self, #path::new(#(#names),*))
+                #runtime::__private::run_sync(Self::#function #forward(self, #(#names),*))
             }
-            fn #unpin<'__d, #(#lifetimes,)* #parameters>(
+            #[allow(clippy::type_complexity)]
+            fn #sync_unpin<'__d, #(#lifetimes,)* #method_parameters>(
                 &'__d mut self,
                 #(#names: #types),*
-            ) -> <Self as #runtime::CallExecutor>::Execution<'__d, #path<#arguments>>
-            where Self: ::core::marker::Unpin, #path<#arguments>: '__d, #(#predicates,)*
+            ) -> #output
+            where Self: ::core::marker::Unpin, #operation_type: '__d, #(#method_predicates,)*
             {
-                Self::#name #forward(::core::pin::Pin::new(self), #(#names),*)
+                #runtime::__private::run_sync(Self::#function #forward(::core::pin::Pin::new(self), #(#names),*))
             }
-        };
-        if self.sync {
-            let sync = format_ident!("sync_{}", name);
-            let sync_unpin = format_ident!("sync_{}_unpin", name);
-            methods.extend(quote! {
-                // The output repeats a type of the caller's code, which cannot
-                // allow the lint in here.
-                #[allow(clippy::type_complexity)]
-                fn #sync<'__d, #(#lifetimes,)* #parameters>(self: ::core::pin::Pin<&'__d mut Self>, #(#names: #types),*) -> #output
-                where #path<#arguments>: '__d, #(#predicates,)*
-                {
-                    #runtime::__private::run_sync(Self::#name #forward(self, #(#names),*))
-                }
-                #[allow(clippy::type_complexity)]
-                fn #sync_unpin<'__d, #(#lifetimes,)* #parameters>(&'__d mut self, #(#names: #types),*) -> #output
-                where Self: ::core::marker::Unpin, #path<#arguments>: '__d, #(#predicates,)*
-                {
-                    #runtime::__private::run_sync(Self::#name #forward(::core::pin::Pin::new(self), #(#names),*))
-                }
-            });
-        }
-        methods
+        });
     }
+    methods
 }
 
 /// Forward type and const parameters even when the arguments do not determine them.
@@ -972,38 +1018,110 @@ fn primitive(
 }
 
 fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
-    let (accesses, generics) = several::take_accesses(&item)?;
-    if accesses.len() > 1 {
-        return several::expand(item, options, accesses, generics);
-    }
-    let runtime = runtime();
-    // The emitter parameter added for `yield`, named hygienically.
-    let emitter = Ident::new("__emitter", Span::mixed_site());
-    match &options.yields {
-        Some(_) => RewriteYield { emitter: &emitter }.visit_block_mut(&mut item.block),
-        None => reject_undeclared_yield(&item.block)?,
-    }
-    let signature = &item.sig.clone();
-    require_async(signature)?;
-    let mut inputs = signature.inputs.iter();
-    let Some(FnArg::Typed(access)) = inputs.next() else {
+    let mut generics = item.sig.generics.clone();
+    let mut inputs = item.sig.inputs.iter();
+    let Some(FnArg::Typed(input)) = inputs.next() else {
+        call_body(&mut item.block, &options)?;
+        require_async(&item.sig)?;
         return Err(Error::new(
-            signature.span(),
+            item.sig.span(),
             "the first parameter must be a mutable receiver access",
         ));
     };
-    let mut yield_type = options.yields.clone();
-    let mut arguments = arguments(inputs, 1)?;
+    // Later access errors take precedence over body errors. Defer a malformed
+    // first access until after checking the body, asyncness and other arguments.
+    let taken = match take_access_bounds(&input.ty, &mut generics, &[]) {
+        Ok(first) => {
+            let mut accesses = several::take_accesses(&item, &mut generics, first)?;
+            if accesses.len() > 1 {
+                return several::expand(item, options, accesses, generics);
+            }
+            // The first access seeded the list.
+            Ok(accesses.remove(0))
+        }
+        Err(error) => Err(error),
+    };
+    let emitter = call_body(&mut item.block, &options)?;
+    require_async(&item.sig)?;
+    let arguments = arguments(inputs, 1)?;
+    let access = taken?;
+    reject_hosted_lent(&options, access.kind, input.ty.span())?;
+    let access_kind = access.kind;
+    let runtime = runtime();
+    let Call {
+        operation,
+        turbofish,
+    } = call_signature(&item, &options, access, generics, arguments)?;
+    let definition = call_definition(&operation, access_kind, turbofish);
+    let access_methods = call_access_methods(&operation);
+    let camel = &operation.struct_name;
+    let bounds = operation.family_bound_tokens(Place::Outside);
+    let access = Subject::access(access_kind);
+    let access_trait = convenience_trait(
+        &operation.vis,
+        &format_ident!("{}Ext", camel),
+        &operation.convenience_generics(&access),
+        &access,
+        bounds.clone(),
+        access_methods,
+    );
+    // A lent operation needs a view on every poll, which no executor promises.
+    let host_trait = (access_kind == AccessKind::Receiver).then(|| {
+        let host = Subject::host();
+        convenience_trait(
+            &operation.vis,
+            &format_ident!("{}HostExt", camel),
+            &operation.convenience_generics(&host),
+            &host,
+            bounds,
+            operation.host_methods(),
+        )
+    });
+    // The function itself takes the emitter last.
+    if let Some(yields) = &options.yields {
+        item.sig
+            .inputs
+            .push(parse_quote!(#emitter: &mut #runtime::Emitter<'_, #yields>));
+    }
+    Ok(quote! {
+        #item
+        #definition
+        #access_trait
+        #host_trait
+    })
+}
 
-    let mut generics = signature.generics.clone();
+/// Rewrite declared yields with the hygienic emitter parameter.
+fn call_body(block: &mut Block, options: &Options) -> Result<Ident> {
+    let emitter = Ident::new("__emitter", Span::mixed_site());
+    match &options.yields {
+        Some(_) => RewriteYield { emitter: &emitter }.visit_block_mut(block),
+        None => reject_undeclared_yield(block)?,
+    }
+    Ok(emitter)
+}
+
+struct Call {
+    operation: Operation,
+    turbofish: Option<Tokens>,
+}
+
+fn call_signature(
+    item: &ItemFn,
+    options: &Options,
+    taken: AccessBounds,
+    mut generics: Generics,
+    mut arguments: Vec<Argument>,
+) -> Result<Call> {
+    let signature = &item.sig;
+    let mut yield_type = options.yields.clone();
     let AccessBounds {
         access: access_name,
-        kind: access_kind,
+        kind: _,
         bounds: family_bounds,
         family: family_name,
         extra: access_bounds,
-    } = take_access_bounds(&access.ty, &mut generics, &[])?;
-    reject_hosted_lent(&options, access_kind, access.ty.span())?;
+    } = taken;
     // The other bounds are stated for each access the operation runs on, by
     // their own words.
     for name in family_name.iter().chain(&access_name) {
@@ -1110,9 +1228,9 @@ fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
         .params
         .extend(anonymous.into_iter().map(GenericParam::Type));
 
-    let module = match options.module {
+    let module = match &options.module {
         Module::Default | Module::Current => None,
-        Module::Named(module) => Some(module),
+        Module::Named(module) => Some(module.clone()),
     };
     let operation = Operation {
         vis: item.vis.clone(),
@@ -1126,19 +1244,31 @@ fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
         capability: None,
         arguments,
         family_parameter,
-        family_name: family_name.clone(),
+        family_name,
         output,
         yield_type,
         sync: options.sync,
         access_bounds,
     };
 
+    let turbofish = (!turbofish.is_empty()).then(|| quote!(::<#(#turbofish),*>));
+    Ok(Call {
+        operation,
+        turbofish,
+    })
+}
+
+fn call_definition(
+    operation: &Operation,
+    access_kind: AccessKind,
+    turbofish: Option<Tokens>,
+) -> Tokens {
+    let runtime = runtime();
     let function = &operation.name;
     let function_path = match &operation.module {
         Some(_) => quote!(super::#function),
         None => quote!(#function),
     };
-    let turbofish = (!turbofish.is_empty()).then(|| quote!(::<#(#turbofish),*>));
     let struct_name = &operation.struct_name;
     let parameters = operation.parameters();
     let arguments = operation.arguments();
@@ -1149,7 +1279,7 @@ fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
     // A named family is a parameter of the impl, constrained by the access,
     // so that `F::Name` resolves as in the function.
     let (start_family, family_impl_parameter, family_equality): (Type, Tokens, Tokens) =
-        match (&family_name, &operation.family_parameter) {
+        match (&operation.family_name, &operation.family_parameter) {
             (Some(family), None) => (
                 parse_quote!(#family),
                 quote!(#family: #bounds),
@@ -1195,8 +1325,14 @@ fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
             }
         }
     });
-    let definition = operation.in_module(definition);
+    operation.in_module(definition)
+}
 
+fn call_access_methods(operation: &Operation) -> Tokens {
+    let runtime = runtime();
+    let function = &operation.name;
+    let names = operation.names();
+    let extra_bounds: Vec<_> = operation.access_bounds.iter().collect();
     let self_family: Type = parse_quote!(<Self as #runtime::ReceiverAccess>::Family);
     let types = operation.types(&self_family, Place::Outside);
     let lifetimes = &operation.lifetimes;
@@ -1208,7 +1344,7 @@ fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
     // The operation runs on `&mut Self`, which must satisfy the other bounds.
     let extra_predicate =
         (!extra_bounds.is_empty()).then(|| quote!(&'__a mut Self: #(#extra_bounds)+*,));
-    let access_methods = match &operation.yield_type {
+    match &operation.yield_type {
         // An emitting child has a cell of its own for its items.
         Some(_) => quote! {
             fn #function<#(#lifetimes,)* '__a, #method_parameters>(
@@ -1230,42 +1366,7 @@ fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
                 #runtime::Start::start(#path::new(#(#names),*), self, #runtime::__private::detached())
             }
         },
-    };
-    let camel = &operation.struct_name;
-    let bounds = operation.family_bound_tokens(Place::Outside);
-    let access = Subject::access(access_kind);
-    let access_trait = convenience_trait(
-        &operation.vis,
-        &format_ident!("{}Ext", camel),
-        &operation.convenience_generics(&access),
-        &access,
-        bounds.clone(),
-        access_methods,
-    );
-    // A lent operation needs a view on every poll, which no executor promises.
-    let host_trait = (access_kind == AccessKind::Receiver).then(|| {
-        let host = Subject::host();
-        convenience_trait(
-            &operation.vis,
-            &format_ident!("{}HostExt", camel),
-            &operation.convenience_generics(&host),
-            &host,
-            bounds,
-            operation.host_methods(),
-        )
-    });
-    // The function itself takes the emitter last.
-    if let Some(yields) = &options.yields {
-        item.sig
-            .inputs
-            .push(parse_quote!(#emitter: &mut #runtime::Emitter<'_, #yields>));
     }
-    Ok(quote! {
-        #item
-        #definition
-        #access_trait
-        #host_trait
-    })
 }
 
 /// `sync` generates host methods, which a lent operation does not have.

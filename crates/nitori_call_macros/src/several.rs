@@ -1,28 +1,30 @@
 //! `#[call]` for functions whose leading parameters are several accesses.
 use crate::{
-    AccessBounds, AccessKind, Module, Options, RewriteYield, access_trait, arguments,
-    call_lifetimes, collect_names, name_impl_traits, operation_struct_name, reject_hosted_lent,
-    reject_undeclared_yield, replace_access_family_in_signature, require_async, runtime,
-    split_generics, take_access_bounds, take_type_parameter,
+    AccessBounds, AccessKind, Module, Options, access_trait, arguments, call_body, call_lifetimes,
+    collect_names, name_impl_traits, operation_struct_name, reject_hosted_lent,
+    replace_access_family_in_signature, require_async, runtime, split_generics, take_access_bounds,
+    take_type_parameter,
 };
-use proc_macro2::{Span, TokenStream as Tokens};
+use proc_macro2::TokenStream as Tokens;
 use quote::{format_ident, quote};
 use syn::{
     Error, FnArg, GenericParam, Generics, Ident, ItemFn, LifetimeParam, Result, ReturnType, Type,
     TypeGroup, TypeParamBound, TypeParen, TypeReference, WherePredicate, parse_quote,
-    punctuated::Punctuated, spanned::Spanned, visit_mut::VisitMut,
+    punctuated::Punctuated, spanned::Spanned,
 };
 
-/// The leading parameters of `item` that are accesses, and its generics
-/// without them. After the first, every parameter bounded as an access must
-/// be a valid access among the leading ones.
-pub(crate) fn take_accesses(item: &ItemFn) -> Result<(Vec<AccessBounds>, Generics)> {
-    let mut generics = item.sig.generics.clone();
-    let mut accesses = Vec::new();
+/// Consume any further leading accesses. Once an ordinary argument occurs,
+/// even a malformed access must be diagnosed as out of order.
+pub(super) fn take_accesses(
+    item: &ItemFn,
+    generics: &mut Generics,
+    first: AccessBounds,
+) -> Result<Vec<AccessBounds>> {
+    let mut accesses = vec![first];
     let mut ended = false;
-    for input in &item.sig.inputs {
+    for input in item.sig.inputs.iter().skip(1) {
         let FnArg::Typed(typed) = input else { break };
-        if !accesses.is_empty() && !bounded_as_access(&typed.ty, &generics) {
+        if !bounded_as_access(&typed.ty, generics) {
             ended = true;
             continue;
         }
@@ -32,14 +34,10 @@ pub(crate) fn take_accesses(item: &ItemFn) -> Result<(Vec<AccessBounds>, Generic
                 "accesses must come before the other parameters",
             ));
         }
-        match take_access_bounds(&typed.ty, &mut generics, &accesses) {
-            Ok(access) => accesses.push(access),
-            // A function with one access reports its first parameter itself.
-            Err(_) if accesses.is_empty() => break,
-            Err(error) => return Err(error),
-        }
+        let access = take_access_bounds(&typed.ty, generics, &accesses)?;
+        accesses.push(access);
     }
-    Ok((accesses, generics))
+    Ok(accesses)
 }
 
 /// Whether `ty` says it is an access, valid or not: an `impl Trait` or a type
@@ -83,11 +81,7 @@ pub(crate) fn expand(
     mut generics: Generics,
 ) -> Result<Tokens> {
     let runtime = runtime();
-    let emitter = Ident::new("__emitter", Span::mixed_site());
-    match &options.yields {
-        Some(_) => RewriteYield { emitter: &emitter }.visit_block_mut(&mut item.block),
-        None => reject_undeclared_yield(&item.block)?,
-    }
+    let emitter = call_body(&mut item.block, &options)?;
     if !matches!(options.module, Module::Default | Module::Current) {
         return Err(Error::new(
             item.sig.span(),
@@ -423,7 +417,6 @@ fn host_trait(host: HostTrait<'_>) -> Tokens {
         sync,
     } = host;
     let trait_name = format_ident!("{}HostExt", operation);
-    let unpin = format_ident!("{}_unpin", function);
     let trait_parameters: Vec<&GenericParam> = trait_generics.params.iter().collect();
     let trait_names: Vec<Tokens> = trait_parameters
         .iter()
@@ -447,59 +440,24 @@ fn host_trait(host: HostTrait<'_>) -> Tokens {
         .iter()
         .flat_map(|clause| clause.predicates.iter())
         .collect();
-    let method_parameters = &method_generics.params;
-    let forward = crate::turbofish(method_generics);
     let method_predicates: Vec<&WherePredicate> = method_generics
         .where_clause
         .iter()
         .flat_map(|clause| clause.predicates.iter())
         .collect();
     let receivers = quote!((#(#families,)*));
-    let operation_type = quote!(#operation<#struct_arguments>);
-    let mut methods = quote! {
-        fn #function<'__d, #(#lifetimes,)* #method_parameters>(
-            self: ::core::pin::Pin<&'__d mut Self>,
-            #(#names: #types),*
-        ) -> <Self as #runtime::CallExecutor>::Execution<'__d, #operation_type>
-        where #operation_type: '__d, #(#method_predicates,)*
-        {
-            #runtime::CallExecutor::execute(self, #operation::new(#(#names),*))
-        }
-        fn #unpin<'__d, #(#lifetimes,)* #method_parameters>(
-            &'__d mut self,
-            #(#names: #types),*
-        ) -> <Self as #runtime::CallExecutor>::Execution<'__d, #operation_type>
-        where Self: ::core::marker::Unpin, #operation_type: '__d, #(#method_predicates,)*
-        {
-            Self::#function #forward(::core::pin::Pin::new(self), #(#names),*)
-        }
-    };
-    if sync {
-        let sync_name = format_ident!("sync_{}", function);
-        let sync_unpin = format_ident!("sync_{}_unpin", function);
-        methods.extend(quote! {
-            // The output repeats a type of the caller's code, which cannot allow
-            // the lint in here.
-            #[allow(clippy::type_complexity)]
-            fn #sync_name<'__d, #(#lifetimes,)* #method_parameters>(
-                self: ::core::pin::Pin<&'__d mut Self>,
-                #(#names: #types),*
-            ) -> #output
-            where #operation_type: '__d, #(#method_predicates,)*
-            {
-                #runtime::__private::run_sync(Self::#function #forward(self, #(#names),*))
-            }
-            #[allow(clippy::type_complexity)]
-            fn #sync_unpin<'__d, #(#lifetimes,)* #method_parameters>(
-                &'__d mut self,
-                #(#names: #types),*
-            ) -> #output
-            where Self: ::core::marker::Unpin, #operation_type: '__d, #(#method_predicates,)*
-            {
-                #runtime::__private::run_sync(Self::#function #forward(::core::pin::Pin::new(self), #(#names),*))
-            }
-        });
-    }
+    let methods = crate::host_methods(crate::HostMethods {
+        function,
+        lifetimes,
+        method_generics,
+        method_predicates: &method_predicates,
+        operation_type: quote!(#operation<#struct_arguments>),
+        path: quote!(#operation),
+        names,
+        types,
+        output,
+        sync,
+    });
     let doc = format!("Run [`{operation}`] on an executor over its receivers.");
     quote! {
         #[doc = #doc]
