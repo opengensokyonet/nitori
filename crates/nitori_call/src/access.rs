@@ -114,11 +114,19 @@ type Branches = Cell<Option<Box<Vec<Waker>>>>;
 /// Keep the waker of a branch waiting for a slot's view or answer. Every
 /// branch that waits is kept until the slot is answered.
 fn defer(branches: &Branches, branch: &Waker) {
-    let mut kept = branches.take().unwrap_or_default();
-    if !kept.iter().any(|kept| kept.will_wake(branch)) {
-        kept.push(branch.clone());
+    let kept = branches.take();
+    let known = kept
+        .as_ref()
+        .is_some_and(|list| list.iter().any(|w| w.will_wake(branch)));
+    branches.set(kept);
+    if !known {
+        // Cloning runs user code. If the operation catches a panic there,
+        // branches that asked earlier must still receive their wakes.
+        let waker = branch.clone();
+        let mut kept = branches.take().unwrap_or_default();
+        kept.push(waker);
+        branches.set(Some(kept));
     }
-    branches.set(Some(kept));
 }
 
 /// Identifies a thread while it runs: no two running threads share a mark.
