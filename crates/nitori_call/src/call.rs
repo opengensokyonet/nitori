@@ -570,10 +570,13 @@ where
         // of its own either way: a single path keeps the common case as fast
         // as before, and the caller's context carries nothing else on stable
         // Rust.
-        let intercepting = intercept
+        // The root waker must outlive the guard, but the guard must cover
+        // registration, which can panic while cloning the caller's waker.
+        let intercepting;
+        let guard = LendGuard::<R> { cells, poisoned };
+        intercepting = intercept
             .get()
             .map(|intercept| intercepting_waker(intercept, cx.waker()));
-        let guard = LendGuard::<R> { cells, poisoned };
         // Branches wait only once the call intercepts: it starts to after
         // the first poll in which one asked. Lending with that known lets
         // the common path skip the checks for waiting branches.

@@ -172,6 +172,38 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_allocations_issue_each_remaining_value_once() {
+        const THREADS: usize = 8;
+        let ids = Counter {
+            next: AtomicU64::new(u64::MAX - 1),
+            last_taken: AtomicBool::new(false),
+        };
+        let start = std::sync::Barrier::new(THREADS);
+        let mut issued = Vec::new();
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..THREADS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        ids.allocate()
+                    })
+                })
+                .collect();
+            for worker in workers {
+                match worker.join() {
+                    Ok(id) => issued.push(id.0),
+                    Err(panic) => assert_eq!(
+                        panic.downcast_ref::<&str>(),
+                        Some(&"process-unique values are exhausted")
+                    ),
+                }
+            }
+        });
+        issued.sort_unstable();
+        assert_eq!(issued, [u64::MAX - 1, u64::MAX]);
+    }
+
+    #[test]
     fn type_separates_equal_unique_values() {
         let identity = Identity::new::<u8>();
         let other_type = Identity {

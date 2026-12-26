@@ -55,3 +55,35 @@ fn catching_a_clone_panic_preserves_previously_deferred_branches() {
     );
     assert_eq!(wakes.get(), 1);
 }
+
+#[call]
+async fn ask_in_branch(io: &mut impl ReceiverAccess, branch: Waker) {
+    poll_fn(|_| io.poll_access(&mut Context::from_waker(&branch), |_, _| Poll::Ready(()))).await
+}
+
+#[test]
+fn a_panic_registering_the_outer_waker_poisons_the_call() {
+    let (_, branch) = WakeCount::new();
+    let mut call = pin!(Call::<Direct<()>, _>::new(AskInBranch::new(branch)));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert_eq!(
+        call.as_mut().poll_return_with(None, &mut cx),
+        CallPoll::NeedsView
+    );
+
+    let failed = catch_unwind(AssertUnwindSafe(|| {
+        call.as_mut()
+            .poll_with(None, &mut Context::from_waker(&panic_on_clone()))
+    }));
+    assert_eq!(
+        failed.unwrap_err().downcast_ref::<&str>(),
+        Some(&"branch clone")
+    );
+    let again = catch_unwind(AssertUnwindSafe(|| {
+        call.as_mut().poll_return_with(None, &mut cx)
+    }));
+    assert_eq!(
+        again.unwrap_err().downcast_ref::<&str>(),
+        Some(&"call polled after a panic")
+    );
+}
