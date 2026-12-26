@@ -125,12 +125,24 @@ impl<P: Ord> Settles<P> {
     /// returned or whose node ended. Only suspended waits rank a call.
     pub(crate) fn finish(mut self, host: Option<&mut CallHost<P>>) -> Option<P> {
         let state = &mut self.state;
+        // A wait can outlive the driver. If a branch wake unwinds, the
+        // requests have still been handled, so finish the rest of the batch.
+        struct Remaining<'a, P>(alloc::vec::Drain<'a, (P, Arc<SettleSlot>)>);
+        impl<P> Drop for Remaining<'_, P> {
+            fn drop(&mut self) {
+                for (_, slot) in &mut self.0 {
+                    slot.finish();
+                }
+            }
+        }
+        let mut remaining = Remaining(state.others.get_mut().drain(..));
         let mut priority = state.inline.take().filter(|_| state.call.settle.finish());
-        for (p, slot) in state.others.get_mut().drain(..) {
+        for (p, slot) in &mut remaining.0 {
             if slot.finish() {
                 priority = priority.max(Some(p));
             }
         }
+        drop(remaining);
 
         // The call keeps its head alive, so the node number cannot be
         // reused during this batch. Only a live node still has a host.
@@ -245,6 +257,9 @@ impl WakerId {
 ///
 /// If a panic during branch registration is caught, each subsequent
 /// pending poll wakes its own task until the batch finishes.
+///
+/// If waking a branch panics, the driver completes the remaining waits
+/// in this batch as it unwinds. A second panic then aborts the process.
 #[must_use = "await the wait to resume after the driver handles the requests"]
 pub struct Settle {
     call: Arc<CallWaker>,

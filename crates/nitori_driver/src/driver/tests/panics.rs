@@ -189,3 +189,41 @@ fn with_named_operations_panic_wakes_the_pending_outer_waker() {
     assert_eq!(count.0.load(Ordering::SeqCst), before + 1);
     assert_dead(d);
 }
+
+#[test]
+fn a_panicking_branch_does_not_strand_later_settles() {
+    struct Panics;
+    impl Wake for Panics {
+        fn wake(self: Arc<Self>) {
+            panic!("branch wake");
+        }
+    }
+    for panicking in [0, 1] {
+        let mut host = host(0);
+        let mut waits = [
+            host.state().settle(1),
+            host.state().settle(2),
+            host.state().settle(3),
+        ];
+        let (branch, waker) = outer();
+        let bad = Waker::from(Arc::new(Panics));
+        for (i, wait) in waits.iter_mut().enumerate() {
+            let w = if i == panicking { &bad } else { &waker };
+            assert!(
+                Pin::new(wait)
+                    .poll(&mut Context::from_waker(w))
+                    .is_pending()
+            );
+        }
+        let batch = host.take_settles(true).unwrap();
+        assert!(catch_unwind(AssertUnwindSafe(|| batch.finish(None))).is_err());
+        assert_eq!(branch.0.load(Ordering::SeqCst), 2);
+        for wait in &mut waits {
+            assert!(
+                Pin::new(wait)
+                    .poll(&mut Context::from_waker(&waker))
+                    .is_ready()
+            );
+        }
+    }
+}
