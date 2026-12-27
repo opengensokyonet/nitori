@@ -76,7 +76,7 @@ impl<T, L, M> TlvHeader<T, L, M> {
 
 /// The raw fields are both read before interpretation. Even EOF before the
 /// first byte is reported through [`Type`](Self::Type).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Snafu)]
+#[derive(Clone, Copy, PartialEq, Eq, Snafu)]
 #[snafu(module)]
 pub enum ReadHeaderError<A, B, C, H> {
     /// Reading the type field failed.
@@ -88,6 +88,21 @@ pub enum ReadHeaderError<A, B, C, H> {
     /// Interpretation failed after reading the entire raw header.
     #[snafu(display("could not interpret type field"))]
     InvalidType { source: C, header: H },
+}
+
+impl<A: core::fmt::Debug, B: core::fmt::Debug, C: core::fmt::Debug, H> core::fmt::Debug
+    for ReadHeaderError<A, B, C, H>
+{
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Type { source } => f.debug_struct("Type").field("source", source).finish(),
+            Self::Length { source } => f.debug_struct("Length").field("source", source).finish(),
+            Self::InvalidType { source, .. } => f
+                .debug_struct("InvalidType")
+                .field("source", source)
+                .finish_non_exhaustive(),
+        }
+    }
 }
 
 impl<'x, S, T, L, M, A, B> DecodeOn<&'x mut S> for TlvHeader<T, L, M>

@@ -416,3 +416,45 @@ fn measured_sources_encode_through_each_copy_path() {
         buffer: [0u8; 2]
     });
 }
+
+#[test]
+fn header_and_envelope_errors_implement_error_with_non_debug_metadata() {
+    struct Opaque;
+
+    #[derive(Debug)]
+    struct Rejected;
+    impl core::fmt::Display for Rejected {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            f.write_str("rejected")
+        }
+    }
+    impl core::error::Error for Rejected {}
+
+    fn assert_error<E: core::error::Error>(error: &E) -> String {
+        format!("{error:?}")
+    }
+
+    let raw_header = TlvHeader {
+        r#type: Value {
+            value: [2u8],
+            metadata: Opaque,
+        },
+        length: Value {
+            value: Size(1),
+            metadata: Opaque,
+        },
+    };
+    let header_err: ReadHeaderError<!, !, Rejected, _> = ReadHeaderError::InvalidType {
+        source: Rejected,
+        header: raw_header,
+    };
+    let rendered = assert_error(&header_err);
+    assert!(rendered.contains("InvalidType"));
+    assert!(rendered.contains("Rejected"));
+    assert!(core::error::Error::source(&header_err).is_some());
+
+    let tlv_err: DecodeTlvError<_, !, u16> = DecodeTlvError::Header { source: header_err };
+    let tlv_rendered = assert_error(&tlv_err);
+    assert!(tlv_rendered.contains("Header"));
+    assert!(core::error::Error::source(&tlv_err).is_some());
+}
