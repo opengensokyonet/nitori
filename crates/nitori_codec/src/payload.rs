@@ -1,3 +1,10 @@
+//! Length-delimited payloads and sources encoded as values.
+//!
+//! Use [`Payload`] to read exactly the declared region and [`encode_payload`]
+//! to check a value against its declared length while writing it.
+//!
+//! # Copying from a source
+//!
 //! A source written out as the bytes of a value, one wrapper for each
 //! pairing of the source's and the sink's capabilities, as the copies of
 //! `nitori_io::calls` pair them.
@@ -29,6 +36,14 @@
 //! options in [`MappedOptions`](nitori_io::adapters::MappedOptions) with a
 //! [`MapOptions`](nitori_io::adapters::MapOptions) mapping or
 //! [`FixedOptions`](nitori_io::adapters::FixedOptions).
+mod read;
+mod write;
+pub use read::{
+    DecodePayloadValue, DecodeToEnd, DecodeToEndError, Finish, Payload, PayloadAccess,
+    PayloadError, PayloadLimit, PayloadSource, PayloadView,
+};
+pub use write::{EncodePayloadError, ShortPayloadError, encode_payload};
+
 use crate::EncodeOn;
 use core::{
     future::Future,

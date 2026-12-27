@@ -325,7 +325,7 @@ macro_rules! visit_through {
 }
 visit_through! {
     [F: Poison, L] Limited<F, L>;
-    [F: Poison] WriteLimited<F>;
+    [F: Poison, L] WriteLimited<F, L>;
     [F: Poison, M] Merging<F, M>;
     [F: Poison, P] OptionsMapping<F, P>;
     [F: Poison] Skippable<F, ReadSkip<()>>;

@@ -16,10 +16,12 @@ pub mod host;
 mod impls;
 pub mod option;
 pub mod payload;
+pub mod poisonable;
 pub mod prelude;
 pub mod staged;
 mod value;
 pub mod whole;
+pub use poisonable::{Poisonable, PoisonableError};
 pub use whole::{Poison, PoisonError, PoisonState, Whole};
 
 /// An access borrowed from the source or sink that holds it: `&mut S`.
