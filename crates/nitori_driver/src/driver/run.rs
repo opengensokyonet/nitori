@@ -30,10 +30,6 @@ impl<Q: Composition> Core<Q> {
         waker: &Waker,
         responder: &mut impl crate::call::Respond<Q>,
     ) -> Poll<()> {
-        match &self.outer {
-            Some(outer) if outer.will_wake(waker) => {}
-            _ => self.outer = Some(waker.clone()),
-        }
         self.shared.begin_poll(waker);
         let outside_priority = self.edit_priority;
         self.poll_work = PollWork::default();

@@ -101,6 +101,14 @@ enum Kept<Q: Composition> {
 }
 
 impl<Q: Composition> EndedNodes<Q> {
+    /// A later entry can drop the whole untaken tree. Retire both outer
+    /// registrations first if that entry is behind a shared borrow.
+    pub(super) fn retire_outer(&mut self, slot: &mut super::OuterWake) {
+        if let Kept::Tree(core) = &mut self.kept {
+            slot.retire(core);
+        }
+    }
+
     /// The tree of `core`, whose root ended.
     pub(super) fn tree(core: Box<Core<Q>>) -> Self {
         Self {

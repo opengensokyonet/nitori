@@ -194,7 +194,7 @@ impl<Q: Composition> Drop for OperateEntry<'_, Q> {
             // outer waker stays with it: its drop may borrow what holds the
             // driver, as those of the components may.
             if let Some(outer) = &core.outer {
-                outer.wake_by_ref();
+                outer.on_unwind();
             }
         }
     }

@@ -62,6 +62,7 @@ mod operate;
 pub(crate) mod operation_capability;
 mod operation_path;
 mod operation_view;
+mod outer;
 mod place;
 mod ready;
 #[doc(hidden)]
@@ -206,6 +207,7 @@ pub use operation_view::{
     DistinctViewFields, FirstPartRow, RootContext, SelectViewFields, ViewFieldIndex, ViewFieldSlot,
     ViewFieldSlots, WakerSource, root_context, waker_source,
 };
+pub use outer::{DeferredDriver, OuterWake};
 #[doc(hidden)]
 pub use place::FkPlace;
 #[doc(hidden)]
@@ -216,6 +218,7 @@ pub(crate) use wake::{CallWaker, SettleSlot};
 
 use ended::NodeTables;
 use nodes::Nodes;
+use outer::{Outer, PollOuter};
 use ready::ReadyQueue;
 use wake::Shared;
 
@@ -295,7 +298,7 @@ pub struct Core<Q: Composition> {
     /// The waker of the last poll. What is left to do by an operation, an
     /// end or a panic wakes it, whether or not a call has since; the calls
     /// wake the one in `shared`.
-    pub(crate) outer: Option<Waker>,
+    outer: Option<Outer>,
     /// The requests handled: each one's place in the order, its kind, and
     /// whether its node was there.
     #[cfg(test)]
@@ -434,6 +437,14 @@ impl<Q: Composition> Driver<Q> {
         cx: &mut Context<'_>,
         responder: &mut impl crate::call::Respond<Q>,
     ) -> Poll<()> {
+        self.poll_outer(PollOuter::Direct(cx.waker()), responder)
+    }
+
+    fn poll_outer(
+        &mut self,
+        outer: PollOuter<'_>,
+        responder: &mut impl crate::call::Respond<Q>,
+    ) -> Poll<()> {
         if self.enter().is_none() {
             return Poll::Ready(());
         }
@@ -441,14 +452,28 @@ impl<Q: Composition> Driver<Q> {
         let Phase::Live(core) = &mut self.phase else {
             unreachable!("enter succeeded on a live driver")
         };
-        let polled = core.poll_round(cx.waker(), responder);
+        let shared;
+        let waker = match outer {
+            PollOuter::Direct(waker) => {
+                if !matches!(&core.outer, Some(Outer::Direct(old)) if old.will_wake(waker)) {
+                    core.outer = Some(Outer::Direct(waker.clone()));
+                }
+                waker
+            }
+            PollOuter::Shared(registration) => {
+                core.outer = Some(Outer::Shared(registration.clone()));
+                shared = Waker::from(registration.clone());
+                &shared
+            }
+        };
+        let polled = core.poll_round(waker, responder);
         self.leave();
         match self.phase {
             Phase::Live(ref core) => {
                 // A drop may be what wakes another call: have a poll follow
                 // that drops what nobody takes.
                 if core.tables.has_ended() {
-                    cx.waker().wake_by_ref();
+                    waker.wake_by_ref();
                 }
                 polled
             }

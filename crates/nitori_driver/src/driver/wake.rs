@@ -94,6 +94,16 @@ impl Shared {
     pub(crate) fn begin_poll(&self, waker: &Waker) {
         self.outer.register(waker);
     }
+    /// Move a direct registration out before installing a deferred one.
+    pub(super) fn take_outer(&self) -> Option<Waker> {
+        self.outer.take()
+    }
+
+    /// A mark published while the registration was being moved.
+    pub(super) fn has_marks(&self) -> bool {
+        self.top.load(SeqCst) != 0
+    }
+
     /// Mark the call `bit` of `head`'s node; a node whose marks were empty
     /// goes on the stack. Then wake the outer waker, unless it was woken
     /// since the last poll began.

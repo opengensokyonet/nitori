@@ -26,6 +26,7 @@ mod fixture;
 mod grouped_build;
 mod numbers;
 mod operate;
+mod outer;
 mod panics;
 mod part_order;
 mod peers;

@@ -103,6 +103,20 @@ mod time {
     test_composition!(TimeLimit);
 
     #[test]
+    fn deferred_budget_yield_notifies_after_release() {
+        let mut d = with_wakes(1, 1);
+        let (count, w) = outer();
+        let mut slot = crate::driver::OuterWake::new();
+        assert!(d.with_deferred_wake(&mut slot).poll(w.clone()).is_pending());
+        assert_eq!(core(&mut d).poll_work.items, 1);
+        assert_eq!(count.0.load(core::sync::atomic::Ordering::SeqCst), 0);
+        drop(slot);
+        assert_eq!(count.0.load(core::sync::atomic::Ordering::SeqCst), 1);
+        assert!(poll(&mut d, &w).is_pending());
+        assert!(core(&mut d).ready.is_empty());
+    }
+
+    #[test]
     fn time_runs_out_and_the_next_poll_starts_a_new_budget() {
         let mut d = with_wakes(1, 1);
         let (count, w) = outer();
