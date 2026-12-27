@@ -1,11 +1,12 @@
 //! A shared byte budget for ordinary and lent writes.
-use crate::{LentOutcome, WriteSegment};
+use crate::{LentOutcome, Min, WriteSegment};
 use bytes::{Buf, buf::Take};
 use core::{
     borrow::BorrowMut,
     fmt,
     marker::PhantomData,
     num::NonZeroUsize,
+    ops::SubAssign,
     pin::Pin,
     task::{Context, Poll, ready},
 };
@@ -36,29 +37,40 @@ pin_project_lite::pin_project! {
     /// The budget is spent only on accepted writes and persists between calls
     /// on a wrapped receiver. The budget limits only [`Write`] and
     /// [`WriteLent`]; flushes and items reach the inner sink without spending
-    /// it.
-    pub struct WriteLimit<IO, B = usize> {
+    /// it. The budget may be wider than a single write (for example
+    /// `u64` on a 32-bit target). Use `usize` or `u64` suffixes for literals
+    /// when the budget type cannot be inferred.
+    pub struct WriteLimit<IO, L = usize, B = L> {
         #[pin]
         io: IO,
         budget: B,
+        length: PhantomData<fn() -> L>,
     }
 }
 
-impl<IO> WriteLimit<IO> {
+impl<IO, L> WriteLimit<IO, L> {
     /// Wrap `io` with an owned byte budget.
-    pub const fn new(io: IO, budget: usize) -> Self {
-        Self { io, budget }
+    pub const fn new(io: IO, budget: L) -> Self {
+        Self {
+            io,
+            budget,
+            length: PhantomData,
+        }
     }
 }
 
-impl<'q, IO> WriteLimit<IO, &'q mut usize> {
+impl<'q, IO, L> WriteLimit<IO, L, &'q mut L> {
     /// Wrap `io`, updating the caller's budget as writes succeed.
-    pub const fn borrowing(io: IO, budget: &'q mut usize) -> Self {
-        Self { io, budget }
+    pub const fn borrowing(io: IO, budget: &'q mut L) -> Self {
+        Self {
+            io,
+            budget,
+            length: PhantomData,
+        }
     }
 }
 
-impl<IO, B> WriteLimit<IO, B> {
+impl<IO, L, B> WriteLimit<IO, L, B> {
     /// Borrow the inner IO.
     pub const fn get_ref(&self) -> &IO {
         &self.io
@@ -88,7 +100,7 @@ impl<IO, B> WriteLimit<IO, B> {
     }
 }
 
-impl<IO, B: fmt::Debug> fmt::Debug for WriteLimit<IO, B> {
+impl<IO, L, B: fmt::Debug> fmt::Debug for WriteLimit<IO, L, B> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("WriteLimit")
             .field("remaining", &self.budget)
@@ -96,7 +108,11 @@ impl<IO, B: fmt::Debug> fmt::Debug for WriteLimit<IO, B> {
     }
 }
 
-impl<IO, B: BorrowMut<usize>> WriteLimit<IO, B> {
+impl<IO, L, B: BorrowMut<L>> WriteLimit<IO, L, B>
+where
+    L: Clone + Min<usize, Output = usize> + SubAssign<<usize as Min<L>>::Output>,
+    usize: Min<L>,
+{
     /// At the boundary it accepts nothing itself, without polling the io;
     /// within the budget the io is offered at most what is left.
     fn poll_write_with<I: Buf + ?Sized, O, R, E>(
@@ -108,12 +124,12 @@ impl<IO, B: BorrowMut<usize>> WriteLimit<IO, B> {
     ) -> WritePoll<R, E> {
         let this = self.project();
         let budget = this.budget.borrow_mut();
-        let remaining = *budget;
+        let remaining = Min::min(budget.clone(), usize::MAX);
         if remaining == 0 {
             return Poll::Ready(Ok(None));
         }
         let before = input.remaining();
-        let offered = remaining.min(before);
+        let offered = Ord::min(remaining, before);
         let segment = ready!(write(
             this.io,
             cx,
@@ -128,7 +144,7 @@ impl<IO, B: BorrowMut<usize>> WriteLimit<IO, B> {
                 Some(count),
                 "write count did not match consumed input"
             );
-            *budget -= count;
+            *budget -= Min::min(count, budget.clone());
         }
         Poll::Ready(Ok(segment))
     }
@@ -141,38 +157,37 @@ impl<IO, B: BorrowMut<usize>> WriteLimit<IO, B> {
     ) -> LendPoll<R, T, A, E> {
         let this = self.project();
         let budget = this.budget.borrow_mut();
-        let Some(remaining) = NonZeroUsize::new(*budget) else {
+        let Some(allowed) = NonZeroUsize::new(Min::min(budget.clone(), wanted.get())) else {
             return Poll::Ready(Ok(None));
         };
-        let allowed = wanted.min(remaining);
         let result = ready!(lend(this.io, cx, allowed))?;
         if let Some(LentOutcome::Kept(segment)) = &result {
             let count = segment.count.get();
             assert!(count <= allowed.get(), "write exceeded the granted count");
-            *budget -= count;
+            *budget -= Min::min(count, budget.clone());
         }
         Poll::Ready(Ok(result))
     }
 }
 
 /// The family of writes to `F` through a [`WriteLimit`].
-pub struct WriteLimited<F>(PhantomData<fn(F) -> F>);
+pub struct WriteLimited<F, L = usize>(PhantomData<fn(F) -> F>, PhantomData<L>);
 
-impl<F: ReceiverFamily> ReceiverFamily for WriteLimited<F> {
+impl<F: ReceiverFamily, L> ReceiverFamily for WriteLimited<F, L> {
     type ReceiverView<'v>
-        = WriteLimit<F::ReceiverView<'v>, &'v mut usize>
+        = WriteLimit<F::ReceiverView<'v>, L, &'v mut L>
     where
         Self: 'v;
 }
 
-struct WriteLimitView;
+struct WriteLimitView<L>(PhantomData<L>);
 
-impl<F: ReceiverFamily> ViewProjection<F> for WriteLimitView {
-    type State = usize;
-    type Family = WriteLimited<F>;
+impl<F: ReceiverFamily, L> ViewProjection<F> for WriteLimitView<L> {
+    type State = L;
+    type Family = WriteLimited<F, L>;
     fn project<'v>(
         view: F::ReceiverView<'v>,
-        state: &'v mut usize,
+        state: &'v mut L,
     ) -> <Self::Family as ReceiverFamily>::ReceiverView<'v>
     where
         F: 'v,
@@ -182,33 +197,35 @@ impl<F: ReceiverFamily> ViewProjection<F> for WriteLimitView {
     }
 }
 
-impl<R: Receiver, B: BorrowMut<usize>> Receiver for WriteLimit<R, B> {
-    type Family = WriteLimited<R::Family>;
+impl<R: Receiver, L, B: BorrowMut<L>> Receiver for WriteLimit<R, L, B> {
+    type Family = WriteLimited<R::Family, L>;
     fn view<'v>(self: Pin<&'v mut Self>) -> <Self::Family as ReceiverFamily>::ReceiverView<'v>
     where
         Self::Family: 'v,
     {
         let this = self.project();
-        <WriteLimitView as ViewProjection<R::Family>>::project(
+        <WriteLimitView<L> as ViewProjection<R::Family>>::project(
             this.io.view(),
             this.budget.borrow_mut(),
         )
     }
 }
 
-impl<A: ReceiverAccess, B: BorrowMut<usize>> ProvideAccess for WriteLimit<A, B> {
-    type AccessFamily = WriteLimited<Lent<A::Family>>;
+impl<A: ReceiverAccess, L, B: BorrowMut<L>> ProvideAccess for WriteLimit<A, L, B> {
+    type AccessFamily = WriteLimited<Lent<A::Family>, L>;
     type Lentness = <A as ProvideAccess>::Lentness;
     fn access_plan<'a>(
         &'a mut self,
     ) -> impl AccessPlan<'a, Family = Self::AccessFamily, Lentness = Self::Lentness> {
-        project_access::<_, WriteLimitView>(&mut self.io, self.budget.borrow_mut())
+        project_access::<_, WriteLimitView<L>>(&mut self.io, self.budget.borrow_mut())
     }
 }
 
-crate::declare_capabilities!(for [F] WriteLimited<F>, inner F {
-    Write: with(poll_write_with),
-    WriteLent: with(poll_write_lent_with),
+crate::declare_capabilities!(for [F, L] WriteLimited<F, L>, inner F {
+    Write: with(poll_write_with)
+        where [L: Clone + Min<usize, Output = usize> + SubAssign<<usize as Min<L>>::Output>, usize: Min<L>],
+    WriteLent: with(poll_write_lent_with)
+        where [L: Clone + Min<usize, Output = usize> + SubAssign<<usize as Min<L>>::Output>, usize: Min<L>],
     Flush: pass,
     Read: pass,
     ReadChunk: pass,

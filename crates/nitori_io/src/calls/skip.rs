@@ -1,6 +1,6 @@
 //! Skip operations and their operation-specific failures.
 use crate::{Infinite, Min, Skip as SkipHost, SkipExt as _};
-use core::ops::SubAssign;
+use core::{fmt, ops::SubAssign};
 use nitori_call::{ReceiverAccess, call};
 use snafu::{IntoError, Snafu};
 
@@ -26,16 +26,48 @@ where
         Clone + Min<Output = <F as SkipHost>::Count> + Min<usize, Output = usize> + SubAssign,
 {
     let mut remaining = length;
-    while Min::<usize>::min(remaining.clone(), 1) != 0 {
-        match io.skip(remaining.clone()).await {
-            Ok(Some(count)) => remaining -= count,
-            Ok(None) => return Err(skip_exact_error::IncompleteSnafu { remaining }.build()),
+    while let Some(left) = SkipRemainder::new(remaining) {
+        match io.skip(left.0.clone()).await {
+            Ok(Some(count)) => {
+                remaining = left.0;
+                remaining -= count;
+            }
+            Ok(None) => return Err(skip_exact_error::IncompleteSnafu { remaining: left }.build()),
             Err(source) => {
-                return Err(skip_exact_error::ReceiverSnafu { remaining }.into_error(source));
+                return Err(skip_exact_error::ReceiverSnafu { remaining: left }.into_error(source));
             }
         }
     }
     Ok(())
+}
+
+/// A positive count left to skip. Only a failed skip exposes this count.
+///
+/// ```compile_fail,E0423
+/// use nitori_io::calls::SkipRemainder;
+/// let _ = SkipRemainder(0u64);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SkipRemainder<C>(C);
+
+impl<C> SkipRemainder<C> {
+    fn new(count: C) -> Option<Self>
+    where
+        C: Clone + Min<usize, Output = usize>,
+    {
+        (Min::min(count.clone(), 1usize) != 0).then_some(Self(count))
+    }
+
+    /// Borrow the count in the source's own units.
+    pub const fn get(&self) -> &C {
+        &self.0
+    }
+}
+
+impl<C: fmt::Display> fmt::Display for SkipRemainder<C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
 }
 
 /// Failures that [`skip_exact`] can produce. Each carries the count that was
@@ -45,18 +77,21 @@ where
 pub enum SkipExactError<E, C> {
     /// The source reached EOF before the requested count was skipped.
     #[snafu(display("source ended with {remaining} bytes left to skip"))]
-    Incomplete { remaining: C },
+    Incomplete { remaining: SkipRemainder<C> },
     /// The host failed while skipping; `remaining` is the count still to be
     /// skipped when it did.
     #[snafu(display("skip failed with {remaining} bytes left"))]
-    Receiver { source: E, remaining: C },
+    Receiver {
+        source: E,
+        remaining: SkipRemainder<C>,
+    },
 }
 
 impl<E, C> SkipExactError<E, C> {
     /// The count that was still to be skipped when the operation failed.
     pub fn remaining(&self) -> &C {
         match self {
-            Self::Incomplete { remaining } | Self::Receiver { remaining, .. } => remaining,
+            Self::Incomplete { remaining } | Self::Receiver { remaining, .. } => remaining.get(),
         }
     }
 

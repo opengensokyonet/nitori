@@ -10,9 +10,15 @@ use nitori_call::{ReceiverAccess, call};
 use nitori_io::{
     Infinite,
     adapters::{ReadLimit, ReadSkip},
-    calls::SkipExactError,
+    calls::{SkipExactError, SkipRemainder},
     prelude::*,
 };
+
+#[test]
+fn the_remainder_preserves_the_counts_value_traits() {
+    fn value<T: Copy + core::fmt::Debug + Ord + core::hash::Hash>() {}
+    value::<SkipRemainder<u64>>();
+}
 
 #[test]
 fn skips_an_exact_count() {
@@ -28,7 +34,7 @@ fn skips_an_exact_count() {
 fn eof_reports_what_was_left_to_skip() {
     let mut input = &b"abc"[..];
     let error = input.sync_skip_exact_unpin(5).unwrap_err();
-    assert!(matches!(error, SkipExactError::Incomplete { remaining: 2 }));
+    assert!(matches!(error, SkipExactError::Incomplete { ref remaining } if *remaining.get() == 2));
     assert_eq!(*error.remaining(), 2);
     assert!(error.host_error().is_none());
     assert_eq!(error.to_string(), "source ended with 2 bytes left to skip");
@@ -45,8 +51,8 @@ fn a_host_failure_reports_what_was_left_and_the_host_error() {
         error,
         SkipExactError::Receiver {
             source: Broken,
-            remaining: 3
-        }
+            remaining
+        } if *remaining.get() == 3
     ));
 }
 

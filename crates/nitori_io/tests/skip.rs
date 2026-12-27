@@ -12,7 +12,6 @@ use nitori_call::{Call, CallPoll, Lend, Receiver, ReceiverAccess, call};
 use nitori_io::{
     Infinite, Min,
     adapters::{Chunked, Limited, ReadLimit},
-    calls::SkipExactError,
     prelude::*,
 };
 use std::{collections::VecDeque, io::Cursor};
@@ -110,10 +109,7 @@ fn a_zero_maximum_at_a_zero_budget_answers_none_without_polling_the_parent() {
 
 #[test]
 fn a_host_failure_displays_the_count_left() {
-    let error = SkipExactError::Receiver {
-        source: Broken,
-        remaining: 3usize,
-    };
+    let error = Failing.sync_skip_exact_unpin(3).unwrap_err();
     assert_eq!(error.to_string(), "skip failed with 3 bytes left");
 }
 
