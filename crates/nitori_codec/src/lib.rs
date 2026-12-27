@@ -21,6 +21,10 @@ pub mod prelude;
 pub mod staged;
 mod value;
 pub mod whole;
+pub use payload::{
+    BoundedPayload, DecodeToEndError, PayloadError, PayloadLimit, PayloadRemainder, PayloadSource,
+    ShortPayloadError,
+};
 pub use poisonable::{Poisonable, PoisonableError};
 pub use whole::{Poison, PoisonError, PoisonState, Whole};
 
@@ -67,12 +71,14 @@ impl<S> BorrowedIo for &mut S {
 /// A value that keeps the source, decoded in stages, reads what comes first
 /// and returns [`KeepsIo<Self>`](staged::KeepsIo) as [`Decoded`](Self::Decoded):
 /// the framework puts the source in once the value is decoded.
+/// For an enum with both IO-free and staged variants, implement
+/// [`staged::MaybeMapIo`] and return [`staged::MaybeKeepsIo<Self>`].
 pub trait DecodeOn<A: BorrowedIo>: Sized {
     /// Why decoding failed.
     type Error;
     /// What decoding on the borrowed access gives: the value, or for a value
     /// that keeps the source, the value waiting for it
-    /// ([`KeepsIo<Self>`](staged::KeepsIo)).
+    /// ([`staged::KeepsIo`] or [`staged::MaybeKeepsIo`]).
     type Decoded: AttachIo<A::Owner, Self> = Self;
     /// The future of [`decode_on`](Self::decode_on): it holds the borrowed
     /// access. It has no lifetime parameter of its own: the borrow's lifetime

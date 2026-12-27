@@ -88,17 +88,68 @@ impl<V: MapIo<With<Vacant>: core::fmt::Debug>> core::fmt::Debug for KeepsIo<V> {
     }
 }
 
+/// A value with either zero or one IO slot, depending on the variant.
+///
+/// Implement this for an enum whose variants differ in whether they keep
+/// the IO. Values implementing [`MapIo`] already have this capability.
+/// Only [`MapIo`] guarantees that [`take_io`] can extract an IO.
+pub trait MaybeMapIo: Sized {
+    /// The possible IO owner.
+    type Io;
+    /// The same variants with a different possible owner.
+    type With<U>: MaybeMapIo<Io = U>;
+    /// Call `f` once on a variant with IO, or leave an IO-free variant intact.
+    fn maybe_map_io<U>(self, f: impl FnOnce(Self::Io) -> U) -> Self::With<U>;
+}
+
+impl<V: MapIo> MaybeMapIo for V {
+    type Io = V::Io;
+    type With<U> = V::With<U>;
+    fn maybe_map_io<U>(self, f: impl FnOnce(Self::Io) -> U) -> Self::With<U> {
+        self.map_io(f)
+    }
+}
+
+impl<V: MaybeMapIo> MaybeMapIo for Option<V> {
+    type Io = V::Io;
+    type With<U> = Option<V::With<U>>;
+    fn maybe_map_io<U>(self, f: impl FnOnce(Self::Io) -> U) -> Self::With<U> {
+        self.map(|v| v.maybe_map_io(f))
+    }
+}
+
+/// A decoded value or encoded output waiting for IO only in some variants.
+pub struct MaybeKeepsIo<V: MaybeMapIo>(V::With<Vacant>);
+
+impl<V: MaybeMapIo> MaybeKeepsIo<V> {
+    /// Build the chosen variant, placing `vacant` in its IO field if present.
+    pub fn new(build: impl FnOnce(Vacant) -> V::With<Vacant>) -> Self {
+        Self(build(Vacant(())))
+    }
+}
+
+impl<V: MaybeMapIo<With<Vacant>: core::fmt::Debug>> core::fmt::Debug for MaybeKeepsIo<V> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("MaybeKeepsIo").field(&self.0).finish()
+    }
+}
+
+impl<V: MapIo> From<KeepsIo<V>> for MaybeKeepsIo<V> {
+    fn from(value: KeepsIo<V>) -> Self {
+        Self(value.0)
+    }
+}
+
 mod attach_sealed {
     pub trait Sealed<S, V> {}
 }
 
-/// What [`DecodeOn`] or [`EncodeOn`] gave, made into the value or output
-/// with the IO it was decoded from or encoded into: a value that keeps
-/// nothing drops the borrowed IO's owner, [`KeepsIo`] puts the IO in, and
-/// an `Option` of it does so when there is a value. Only this crate
-/// implements it.
+/// Complete a decoded value or encoded output with its IO owner.
+///
+/// Ordinary values discard the owner. [`KeepsIo`] always fills one slot.
+/// [`MaybeKeepsIo`] and optional staged values fill a slot only when present.
 pub trait AttachIo<S, V>: attach_sealed::Sealed<S, V> {
-    /// `V` named without the IO, for the framework to decode it.
+    /// The framework's decoding strategy, independent of the IO lifetime.
     #[doc(hidden)]
     type __Detached;
     /// Make the value with `io`.
@@ -114,45 +165,44 @@ impl<S, V> AttachIo<S, V> for V {
     }
 }
 
-impl<S, V> attach_sealed::Sealed<S, V> for KeepsIo<V>
-where
-    V: MapIo<Io = S>,
-    V::With<Vacant>: MapIo<With<S> = V>,
-{
-}
-/// A value that keeps the IO: the IO takes its vacant place.
-impl<S, V> AttachIo<S, V> for KeepsIo<V>
-where
-    V: MapIo<Io = S>,
-    V::With<Vacant>: MapIo<With<S> = V>,
-{
-    type __Detached = crate::entry::Kept<V::With<Vacant>>;
-    fn attach_io(self, io: S) -> V {
-        self.0.map_io(|_| io)
-    }
-}
+macro_rules! attach {
+    ($wrapper:ident, $mapping:ident, $map:ident) => {
+        impl<S, V: $mapping<Io = S>> attach_sealed::Sealed<S, V> for $wrapper<V> {}
+        impl<S, V> AttachIo<S, V> for $wrapper<V>
+        where
+            V: $mapping<Io = S>,
+            V::With<Vacant>: $mapping<With<S> = V>,
+        {
+            type __Detached = crate::entry::Kept<V::With<Vacant>>;
+            fn attach_io(self, io: S) -> V {
+                self.0.$map(|_| io)
+            }
+        }
 
-impl<S, V> attach_sealed::Sealed<S, Option<V>> for Option<KeepsIo<V>>
-where
-    V: MapIo<Io = S>,
-    V::With<Vacant>: MapIo<With<S> = V>,
-{
+        impl<S, V: $mapping<Io = S>> attach_sealed::Sealed<S, Option<V>> for Option<$wrapper<V>> {}
+        impl<S, V> AttachIo<S, Option<V>> for Option<$wrapper<V>>
+        where
+            V: $mapping<Io = S>,
+            V::With<Vacant>: $mapping<With<S> = V>,
+        {
+            type __Detached = crate::entry::Kept<Option<V::With<Vacant>>>;
+            fn attach_io(self, io: S) -> Option<V> {
+                self.map(|v| v.attach_io(io))
+            }
+        }
+
+        impl<V: $mapping> From<Option<$wrapper<V>>> for MaybeKeepsIo<Option<V>> {
+            fn from(value: Option<$wrapper<V>>) -> Self {
+                Self(value.map(|v| v.0))
+            }
+        }
+    };
 }
-/// A value that may be absent and keeps the IO when present: the IO takes
-/// its vacant place, or is dropped with `None`.
-impl<S, V> AttachIo<S, Option<V>> for Option<KeepsIo<V>>
-where
-    V: MapIo<Io = S>,
-    V::With<Vacant>: MapIo<With<S> = V>,
-{
-    type __Detached = crate::entry::KeptOption<V::With<Vacant>>;
-    fn attach_io(self, io: S) -> Option<V> {
-        self.map(|kept| kept.attach_io(io))
-    }
-}
+attach!(KeepsIo, MapIo, map_io);
+attach!(MaybeKeepsIo, MaybeMapIo, maybe_map_io);
 
 /// `V` with its source taken out.
-struct Detached<V: MapIo>(V::With<Vacant>);
+struct Detached<V: MaybeMapIo>(V::With<Vacant>);
 
 pin_project_lite::pin_project! {
     /// Map a future's successful output once and pass its error through.
@@ -189,11 +239,11 @@ impl<Fut: Future<Output = Result<T, E>>, T, U, E, M: FnOnce(T) -> U> Future for 
 impl<'x, 'a, F, V, E> DecodeOn<&'x mut ReceiverSlot<'a, F>> for Detached<V>
 where
     F: ReceiverFamily,
-    V: MapIo,
-    V::With<ReceiverSlot<'a, F>>:
-        DecodeOn<&'x mut ReceiverSlot<'a, F>, Error = E> + MapIo<With<Vacant> = V::With<Vacant>>,
+    V: MaybeMapIo,
+    V::With<ReceiverSlot<'a, F>>: DecodeOn<&'x mut ReceiverSlot<'a, F>, Error = E>
+        + MaybeMapIo<With<Vacant> = V::With<Vacant>>,
     <V::With<ReceiverSlot<'a, F>> as DecodeOn<&'x mut ReceiverSlot<'a, F>>>::Decoded:
-        Into<KeepsIo<V::With<ReceiverSlot<'a, F>>>>,
+        Into<MaybeKeepsIo<V::With<ReceiverSlot<'a, F>>>>,
 {
     type Error = E;
     type DecodingOn = impl Future<Output = Result<Self, E>>;
@@ -203,7 +253,7 @@ where
             |decoded: <V::With<ReceiverSlot<'a, F>> as DecodeOn<
                 &'x mut ReceiverSlot<'a, F>,
             >>::Decoded| {
-                let KeepsIo(value) = decoded.into();
+                let MaybeKeepsIo(value) = decoded.into();
                 Detached::<V>(value)
             },
         )
@@ -218,19 +268,19 @@ type Slot<'a, R> = ReceiverSlot<'a, <R as Receiver>::Family>;
 impl<R, V, E> DecodeFrom<R, OnReceiver> for V
 where
     R: Receiver + Unpin,
-    V: MapIo<Io = R>,
-    V::With<Vacant>: MapIo<With<R> = V>,
+    V: MaybeMapIo<Io = R>,
+    V::With<Vacant>: MaybeMapIo<With<R> = V>,
     for<'a, 'x> V::With<Slot<'a, R>>:
-        DecodeOn<&'x mut Slot<'a, R>, Error = E> + MapIo<With<Vacant> = V::With<Vacant>>,
+        DecodeOn<&'x mut Slot<'a, R>, Error = E> + MaybeMapIo<With<Vacant> = V::With<Vacant>>,
     for<'a, 'x> <V::With<Slot<'a, R>> as DecodeOn<&'x mut Slot<'a, R>>>::Decoded:
-        Into<KeepsIo<V::With<Slot<'a, R>>>>,
+        Into<MaybeKeepsIo<V::With<Slot<'a, R>>>>,
 {
     type Error = E;
     type Decoding = impl Future<Output = Result<V, E>>;
     fn decode_from(mut receiver: R) -> Self::Decoding {
         async move {
             let Detached(value) = receiver.decode_unpin::<Detached<V>>().await?;
-            Ok(value.map_io(|_| receiver))
+            Ok(value.maybe_map_io(|_| receiver))
         }
     }
     fn __framework(_: Framework) {}

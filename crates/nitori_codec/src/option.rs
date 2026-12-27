@@ -9,7 +9,9 @@ use snafu::{ResultExt as _, Snafu};
 ///
 /// The source answers whether it has ended without giving up a byte
 /// ([`AtEnd`]). A `T` that keeps the source keeps it in `Some`; at the end,
-/// a source given by value is dropped with the `None`.
+/// a source given by value is dropped with the `None`. With
+/// [`MaybeKeepsIo`](crate::staged::MaybeKeepsIo), the inner variant
+/// determines whether `Some` retains that source.
 impl<'x, S, T> DecodeOn<&'x mut S> for Option<T>
 where
     S: ReceiverAccess<Family: AtEnd>,

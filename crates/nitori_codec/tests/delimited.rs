@@ -23,7 +23,7 @@ fn run_ready<T>(future: impl Future<Output = T>) -> T {
 
 #[test]
 fn decode_stops_at_the_declared_boundary() {
-    let mut payload = Payload::new(Bytes::from_static(b"abcd!"), 4);
+    let mut payload = BoundedPayload::new(Bytes::from_static(b"abcd!"), 4u16);
     assert_eq!(run_ready(payload.decode::<[u8; 1], _>()).unwrap(), *b"a");
     let mut payload = payload.into_source().unwrap_err();
     let error = run_ready(payload.decode_to_end::<[u8; 1], _>()).unwrap_err();
@@ -45,9 +45,9 @@ fn decode_stops_at_the_declared_boundary() {
 
 // The bound used by a whole-value DecodeOn implementation, with the
 // caller's lifetime on the access and a local borrow of the limit.
-async fn whole<S: ReceiverAccess, V, E>(io: S, length: u64) -> Result<V, DecodeToEndError<E>>
+async fn whole<S: ReceiverAccess, V, E>(io: S, length: usize) -> Result<V, DecodeToEndError<E>>
 where
-    Whole<V>: for<'a> DecodeFrom<Payload<S, &'a mut PayloadLimit>, Error = E>,
+    Whole<V>: for<'a> DecodeFrom<BoundedPayload<S, usize, &'a mut PayloadLimit>, Error = E>,
 {
     DecodeToEnd::<V>::new(&mut PayloadLimit::new(length))
         .run_on(io)
@@ -66,7 +66,7 @@ fn a_borrowed_access_keeps_the_suffix() {
 
 #[test]
 fn truncation_is_sticky_and_distinct_from_an_empty_request() {
-    let mut payload = Payload::new(Bytes::from_static(b"a"), u64::MAX);
+    let mut payload = BoundedPayload::new(Bytes::from_static(b"a"), u64::MAX);
     assert!(
         payload
             .sync_read_unpin(&mut &mut [0u8; 0][..])
@@ -90,22 +90,22 @@ fn truncation_is_sticky_and_distinct_from_an_empty_request() {
         Err(PayloadError::Failed)
     ));
 
-    let mut empty = Payload::new(Bytes::new(), 2);
+    let mut empty = BoundedPayload::new(Bytes::new(), 2usize);
     assert!(
         matches!(empty.sync_read_chunk_unpin(NonZeroUsize::MIN), Err(PayloadError::Truncated { missing }) if missing.get() == 2)
     );
     assert!(
-        matches!(run_ready(Payload::new(&b"a"[..], 3).finish()), Err(PayloadError::Truncated { missing }) if missing.get() == 2)
+        matches!(run_ready(BoundedPayload::new(&b"a"[..], 3u16).finish()), Err(PayloadError::Truncated { missing }) if missing.get() == 2)
     );
     assert_eq!(
-        run_ready(Payload::new(&b"x"[..], 0).finish()).unwrap(),
+        run_ready(BoundedPayload::new(&b"x"[..], 0usize).finish()).unwrap(),
         b"x"
     );
 }
 
 #[test]
 fn interrupted_values_refuse_reads_and_queries_but_finish_resynchronizes() {
-    let mut payload = Payload::new(Bytes::from_static(b"abc!"), 3);
+    let mut payload = BoundedPayload::new(Bytes::from_static(b"abc!"), 3usize);
     {
         let mut decoding = pin!(payload.decode::<FirstThenWait, _>());
         assert!(
@@ -228,7 +228,7 @@ fn finish_skips_wide_counts_and_keeps_the_next_byte() {
         skips: 0,
         pause: false,
     };
-    let mut source = run_ready(Payload::new(source, u64::MAX - 1).finish()).unwrap();
+    let mut source = run_ready(BoundedPayload::new(source, u64::MAX - 1).finish()).unwrap();
     assert_eq!(source.remaining, 1);
     assert_eq!(source.skips, 2);
     assert_eq!(
@@ -244,7 +244,7 @@ async fn write<S: ReceiverAccess, V, O, E>(
     io: S,
     length: u64,
     value: V,
-) -> Result<O, EncodePayloadError<E>>
+) -> Result<O, EncodePayloadError<E, u64>>
 where
     V: for<'a> EncodeInto<WriteLimit<S, u64, &'a mut u64>, Output = O, Error = E>,
 {
@@ -298,7 +298,7 @@ fn cancelled_finish_resumes_with_a_borrowed_limit() {
     };
     let mut limit = PayloadLimit::new(u64::MAX - 1);
     {
-        let mut finish = pin!(Payload::borrowing(&mut io, &mut limit).finish());
+        let mut finish = pin!(BoundedPayload::borrowing(&mut io, &mut limit).finish());
         assert!(
             finish
                 .as_mut()
@@ -307,7 +307,7 @@ fn cancelled_finish_resumes_with_a_borrowed_limit() {
         );
     }
     assert_eq!(limit.remaining(), u64::MAX - 1 - (1 << 63));
-    run_ready(Payload::borrowing(&mut io, &mut limit).finish()).unwrap();
+    run_ready(BoundedPayload::borrowing(&mut io, &mut limit).finish()).unwrap();
     assert_eq!((io.skips, io.remaining, limit.remaining()), (2, 1, 0));
 }
 
@@ -318,7 +318,7 @@ mod envelope {
 
     struct Envelope<P>(P);
 
-    struct Body<S>(Payload<S>);
+    struct Body<S>(BoundedPayload<S>);
     impl<S> MapIo for Body<S> {
         type Io = S;
         type With<U> = Body<U>;
@@ -340,7 +340,11 @@ mod envelope {
         type Decoded = KeepsIo<Self>;
         type DecodingOn = impl Future<Output = Result<Self::Decoded, Self::Error>>;
         fn decode_on(_: &'x mut S) -> Self::DecodingOn {
-            async { Ok(KeepsIo::new(|io| Envelope(Body(Payload::new(io, 3))))) }
+            async {
+                Ok(KeepsIo::new(|io| {
+                    Envelope(Body(BoundedPayload::new(io, 3usize)))
+                }))
+            }
         }
     }
 
@@ -373,8 +377,8 @@ mod envelope {
 #[test]
 fn nested_source_failure_keeps_the_cause_and_the_failed_region() {
     use core::error::Error as _;
-    let source = Poisonable::new(Payload::new(Bytes::new(), 2));
-    let mut region = Payload::new(source, 1);
+    let source = Poisonable::new(BoundedPayload::new(Bytes::new(), 2usize));
+    let mut region = BoundedPayload::new(source, 1usize);
     let error = region.sync_skip_unpin(Infinite).unwrap_err();
     assert_eq!(error.to_string(), "could not read payload");
     assert_eq!(
@@ -471,7 +475,7 @@ fn cancelling_a_whole_read_only_poisons_after_the_first_byte() {
 fn decode_to_end_preserves_the_value_error_and_its_truncation_cause() {
     use core::error::Error as _;
     use nitori_io::calls::ReadArrayError;
-    let mut payload = Payload::new(Bytes::from_static(b"a"), 3);
+    let mut payload = BoundedPayload::new(Bytes::from_static(b"a"), 3usize);
     let error = run_ready(payload.decode_to_end::<[u8; 2], _>()).unwrap_err();
     assert!(matches!(error, DecodeToEndError::Value { .. }));
     assert_eq!(error.to_string(), "could not read the value of the payload");
@@ -547,23 +551,56 @@ impl Skip for Overreporting {
 #[test]
 #[should_panic = "read exceeded the requested capacity"]
 fn a_read_cannot_exceed_the_payload() {
-    let _ = Payload::new(Overreporting, 1).sync_read_unpin(&mut Vec::new());
+    let _ = BoundedPayload::new(Overreporting, 1usize).sync_read_unpin(&mut Vec::new());
 }
 
 #[test]
 #[should_panic = "invalid read chunk length"]
 fn a_chunk_cannot_exceed_the_callers_maximum() {
-    let _ = Payload::new(Overreporting, 3).sync_read_chunk_unpin(NonZeroUsize::MIN);
+    let _ = BoundedPayload::new(Overreporting, 3usize).sync_read_chunk_unpin(NonZeroUsize::MIN);
 }
 
 #[test]
 #[should_panic = "skip exceeded the requested maximum"]
 fn a_wide_skip_cannot_wrap_or_saturate_at_the_payload_boundary() {
-    let _ = Payload::new(Overreporting, u64::MAX).sync_skip_unpin(Infinite);
+    let _ = BoundedPayload::new(Overreporting, u64::MAX).sync_skip_unpin(Infinite);
 }
 
 #[test]
 #[should_panic = "skip exceeded the requested maximum"]
 fn a_skip_cannot_exceed_a_tighter_caller_maximum() {
-    let _ = Payload::new(Overreporting, u64::MAX).sync_skip_unpin(1u8);
+    let _ = BoundedPayload::new(Overreporting, u64::MAX).sync_skip_unpin(1u8);
+}
+
+#[test]
+fn short_narrow_payload_and_wide_remainder() {
+    let mut sink = DirectAccess(Vec::new());
+    let error = run_ready(encode_payload(&mut sink, 4u16, *b"ab")).unwrap_err();
+    let EncodePayloadError::ShortPayload { source } = error else {
+        panic!()
+    };
+    assert_eq!((source.length(), source.missing().get()), (4u16, 2u16));
+    let mut payload = BoundedPayload::new(&b"a"[..], u128::MAX);
+    let error = run_ready(payload.decode_to_end::<[u8; 1], _>()).unwrap_err();
+    assert!(matches!(error, DecodeToEndError::Unread { left } if left.get() == u128::MAX - 1));
+    assert!(
+        matches!(run_ready(payload.finish()), Err(PayloadError::Truncated { missing }) if missing.get() == u128::MAX - 1)
+    );
+}
+
+#[test]
+fn an_interrupted_last_byte_needs_explicit_finish() {
+    let mut region = BoundedPayload::new(&b"a!"[..], 1u16);
+    {
+        let mut value = pin!(region.decode::<FirstThenWait, _>());
+        assert!(
+            value
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+    }
+    assert_eq!(region.remaining(), 0);
+    let region = region.into_source().unwrap_err();
+    assert_eq!(run_ready(region.finish()).unwrap(), b"!");
 }

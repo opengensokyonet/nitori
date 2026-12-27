@@ -1,0 +1,18 @@
+[package]
+name = "nitori_tlv"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0 OR MIT"
+description = "Protocol-independent type-length-value envelopes"
+
+[dependencies]
+nitori_call.workspace = true
+nitori_io.workspace = true
+nitori_codec.workspace = true
+nitori_hetero.workspace = true
+snafu.workspace = true
+
+[dev-dependencies]
+# Send receiver slots check the polling thread in the host-side call tests.
+nitori_call = { workspace = true, features = ["std"] }

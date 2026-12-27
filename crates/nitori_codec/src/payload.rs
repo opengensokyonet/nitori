@@ -1,6 +1,6 @@
 //! Length-delimited payloads and sources encoded as values.
 //!
-//! Use [`Payload`] to read exactly the declared region and [`encode_payload`]
+//! Use [`BoundedPayload`] to read exactly the declared region and [`encode_payload`]
 //! to check a value against its declared length while writing it.
 //!
 //! # Copying from a source
@@ -39,8 +39,8 @@
 mod read;
 mod write;
 pub use read::{
-    DecodePayloadValue, DecodeToEnd, DecodeToEndError, Finish, Payload, PayloadAccess,
-    PayloadError, PayloadLimit, PayloadSource, PayloadView,
+    BoundedPayload, DecodePayloadValue, DecodeToEnd, DecodeToEndError, Finish, PayloadAccess,
+    PayloadError, PayloadLimit, PayloadMode, PayloadRemainder, PayloadSource, PayloadView, Staged,
 };
 pub use write::{EncodePayloadError, ShortPayloadError, encode_payload};
 

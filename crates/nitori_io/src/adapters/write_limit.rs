@@ -1,12 +1,11 @@
 //! A shared byte budget for ordinary and lent writes.
-use crate::{LentOutcome, Min, WriteSegment};
+use crate::{ByteLength, LentOutcome, WriteSegment};
 use bytes::{Buf, buf::Take};
 use core::{
     borrow::BorrowMut,
     fmt,
     marker::PhantomData,
     num::NonZeroUsize,
-    ops::SubAssign,
     pin::Pin,
     task::{Context, Poll, ready},
 };
@@ -110,8 +109,7 @@ impl<IO, L, B: fmt::Debug> fmt::Debug for WriteLimit<IO, L, B> {
 
 impl<IO, L, B: BorrowMut<L>> WriteLimit<IO, L, B>
 where
-    L: Clone + Min<usize, Output = usize> + SubAssign<<usize as Min<L>>::Output>,
-    usize: Min<L>,
+    L: ByteLength,
 {
     /// At the boundary it accepts nothing itself, without polling the io;
     /// within the budget the io is offered at most what is left.
@@ -124,7 +122,7 @@ where
     ) -> WritePoll<R, E> {
         let this = self.project();
         let budget = this.budget.borrow_mut();
-        let remaining = Min::min(budget.clone(), usize::MAX);
+        let remaining = budget.limit(usize::MAX);
         if remaining == 0 {
             return Poll::Ready(Ok(None));
         }
@@ -144,7 +142,7 @@ where
                 Some(count),
                 "write count did not match consumed input"
             );
-            *budget -= Min::min(count, budget.clone());
+            budget.deduct(count);
         }
         Poll::Ready(Ok(segment))
     }
@@ -157,14 +155,14 @@ where
     ) -> LendPoll<R, T, A, E> {
         let this = self.project();
         let budget = this.budget.borrow_mut();
-        let Some(allowed) = NonZeroUsize::new(Min::min(budget.clone(), wanted.get())) else {
+        let Some(allowed) = NonZeroUsize::new(budget.limit(wanted.get())) else {
             return Poll::Ready(Ok(None));
         };
         let result = ready!(lend(this.io, cx, allowed))?;
         if let Some(LentOutcome::Kept(segment)) = &result {
             let count = segment.count.get();
             assert!(count <= allowed.get(), "write exceeded the granted count");
-            *budget -= Min::min(count, budget.clone());
+            budget.deduct(count);
         }
         Poll::Ready(Ok(result))
     }
@@ -223,9 +221,9 @@ impl<A: ReceiverAccess, L, B: BorrowMut<L>> ProvideAccess for WriteLimit<A, L, B
 
 crate::declare_capabilities!(for [F, L] WriteLimited<F, L>, inner F {
     Write: with(poll_write_with)
-        where [L: Clone + Min<usize, Output = usize> + SubAssign<<usize as Min<L>>::Output>, usize: Min<L>],
+        where [L: ByteLength],
     WriteLent: with(poll_write_lent_with)
-        where [L: Clone + Min<usize, Output = usize> + SubAssign<<usize as Min<L>>::Output>, usize: Min<L>],
+        where [L: ByteLength],
     Flush: pass,
     Read: pass,
     ReadChunk: pass,

@@ -4,9 +4,9 @@
 #![feature(impl_trait_in_assoc_type)]
 use nitori_call::{OnAccess, ReceiverAccess, call};
 use nitori_codec::{
-    DecodeFrom, DecodeOn, EncodeInto, EncodeOn,
+    BoundedPayload, DecodeFrom, DecodeOn, EncodeInto, EncodeOn,
     prelude::*,
-    staged::{KeepsIo, MapIo},
+    staged::{KeepsIo, MapIo, MaybeKeepsIo, MaybeMapIo},
 };
 use nitori_io::{
     AtEnd, Read, Write,
@@ -58,7 +58,14 @@ where
 
 /// Checks that `future` is `Send`, then runs it.
 fn send<T: Future + Send>(future: T) -> T::Output {
-    nitori_call::__private::run_sync(future)
+    use core::{
+        pin::pin,
+        task::{Context, Poll, Waker},
+    };
+    let Poll::Ready(value) = pin!(future).poll(&mut Context::from_waker(Waker::noop())) else {
+        panic!("memory operation waited")
+    };
+    value
 }
 
 #[call]
@@ -140,4 +147,89 @@ fn encoding_by_method_is_send() {
     let mut io = Vec::new();
     send(io.tag_by_method_unpin());
     assert_eq!(io, b"xy");
+}
+
+enum Event<D> {
+    Headers(u8),
+    Data(D),
+    End,
+}
+
+impl<D: MapIo> MaybeMapIo for Event<D> {
+    type Io = D::Io;
+    type With<U> = Event<D::With<U>>;
+    fn maybe_map_io<U>(self, f: impl FnOnce(D::Io) -> U) -> Self::With<U> {
+        match self {
+            Self::Headers(n) => Event::Headers(n),
+            Self::Data(data) => Event::Data(data.map_io(f)),
+            Self::End => Event::End,
+        }
+    }
+}
+
+impl<'x, S: ReceiverAccess<Family: Read<Metadata = ()>>> DecodeOn<&'x mut S>
+    for Event<BoundedPayload<S>>
+{
+    type Error = ReadArrayError<<S::Family as Read>::Error>;
+    type Decoded = MaybeKeepsIo<Self>;
+    type DecodingOn = impl Future<Output = Result<Self::Decoded, Self::Error>>;
+    fn decode_on(io: &'x mut S) -> Self::DecodingOn {
+        async move {
+            let [tag] = io.decode::<[u8; 1]>().await?;
+            Ok(MaybeKeepsIo::new(|io| match tag {
+                0 => Event::End,
+                1 => Event::Data(BoundedPayload::new(io, 1)),
+                n => Event::Headers(n),
+            }))
+        }
+    }
+}
+
+#[call]
+async fn optional_event<A>(io: &mut A) -> Option<u8>
+where
+    A: ReceiverAccess<Family: Read<Metadata = (), Error = !> + AtEnd<RemainderError = !>>,
+{
+    let event = Option::<Event<BoundedPayload<&mut A>>>::decode_from(&mut *io)
+        .await
+        .unwrap()?;
+    match event {
+        Event::End => Some(0),
+        Event::Headers(n) => Some(n),
+        Event::Data(mut body) => {
+            let [byte] = body.decode_to_end::<[u8; 1], _>().await.unwrap();
+            Some(byte)
+        }
+    }
+}
+
+#[test]
+fn optional_mixed_variants_are_send_on_borrowed_access() {
+    let mut bytes = &[7, 1, 42, 0][..];
+    for expected in [Some(7), Some(42), Some(0), None] {
+        assert_eq!(send(bytes.optional_event_unpin()), expected);
+    }
+}
+
+#[test]
+fn only_data_keeps_the_owned_source() {
+    use nitori_call::DirectAccess;
+    type Frame<S> = Event<BoundedPayload<S>>;
+    let decode = |bytes| send(Option::<Frame<_>>::decode_from(DirectAccess(bytes))).unwrap();
+    assert!(decode(&[][..]).is_none());
+    assert!(matches!(decode(&[7][..]), Some(Event::Headers(7))));
+    assert!(matches!(decode(&[0][..]), Some(Event::End)));
+    let Some(Event::Data(data)) = decode(&[1, 2, 3][..]) else {
+        panic!()
+    };
+    assert_eq!(send(data.finish()).unwrap().0, &[3]);
+    let Some(Event::Data(data)) = send(Option::<Frame<_>>::decode_from(&[1, 2, 3][..])).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(send(data.finish()).unwrap(), &[3]);
+    assert!(matches!(
+        send(Frame::<_>::decode_from(DirectAccess(&[7][..]))).unwrap(),
+        Event::Headers(7)
+    ));
 }

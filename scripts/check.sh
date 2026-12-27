@@ -8,7 +8,7 @@
 #   clippy          workspace, all targets, default features and --all-features, -D warnings
 #   no_std          for each package whose src/lib.rs declares no_std (scripts/no_std_packages.py):
 #                   clippy on x86_64-unknown-none --no-default-features; plus nitori_call with
-#                   --features bytes
+#                   --features bytes and a full no_std build of nitori_tlv
 #   test            workspace --all-targets and --doc, default and --all-features;
 #                   nitori_io with --features tokio and with --features futures
 #   boundaries      examples/data-frame-codec/scripts/check_boundaries.py
@@ -55,6 +55,7 @@ run "git sources" git_sources
 run "fmt" cargo fmt --all --check
 run "clippy" cargo clippy --locked --workspace --all-targets -- -D warnings
 run "clippy --all-features" cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+run "no_std build: nitori_tlv" cargo build --locked -p nitori_tlv --target x86_64-unknown-none --no-default-features
 for package in $no_std_packages; do
   run "no_std: $package" cargo clippy --locked -p "$package" --target x86_64-unknown-none --no-default-features -- -D warnings
 done

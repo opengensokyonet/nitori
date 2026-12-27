@@ -1,7 +1,7 @@
 //! The entry points the framework gives for each value.
 use crate::{
     DecodeFrom, DecodeOn, EncodeInto, EncodeOn,
-    staged::{AttachIo, KeepsIo, MapIo, Vacant},
+    staged::{AttachIo, MaybeKeepsIo, MaybeMapIo, Vacant},
 };
 use core::{future::Future, marker::PhantomData};
 use nitori_call::ReceiverAccess;
@@ -64,45 +64,24 @@ where
     }
 }
 
-/// A value that keeps the source, as `D` with the source's place vacant.
+/// A staged value with its possible IO slot vacant. For an optional
+/// value the outer `Option` is part of `D`, independent of the source.
 pub struct Kept<D>(PhantomData<fn() -> D>);
 
 impl<S, D, E> DecodeDetached<S> for Kept<D>
 where
     S: ReceiverAccess,
-    D: MapIo<Io = Vacant>,
-    for<'x> D::With<S>: DecodeOn<&'x mut S, Decoded = KeepsIo<D::With<S>>, Error = E>,
-    D::With<S>: MapIo<Io = S, With<Vacant> = D>,
+    D: MaybeMapIo<Io = Vacant>,
+    for<'x> D::With<S>: DecodeOn<&'x mut S, Decoded: Into<MaybeKeepsIo<D::With<S>>>, Error = E>,
+    D::With<S>: MaybeMapIo<Io = S, With<Vacant> = D>,
 {
     type Value = D::With<S>;
     type Error = E;
     type Decoding = impl Future<Output = Result<D::With<S>, E>>;
     fn decode_detached(mut source: S) -> Self::Decoding {
         async move {
-            let decoded = D::With::<S>::decode_on(&mut source).await?;
-            Ok(decoded.attach_io(source))
-        }
-    }
-}
-
-/// A value that may be absent and keeps the source when present, as `D`
-/// with the source's place vacant.
-pub struct KeptOption<D>(PhantomData<fn() -> D>);
-
-impl<S, D, E> DecodeDetached<S> for KeptOption<D>
-where
-    S: ReceiverAccess,
-    D: MapIo<Io = Vacant>,
-    D::With<S>: MapIo<Io = S, With<Vacant> = D>,
-    for<'x> Option<D::With<S>>:
-        DecodeOn<&'x mut S, Decoded = Option<KeepsIo<D::With<S>>>, Error = E>,
-{
-    type Value = Option<D::With<S>>;
-    type Error = E;
-    type Decoding = impl Future<Output = Result<Option<D::With<S>>, E>>;
-    fn decode_detached(mut source: S) -> Self::Decoding {
-        async move {
-            let decoded = <Option<D::With<S>>>::decode_on(&mut source).await?;
+            let decoded: MaybeKeepsIo<D::With<S>> =
+                D::With::<S>::decode_on(&mut source).await?.into();
             Ok(decoded.attach_io(source))
         }
     }

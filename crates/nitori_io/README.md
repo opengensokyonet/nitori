@@ -297,7 +297,8 @@ read budget writes, a write budget reads, a metadata merger writes and an
 options mapping reads, as the wrapped IO does. Both budgets count bytes only:
 items pass through them uncounted, at a spent budget too.
 
-`ReadLimit<IO, L = usize, B = L>` uses a logical quota of type `L`. All
+`ReadLimit<IO, L = usize, B = L>` and `WriteLimit<IO, L = usize, B = L>`
+use a logical byte budget of type `L: ByteLength`. All
 unsigned integer widths, `Infinite`, and custom quotas are supported. A
 single transfer is bounded by `usize`. An early EOF can leave unused quota.
 Exact length reports the minimum of the remaining quota and the inner
@@ -307,12 +308,10 @@ lending at most what remains.
 `Min<Rhs>` takes both operands by value and has an associated `Output`.
 For the built-in lengths, a finite right operand selects the result type and
 `Infinite` on the right preserves the left type. A source's length alone
-needs no arithmetic bounds. The adapter clones its live quota for querying
-and constraining a request. A custom quota `L` implements
-`Min<usize, Output = usize>` to bound one read. When the host succeeds,
-the adapter deducts the actual count with standard `SubAssign`. It expresses
-that count in the subtraction operand type using `Min::min(count, quota)`:
-the count already fits the quota. Querying a limited source additionally
+needs no arithmetic bounds. A custom `ByteLength` limits one request with
+`limit(maximum)` and deducts the accepted byte count with `deduct(count)`.
+Both counts are `usize`. The budget retains its full width across calls.
+Querying a limited source additionally
 requires `F::Length: Min<L>`. Querying the original source needs none of
 these quota bounds.
 
@@ -893,7 +892,10 @@ with `FixedOptions` to write the whole copy with one (see [Write options](#write
 Each returns a `CopyTotal { count, metadata, report }` with the count as a
 `u64` and the segments' metadata and reports merged with `Combine`. Their
 errors carry the bytes copied before the failure; a sink that accepts nothing
-is a `WriteZeroError<u64>`. To copy exactly `n` bytes, wrap the source with
+is a `WriteZeroError<u64>`. A single copy must transfer at most `u64::MAX`
+bytes. For a larger transfer, use successive `ReadLimit` regions. If the
+sink accepts more than this limit, the checked total panics and accepted
+bytes remain in the sink. To copy exactly `n` bytes, wrap the source with
 `ReadLimit::new(source, n)` and compare the count with `n`. Dropping
 `copy_chunks` or `copy_buffered` while it writes loses the bytes it has taken
 from the source and the sink has not accepted, and so does a write failure or

@@ -90,10 +90,12 @@ impl ByteQuota {
 
     /// Counts one input the holder dropped because of this quota.
     pub fn count_refused(&self) {
-        self.refused.fetch_add(1, Ordering::Relaxed);
+        let _ = self
+            .refused
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1));
     }
 
-    /// How many inputs were counted with [`count_refused`](Self::count_refused).
+    /// How many inputs were counted with [`count_refused`](Self::count_refused), capped at `u64::MAX`.
     #[must_use]
     pub fn refused(&self) -> u64 {
         self.refused.load(Ordering::Relaxed)
@@ -154,6 +156,20 @@ mod tests {
         drop(charge);
         assert_eq!(quota.used(), 0);
         assert!(quota.charge(8).is_some());
+    }
+
+    #[test]
+    fn refusal_count_saturates_independently_of_reservations() {
+        let quota = ByteQuota::new(1);
+        quota
+            .refused
+            .store(u64::MAX - 1, core::sync::atomic::Ordering::Relaxed);
+        quota.count_refused();
+        assert_eq!(quota.refused(), u64::MAX);
+        quota.count_refused();
+        assert_eq!(quota.refused(), u64::MAX);
+        assert!(quota.try_reserve(1));
+        assert_eq!(quota.used(), 1);
     }
 
     #[test]

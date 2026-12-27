@@ -4,6 +4,28 @@
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Infinite;
 
+/// A logical byte budget, possibly wider than one memory operation.
+///
+/// `limit(n)` returns the smaller of this budget and `n`. Deducting
+/// more than a finite budget leaves zero. An infinite budget never changes.
+pub trait ByteLength: Clone {
+    /// Bound a single operation without narrowing the stored budget.
+    fn limit(&self, maximum: usize) -> usize;
+    /// Spend the bytes accepted in a single operation.
+    fn deduct(&mut self, count: usize);
+    /// Whether there is nothing left.
+    fn is_zero(&self) -> bool {
+        self.limit(1) == 0
+    }
+}
+
+impl ByteLength for Infinite {
+    fn limit(&self, maximum: usize) -> usize {
+        maximum
+    }
+    fn deduct(&mut self, _: usize) {}
+}
+
 /// The mathematical minimum of two lengths, taking both operands by value.
 /// For the built-in unsigned types a finite right operand determines the
 /// result type. An infinite right operand preserves the left operand's type.
@@ -28,6 +50,10 @@ macro_rules! finite_min {
 }
 macro_rules! lengths {
     ($($integer:ty),+) => {$(
+        impl ByteLength for $integer {
+            fn limit(&self, maximum: usize) -> usize { Min::min(*self, maximum) }
+            fn deduct(&mut self, count: usize) { *self -= Min::min(count, *self); }
+        }
         finite_min!($integer; u8, u16, u32, u64, u128, usize);
         impl Min<Infinite> for $integer {
             type Output = Self;
@@ -64,4 +90,24 @@ pub trait KnownLen {
     type Length;
     /// Return the encoded byte count without consuming the value.
     fn known_len(&self) -> Self::Length;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ByteLength, Infinite};
+
+    #[test]
+    fn budgets_keep_their_width() {
+        let mut wide = usize::MAX as u128 + 1;
+        assert_eq!(wide.limit(usize::MAX), usize::MAX);
+        wide.deduct(usize::MAX);
+        assert_eq!(wide, 1);
+        let mut small = u8::MAX;
+        assert_eq!(small.limit(512), 255);
+        small.deduct(512);
+        assert!(small.is_zero());
+        let mut unlimited = Infinite;
+        unlimited.deduct(usize::MAX);
+        assert_eq!(unlimited.limit(42), 42);
+    }
 }

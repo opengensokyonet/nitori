@@ -7,6 +7,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod error;
+pub use error::{ErrorSum, PartsError};
 pub mod list;
 pub mod position;
 pub mod sum;

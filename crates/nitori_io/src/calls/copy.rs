@@ -43,12 +43,13 @@ pub struct CopyTotal<M, R> {
 
 /// Add a segment's count to a copied total.
 fn add(completed: u64, count: NonZeroUsize) -> u64 {
-    // invariant: a usize fits in a u64 on every supported target, and a
-    // u64 count of copied bytes does not overflow.
-    u64::try_from(count.get())
+    let Some(total) = u64::try_from(count.get())
         .ok()
-        .and_then(|count| completed.checked_add(count))
-        .expect("copied byte count overflow")
+        .and_then(|n| completed.checked_add(n))
+    else {
+        panic!("a single copy cannot exceed u64::MAX bytes");
+    };
+    total
 }
 
 /// Write all of `input` to `sink` with the write options `options`,
@@ -97,6 +98,14 @@ enum WriteStepError<E> {
 ///
 /// Dropping the operation while it writes a chunk loses the part of the
 /// chunk the sink has not accepted: it is taken from the source already.
+///
+/// A single copy must transfer at most `u64::MAX` bytes. For larger sources,
+/// split the transfer with [`ReadLimit`](crate::adapters::ReadLimit).
+///
+/// # Panics
+///
+/// Panics if the sink accepts more than `u64::MAX` bytes in total.
+/// Already accepted bytes remain in the sink.
 #[call(sync)]
 pub async fn copy_chunks<R, W>(
     source: &mut impl ReceiverAccess<Family = R>,
@@ -202,6 +211,14 @@ enum LentStep<M, Rp, Re, We> {
 /// [`CopyIntoLentError::AtEnd`].
 /// The sink counts what it keeps, so a source that reports bytes it did not
 /// put into the lent buffer is zero progress.
+///
+/// A single copy must transfer at most `u64::MAX` bytes. For larger sources,
+/// split the transfer with [`ReadLimit`](crate::adapters::ReadLimit).
+///
+/// # Panics
+///
+/// Panics if the sink accepts more than `u64::MAX` bytes in total.
+/// Already accepted bytes remain in the sink.
 #[call(sync)]
 pub async fn copy_into_lent<R, W>(
     source: &mut impl ReceiverAccess<Family = R>,
@@ -350,6 +367,15 @@ impl<R, W, E> CopyIntoLentError<R, W, E> {
 ///
 /// Dropping the operation while it writes loses the bytes read into the
 /// buffer that the sink has not accepted.
+///
+/// A single copy must transfer at most `u64::MAX` bytes. For larger sources,
+/// split the transfer with [`ReadLimit`](crate::adapters::ReadLimit).
+///
+/// # Panics
+///
+/// Panics if the sink accepts more than `u64::MAX` bytes in total.
+/// Already accepted bytes remain in the sink. Also panics if a source
+/// reports more bytes than the supplied buffer can hold.
 #[call(sync)]
 pub async fn copy_buffered<R, W>(
     source: &mut impl ReceiverAccess<Family = R>,
@@ -362,7 +388,8 @@ where
     W: WriteHost<R::Metadata>,
     <W as WriteHost<R::Metadata>>::Report: Combine,
 {
-    if buffer.is_empty() {
+    let size = buffer.len();
+    if size == 0 {
         return Err(error::InsufficientCapacitySnafu {
             required: 1usize,
             available: 0usize,
@@ -385,6 +412,10 @@ where
                 return Err(copy_buffered_error::ReadSnafu { completed }.into_error(source));
             }
         };
+        assert!(
+            count.get() <= size,
+            "read exceeded the copy buffer capacity"
+        );
         let read = &buffer[..count.get()];
         match write_through(sink, read, &next, &mut completed, &mut report).await {
             Ok(()) => metadata = metadata.combine(next),

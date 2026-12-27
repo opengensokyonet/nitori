@@ -944,3 +944,137 @@ fn a_read_limit_longer_than_the_source_copies_what_there_is() {
     assert_eq!(hosts.sync_chunks_exactly_unpin(10), 3);
     assert_eq!(hosts.1, b"abc");
 }
+
+// A virtual stream of zero bytes lets a sink discard an entire chunk in
+// constant time, including the last chunk before the u64 boundary.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn copy_chunks_accepts_the_exact_limit_and_panics_on_overflow() {
+    struct Zeros(usize);
+    impl Buf for Zeros {
+        fn remaining(&self) -> usize {
+            self.0
+        }
+        fn chunk(&self) -> &[u8] {
+            if self.0 == 0 { &[] } else { &[0] }
+        }
+        fn advance(&mut self, n: usize) {
+            self.0 -= n;
+        }
+    }
+
+    struct Source(u128);
+    family_receiver!(impl [] for Source);
+    impl Read for Source {
+        type Error = !;
+        type Metadata = ();
+        fn poll_read<'v, B: BufMut + ?Sized>(
+            host: Pin<&mut Self::ReceiverView<'v>>,
+            _: &mut Context<'_>,
+            out: &mut B,
+        ) -> Poll<Result<Option<ReadSegment<()>>, !>>
+        where
+            Self: 'v,
+        {
+            let source = host.get_pin_mut().get_mut();
+            if source.0 == 0 || !out.has_remaining_mut() {
+                return Poll::Ready(Ok(None));
+            }
+            source.0 -= 1;
+            out.put_u8(0);
+            Poll::Ready(Ok(Some(ReadSegment {
+                count: nz(1),
+                metadata: (),
+            })))
+        }
+    }
+    impl ReadChunk for Source {
+        type Chunk = Zeros;
+        fn poll_read_chunk<'v>(
+            host: Pin<&mut Self::ReceiverView<'v>>,
+            _: &mut Context<'_>,
+            maximum: NonZeroUsize,
+        ) -> Poll<Result<Option<ChunkSegment<Zeros, ()>>, !>>
+        where
+            Self: 'v,
+        {
+            let source = host.get_pin_mut().get_mut();
+            let n = nitori_io::ByteLength::limit(&source.0, maximum.get());
+            source.0 -= n as u128;
+            Poll::Ready(Ok((n != 0).then_some(ChunkSegment {
+                chunk: Zeros(n),
+                metadata: (),
+            })))
+        }
+    }
+
+    struct Discard(u128);
+    family_receiver!(impl [] for Discard);
+    impl Write<()> for Discard {
+        type Report = ();
+        type Error = !;
+        fn poll_write<'v, B: Buf + ?Sized>(
+            host: Pin<&mut Self::ReceiverView<'v>>,
+            _: &mut Context<'_>,
+            input: &mut B,
+            _: &(),
+        ) -> Poll<Result<Option<WriteSegment<()>>, !>>
+        where
+            Self: 'v,
+        {
+            let n = input.remaining();
+            input.advance(n);
+            host.get_pin_mut().get_mut().0 += n as u128;
+            Poll::Ready(Ok(
+                NonZeroUsize::new(n).map(|count| WriteSegment { count, report: () })
+            ))
+        }
+    }
+    let max = u128::from(u64::MAX);
+    let mut exact = (Source(max), Discard(0));
+    assert_eq!(
+        exact
+            .sync_copy_chunks_unpin(nz(usize::MAX - 1))
+            .unwrap()
+            .count,
+        u64::MAX
+    );
+    assert_eq!(exact.1.0, max);
+
+    let mut over = (Source(max + 1), Discard(0));
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        over.sync_copy_chunks_unpin(nz(usize::MAX))
+    }))
+    .unwrap_err();
+    assert_eq!(
+        panic.downcast_ref::<&str>(),
+        Some(&"a single copy cannot exceed u64::MAX bytes")
+    );
+    assert_eq!(over.1.0, max + 1);
+}
+
+#[test]
+#[should_panic(expected = "read exceeded the copy buffer capacity")]
+fn buffered_copy_rejects_an_overreported_read_before_writing() {
+    struct Overreporting;
+    family_receiver!(impl [] for Overreporting);
+    impl Read for Overreporting {
+        type Error = !;
+        type Metadata = ();
+        fn poll_read<'v, B: BufMut + ?Sized>(
+            _: Pin<&mut Self::ReceiverView<'v>>,
+            _: &mut Context<'_>,
+            output: &mut B,
+        ) -> Poll<Result<Option<ReadSegment<()>>, !>>
+        where
+            Self: 'v,
+        {
+            Poll::Ready(Ok(Some(ReadSegment {
+                count: nz(output.remaining_mut() + 1),
+                metadata: (),
+            })))
+        }
+    }
+    let mut hosts = (Overreporting, Vec::new());
+    let _ = hosts.sync_copy_buffered_unpin(&mut [0; 3]);
+}

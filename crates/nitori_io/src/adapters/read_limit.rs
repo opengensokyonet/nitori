@@ -1,5 +1,5 @@
 //! Byte budgets shared by reads, chunk reads, skips, and remainder queries.
-use crate::{AtEnd, ChunkSegment, ExactLen, Min, ReadSegment, Skip};
+use crate::{AtEnd, ByteLength, ChunkSegment, ExactLen, Min, ReadSegment, Skip};
 use bytes::{Buf, BufMut, buf::Limit};
 use core::{
     borrow::BorrowMut,
@@ -162,8 +162,7 @@ impl<A: ReceiverAccess, L, B: BorrowMut<L>> ProvideAccess for ReadLimit<A, L, B>
 
 impl<IO, L, B: BorrowMut<L>> ReadLimit<IO, L, B>
 where
-    L: Clone + Min<usize, Output = usize> + SubAssign<<usize as Min<L>>::Output>,
-    usize: Min<L>,
+    L: ByteLength,
 {
     fn poll_read_with<O: BufMut + ?Sized, E, M>(
         self: Pin<&mut Self>,
@@ -173,7 +172,7 @@ where
     ) -> ReadPoll<E, M> {
         let view = self.project();
         let quota = view.quota.borrow_mut();
-        let remaining = Min::min(quota.clone(), usize::MAX);
+        let remaining = quota.limit(usize::MAX);
         if remaining == 0 {
             return Poll::Ready(Ok(None));
         }
@@ -182,7 +181,7 @@ where
         if let Some(segment) = &segment {
             let count = segment.count.get();
             assert!(count <= allowed, "read exceeded the requested capacity");
-            *quota -= Min::min(count, quota.clone());
+            quota.deduct(count);
         }
         Poll::Ready(Ok(segment))
     }
@@ -195,7 +194,7 @@ where
     ) -> ChunkPoll<C, E, M> {
         let view = self.project();
         let quota = view.quota.borrow_mut();
-        let Some(allowed) = NonZeroUsize::new(Min::min(quota.clone(), maximum.get())) else {
+        let Some(allowed) = NonZeroUsize::new(quota.limit(maximum.get())) else {
             return Poll::Ready(Ok(None));
         };
         let chunk = ready!(read(view.io, cx, allowed))?;
@@ -205,7 +204,7 @@ where
                 count > 0 && count <= allowed.get(),
                 "invalid read chunk length"
             );
-            *quota -= Min::min(count, quota.clone());
+            quota.deduct(count);
         }
         Poll::Ready(Ok(chunk))
     }
@@ -214,9 +213,9 @@ where
 // The limit counts the bytes read; writes, flushes and items pass through.
 crate::declare_capabilities!(for [F, L] Limited<F, L>, inner F {
     Read: with(poll_read_with)
-        where [L: Clone + Min<usize, Output = usize> + SubAssign<<usize as Min<L>>::Output>, usize: Min<L>],
+        where [L: ByteLength],
     ReadChunk: with(poll_read_chunk_with)
-        where [L: Clone + Min<usize, Output = usize> + SubAssign<<usize as Min<L>>::Output>, usize: Min<L>],
+        where [L: ByteLength],
     Skip: own,
     AtEnd: own,
     ExactLen: own,
@@ -227,7 +226,7 @@ crate::declare_capabilities!(for [F, L] Limited<F, L>, inner F {
     SendItem: pass,
 });
 
-impl<F: AtEnd, L: Clone + Min<usize, Output = usize>> AtEnd for Limited<F, L> {
+impl<F: AtEnd, L: ByteLength> AtEnd for Limited<F, L> {
     type RemainderError = F::RemainderError;
 
     fn poll_at_end<'v>(
@@ -238,14 +237,14 @@ impl<F: AtEnd, L: Clone + Min<usize, Output = usize>> AtEnd for Limited<F, L> {
         Self: 'v,
     {
         let view = host.project();
-        if Min::min((**view.quota).clone(), usize::MAX) == 0 {
+        if (**view.quota).is_zero() {
             return Poll::Ready(Ok(true));
         }
         F::poll_at_end(view.io, cx)
     }
 }
 
-impl<F: ExactLen, L: Clone + Min<usize, Output = usize>> ExactLen for Limited<F, L>
+impl<F: ExactLen, L: ByteLength> ExactLen for Limited<F, L>
 where
     F::Length: Min<L>,
 {
@@ -285,12 +284,7 @@ impl<C, M: Min<C, Output = C>, L: Min<C, Output = C>> Min<C> for BothMaxima<M, L
 /// Panics if the inner source reports a count greater than the allowed maximum.
 impl<F: Skip, L> Skip for Limited<F, L>
 where
-    L: Clone
-        + Min<usize, Output = usize>
-        + SubAssign<<usize as Min<L>>::Output>
-        + Min<F::Count, Output = F::Count>
-        + SubAssign<<F::Count as Min<L>>::Output>,
-    usize: Min<L>,
+    L: ByteLength + Min<F::Count, Output = F::Count> + SubAssign<<F::Count as Min<L>>::Output>,
     F::Count: Min<L> + Clone + PartialOrd,
 {
     type Count = F::Count;
@@ -306,7 +300,7 @@ where
         let view = host.project();
         let quota = &mut **view.quota;
         let budget = quota.clone();
-        if Min::min(budget.clone(), usize::MAX) == 0 {
+        if budget.is_zero() {
             return Poll::Ready(Ok(None));
         }
         let allowed = BothMaxima(maximum, budget);

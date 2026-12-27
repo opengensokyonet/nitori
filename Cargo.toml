@@ -21,6 +21,7 @@ members = [
     "crates/nitori_iter",
     "crates/nitori_io",
     "crates/nitori_sync",
+    "crates/nitori_tlv",
     "crates/nitori_hetero",
     "examples/data-frame-codec",
 ]
@@ -36,6 +37,7 @@ futures-util = { version = "0.3.32", default-features = false }
 nitori_bytes = { path = "crates/nitori_bytes" }
 nitori_call = { path = "crates/nitori_call", default-features = false }
 nitori_call_macros = { path = "crates/nitori_call_macros" }
+nitori_codec = { path = "crates/nitori_codec", default-features = false }
 nitori_clock = { path = "crates/nitori_clock" }
 nitori_crypto = { path = "crates/nitori_crypto" }
 nitori_crypto_ring = { path = "crates/nitori_crypto_ring" }

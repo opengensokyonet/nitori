@@ -445,10 +445,12 @@ fn budget_views_display_the_remaining_quota() {
 #[derive(Clone)]
 struct OpaqueQuota(u8);
 
-impl nitori_io::Min<usize> for OpaqueQuota {
-    type Output = usize;
-    fn min(self, rhs: usize) -> usize {
-        core::cmp::min(usize::from(self.0), rhs)
+impl nitori_io::ByteLength for OpaqueQuota {
+    fn limit(&self, maximum: usize) -> usize {
+        self.0.limit(maximum)
+    }
+    fn deduct(&mut self, count: usize) {
+        self.0.deduct(count);
     }
 }
 impl nitori_io::Min<OpaqueQuota> for usize {
@@ -457,12 +459,6 @@ impl nitori_io::Min<OpaqueQuota> for usize {
         OpaqueQuota(nitori_io::Min::min(self, rhs.0))
     }
 }
-impl core::ops::SubAssign for OpaqueQuota {
-    fn sub_assign(&mut self, rhs: Self) {
-        self.0 -= rhs.0;
-    }
-}
-
 #[call(sync)]
 async fn non_debug_quota<F: Read<Metadata: nitori_io::Combine> + ExactLen<Length = usize>>(
     io: &mut impl ReceiverAccess<Family = F>,

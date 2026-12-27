@@ -395,6 +395,17 @@ name = "nitori_sync"
 version = "0.0.0"
 
 [[package]]
+name = "nitori_tlv"
+version = "0.0.0"
+dependencies = [
+ "nitori_call",
+ "nitori_codec",
+ "nitori_hetero",
+ "nitori_io",
+ "snafu",
+]
+
+[[package]]
 name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"

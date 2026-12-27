@@ -117,6 +117,23 @@ async fn read_tag() {
 # nitori_call::__private::run_sync(read_tag());
 ```
 
+For an enum where only some variants keep IO, implement
+`staged::MaybeMapIo` and use `MaybeKeepsIo<Self>` as `Decoded`. Build
+the variant with `MaybeKeepsIo::new`. The mapping function runs once
+when the variant holds IO and is dropped unused otherwise. The same
+decoder works inside `Option`. Only values that always keep their IO
+can use `take_io`.
+
+## Bounded payloads
+
+`BoundedPayload<S, L>` reads a declared number of bytes in the length type
+`L: nitori_io::ByteLength` (default `usize`). Use `decode` for a single
+value, `decode_to_end` to reject trailing bytes, or `finish` to skip to
+the boundary. The payload tracks interrupted values independently of its
+source. A premature EOF reports the positive number of missing bytes.
+On write, `payload::encode_payload` limits the sink to the declared length
+and reports a `ShortPayloadError` if the encoder finishes early.
+
 ## Optional values at the end of a source
 
 `Option<T>` decodes from a source whose family implements `nitori_io::AtEnd`.
