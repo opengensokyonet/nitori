@@ -1,0 +1,15 @@
+[package]
+name = "nitori_runtime"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+publish = false
+description = "Async task spawning, blocking work and task tracking"
+
+[features]
+default = ["std"]
+std = []
+
+[dependencies]
+nitori_clock.workspace = true
+snafu.workspace = true

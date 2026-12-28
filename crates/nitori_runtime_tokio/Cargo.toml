@@ -1,0 +1,18 @@
+[package]
+name = "nitori_runtime_tokio"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+publish = false
+description = "Tokio implementation of the nitori_runtime traits"
+
+[dependencies]
+nitori_clock.workspace = true
+nitori_clock_tokio.workspace = true
+nitori_runtime = { workspace = true, default-features = false }
+snafu.workspace = true
+tokio = { workspace = true, features = ["rt", "time"] }
+
+[dev-dependencies]
+nitori_runtime = { workspace = true, features = ["std"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "time", "test-util"] }

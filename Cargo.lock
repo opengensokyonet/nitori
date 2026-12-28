@@ -391,6 +391,25 @@ name = "nitori_iter"
 version = "0.0.0"
 
 [[package]]
+name = "nitori_runtime"
+version = "0.0.0"
+dependencies = [
+ "nitori_clock",
+ "snafu",
+]
+
+[[package]]
+name = "nitori_runtime_tokio"
+version = "0.0.0"
+dependencies = [
+ "nitori_clock",
+ "nitori_clock_tokio",
+ "nitori_runtime",
+ "snafu",
+ "tokio",
+]
+
+[[package]]
 name = "nitori_sync"
 version = "0.0.0"
 
