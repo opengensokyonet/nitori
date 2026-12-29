@@ -16,6 +16,24 @@ mod wake;
 
 mod driver {
     pub(crate) use crate::wake::{CallWaker, SettleSlot};
+    use std::{
+        sync::{Arc, atomic::AtomicBool},
+        task::Waker,
+    };
+
+    // These models use immediate delivery only.
+    pub(crate) enum OuterWake {}
+    impl OuterWake {
+        pub(crate) fn branch(&mut self, _: Waker) {
+            match *self {}
+        }
+        pub(crate) fn retire_branch(&mut self, _: Waker) {
+            match *self {}
+        }
+        pub(crate) fn resume_after_branches(&mut self, _: Arc<CallWaker>) -> Arc<AtomicBool> {
+            match *self {}
+        }
+    }
 }
 #[allow(dead_code, reason = "the models exercise only the waits of a loan")]
 #[path = "../../../crates/nitori_driver/src/call/host.rs"]

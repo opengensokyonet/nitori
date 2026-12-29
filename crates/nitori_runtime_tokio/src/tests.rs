@@ -86,7 +86,8 @@ fn use_the_bound_runtime_from_a_thread_with_no_context() {
         let clock = runtime.clock();
         let now = clock.now();
         assert_eq!(clock.checked_add(now, Duration::MAX), None);
-        let timer = clock.sleep_until(clock.checked_add(now, clock.timer_granularity()).unwrap());
+        let timer: tokio::time::Sleep =
+            clock.sleep_until(clock.checked_add(now, clock.timer_granularity()).unwrap());
         assert!(Handle::try_current().is_err());
         (task, blocking, timer)
     })

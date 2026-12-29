@@ -49,24 +49,26 @@ fn a_panic_dropping_the_old_waker_affects_only_that_wait() {
 
     let (branch, waker) = outer();
     let mut cx = Context::from_waker(&waker);
-    let result = catch_unwind(AssertUnwindSafe(|| Pin::new(&mut wait).poll(&mut cx)));
-    assert!(result.is_err());
-    for n in 1..=2 {
-        assert!(Pin::new(&mut wait).poll(&mut cx).is_pending());
-        assert_eq!(branch.0.load(Ordering::SeqCst), n);
-    }
+    assert!(Pin::new(&mut wait).poll(&mut cx).is_pending());
     let waits = host.take_settles(true).unwrap();
-    assert_eq!(waits.finish(Some(&mut host), None), Some(1));
+    let mut slot = crate::driver::OuterWake::new();
+    assert_eq!(waits.finish(Some(&mut host), Some(&mut slot)), None);
     assert!(Pin::new(&mut wait).poll(&mut cx).is_ready());
-    assert_eq!(branch.0.load(Ordering::SeqCst), 2);
+    assert_eq!(branch.0.load(Ordering::SeqCst), 0);
+    let panic = catch_unwind(AssertUnwindSafe(|| slot.notify())).unwrap_err();
+    assert_eq!(
+        panic.downcast_ref::<&str>(),
+        Some(&"dropping the old branch waker")
+    );
+    assert_eq!(branch.0.load(Ordering::SeqCst), 1);
     drop(wait);
 
     let mut next = host.state().settle(2);
     assert!(Pin::new(&mut next).poll(&mut cx).is_pending());
-    assert_eq!(branch.0.load(Ordering::SeqCst), 2);
+    assert_eq!(branch.0.load(Ordering::SeqCst), 1);
     let waits = host.take_settles(true).unwrap();
     assert_eq!(waits.finish(Some(&mut host), None), Some(2));
-    assert_eq!(branch.0.load(Ordering::SeqCst), 3);
+    assert_eq!(branch.0.load(Ordering::SeqCst), 2);
     assert!(Pin::new(&mut next).poll(&mut cx).is_ready());
     drop(waker);
     assert_eq!(Arc::strong_count(&branch), 1);
@@ -218,7 +220,7 @@ fn a_panicking_branch_does_not_strand_later_settles() {
         let batch = host.take_settles(true).unwrap();
         let mut slot = crate::driver::OuterWake::new();
         if deferred {
-            assert_eq!(batch.finish(Some(&mut host), Some(&mut slot)), Some(3));
+            assert_eq!(batch.finish(Some(&mut host), Some(&mut slot)), None);
             assert_eq!(branch.0.load(Ordering::SeqCst), 0);
             assert!(catch_unwind(AssertUnwindSafe(|| slot.notify())).is_err());
         } else {

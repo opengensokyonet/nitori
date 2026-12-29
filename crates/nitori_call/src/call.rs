@@ -556,27 +556,60 @@ where
         if let Some(replay) = self.as_mut().take_replay(&lends) {
             self.as_mut().replay(replay);
         }
-        self.poll_prepared(lends, discard, cx)
+        let root = self.as_mut().prepare(cx.waker());
+        self.poll_prepared(
+            lends,
+            discard,
+            &mut Context::from_waker(root.as_ref().unwrap_or(cx.waker())),
+        )
     }
 
     /// Inspect lends without installing any view or changing the offers.
     /// Executors can now end the entire lending scope before dispatch.
-    pub(crate) fn take_replay(self: Pin<&mut Self>, lends: &R::Lends<'_>) -> Option<Replay<R>> {
+    pub(crate) fn take_replay(self: Pin<&mut Self>, lends: &R::Lends<'_>) -> Option<Replay> {
         self.intercept.get()?;
         assert!(!self.poisoned.get(), "call polled after a panic");
         let mut branches = Vec::new();
-        let lent = self.cells.take_answered(lends, &mut branches);
-        (!branches.is_empty()).then_some(Replay { branches, lent })
+        self.cells.take_answered(lends, &mut branches);
+        (!branches.is_empty()).then_some(Replay { branches })
+    }
+
+    /// A pending request may have registered again while the operation
+    /// made independent progress. Notify it before retrying any guard.
+    pub(crate) fn replay_waiting(mut self: Pin<&mut Self>, slots: &[u8]) -> bool {
+        if self.cells.waiting() {
+            assert!(!self.poisoned.get(), "call polled after a panic");
+            let mut branches = Vec::new();
+            self.cells.take_requested(slots, &mut branches);
+            if branches.is_empty() {
+                return false;
+            }
+            self.as_mut().replay(Replay { branches });
+            true
+        } else {
+            false
+        }
     }
 
     #[cold]
-    pub(crate) fn replay(self: Pin<&mut Self>, replay: Replay<R>) {
+    pub(crate) fn replay(self: Pin<&mut Self>, replay: Replay) {
         self.poisoned.set(true);
         self.intercept
             .get()
             .expect("only intercepting calls queue branches")
             .replay(replay.branches);
         self.poisoned.set(false);
+    }
+
+    /// Register before an executor constructs a view or acquires a guard.
+    /// Cloning or replacing the caller can run user code and unwind.
+    pub(crate) fn prepare(self: Pin<&mut Self>, caller: &Waker) -> Option<Waker> {
+        assert!(!self.poisoned.get(), "call polled after a panic");
+        let intercept = self.intercept.get()?;
+        self.poisoned.set(true);
+        let root = intercepting_waker(intercept, caller);
+        self.poisoned.set(false);
+        Some(root)
     }
 
     #[inline]
@@ -603,19 +636,8 @@ where
         }
         assert!(!poisoned.get(), "call polled after a panic");
         emitted.set_discard(discard);
-        // Once a branch has waited for a view or an answer, the operation
-        // sees the intercepting waker. The operation is polled with a context
-        // of its own either way: a single path keeps the common case as fast
-        // as before, and the caller's context carries nothing else on stable
-        // Rust.
-        // The root waker must outlive the guard, but the guard must cover
-        // registration, which can panic while cloning the caller's waker.
-        let intercepting;
+        let waker = cx.waker();
         let guard = LendGuard::<R> { cells, poisoned };
-        intercepting = intercept
-            .get()
-            .map(|intercept| intercepting_waker(intercept, cx.waker()));
-        let waker = intercepting.as_ref().unwrap_or(cx.waker());
         // SAFETY: the lends outlive this function, whose guard clears them.
         unsafe { cells.lend(lends, waker) };
         let start = |operation: Op| {
@@ -628,11 +650,10 @@ where
             operation.start(slots, Emitter::new(emitted))
         };
         // SAFETY: the state is a field of the pinned call.
-        let poll =
-            unsafe { step_operation(state, emitted, start, &mut Context::from_waker(waker)) };
+        let poll = unsafe { step_operation(state, emitted, start, cx) };
         guard.finish();
         // Even a poll that emits an item may leave a branch waiting.
-        if intercepting.is_none() && cells.waiting() {
+        if intercept.get().is_none() && cells.waiting() {
             intercept.get_or_init(|| Arc::new(Intercept::new()));
         }
         let poll = match poll {
@@ -691,9 +712,8 @@ fn intercepting_waker(intercept: &Arc<Intercept>, caller: &Waker) -> Waker {
     Waker::from(intercept.clone())
 }
 
-pub(crate) struct Replay<R: Receivers> {
+pub(crate) struct Replay {
     branches: Vec<Waker>,
-    pub(crate) lent: R::Flags,
 }
 
 /// The dyn-compatible interface of [`Call`], for storing calls of different
@@ -711,6 +731,19 @@ pub trait DynCall<R: Receivers, Y, Out> {
     ) -> CallPoll<Out>;
     fn views_needed(&self) -> R::Flags;
     fn views_offered(&self) -> R::Flags;
+    /// Supply a requested view after dispatching any waiting branches.
+    #[doc(hidden)]
+    fn poll_scoped<'view>(
+        self: Pin<&mut Self>,
+        scope: Pin<&mut dyn crate::ReceiverScope<'view, Family = R>>,
+        cx: &mut Context<'_>,
+    ) -> Poll<CallPoll<ControlFlow<Out, Y>>>
+    where
+        R: ReceiverFamily + 'view,
+    {
+        let view = core::task::ready!(scope.poll_view(cx));
+        Poll::Ready(self.poll_with(Some(view), cx))
+    }
     fn poll_with<'view>(
         self: Pin<&mut Self>,
         view: Option<Lend<Pin<&mut <R as ReceiverFamily>::ReceiverView<'view>>>>,
@@ -750,6 +783,37 @@ where
     }
     fn views_offered(&self) -> R::Flags {
         Call::views_offered(self)
+    }
+    fn poll_scoped<'view>(
+        mut self: Pin<&mut Self>,
+        mut scope: Pin<&mut dyn crate::ReceiverScope<'view, Family = R>>,
+        cx: &mut Context<'_>,
+    ) -> Poll<CallPoll<ControlFlow<Output<R, Op>, Yield<R, Op>>>>
+    where
+        R: ReceiverFamily + 'view,
+    {
+        if self.intercept.get().is_some() {
+            scope.as_mut().before_replay();
+        }
+        let replayed = self.as_mut().replay_waiting(&[0]);
+        let root = self.as_mut().prepare(cx.waker());
+        let view = match scope.poll_view(cx) {
+            Poll::Ready(view) => Some(view),
+            // Replay suppresses forwarded wakes. Poll once even if a
+            // competing waiter got the guard before us.
+            Poll::Pending if replayed => None,
+            Poll::Pending => return Poll::Pending,
+        };
+        let acquired = view.is_some();
+        let event = self.poll_prepared(
+            lent::<R>(view),
+            false,
+            &mut Context::from_waker(root.as_ref().unwrap_or(cx.waker())),
+        );
+        match event {
+            CallPoll::NeedsView if !acquired => Poll::Pending,
+            _ => Poll::Ready(event),
+        }
     }
     fn poll_with<'view>(
         self: Pin<&mut Self>,

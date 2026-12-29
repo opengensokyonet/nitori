@@ -46,7 +46,7 @@ fn the_last_instant_checked_add_gives_can_be_slept_until() {
 }
 
 #[test]
-fn a_direct_deadline_without_rounding_room_stays_pending() {
+fn a_direct_deadline_is_clamped_and_the_sleep_can_be_reset() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
@@ -55,9 +55,17 @@ fn a_direct_deadline_without_rounding_room_stays_pending() {
         let now = TokioClock.now();
         let last = now + longest_addition(|by| now.checked_add(by));
         assert!(last.checked_add(Duration::from_millis(1)).is_none());
-        let mut timer = core::pin::pin!(TokioClock.sleep_until(last));
+        assert_eq!(TokioClock.checked_add(last, Duration::ZERO), None);
+        let limit = last - TokioClock.timer_granularity();
+        for at in [limit, limit + Duration::from_micros(1), last] {
+            let timer: tokio::time::Sleep = TokioClock.sleep_until(at);
+            assert_eq!(timer.deadline().into_std(), limit);
+        }
+        let timer = TokioClock.sleep_until(last);
+        let mut timer = core::pin::pin!(timer);
         let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
         assert!(timer.as_mut().poll(&mut cx).is_pending());
-        assert!(timer.as_mut().poll(&mut cx).is_pending());
+        timer.as_mut().reset(now.into());
+        timer.await;
     });
 }

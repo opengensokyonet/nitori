@@ -10,7 +10,7 @@ use crate::{
 };
 use alloc::{sync::Arc, task::Wake, vec::Vec};
 use core::{
-    sync::atomic::{AtomicUsize, Ordering::SeqCst},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     task::{Poll, Waker},
 };
 
@@ -30,6 +30,7 @@ use core::{
 #[derive(Default)]
 pub struct OuterWake {
     branches: Vec<BranchWake>,
+    resumes: Vec<Resume>,
     held: Vec<Hold>,
     retired: Vec<Waker>,
 }
@@ -45,7 +46,33 @@ impl Drop for BranchWake {
     }
 }
 
+// These run after the branch callbacks, before releasing outer holds.
+// Publish a mark even if a concurrent poll consumed the forwarded wake.
+struct Resume {
+    call: Arc<super::CallWaker>,
+    delivered: Arc<AtomicBool>,
+}
+impl Drop for Resume {
+    fn drop(&mut self) {
+        self.delivered.store(true, SeqCst);
+        self.call.wake_by_ref();
+    }
+}
+
 impl OuterWake {
+    pub(crate) fn resume_after_branches(&mut self, call: Arc<super::CallWaker>) -> Arc<AtomicBool> {
+        let delivered = Arc::new(AtomicBool::new(false));
+        self.resumes.push(Resume {
+            call,
+            delivered: delivered.clone(),
+        });
+        delivered
+    }
+
+    pub(crate) fn retire_branch(&mut self, waker: Waker) {
+        self.retired.push(waker);
+    }
+
     pub(crate) fn branch(&mut self, waker: Waker) {
         self.branches.push(BranchWake(Some(waker)));
     }
@@ -54,6 +81,7 @@ impl OuterWake {
     pub const fn new() -> Self {
         Self {
             branches: Vec::new(),
+            resumes: Vec::new(),
             held: Vec::new(),
             retired: Vec::new(),
         }

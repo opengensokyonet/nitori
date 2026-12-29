@@ -1,8 +1,8 @@
+#![cfg(any(feature = "tokio-sync", feature = "futures-lock"))]
 //! A tuple of locks whose operation asks one slot, then another: the
 //! acquisition left pending in the first slot is still advanced, so the
 //! first lock is not held by a request nobody polls.
 #![feature(impl_trait_in_assoc_type)]
-#![cfg(any(feature = "tokio-sync", feature = "futures-lock"))]
 mod support;
 
 use nitori_call::{

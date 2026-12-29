@@ -33,7 +33,7 @@ fn poll(wait: &mut Settle, waker: &Waker) -> Poll<()> {
 }
 
 fn finish(host: &mut CallHost<u8>) -> Option<u8> {
-    host.take_settles(true).unwrap().finish(Some(host))
+    host.take_settles(true).unwrap().finish(Some(host), None)
 }
 
 /// The poll either sees completion or leaves the last branch due a poll.

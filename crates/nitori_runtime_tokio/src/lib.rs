@@ -136,7 +136,7 @@ pub struct TokioHandleClock {
 
 impl MonotonicClock for TokioHandleClock {
     type Instant = Instant;
-    type Sleep = <TokioClock as MonotonicClock>::Sleep;
+    type Sleep = tokio::time::Sleep;
 
     fn now(&self) -> Instant {
         let _guard = self.handle.enter();

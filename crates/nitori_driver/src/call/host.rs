@@ -1,13 +1,17 @@
 //! What the driver keeps of a call and lends with it: the priority its
 //! waker is handled at, and the waits for the requests it put in.
-use alloc::{sync::Arc, vec::Vec};
+use alloc::{
+    sync::{Arc, Weak},
+    task::Wake,
+    vec::Vec,
+};
 use core::{
     cell::Cell,
     future::Future,
     panic::{RefUnwindSafe, UnwindSafe},
     pin::Pin,
     ptr,
-    sync::atomic::Ordering::SeqCst,
+    sync::atomic::{AtomicBool, Ordering::SeqCst},
     task::{Context, Poll, RawWakerVTable, Waker},
 };
 
@@ -24,6 +28,7 @@ impl<P> HostedCall<P> {
         let waker = Waker::from(call.clone());
         let state = CallState {
             wake_priority: Cell::new(p),
+            deferred: Vec::new(),
             call,
             root: WakerId::of(&waker),
             inline: Cell::new(None),
@@ -46,6 +51,8 @@ pub struct CallHost<P> {
 
 pub(crate) struct CallState<P> {
     wake_priority: Cell<P>,
+    // OuterWake can cover multiple entries, even released out of order.
+    deferred: Vec<(P, Arc<AtomicBool>)>,
     call: Arc<CallWaker>,
     root: WakerId,
     inline: Cell<Option<P>>,
@@ -53,6 +60,7 @@ pub(crate) struct CallState<P> {
 }
 
 impl<P: Copy> CallHost<P> {
+    #[cfg(test)]
     pub(crate) fn state(&self) -> &CallState<P> {
         // The driver handles one item at a time and restores its state
         // before handling any more marks or polling another call.
@@ -66,6 +74,16 @@ impl<P: Copy> CallHost<P> {
         result
     }
 
+    pub(crate) fn take_wake_priority(&mut self) -> P
+    where
+        P: Ord,
+    {
+        self.state
+            .as_mut()
+            .expect("the call is between loans")
+            .take_wake_priority()
+    }
+
     pub(crate) fn take_settles(&mut self, pending: bool) -> Option<Settles<P>> {
         let state = self
             .state
@@ -75,8 +93,20 @@ impl<P: Copy> CallHost<P> {
 }
 
 impl<P: Copy> CallState<P> {
-    pub(crate) fn wake_priority(&self) -> P {
-        self.wake_priority.get()
+    pub(crate) fn take_wake_priority(&mut self) -> P
+    where
+        P: Ord,
+    {
+        let mut priority = self.wake_priority.get();
+        self.deferred.retain(|(p, delivered)| {
+            if delivered.load(SeqCst) {
+                priority = priority.max(*p);
+                false
+            } else {
+                true
+            }
+        });
+        priority
     }
 
     pub(super) fn set_wake_priority(&self, p: P) {
@@ -108,6 +138,7 @@ impl<P: Copy> CallState<P> {
             call: self.call.clone(),
             root: self.root,
             other,
+            registration: None,
         }
     }
 }
@@ -120,7 +151,7 @@ pub(crate) struct Settles<P> {
     pending: bool,
 }
 
-impl<P: Ord> Settles<P> {
+impl<P: Ord + Copy> Settles<P> {
     /// Complete every wait, including those moved out of a call that
     /// returned or whose node ended. Only suspended waits rank a call.
     pub(crate) fn finish(
@@ -146,14 +177,25 @@ impl<P: Ord> Settles<P> {
             slots: state.others.get_mut().drain(..),
             outer,
         };
-        let mut priority = state
-            .inline
-            .take()
-            .filter(|_| state.call.settle.finish(remaining.outer.as_deref_mut()));
+        let mut priority = None;
+        let mut deferred = None;
+        let mut rank = |p, completion| match completion {
+            Completion::Immediate => priority = priority.max(Some(p)),
+            Completion::Deferred => deferred = deferred.max(Some(p)),
+            Completion::Idle => {}
+        };
+        if let Some(p) = state.inline.take() {
+            rank(p, state.call.settle.finish(remaining.outer.as_deref_mut()));
+        }
         for (p, slot) in &mut remaining.slots {
-            if slot.finish(remaining.outer.as_deref_mut()) {
-                priority = priority.max(Some(p));
-            }
+            rank(p, slot.finish(remaining.outer.as_deref_mut()));
+        }
+        if self.pending
+            && host.is_some()
+            && let (Some(p), Some(outer)) = (deferred, remaining.outer.as_deref_mut())
+        {
+            let delivered = outer.resume_after_branches(state.call.clone());
+            state.deferred.push((p, delivered));
         }
         drop(remaining);
 
@@ -173,15 +215,37 @@ const CREATED: usize = 1;
 const DIRECT: usize = 2;
 const BRANCH: usize = 3;
 const READY: usize = 4;
+const CANCELLED: usize = 5;
 const POISONED: usize = 8;
 
-/// A panic cloning a waker can leave AtomicWaker locked for registration.
+/// A panic cloning a waker interrupts registration.
 /// Preserve a concurrent completion when retiring the slot.
 struct Registering<'a>(&'a SettleSlot);
 
 impl Drop for Registering<'_> {
     fn drop(&mut self) {
         self.0.state.fetch_or(POISONED, SeqCst);
+    }
+}
+
+enum Completion {
+    Idle,
+    Immediate,
+    Deferred,
+}
+
+/// Only the latest registration may wake. Older wakers travel with it
+/// to the end of the loan, including when the wait switches to direct.
+struct Registration {
+    current: Waker,
+    retired: Vec<Waker>,
+}
+impl Wake for Registration {
+    fn wake(self: Arc<Self>) {
+        match Arc::try_unwrap(self) {
+            Ok(registration) => registration.current.wake(),
+            Err(shared) => shared.current.wake_by_ref(),
+        }
     }
 }
 
@@ -197,24 +261,35 @@ impl SettleSlot {
         true
     }
 
-    fn register(&self, old: usize, waker: &Waker) {
+    fn register(&self, previous: &mut Option<Weak<Registration>>, waker: &Waker) {
         let guard = Registering(self);
-        if old == BRANCH {
-            // Keep the cell empty across either a panicking drop of the
-            // old waker or a panicking clone of its replacement.
-            drop(self.branch.take());
+        let old = previous.as_ref().and_then(Weak::upgrade);
+        if old.as_ref().is_some_and(|old| old.current.will_wake(waker)) {
+            core::mem::forget(guard);
+            return;
         }
-        self.branch.register(waker);
+        let current = waker.clone();
+        // The slot owns the only strong reference between polls. Recover
+        // its vector for reuse unless finish concurrently took ownership.
+        drop(self.branch.take());
+        let mut retired = Vec::new();
+        if let Some(old) = old.and_then(Arc::into_inner) {
+            retired = old.retired;
+            retired.push(old.current);
+        }
+        let registration = Arc::new(Registration { current, retired });
+        *previous = Some(Arc::downgrade(&registration));
+        self.branch.register(&Waker::from(registration));
         core::mem::forget(guard);
     }
 
-    fn finish(&self, outer: Option<&mut OuterWake>) -> bool {
+    fn finish(&self, outer: Option<&mut OuterWake>) -> Completion {
         // A concurrent drop must leave the slot free or retired. A poll
         // that wins the race decides which branch, if any, to wake.
         let mut old = self.state.load(SeqCst);
         loop {
             if old & !POISONED == FREE {
-                return false;
+                return Completion::Idle;
             }
             let ready = READY | (old & POISONED);
             match self.state.compare_exchange_weak(old, ready, SeqCst, SeqCst) {
@@ -222,15 +297,26 @@ impl SettleSlot {
                 Err(changed) => old = changed,
             }
         }
-        if old == BRANCH
-            && let Some(waker) = self.branch.take()
-        {
-            match outer {
-                Some(slot) => slot.branch(waker),
-                None => waker.wake(),
+        let branch = self.branch.take();
+        if old & !POISONED == CANCELLED {
+            self.state.store(old & POISONED, SeqCst);
+        }
+        if let Some(waker) = branch {
+            match (old == BRANCH, outer) {
+                (true, Some(slot)) => {
+                    slot.branch(waker);
+                    return Completion::Deferred;
+                }
+                (true, None) => waker.wake(),
+                (false, Some(slot)) => slot.retire_branch(waker),
+                (false, None) => drop(waker),
             }
         }
-        matches!(old & !POISONED, DIRECT | BRANCH)
+        if matches!(old & !POISONED, DIRECT | BRANCH) {
+            Completion::Immediate
+        } else {
+            Completion::Idle
+        }
     }
 }
 
@@ -272,8 +358,9 @@ impl WakerId {
 /// the higher of `p` and its wake priority. The outer task may receive one
 /// extra wake.
 ///
-/// Dropping the future cancels only this wait and releases its branch
-/// waker. Requests already submitted and other waits are unaffected.
+/// Dropping the future cancels only this wait. Replaced and cancelled
+/// wakers are released with the batch, or with its deferred notifications.
+/// Requests already submitted and other waits are unaffected.
 ///
 /// If a panic during branch registration is caught, each subsequent
 /// pending poll wakes its own task until the batch finishes.
@@ -285,6 +372,7 @@ pub struct Settle {
     call: Arc<CallWaker>,
     root: WakerId,
     other: Option<Arc<SettleSlot>>,
+    registration: Option<Weak<Registration>>,
 }
 
 // A shared reference exposes no mutable state. Only the driver publishes
@@ -303,7 +391,8 @@ impl Settle {
 impl Future for Settle {
     type Output = ();
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        let slot = self.slot();
+        let this = self.get_mut();
+        let slot = this.other.as_deref().unwrap_or(&this.call.settle);
         let old = slot.state.load(SeqCst);
         if old & READY != 0 {
             return Poll::Ready(());
@@ -312,13 +401,10 @@ impl Future for Settle {
             // Keep the wait's priority without registering another waker.
             cx.waker().wake_by_ref();
             POISONED | DIRECT
-        } else if self.root.matches(cx.waker()) {
-            if old == BRANCH {
-                drop(slot.branch.take());
-            }
+        } else if this.root.matches(cx.waker()) {
             DIRECT
         } else {
-            slot.register(old, cx.waker());
+            slot.register(&mut this.registration, cx.waker());
             BRANCH
         };
         // A wait can be moved outside the call. If the driver finished
@@ -340,10 +426,14 @@ impl Future for Settle {
 impl Drop for Settle {
     fn drop(&mut self) {
         let slot = self.slot();
-        let old = slot.state.load(SeqCst);
-        if old == BRANCH {
-            drop(slot.branch.take());
-        }
-        slot.state.store(old & POISONED, SeqCst);
+        // Revoke the registration immediately. Until finish drains it,
+        // the slot must not be reused by another wait in the same loan.
+        slot.state.update(SeqCst, SeqCst, |old| {
+            if old & READY == 0 && self.registration.is_some() {
+                CANCELLED | (old & POISONED)
+            } else {
+                old & POISONED
+            }
+        });
     }
 }

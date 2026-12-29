@@ -277,6 +277,41 @@ mod acquisitions {
     pub trait Sealed {}
 }
 
+/// Original fill order for the at most twelve slots in `for_tuples!`.
+/// Only acquired guards are recorded. Constructed views need no retry.
+#[derive(Default, Copy, Clone)]
+pub struct Order {
+    slots: [u8; 12],
+    len: u8,
+}
+impl Order {
+    fn push(&mut self, slot: u8) {
+        self.slots[usize::from(self.len)] = slot;
+        self.len += 1;
+    }
+    fn remove(&mut self, slot: u8) {
+        let Some(pos) = self.slots().iter().position(|&i| i == slot) else {
+            return;
+        };
+        self.slots.copy_within(pos + 1..usize::from(self.len), pos);
+        self.len -= 1;
+    }
+    pub(super) fn slots(&self) -> &[u8] {
+        &self.slots[..usize::from(self.len)]
+    }
+    pub(super) fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+/// Ordinary requests may make progress on several slots at once.
+/// After branch dispatch, retry one slot at a time in recorded order.
+#[derive(Clone, Copy)]
+pub enum Request<F> {
+    Needed(F),
+    Retry(u8),
+}
+
 /// The acquisitions a [`crate::Drive`] takes views from, lent through `L`: one
 /// [`ViewAcquisition`] or [`Constructed`] receiver, or a tuple of them, one
 /// for each receiver of the operation.
@@ -288,14 +323,16 @@ pub trait Acquisitions<'view, L = AsAcquired>: acquisitions::Sealed {
     #[doc(hidden)]
     fn released() -> Self::Held;
     /// Acquire a view for each slot that needs one and holds none; whether
-    /// any was acquired. When none was, the poll ends waiting, so the slots
-    /// that do not need a view are advanced as by
+    /// any was acquired. When no ordinary request completes, the poll
+    /// ends waiting, so the slots that do not need a view are advanced as by
     /// [`advance_unrequested`](Self::advance_unrequested).
     #[doc(hidden)]
     fn acquire(
         self: Pin<&mut Self>,
         held: Pin<&mut Self::Held>,
-        needed: <Self::Receivers as Receivers>::Flags,
+        request: Request<<Self::Receivers as Receivers>::Flags>,
+        order: &mut Order,
+        pending: &mut Order,
         cx: &mut Context<'_>,
     ) -> bool;
     #[doc(hidden)]
@@ -303,7 +340,31 @@ pub trait Acquisitions<'view, L = AsAcquired>: acquisitions::Sealed {
         self: Pin<&mut Self>,
         held: Pin<&mut Self::Held>,
         offered: <Self::Receivers as Receivers>::Flags,
+        order: &mut Order,
     );
+    /// Restore guards after dispatch. Never advance an unrelated pending
+    /// acquisition in the middle of rebuilding the set.
+    #[doc(hidden)]
+    fn reacquire(
+        mut self: Pin<&mut Self>,
+        mut held: Pin<&mut Self::Held>,
+        order: &mut Order,
+        pending: &mut Order,
+        cx: &mut Context<'_>,
+    ) -> bool {
+        let mut complete = true;
+        let requested = core::mem::take(order);
+        for &slot in requested.slots() {
+            if !self
+                .as_mut()
+                .acquire(held.as_mut(), Request::Retry(slot), order, pending, cx)
+            {
+                pending.push(slot);
+                complete = false;
+            }
+        }
+        complete
+    }
     #[doc(hidden)]
     fn advance_unrequested(self: Pin<&mut Self>, held: Pin<&mut Self::Held>, cx: &mut Context<'_>);
     #[doc(hidden)]
@@ -340,16 +401,33 @@ impl<'view, S: Source<'view>, L: Lender<S::Family>> Acquisitions<'view, L> for S
     fn acquire(
         self: Pin<&mut Self>,
         held: Pin<&mut S::Held>,
-        _needed: bool,
+        _: Request<bool>,
+        order: &mut Order,
+        pending: &mut Order,
         cx: &mut Context<'_>,
     ) -> bool {
         // The only slot is the one that needs a view.
-        S::holds(&held) || self.fill(held, cx)
+        if !pending.is_empty() {
+            return false;
+        }
+        let ready = self.fill(held, cx);
+        if ready {
+            order.push(0);
+        }
+        ready
     }
     #[inline(always)]
-    fn release(self: Pin<&mut Self>, held: Pin<&mut S::Held>, offered: bool) {
+    fn release(
+        self: Pin<&mut Self>,
+        mut held: Pin<&mut S::Held>,
+        offered: bool,
+        order: &mut Order,
+    ) {
         if offered {
-            self.answer(held);
+            self.answer(held.as_mut());
+            if !S::holds(&held) {
+                order.remove(0);
+            }
         }
     }
     #[inline(always)]
@@ -507,7 +585,9 @@ macro_rules! tuple_acquisitions {
             fn acquire(
                 self: Pin<&mut Self>,
                 held: Pin<&mut Self::Held>,
-                needed: <Self::Receivers as Receivers>::Flags,
+                request: Request<<Self::Receivers as Receivers>::Flags>,
+                order: &mut Order,
+                pending: &mut Order,
                 cx: &mut Context<'_>,
             ) -> bool {
                 // SAFETY: tuples have no destructor and are `Unpin` only when
@@ -515,19 +595,26 @@ macro_rules! tuple_acquisitions {
                 let (this, held) = unsafe { (self.get_unchecked_mut(), held.get_unchecked_mut()) };
                 let mut acquired = false;
                 $(
-                    if needed.$index && !$source::holds(&held.$index) {
-                        acquired |= unsafe {
+                    let requested = match request {
+                        Request::Needed(needed) => needed.$index,
+                        Request::Retry(index) => index == $index,
+                    };
+                    if requested && !$source::holds(&held.$index)
+                        && !pending.slots().contains(&$index) && unsafe {
                             Pin::new_unchecked(&mut this.$index)
                                 .fill(Pin::new_unchecked(&mut held.$index), cx)
-                        };
+                        } {
+                        order.push($index);
+                        acquired = true;
                     }
                 )+
-                if !acquired {
+                if !acquired && let Request::Needed(needed) = request {
                     // A slot asked for earlier may have an acquisition still
                     // pending; left unpolled, it could be granted the
                     // resource and hold it while the operation waits here.
                     $(
                         if !needed.$index {
+                            pending.remove($index);
                             unsafe { Pin::new_unchecked(&mut this.$index) }.idle(&held.$index, cx);
                         }
                     )+
@@ -538,6 +625,7 @@ macro_rules! tuple_acquisitions {
                 self: Pin<&mut Self>,
                 held: Pin<&mut Self::Held>,
                 offered: <Self::Receivers as Receivers>::Flags,
+                order: &mut Order,
             ) {
                 // SAFETY: as in `acquire`.
                 let (this, held) = unsafe { (self.get_unchecked_mut(), held.get_unchecked_mut()) };
@@ -547,6 +635,9 @@ macro_rules! tuple_acquisitions {
                             Pin::new_unchecked(&mut this.$index)
                                 .answer(Pin::new_unchecked(&mut held.$index))
                         };
+                        if !$source::holds(&held.$index) {
+                            order.remove($index);
+                        }
                     }
                 )+
             }
@@ -591,17 +682,20 @@ macro_rules! tuple_acquisitions {
             fn acquire(
                 self: Pin<&mut Self>,
                 held: Pin<&mut Self::Held>,
-                needed: <Self::Receivers as Receivers>::Flags,
+                request: Request<<Self::Receivers as Receivers>::Flags>,
+                order: &mut Order,
+                pending: &mut Order,
                 cx: &mut Context<'_>,
             ) -> bool {
-                <Self as Acquisitions<'view, AsAcquired>>::acquire(self, held, needed, cx)
+                <Self as Acquisitions<'view, AsAcquired>>::acquire(self, held, request, order, pending, cx)
             }
             fn release(
                 self: Pin<&mut Self>,
                 held: Pin<&mut Self::Held>,
                 offered: <Self::Receivers as Receivers>::Flags,
+                order: &mut Order,
             ) {
-                <Self as Acquisitions<'view, AsAcquired>>::release(self, held, offered)
+                <Self as Acquisitions<'view, AsAcquired>>::release(self, held, offered, order)
             }
             fn advance_unrequested(
                 self: Pin<&mut Self>,

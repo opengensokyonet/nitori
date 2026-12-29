@@ -91,10 +91,10 @@ impl<Q: Composition> Core<Q> {
             let bits = head.marks.swap(0, SeqCst);
             // Invariant: a number is less than 2³² (`Nodes::free_number`).
             let number = id as u32;
-            let Some(n) = self.nodes.live(number) else {
+            let Some(n) = self.nodes.live_mut(number) else {
                 continue;
             };
-            for (j, call) in n.hosts.iter().enumerate() {
+            for (j, call) in n.hosts.iter_mut().enumerate() {
                 if bits & (1 << j) != 0
                     && let Some(HostedCall { host, .. }) = call
                 {
@@ -103,7 +103,7 @@ impl<Q: Composition> Core<Q> {
                         // Invariant: at most 64 calls.
                         target: Target::Call(j as u32),
                     };
-                    self.ready.wake(item, host.state().wake_priority());
+                    self.ready.wake(item, host.take_wake_priority());
                 }
             }
         }

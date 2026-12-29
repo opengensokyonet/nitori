@@ -90,8 +90,10 @@ pub(crate) mod cells {
         /// The views must outlive the poll, which ends with `clear`.
         unsafe fn lend(&self, lends: R::Lends<'_>, waker: &Waker);
         /// Extract only branches answered by these lends or an earlier
-        /// offer. Return which views to reacquire after waking them.
-        fn take_answered(&self, lends: &R::Lends<'_>, out: &mut Vec<Waker>) -> R::Flags;
+        /// offer.
+        fn take_answered(&self, lends: &R::Lends<'_>, out: &mut Vec<Waker>);
+        /// Notify only slots about to retry an acquisition.
+        fn take_requested(&self, slots: &[u8], out: &mut Vec<Waker>);
         /// End the poll: no cell lends a view.
         fn clear(&self);
         /// Whether some cell's operation reached a release point with a
@@ -134,15 +136,13 @@ pub(crate) mod cells {
             self.root.set(waker);
             self.requested.set(false);
         }
-        fn take_answered(
-            &self,
-            lend: &Option<Lend<ViewLoan<'_, F>>>,
-            out: &mut Vec<Waker>,
-        ) -> bool {
+        fn take_answered(&self, lend: &Option<Lend<ViewLoan<'_, F>>>, out: &mut Vec<Waker>) {
             if (lend.is_some() || self.release.get()) && self.waiting() {
                 self.take_branches(out);
             }
-            lend.is_some()
+        }
+        fn take_requested(&self, _: &[u8], out: &mut Vec<Waker>) {
+            self.take_branches(out);
         }
         #[inline]
         fn clear(&self) {
@@ -199,8 +199,14 @@ macro_rules! tuple_receivers {
                 // SAFETY: the caller's contract, for each cell.
                 $(unsafe { cells::CellSet::<$name>::lend(&self.$index, lends.$index, waker) };)+
             }
-            fn take_answered(&self, lends: &<($($name,)+) as Receivers>::Lends<'_>, out: &mut Vec<Waker>) -> ($($name::Flags,)+) {
-                ($(cells::CellSet::<$name>::take_answered(&self.$index, &lends.$index, out),)+)
+            fn take_answered(&self, lends: &<($($name,)+) as Receivers>::Lends<'_>, out: &mut Vec<Waker>) {
+                $(cells::CellSet::<$name>::take_answered(&self.$index, &lends.$index, out);)+
+            }
+            fn take_requested(&self, slots: &[u8], out: &mut Vec<Waker>) {
+                // Drive acquisitions are flat tuples of individual families.
+                $(if slots.contains(&$index) {
+                    cells::CellSet::<$name>::take_requested(&self.$index, &[0], out);
+                })+
             }
             #[inline]
             fn clear(&self) {

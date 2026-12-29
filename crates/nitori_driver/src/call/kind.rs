@@ -111,8 +111,9 @@ impl<Q: Composition, K: NodeKind, C: CallKind<Q, K>, KP: Pos> Loan<'_, Q, K, C, 
     /// be woken once more. Multiple pending waits on the same call use
     /// the highest of their priorities.
     ///
-    /// Dropping the wait releases its waker without withdrawing any
-    /// requests or cancelling other waits.
+    /// Dropping the wait cancels its registration without withdrawing any
+    /// requests or cancelling other waits. The batch releases replaced and
+    /// cancelled wakers with its notifications.
     pub fn settle(&self, p: PriorityOf<Q>) -> super::Settle {
         self.host.settle(p)
     }

@@ -346,3 +346,62 @@ fn deferred_unordered_branch_forwards_to_the_outer_task() {
     assert!(poll(&mut d, &w).is_pending());
     assert_eq!(notes().last().unwrap(), "call 1 sees twigs [7]");
 }
+
+#[test]
+fn cancelled_and_replaced_branch_wakers_drop_after_unlock() {
+    for replace in [false, true] {
+        let mut d = super::priority::with_leaves(vec![(1, vec![Step::RetireBranch { replace }])]);
+        let lock = Arc::new(Mutex::new(()));
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(AtomicUsize::new(0));
+        BRANCH.set(Some(Waker::from(Arc::new(Probe {
+            lock: lock.clone(),
+            wakes: wakes.clone(),
+            drops: drops.clone(),
+        }))));
+        let mut slot = OuterWake::new();
+        {
+            let _guard = lock.lock().unwrap();
+            assert!(
+                d.with_deferred_wake(&mut slot)
+                    .poll(Waker::noop().clone())
+                    .is_pending()
+            );
+            assert_eq!(drops.load(SeqCst), 0);
+        }
+        assert_eq!(notes(), ["call 1 #1"]);
+        slot.notify();
+        assert_eq!(wakes.load(SeqCst), 0);
+        assert_eq!(drops.load(SeqCst), 1);
+        assert_eq!(notes().len(), usize::from(replace));
+        drop(HANDED_SETTLES.take());
+    }
+}
+
+#[test]
+fn deferred_branch_keeps_the_higher_priority_until_dispatch() {
+    for (wake, settle) in [(Level::Low, Level::High), (Level::High, Level::Low)] {
+        let ask = Ask::Leaf(1, 7);
+        let mut d = super::priority::with_leaves(vec![
+            (1, vec![Step::Hand(wake), Step::SettleBranch(ask, settle)]),
+            (2, vec![Step::Hand(Level::Mid)]),
+        ]);
+        let (_, w) = outer();
+        assert!(poll(&mut d, &w).is_pending());
+        notes();
+        let first = take_wakers(1).remove(0);
+        first.wake_by_ref();
+        let mut slot = OuterWake::new();
+        assert!(d.with_deferred_wake(&mut slot).poll(w.clone()).is_pending());
+        assert_eq!(notes(), ["call 1 #2", "leaf 1 asked 7"]);
+        // A separate wake can cause an empty poll before dispatch.
+        first.wake();
+        assert!(d.with_deferred_wake(&mut slot).poll(w.clone()).is_pending());
+        assert_eq!(core(&mut d).poll_work.items, 1);
+        notes();
+        take_wakers(2).remove(0).wake();
+        slot.notify();
+        assert!(poll(&mut d, &w).is_pending());
+        assert_eq!(notes(), ["call 1 sees twigs []", "call 2 #2"]);
+    }
+}

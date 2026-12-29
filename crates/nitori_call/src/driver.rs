@@ -5,7 +5,6 @@
 use crate::{
     Call, CallPoll, DynCall, Lend, Operation, Receiver, ReceiverFamily, Receivers, RootOperation,
     call::{InPlace, remaining},
-    receivers::cells::CellSet,
 };
 use core::{
     fmt,
@@ -36,6 +35,10 @@ pub trait ReceiverScope<'view> {
         false
     }
 
+    /// Drop any cached guard before calling out to a waiting branch or
+    /// replacing the caller waker. Scopes that cache guards must override this.
+    fn before_replay(self: Pin<&mut Self>) {}
+
     /// Poll `call` for one event without a view, then with this scope's view
     /// if its operation asks for one, and without it again when the scope
     /// releases it at a release point.
@@ -48,6 +51,7 @@ pub trait ReceiverScope<'view> {
         Self: Sized,
         C: DynCall<Self::Family, Y, R> + ?Sized,
     {
+        self.as_mut().before_replay();
         let mut event = call.as_mut().poll_with(None, cx);
         loop {
             event = match event {
@@ -57,8 +61,7 @@ pub trait ReceiverScope<'view> {
                     call.as_mut().poll_with(None, cx)
                 }
                 CallPoll::NeedsView | CallPoll::Releasable => {
-                    let view = ready!(self.as_mut().poll_view(cx));
-                    call.as_mut().poll_with(Some(view), cx)
+                    ready!(call.as_mut().poll_scoped(self.as_mut(), cx))
                 }
             }
         }
@@ -216,6 +219,9 @@ where
         }
         Poll::Ready(this.view.as_pin_mut().unwrap().as_pin_mut())
     }
+    fn before_replay(self: Pin<&mut Self>) {
+        self.project().view.set(None);
+    }
     fn release(self: Pin<&mut Self>) -> bool {
         let mut this = self.project();
         let Some(view) = this.view.as_mut().as_pin_mut() else {
@@ -301,7 +307,7 @@ mod hosts {
     impl<R: Receivers, Op: RootOperation<R>, const DISCARD: bool> LendsVisitor<R>
         for PollCall<'_, '_, R, Op, DISCARD>
     {
-        type Output = Result<CallPoll<super::Event<R, Op>>, crate::call::Replay<R>>;
+        type Output = Result<CallPoll<super::Event<R, Op>>, crate::call::Replay>;
         #[inline(always)]
         fn visit<'x>(mut self, lends: R::Lends<'x>) -> Self::Output
         where
@@ -408,10 +414,12 @@ where
         cx: &mut Context<'_>,
     ) -> Poll<Event<H::Receivers, Op>> {
         let (host, mut call) = self.project();
+        let root = call.as_mut().prepare(cx.waker());
+        let mut cx = Context::from_waker(root.as_ref().unwrap_or(cx.waker()));
         loop {
             match host.as_mut().with_views(PollCall::<_, _, DISCARD> {
                 call: call.as_mut(),
-                cx,
+                cx: &mut cx,
             }) {
                 Ok(poll) => return poll.lent(),
                 Err(replay) => call.as_mut().replay(replay),
@@ -479,8 +487,8 @@ where
 }
 
 mod acquire;
-use acquire::AsAcquired;
 pub use acquire::{Acquisitions, Composing, Constructed};
+use acquire::{AsAcquired, Order, Request};
 
 /// An operation run with views from acquisitions, acquiring a view for a
 /// receiver only on polls whose operation asks for it and releasing it at the
@@ -492,7 +500,9 @@ pub use acquire::{Acquisitions, Composing, Constructed};
 ///
 /// Before waking an operation's waiting branches the driver drops all
 /// acquired views, including fixed ones. It requests them again after
-/// notification, so another task may acquire them in between.
+/// notification in their original acquisition order, so another task
+/// may acquire them in between. A suspended retry resumes before the
+/// operation is polled again.
 ///
 /// `R` is always the families of `S`. Naming them apart from `S` keeps the
 /// call's type free of a projection through `'view`, so that a task awaiting
@@ -504,6 +514,7 @@ where
     Op: RootOperation<R>,
 {
     acquisition: InPlace<Option<S>>,
+    retry: Order,
     lender: InPlace<L>,
     call: Call<R, Op>,
     view: PhantomData<&'view ()>,
@@ -531,6 +542,7 @@ where
                 Pin::new_unchecked(this.acquisition.get_mut()),
                 Pin::new_unchecked(this.lender.get_mut()),
                 Pin::new_unchecked(&mut this.call),
+                &mut this.retry,
             )
         }
     }
@@ -549,7 +561,12 @@ where
 }
 
 /// The pinned acquisition, lender and call of a `Drive`.
-type Parts<'a, S, L, C> = (Pin<&'a mut Option<S>>, Pin<&'a mut L>, Pin<&'a mut C>);
+type Parts<'a, S, L, C> = (
+    Pin<&'a mut Option<S>>,
+    Pin<&'a mut L>,
+    Pin<&'a mut C>,
+    &'a mut Order,
+);
 
 impl<'view, S, Op, L, R> Future for Drive<'view, S, Op, L, R>
 where
@@ -559,10 +576,12 @@ where
 {
     type Output = Output<S::Receivers, Op>;
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let (acquisition, lender, call) = self.project();
-        poll_acquiring::<_, _, _, true>(acquisition, lender, call, cx).map(|event| match event {
-            ControlFlow::Break(value) => value,
-            ControlFlow::Continue(_) => unreachable!("discarded items are not stored"),
+        let (acquisition, lender, call, retry) = self.project();
+        poll_acquiring::<_, _, _, true>(acquisition, lender, call, retry, cx).map(|event| {
+            match event {
+                ControlFlow::Break(value) => value,
+                ControlFlow::Continue(_) => unreachable!("discarded items are not stored"),
+            }
         })
     }
 }
@@ -574,11 +593,11 @@ where
 {
     type Item = Event<S::Receivers, Op>;
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let (acquisition, lender, call) = self.project();
+        let (acquisition, lender, call, retry) = self.project();
         if call.is_terminated() {
             return Poll::Ready(None);
         }
-        poll_acquiring::<_, _, _, false>(acquisition, lender, call, cx).map(Some)
+        poll_acquiring::<_, _, _, false>(acquisition, lender, call, retry, cx).map(Some)
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         remaining(self.call.is_terminated())
@@ -619,6 +638,7 @@ fn poll_acquiring<'view, S, L, Op, const DISCARD: bool>(
     mut source: Pin<&mut Option<S>>,
     mut lender: Pin<&mut L>,
     mut call: Pin<&mut Call<S::Receivers, Op>>,
+    retry: &mut Order,
     cx: &mut Context<'_>,
 ) -> Poll<Event<S::Receivers, Op>>
 where
@@ -629,14 +649,26 @@ where
         .as_mut()
         .as_pin_mut()
         .expect("drive polled after completion");
+    let mut root = call.as_mut().prepare(cx.waker());
     let mut held = pin!(S::released());
+    let mut order = core::mem::take(retry);
+    let mut pending = Order::default();
+    if !order.is_empty() {
+        call.as_mut().replay_waiting(order.slots());
+        // Resume the already notified request before polling its branch.
+        // If still pending, let other branches (including cancellation)
+        // run with whichever views are available.
+        acquisition
+            .as_mut()
+            .reacquire(held.as_mut(), &mut order, &mut pending, cx);
+    }
     loop {
         let event = acquisition.as_mut().lend(
             lender.as_mut(),
             held.as_mut(),
             PollCall::<_, _, DISCARD> {
                 call: call.as_mut(),
-                cx: &mut *cx,
+                cx: &mut Context::from_waker(root.as_ref().unwrap_or(cx.waker())),
             },
         );
         let event = match event {
@@ -645,12 +677,20 @@ where
                 // The visitor and composed views have gone out of scope.
                 // Release every guard, including those of other slots.
                 held.set(S::released());
-                let lent = replay.lent;
                 call.as_mut().replay(replay);
-                if <S::Receivers as Receivers>::Cells::any(lent) {
-                    // A competing waiter may have won. Poll the operation
-                    // even then, since replay suppresses forwarded wakes.
-                    acquisition.as_mut().acquire(held.as_mut(), lent, cx);
+                root = call.as_mut().prepare(cx.waker());
+                if !acquisition
+                    .as_mut()
+                    .reacquire(held.as_mut(), &mut order, &mut pending, cx)
+                    && order.is_empty()
+                {
+                    *retry = pending;
+                    held.set(S::released());
+                    // Replay intercepted forwarded wakes on the assumption
+                    // that we would poll the operation next. Honor that poll
+                    // even if the acquisition does not wake us itself.
+                    cx.waker().wake_by_ref();
+                    return Poll::Pending;
                 }
                 continue;
             }
@@ -675,16 +715,24 @@ where
                 // A pending acquisition arranges its own wakeup; `acquire`
                 // advances the acquisitions of the other slots before
                 // reporting that none completed.
-                if !acquisition
-                    .as_mut()
-                    .acquire(held.as_mut(), call.views_needed(), cx)
-                {
+                if !acquisition.as_mut().acquire(
+                    held.as_mut(),
+                    Request::Needed(call.views_needed()),
+                    &mut order,
+                    &mut pending,
+                    cx,
+                ) {
+                    // Never repoll a failed retry in the same turn. Preserve
+                    // its place even if the acquisition suspends repeatedly.
+                    *retry = pending;
                     return Poll::Pending;
                 }
             }
-            CallPoll::Releasable => acquisition
-                .as_mut()
-                .release(held.as_mut(), call.views_offered()),
+            CallPoll::Releasable => {
+                acquisition
+                    .as_mut()
+                    .release(held.as_mut(), call.views_offered(), &mut order)
+            }
         }
     }
 }
@@ -698,6 +746,7 @@ where
 {
     Drive {
         acquisition: InPlace::new(Some(acquisition)),
+        retry: Order::default(),
         lender: InPlace::new(AsAcquired),
         call: Call::new(operation),
         view: PhantomData,
@@ -733,6 +782,7 @@ where
 {
     Drive {
         acquisition: InPlace::new(Some(acquisition)),
+        retry: Order::default(),
         lender: InPlace::new(Composing { state }),
         call: Call::new(operation),
         view: PhantomData,

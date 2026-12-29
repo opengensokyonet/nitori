@@ -274,6 +274,8 @@ pub enum Step {
     RepollSettle(Ask, Level),
     /// Poll two waits with distinct wakers and cancel one of them.
     CancelSettle(Ask, Level),
+    /// Retire the sole reference to a branch during this loan.
+    RetireBranch { replace: bool },
     /// Hand two waits to the test, one with a registered waker.
     HandSettles(Ask),
     /// Wake its own waker on every poll from now on.
@@ -568,6 +570,31 @@ pub async fn script<
                     put(ask, *leaves, *tops);
                     Then::CancelSettle(view.settle(p), view.settle(Level::High))
                 }
+                Step::RetireBranch { replace } => {
+                    let mut wait = view.settle(Level::High);
+                    let branch = BRANCH.take().unwrap();
+                    assert!(
+                        Pin::new(&mut wait)
+                            .poll(&mut core::task::Context::from_waker(&branch))
+                            .is_pending()
+                    );
+                    drop(branch);
+                    if replace {
+                        let next = Waker::from(Arc::new(RecordBranchWake));
+                        assert!(
+                            Pin::new(&mut wait)
+                                .poll(&mut core::task::Context::from_waker(&next))
+                                .is_pending()
+                        );
+                        HANDED_SETTLES.set(Some(HandedSettles {
+                            polled: wait,
+                            unpolled: view.settle(Level::Low),
+                        }));
+                    } else {
+                        drop(wait);
+                    }
+                    Then::Wait
+                }
                 Step::HandSettles(ask) => {
                     let list_pat![_, _, _, leaves, tops, _] = view.needs();
                     put(ask, *leaves, *tops);
@@ -640,9 +667,9 @@ pub async fn script<
                 );
                 drop(cancelled);
                 drop(other);
-                assert_eq!(Arc::strong_count(&gone), 1);
                 assert_eq!(live.0.load(SeqCst), 0);
                 once_pending().await;
+                assert_eq!(Arc::strong_count(&gone), 1);
                 assert_eq!(gone.0.load(SeqCst), 0);
                 assert_eq!(live.0.load(SeqCst), 1);
                 kept.await;
