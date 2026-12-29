@@ -1,0 +1,21 @@
+error[E0277]: the trait bound `True: structure::segmented_parts::MatchArg<Right, Left, u32, u32>` is not satisfied
+  --> tests/ui/part_number_collision.rs:23:32
+   |
+23 |     let _ = part_args::<Right, List![Left, Right]>(&list![11, 22]);
+   |                                ^^^^^^^^^^^^^^^^^^ the trait `structure::segmented_parts::MatchArg<Right, Left, u32, u32>` is not implemented for `True`
+   |
+help: the trait `MatchArg<Right, Left, u32, u32>` is not implemented for `True`
+      but trait `MatchArg<Right, Right, u32, u32>` is implemented for it
+  --> src/structure/segmented_parts.rs
+   |
+   | impl<O, A> MatchArg<O, O, A, A> for True {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `Right`, found `Left`
+   = note: required for `List2<Left, Right>` to implement `FindArgs<Right, List2<Left, Right>>`
+note: required by a bound in `part_args`
+  --> src/component.rs
+   |
+   | pub fn part_args<O, L>(args: &ArgsOf<L>) -> Option<&<O as Part<L>>::Args>
+...
+   |     L: FindArgs<O, L>,
+   |        ^^^^^^^^^^^^^^ required by this bound in `part_args`

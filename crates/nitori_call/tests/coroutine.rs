@@ -25,6 +25,8 @@ async fn with_coroutine(io: &mut impl ReceiverAccess<Family: Sized>) -> u8 {
     let CoroutineState::Yielded(first) = Pin::new(&mut inner).resume(()) else {
         unreachable!()
     };
+    #[cfg(any())]
+    yield 42;
     yield first + 1;
     let CoroutineState::Complete(last) = Pin::new(&mut inner).resume(()) else {
         unreachable!()
@@ -43,4 +45,22 @@ fn a_coroutine_inside_an_operation_is_untouched() {
     };
     assert_eq!(poll(), CallPoll::Ready(ControlFlow::Continue(11)));
     assert_eq!(poll(), CallPoll::Ready(ControlFlow::Break(20)));
+}
+
+#[call(yields = u8)]
+async fn conditional(_: &mut impl ReceiverAccess, _: &mut impl ReceiverAccess) {
+    #[cfg(any())]
+    yield 8;
+    #[cfg(test)]
+    yield 9;
+}
+
+#[test]
+fn conditional_items_are_emitted_only_when_enabled() {
+    type Family = nitori_call::Direct<Vec<u8>>;
+    let mut call = pin!(Call::<(Family, Family), _>::new(Conditional::new()));
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut poll = || call.as_mut().poll_with_views((None, None), &mut cx);
+    assert_eq!(poll(), CallPoll::Ready(ControlFlow::Continue(9)));
+    assert_eq!(poll(), CallPoll::Ready(ControlFlow::Break(())));
 }

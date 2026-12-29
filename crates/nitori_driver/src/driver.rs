@@ -453,20 +453,20 @@ impl<Q: Composition> Driver<Q> {
             unreachable!("enter succeeded on a live driver")
         };
         let shared;
-        let waker = match outer {
+        let (waker, slot) = match outer {
             PollOuter::Direct(waker) => {
                 if !matches!(&core.outer, Some(Outer::Direct(old)) if old.will_wake(waker)) {
                     core.outer = Some(Outer::Direct(waker.clone()));
                 }
-                waker
+                (waker, None)
             }
-            PollOuter::Shared(registration) => {
+            PollOuter::Shared(registration, slot) => {
                 core.outer = Some(Outer::Shared(registration.clone()));
                 shared = Waker::from(registration.clone());
-                &shared
+                (&shared, Some(slot))
             }
         };
-        let polled = core.poll_round(waker, responder);
+        let polled = core.poll_round(waker, responder, slot);
         self.leave();
         match self.phase {
             Phase::Live(ref core) => {

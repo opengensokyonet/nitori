@@ -1,0 +1,10 @@
+error: repeated Numbered derive at the same expansion location; use distinct names or separate macro invocations
+ --> tests/ui/repeated_numbered.rs:5:24
+  |
+1 | macro_rules! owners {
+...
+5 |             pub struct Tag;
+  |                        ^^^
+...
+9 | owners!(left, right);
+  | -------------------- in this macro invocation

@@ -16,7 +16,6 @@ use super::{
 use crate::composition::{
     Component, NeedsFor, answer,
     declarations::{display_spelling, spelling},
-    driver_crate::DriverCrate,
     needs::{
         ComponentNeedKind, NeedType, Needs, check_from_part, component, diagnostic, items,
         part_spelling, type_word,
@@ -222,7 +221,7 @@ impl<'a> Plan<'a> {
             let field = matched.component;
             let column = column(model, node, field);
             // WakerOf erases its component type from the lent handle.
-            if matched.by_name || (self.building.is_some() && kind.is_waker()) {
+            if matched.by_name || kind.is_waker() {
                 self.checks.push(expected.arg(kind.word(), 0, 1).check(
                     model,
                     component_type,
@@ -278,14 +277,10 @@ impl<'a> Plan<'a> {
                 let selection =
                     self.resolve(model, at, inner, members, Some(owner), &inner_type)?;
                 // The lent field does not record which part supplied it.
-                if self.building.is_some()
-                    && let Selection::Component(column, _) | Selection::Waker(column) = &selection
-                {
+                if let Selection::Component(column, _) | Selection::Waker(column) = &selection {
                     let slot = &model.nodes[column.kind].components[column.slot];
-                    let part = &model.composition.parts[slot.owner];
-                    let inner = inner_type.project();
-                    let registered = syn::parse_quote!(#DriverCrate::need::FromPart<#part, #inner>);
-                    self.checks.push(expected.check(model, owner, &registered));
+                    self.checks
+                        .push(expected.check_part(model, owner, slot.owner));
                 }
                 Ok(selection)
             }

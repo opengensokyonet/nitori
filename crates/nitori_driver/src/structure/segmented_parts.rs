@@ -14,17 +14,17 @@ use crate::{
 /// A full part-list tail whose arguments form a full list tail.
 pub(super) trait FullPartList<L>: FullList + PartList<L, Args: FullList> {}
 
-trait MatchArg<Wanted, Given> {
+trait MatchArg<Owner, Candidate, Wanted, Given> {
     fn get(arg: &Given) -> Option<&Wanted>;
 }
 
-impl<A> MatchArg<A, A> for True {
+impl<O, A> MatchArg<O, O, A, A> for True {
     fn get(arg: &A) -> Option<&A> {
         Some(arg)
     }
 }
 
-impl<Wanted, Given> MatchArg<Wanted, Given> for False {
+impl<O, P, Wanted, Given> MatchArg<O, P, Wanted, Given> for False {
     fn get(_: &Given) -> Option<&Wanted> {
         None
     }
@@ -83,7 +83,7 @@ macro_rules! part_segment {
             $r: FullPartList<L> + FindArgs<O, L>,
             $(
                 $part: Part<L> + Numbered,
-                $part::Number: NumberEq<O::Number, Out: MatchArg<O::Args, $part::Args>>,
+                $part::Number: NumberEq<O::Number, Out: MatchArg<O, $part, O::Args, $part::Args>>,
             )+
         {
             fn find(args: &Self::Args) -> Option<&O::Args> {
@@ -91,7 +91,7 @@ macro_rules! part_segment {
                 $(
                     if let Some(arg) =
                         <<$part::Number as NumberEq<O::Number>>::Out as MatchArg<
-                            O::Args,
+                            O, $part, O::Args,
                             $part::Args,
                         >>::get($args)
                     {

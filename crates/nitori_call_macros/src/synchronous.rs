@@ -10,13 +10,14 @@ use syn::{
 };
 
 /// The lifetimes a view parameter `Pin<&'b mut Self::ReceiverView<'v>>` names.
-struct ViewLifetimes {
+#[derive(Default)]
+pub(super) struct ViewLifetimes {
     borrow: Option<Lifetime>,
     view: Option<Lifetime>,
 }
 impl ViewLifetimes {
     /// Parse `ty`; `None` when it is not a view parameter.
-    fn of(ty: &Type) -> Option<Self> {
+    pub(super) fn of(ty: &Type) -> Option<Self> {
         let Type::Path(pin) = ty else {
             return None;
         };
@@ -61,6 +62,37 @@ impl ViewLifetimes {
             .filter(|lifetime| lifetime.ident != "_");
         Some(Self { borrow, view })
     }
+    /// Remove just the view lifetimes and the corresponding Self bounds.
+    pub(super) fn without_view(&self, signature: &Generics) -> Generics {
+        let belongs_to_view =
+            |lt: &Lifetime| self.view.as_ref() == Some(lt) || self.borrow.as_ref() == Some(lt);
+        let mut generics = signature.clone();
+        generics.params = generics.params.into_iter()
+            .filter(|param| !matches!(param, GenericParam::Lifetime(lt) if belongs_to_view(&lt.lifetime)))
+            .collect();
+        if let Some(clause) = &mut generics.where_clause {
+            let predicates = core::mem::take(&mut clause.predicates);
+            for mut predicate in predicates {
+                if let WherePredicate::Type(typed) = &mut predicate
+                    && matches!(&typed.bounded_ty, Type::Path(path) if path.path.is_ident("Self"))
+                {
+                    let bounds = core::mem::take(&mut typed.bounds);
+                    typed.bounds = bounds.into_iter()
+                        .filter(|bound| !matches!(bound, TypeParamBound::Lifetime(lt) if belongs_to_view(lt)))
+                        .collect();
+                    if typed.bounds.is_empty() {
+                        continue;
+                    }
+                }
+                clause.predicates.push(predicate);
+            }
+            if clause.predicates.is_empty() {
+                generics.where_clause = None;
+            }
+        }
+        generics
+    }
+
     fn names(&self) -> Vec<String> {
         [&self.borrow, &self.view]
             .into_iter()
@@ -145,42 +177,13 @@ impl SynchronousMethod {
             .collect()
     }
 
-    /// Whether `predicate` only says that the family outlives the view, as
-    /// every capability method must.
-    fn family_outlives_view(&self, predicate: &WherePredicate) -> bool {
-        let names = self.lifetimes.names();
-        let WherePredicate::Type(predicate) = predicate else {
-            return false;
-        };
-        let bounded = &predicate.bounded_ty;
-        mentions(quote!(#bounded), "Self")
-            && predicate.bounds.iter().all(|bound| match bound {
-                TypeParamBound::Lifetime(lifetime) => names.contains(&lifetime.to_string()),
-                _ => false,
-            })
-    }
-
-    /// The method's parameters and where clause, without the view's lifetimes
-    /// and the requirement that the family outlives them.
     fn generics_without_view(&self) -> (Generics, Vec<WherePredicate>) {
-        let names = self.lifetimes.names();
-        let mut generics = self.generics.clone();
-        generics.params = generics
-            .params
-            .into_iter()
-            .filter(|parameter| match parameter {
-                GenericParam::Lifetime(parameter) => {
-                    !names.contains(&parameter.lifetime.to_string())
-                }
-                _ => true,
-            })
-            .collect();
+        let mut generics = self.lifetimes.without_view(&self.generics);
         let predicates = generics
             .where_clause
             .take()
             .into_iter()
             .flat_map(|clause| clause.predicates)
-            .filter(|predicate| !self.family_outlives_view(predicate))
             .collect();
         (generics, predicates)
     }

@@ -299,3 +299,50 @@ fn an_unwound_core_retires_both_wakers_without_registering_again() {
     assert_eq!(Arc::strong_count(&count), 1);
     assert_eq!(count.0.load(SeqCst), 1);
 }
+
+#[test]
+fn settle_branches_run_after_unlock_even_when_the_node_ended() {
+    use core::{future::Future, pin::Pin, task::Context};
+    for request in [7, 200] {
+        let mut d =
+            super::priority::with_leaves(vec![(1, vec![Step::HandSettles(Ask::Leaf(1, request))])]);
+        let lock = Arc::new(Mutex::new(()));
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(AtomicUsize::new(0));
+        BRANCH.set(Some(Waker::from(Arc::new(Probe {
+            lock: lock.clone(),
+            wakes: wakes.clone(),
+            drops: drops.clone(),
+        }))));
+        let mut slot = OuterWake::new();
+        let guard = lock.lock().unwrap();
+        assert!(
+            d.with_deferred_wake(&mut slot)
+                .poll(Waker::noop().clone())
+                .is_pending()
+        );
+        let mut waits = HANDED_SETTLES.take().unwrap();
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(Pin::new(&mut waits.polled).poll(&mut cx).is_ready());
+        assert!(Pin::new(&mut waits.unpolled).poll(&mut cx).is_ready());
+        assert_eq!(wakes.load(SeqCst), 0);
+        drop(guard);
+        slot.notify();
+        assert_eq!(wakes.load(SeqCst), 1);
+        assert_eq!(drops.load(SeqCst), 1);
+    }
+}
+
+#[test]
+fn deferred_unordered_branch_forwards_to_the_outer_task() {
+    let ask = Ask::Top(TopAsk::AddTwig(1, 7, false));
+    let mut d = super::priority::with_leaves(vec![(1, vec![Step::SettleBranch(ask, Level::Low)])]);
+    let (count, w) = outer();
+    let mut slot = OuterWake::new();
+    assert!(d.with_deferred_wake(&mut slot).poll(w.clone()).is_pending());
+    assert_eq!(count.0.load(SeqCst), 0);
+    slot.notify();
+    assert_eq!(count.0.load(SeqCst), 1);
+    assert!(poll(&mut d, &w).is_pending());
+    assert_eq!(notes().last().unwrap(), "call 1 sees twigs [7]");
+}

@@ -56,7 +56,7 @@ fn a_panic_dropping_the_old_waker_affects_only_that_wait() {
         assert_eq!(branch.0.load(Ordering::SeqCst), n);
     }
     let waits = host.take_settles(true).unwrap();
-    assert_eq!(waits.finish(Some(&mut host)), Some(1));
+    assert_eq!(waits.finish(Some(&mut host), None), Some(1));
     assert!(Pin::new(&mut wait).poll(&mut cx).is_ready());
     assert_eq!(branch.0.load(Ordering::SeqCst), 2);
     drop(wait);
@@ -65,7 +65,7 @@ fn a_panic_dropping_the_old_waker_affects_only_that_wait() {
     assert!(Pin::new(&mut next).poll(&mut cx).is_pending());
     assert_eq!(branch.0.load(Ordering::SeqCst), 2);
     let waits = host.take_settles(true).unwrap();
-    assert_eq!(waits.finish(Some(&mut host)), Some(2));
+    assert_eq!(waits.finish(Some(&mut host), None), Some(2));
     assert_eq!(branch.0.load(Ordering::SeqCst), 3);
     assert!(Pin::new(&mut next).poll(&mut cx).is_ready());
     drop(waker);
@@ -198,7 +198,7 @@ fn a_panicking_branch_does_not_strand_later_settles() {
             panic!("branch wake");
         }
     }
-    for panicking in [0, 1] {
+    for (panicking, deferred) in [(0, false), (1, false), (0, true), (1, true)] {
         let mut host = host(0);
         let mut waits = [
             host.state().settle(1),
@@ -216,7 +216,14 @@ fn a_panicking_branch_does_not_strand_later_settles() {
             );
         }
         let batch = host.take_settles(true).unwrap();
-        assert!(catch_unwind(AssertUnwindSafe(|| batch.finish(None))).is_err());
+        let mut slot = crate::driver::OuterWake::new();
+        if deferred {
+            assert_eq!(batch.finish(Some(&mut host), Some(&mut slot)), Some(3));
+            assert_eq!(branch.0.load(Ordering::SeqCst), 0);
+            assert!(catch_unwind(AssertUnwindSafe(|| slot.notify())).is_err());
+        } else {
+            assert!(catch_unwind(AssertUnwindSafe(|| batch.finish(None, None))).is_err());
+        }
         assert_eq!(branch.0.load(Ordering::SeqCst), 2);
         for wait in &mut waits {
             assert!(

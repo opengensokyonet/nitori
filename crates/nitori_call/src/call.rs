@@ -416,6 +416,11 @@ type CallState<R, Op> = State<Op, Running<R, Op>, Output<R, Op>>;
 /// is polled with [`poll_with_views`](Self::poll_with_views): each slot is
 /// lent a view, or not, on its own.
 ///
+/// Direct polling dispatches waiting branches synchronously before
+/// installing the supplied views. When a branch may reacquire a resource,
+/// use [`drive`](crate::drive) or [`drive_composed`](crate::drive_composed)
+/// so the executor can release the guards before dispatch.
+///
 /// If waking a branch waiting for a view or an answer panics, the call
 /// wakes the other branches answered by this poll as it unwinds. A second
 /// panic then aborts the process. The call cannot be polled after a panic
@@ -543,6 +548,39 @@ where
 
     #[inline]
     fn poll_step(
+        mut self: Pin<&mut Self>,
+        lends: R::Lends<'_>,
+        discard: bool,
+        cx: &mut Context<'_>,
+    ) -> CallPoll<ControlFlow<Output<R, Op>, Yield<R, Op>>> {
+        if let Some(replay) = self.as_mut().take_replay(&lends) {
+            self.as_mut().replay(replay);
+        }
+        self.poll_prepared(lends, discard, cx)
+    }
+
+    /// Inspect lends without installing any view or changing the offers.
+    /// Executors can now end the entire lending scope before dispatch.
+    pub(crate) fn take_replay(self: Pin<&mut Self>, lends: &R::Lends<'_>) -> Option<Replay<R>> {
+        self.intercept.get()?;
+        assert!(!self.poisoned.get(), "call polled after a panic");
+        let mut branches = Vec::new();
+        let lent = self.cells.take_answered(lends, &mut branches);
+        (!branches.is_empty()).then_some(Replay { branches, lent })
+    }
+
+    #[cold]
+    pub(crate) fn replay(self: Pin<&mut Self>, replay: Replay<R>) {
+        self.poisoned.set(true);
+        self.intercept
+            .get()
+            .expect("only intercepting calls queue branches")
+            .replay(replay.branches);
+        self.poisoned.set(false);
+    }
+
+    #[inline]
+    pub(crate) fn poll_prepared(
         self: Pin<&mut Self>,
         lends: R::Lends<'_>,
         discard: bool,
@@ -577,24 +615,9 @@ where
         intercepting = intercept
             .get()
             .map(|intercept| intercepting_waker(intercept, cx.waker()));
-        // Branches wait only once the call intercepts: it starts to after
-        // the first poll in which one asked. Lending with that known lets
-        // the common path skip the checks for waiting branches.
+        let waker = intercepting.as_ref().unwrap_or(cx.waker());
         // SAFETY: the lends outlive this function, whose guard clears them.
-        let waker = match &intercepting {
-            None => {
-                unsafe { cells.lend(lends, cx.waker(), false) };
-                cx.waker()
-            }
-            Some(waker) => {
-                // A view, or the answer to an offer, wakes the branches
-                // waiting for that slot.
-                if unsafe { cells.lend(lends, waker, true) } {
-                    replay::<R>(intercept, cells);
-                }
-                waker
-            }
-        };
+        unsafe { cells.lend(lends, waker) };
         let start = |operation: Op| {
             // SAFETY: the call is pinned, so the cells keep their address, and
             // the future holding the slots and the emitter is dropped before
@@ -668,15 +691,9 @@ fn intercepting_waker(intercept: &Arc<Intercept>, caller: &Waker) -> Waker {
     Waker::from(intercept.clone())
 }
 
-/// Wake the branches answered by this poll.
-#[cold]
-fn replay<R: Receivers>(intercept: &OnceCell<Arc<Intercept>>, cells: &R::Cells) {
-    let mut answered = Vec::new();
-    cells.take_answered(&mut answered);
-    intercept
-        .get()
-        .expect("branches wait only while the call intercepts")
-        .replay(answered);
+pub(crate) struct Replay<R: Receivers> {
+    branches: Vec<Waker>,
+    pub(crate) lent: R::Flags,
 }
 
 /// The dyn-compatible interface of [`Call`], for storing calls of different

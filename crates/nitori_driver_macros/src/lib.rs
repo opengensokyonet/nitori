@@ -399,7 +399,10 @@ fn check_unique(n: u64, place: &str, name: &syn::Ident) -> syn::Result<()> {
                 "`{name}` has the number of another type of this crate ({other}); rename one of them"
             ),
         )),
-        Some(_) => Ok(()),
+        Some(_) => Err(syn::Error::new_spanned(
+            name,
+            "repeated Numbered derive at the same expansion location; use distinct names or separate macro invocations",
+        )),
         None => {
             seen.insert(n, place.to_owned());
             Ok(())

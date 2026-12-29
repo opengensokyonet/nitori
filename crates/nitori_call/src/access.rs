@@ -56,9 +56,6 @@ pub struct ViewCell<F: ReceiverFamily> {
     pub(crate) release: Cell<bool>,
     /// Whether this poll answers a release point by keeping the view.
     pub(crate) kept: Cell<bool>,
-    /// Whether this poll lends a view, or answers an offer, while branches
-    /// wait for it; they are woken before the operation is polled.
-    pub(crate) answered: Cell<bool>,
     /// The branches of intermediate executors waiting for this slot's view,
     /// or for the answer to its offer; allocated when the first one asks.
     branches: Branches,
@@ -73,7 +70,6 @@ impl<F: ReceiverFamily> ViewCell<F> {
             requested: Cell::new(false),
             release: Cell::new(false),
             kept: Cell::new(false),
-            answered: Cell::new(false),
             branches: Cell::new(None),
             root: RootWaker::new(),
         }

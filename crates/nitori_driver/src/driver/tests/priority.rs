@@ -15,7 +15,7 @@ use crate::driver::Driver;
 
 /// A driver with the leaves `leaves`, each added at `Low` in order
 /// with its script, and the notes of adding them dropped.
-fn with_leaves(leaves: Vec<(u32, Vec<Step>)>) -> Driver<QT> {
+pub(super) fn with_leaves(leaves: Vec<(u32, Vec<Step>)>) -> Driver<QT> {
     notes();
     let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     for (k, script) in leaves {
@@ -242,7 +242,7 @@ fn a_wait_outside_a_returned_call_wakes_without_requeuing_the_call() {
     let mut cx = Context::from_waker(&waker);
     assert!(Pin::new(&mut wait).poll(&mut cx).is_pending());
     let waits = host.take_settles(false).unwrap();
-    assert_eq!(waits.finish(Some(&mut host)), None);
+    assert_eq!(waits.finish(Some(&mut host), None), None);
     assert_eq!(count.0.load(SeqCst), 1);
     assert!(Pin::new(&mut wait).poll(&mut cx).is_ready());
 }
@@ -260,7 +260,7 @@ fn both_live_branches_wake_and_the_highest_priority_wins() {
         assert!(Pin::new(&mut first).poll(&mut ca).is_pending());
         assert!(Pin::new(&mut second).poll(&mut cb).is_pending());
         let waits = host.take_settles(true).unwrap();
-        assert_eq!(waits.finish(Some(&mut host)), Some(2));
+        assert_eq!(waits.finish(Some(&mut host), None), Some(2));
         assert_eq!(a.0.load(SeqCst), 1);
         assert_eq!(b.0.load(SeqCst), 1);
         assert!(Pin::new(&mut second).poll(&mut cb).is_ready());
@@ -274,7 +274,7 @@ fn a_late_poll_observes_its_own_loan_and_only_the_latest_waker_fires() {
     let mut previous = host.state().settle(3);
     // Neither creating nor completing an unpolled wait schedules a call.
     let waits = host.take_settles(true).unwrap();
-    assert_eq!(waits.finish(Some(&mut host)), None);
+    assert_eq!(waits.finish(Some(&mut host), None), None);
 
     let mut current = host.state().settle(1);
     let (old, old_waker) = outer();
@@ -289,7 +289,7 @@ fn a_late_poll_observes_its_own_loan_and_only_the_latest_waker_fires() {
     let waits = host.take_settles(true).unwrap();
     assert!(Pin::new(&mut current).poll(&mut cx).is_pending());
     assert_eq!(new.0.load(SeqCst), 0);
-    assert_eq!(waits.finish(Some(&mut host)), Some(1));
+    assert_eq!(waits.finish(Some(&mut host), None), Some(1));
     assert_eq!(old.0.load(SeqCst), 0);
     assert_eq!(new.0.load(SeqCst), 1);
     assert!(Pin::new(&mut current).poll(&mut cx).is_ready());

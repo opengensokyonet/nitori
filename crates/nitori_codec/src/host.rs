@@ -106,6 +106,12 @@ pub trait DecodeHostExt: CallExecutor {
         Self::decode(Pin::new(self))
     }
     /// Decode a `V` from an executor that never waits.
+    ///
+    /// # Panics
+    ///
+    /// Panics on `Pending`. The executor and all capabilities, including
+    /// nested adapters, must stay ready. The operation itself must never
+    /// wait. Any prefix already consumed or written is not rolled back.
     fn sync_decode<'d, V>(
         self: Pin<&'d mut Self>,
     ) -> <DecodeOperation<V> as Operation<Self::Receivers>>::Output
@@ -116,6 +122,12 @@ pub trait DecodeHostExt: CallExecutor {
         complete_now(Self::decode(self))
     }
     /// [`sync_decode`](Self::sync_decode) on an executor that is `Unpin`.
+    ///
+    /// # Panics
+    ///
+    /// Panics on `Pending`. The executor and all capabilities, including
+    /// nested adapters, must stay ready. The operation itself must never
+    /// wait. Any prefix already consumed or written is not rolled back.
     fn sync_decode_unpin<'d, V>(
         &'d mut self,
     ) -> <DecodeOperation<V> as Operation<Self::Receivers>>::Output
@@ -156,6 +168,12 @@ pub trait EncodeHostExt: CallExecutor {
         Self::encode(Pin::new(self), value)
     }
     /// Encode `value` into an executor that never waits.
+    ///
+    /// # Panics
+    ///
+    /// Panics on `Pending`. The executor and all capabilities, including
+    /// nested adapters, must stay ready. The operation itself must never
+    /// wait. Any prefix already consumed or written is not rolled back.
     fn sync_encode<'d, V>(
         self: Pin<&'d mut Self>,
         value: V,
@@ -167,6 +185,12 @@ pub trait EncodeHostExt: CallExecutor {
         complete_now(Self::encode(self, value))
     }
     /// [`sync_encode`](Self::sync_encode) on an executor that is `Unpin`.
+    ///
+    /// # Panics
+    ///
+    /// Panics on `Pending`. The executor and all capabilities, including
+    /// nested adapters, must stay ready. The operation itself must never
+    /// wait. Any prefix already consumed or written is not rolled back.
     fn sync_encode_unpin<'d, V>(
         &'d mut self,
         value: V,

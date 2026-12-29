@@ -168,10 +168,19 @@ impl NeedType {
         model.composition.wrap_check(
             span,
             quote_spanned! {span=>
+                #[allow(clippy::type_complexity)]
                 let _: ::core::marker::PhantomData<fn(#expected) -> #expected> =
                     ::core::marker::PhantomData::<fn(#registered) -> #registered>;
             },
         )
+    }
+
+    // The lent field does not carry the identity of its part.
+    pub fn check_part(&self, model: &Model<'_>, owner: &Type, index: usize) -> TokenStream {
+        let part = &model.composition.parts[index];
+        let inner = self.arg("FromPart", 1, 2).project();
+        let registered = syn::parse_quote!(#DriverCrate::need::FromPart<#part, #inner>);
+        self.check(model, owner, &registered)
     }
 
     pub fn empty_contribution(
@@ -290,15 +299,8 @@ impl Needs {
         let mut checks = Vec::new();
         let mut borrowed = HashMap::new();
         for (index, need) in self.items.iter().enumerate() {
-            let field = field(
-                model,
-                node,
-                node,
-                &need.resolved,
-                None,
-                &self.item_type(index),
-            )
-            .map_err(|error| diagnostic(&need.declared, error))?;
+            let field = field(model, node, node, &need.resolved, &self.item_type(index))
+                .map_err(|error| diagnostic(&need.declared, error))?;
             check_field_overlap(&mut borrowed, &field, &need.declared)?;
             let Field {
                 mode,
@@ -354,7 +356,6 @@ impl Needs {
                     parent,
                     parent,
                     &need.resolved,
-                    None,
                     &self.item_type(index),
                 )
                 .map(Some)
@@ -448,15 +449,13 @@ pub(super) fn type_word(ty: &Type) -> Result<(String, Vec<&Type>)> {
     Ok((last.ident.to_string(), args))
 }
 
-pub(super) fn check_from_part(inner: &Type) -> Result<()> {
-    if parse_component_need(inner).is_some() {
-        Ok(())
-    } else {
-        Err(Error::new_spanned(
+pub(super) fn check_from_part(inner: &Type) -> Result<(ComponentNeedKind, &Type)> {
+    parse_component_need(inner).ok_or_else(|| {
+        Error::new_spanned(
             inner,
             "FromPart qualifies one component need; put it directly on each Mut, Ref, or WakerOf",
-        ))
-    }
+        )
+    })
 }
 
 /// The names of the driver's own points, in the order of `Node::lifecycle`.
@@ -696,13 +695,32 @@ fn field(
     start: usize,
     at: usize,
     need: &Type,
-    owner: Option<&Type>,
     expected: &NeedType,
 ) -> Result<Field> {
     let (word, args) = type_word(need)?;
-    if let Some((kind, ty)) = ComponentNeedKind::parse(&word, &args) {
+    let (owner, component_need) = match (word.as_str(), args.as_slice()) {
+        ("FromPart", [part, inner]) => (Some(*part), Some(check_from_part(inner)?)),
+        _ => (None, ComponentNeedKind::parse(&word, &args)),
+    };
+    if let Some((kind, ty)) = component_need {
         let matched = component(model, at, ty, owner)?;
-        let check = matched.check(model, &expected.arg(kind.word(), 0, 1), ty);
+        let inner = if owner.is_some() {
+            expected.arg("FromPart", 1, 2)
+        } else {
+            expected.clone()
+        };
+        let arg = inner.arg(kind.word(), 0, 1);
+        let check = if kind.is_waker() {
+            Some(arg.check(model, ty, matched.component.ty))
+        } else {
+            matched.check(model, &arg, ty)
+        };
+        let check = if let Some(part) = owner {
+            let owner = expected.check_part(model, part, matched.component.owner);
+            Some(quote!(#owner #check))
+        } else {
+            check
+        };
         let borrow = (!kind.is_waker()).then(|| FieldBorrow {
             exclusive: kind.is_exclusive(),
             fallback: matched.fallback_note(ty),
@@ -733,39 +751,27 @@ fn field(
     let check = None;
     let borrow = None;
     let (mode, path, ty) = match (word.as_str(), args.as_slice()) {
-        ("FromPart", [part, inner]) if owner.is_none() => {
-            check_from_part(inner)?;
-            return field(
-                model,
-                start,
-                at,
-                inner,
-                Some(part),
-                &expected.arg("FromPart", 1, 2),
-            );
-        }
         ("OwnKey", [ty])
-            if owner.is_none()
-                && model.nodes[at]
-                    .view
-                    .child
-                    .as_ref()
-                    .is_some_and(|child| child.key.is_some()) =>
+            if model.nodes[at]
+                .view
+                .child
+                .as_ref()
+                .is_some_and(|child| child.key.is_some()) =>
         {
             let prefix = prefix(model, start, at);
             (quote!(clone), quote!(#prefix key), quote!(#ty))
         }
-        ("Wakes", [priority]) if owner.is_none() => (
+        ("Wakes", [priority]) => (
             quote!(copy),
             quote!(wakes),
             quote!(#DriverCrate::need::WakeBox<'a, #priority>),
         ),
-        ("Clock", [clock]) if owner.is_none() => (
+        ("Clock", [clock]) => (
             quote!(ref),
             quote!(clock),
             quote!(#DriverCrate::need::LentClock<#clock>),
         ),
-        ("Requests", [target]) if owner.is_none() => {
+        ("Requests", [target]) => {
             let (word, args) = type_word(target)?;
             let node = match (word.as_str(), args.as_slice()) {
                 ("NodeRequest", [root, kind]) if model.composition.is_root(root) => {

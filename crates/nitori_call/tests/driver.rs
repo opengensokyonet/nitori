@@ -617,7 +617,9 @@ fn a_releasable_view_is_released_while_the_operation_computes() {
             async { PipeGuard(pipe.lock().await) }
         });
         assert!(lock_free_while_computing(&pipe, acquisition, in_branch));
-        assert_eq!(acquisitions.get(), 2);
+        // Each branch wake releases the guard before dispatch and
+        // reacquires it before the read. Direct reads need only one lock.
+        assert_eq!(acquisitions.get(), if in_branch { 4 } else { 2 });
     }
 }
 
@@ -662,6 +664,9 @@ fn an_acquisition_decides_at_each_release_point() {
             lock_free_while_computing(&pipe, acquisition, true),
             contended
         );
-        assert_eq!(acquisitions.get(), 1 + usize::from(contended));
+        // Two acquisitions for the first read. Keeping the view still
+        // requires reacquisition after the offer's branch wake. Releasing
+        // it instead makes the next read ask through the branch again.
+        assert_eq!(acquisitions.get(), if contended { 4 } else { 3 });
     }
 }

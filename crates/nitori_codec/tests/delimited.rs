@@ -10,8 +10,7 @@ use core::{
 use nitori_call::{AccessOperation, DirectAccess, ReceiverAccess};
 use nitori_codec::{PoisonError, Poisonable, PoisonableError, Whole, payload::*, prelude::*};
 use nitori_io::{
-    AtEndHostExt as _, ExactLenHostExt as _, Infinite, Min, ReadResult, adapters::WriteLimit,
-    calls::WriteArrayError, prelude::*,
+    Infinite, Min, ReadResult, adapters::WriteLimit, calls::WriteArrayError, prelude::*,
 };
 
 fn run_ready<T>(future: impl Future<Output = T>) -> T {

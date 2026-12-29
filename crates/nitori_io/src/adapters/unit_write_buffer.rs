@@ -81,6 +81,9 @@ pin_project_lite::pin_project! {
         sink: W,
         storage: B,
         filled: usize,
+        // Stays sealed across suspension and failure, even when the
+        // completed operation has already left the slot.
+        sealed: bool,
         #[pin]
         slot: CallSlot<WithPayload<W::Family>, <W::Family as WriteUnit>::WritePayload>,
     }
@@ -105,6 +108,7 @@ where
             sink,
             storage,
             filled: 0,
+            sealed: false,
             slot: CallSlot::new(),
         })
     }
@@ -164,23 +168,23 @@ where
         due: bool,
     ) -> Poll<Result<(), <W::Family as Flush>::Error>> {
         let this = self.project();
+        *this.sealed |= due;
+        if !*this.sealed {
+            return Poll::Ready(Ok(()));
+        }
         let storage: &B = this.storage;
         let storage = storage.as_ref();
         // `filled` is counted within the storage's length; the bound only
         // guards a storage that changed its length against its contract.
         let payload = &storage[..(*this.filled).min(storage.len())];
         let view = pin!(WithPayloadView::new(this.sink.view(), payload));
-        let written = ready!(this.slot.poll_with(view, cx, |_| {
-            due.then(<W::Family as WriteUnit>::write_payload)
-        }));
-        match written {
-            None => Poll::Ready(Ok(())),
-            Some(result) => {
-                result?;
-                *this.filled = 0;
-                Poll::Ready(Ok(()))
-            }
-        }
+        ready!(this.slot.poll_with(view, cx, |_| {
+            Some(<W::Family as WriteUnit>::write_payload())
+        }))
+        .expect("a sealed unit always supplies a write")?;
+        *this.filled = 0;
+        *this.sealed = false;
+        Poll::Ready(Ok(()))
     }
 }
 

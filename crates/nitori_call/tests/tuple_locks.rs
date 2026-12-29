@@ -22,7 +22,7 @@ struct WriteFirstThenSecond<'a> {
 }
 impl<A: Receivers, B: Receivers> Operation<(A, B)> for WriteFirstThenSecond<'_> {
     type Output = ();
-    type Yield = !;
+    type Yield = ();
 }
 impl<'s, A, B> Start<'s, (A, B)> for WriteFirstThenSecond<'_>
 where
@@ -30,7 +30,7 @@ where
     B: ReceiverAccess<Family: Write<(), Report: nitori_io::Combine>>,
 {
     type Fut = impl Future<Output = ()>;
-    fn start(self, (mut a, mut b): (A, B), _: Emitter<'s, !>) -> Self::Fut {
+    fn start(self, (mut a, mut b): (A, B), mut emitter: Emitter<'s, ()>) -> Self::Fut {
         async move {
             let mut first = pin!(a.write_all(&b"a"[..], ()));
             let mut second = pin!(b.write_all(&b"b"[..], ()));
@@ -39,6 +39,7 @@ where
                 false => second.as_mut().poll(cx).map(|_| ()),
             })
             .await;
+            emitter.emit(()).await;
         }
     }
 }
@@ -117,6 +118,59 @@ mod tokio_sync {
         assert!(poll_once(write.as_mut()).is_ready());
         assert!(m0.try_lock().is_ok(), "held after the operation completed");
         assert_eq!(*m1.try_lock().unwrap(), [Vec::new(), b"b".to_vec()]);
+    }
+
+    #[test]
+    fn completion_cancels_the_first_request_before_its_lock_is_available() {
+        let (m0, m1) = (Mutex::new(Vec::new()), Mutex::new([Vec::new(), Vec::new()]));
+        let (hold0, hold1) = (m0.try_lock().unwrap(), m1.try_lock().unwrap());
+        let first = Cell::new(true);
+        let mut write = pin!(drive_composed(
+            (LockAcquisition::new(&m0), LockAcquisition::new(&m1)),
+            (Guarded, ProjectionState::<SinkAt, _>::new(true)),
+            WriteFirstThenSecond { first: &first },
+        ));
+        assert!(poll_once(write.as_mut()).is_pending());
+        first.set(false);
+        drop(hold1);
+        assert!(poll_once(write.as_mut()).is_ready());
+        drop(hold0);
+        assert!(m0.try_lock().is_ok(), "held after the operation completed");
+        assert!(futures_core::FusedFuture::is_terminated(&write));
+        assert_eq!(*m1.try_lock().unwrap(), [Vec::new(), b"b".to_vec()]);
+    }
+
+    #[test]
+    fn a_yield_keeps_the_pending_request_until_the_final_event() {
+        use futures_core::Stream;
+        use std::{
+            ops::ControlFlow,
+            task::{Context, Poll, Waker},
+        };
+
+        let (m0, m1) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
+        let hold = m0.try_lock().unwrap();
+        let first = Cell::new(true);
+        let mut write = pin!(drive_composed(
+            (LockAcquisition::new(&m0), LockAcquisition::new(&m1)),
+            (Guarded, Guarded),
+            WriteFirstThenSecond { first: &first },
+        ));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(write.as_mut().poll_next(&mut cx).is_pending());
+        first.set(false);
+        assert_eq!(
+            write.as_mut().poll_next(&mut cx),
+            Poll::Ready(Some(ControlFlow::Continue(())))
+        );
+        drop(hold);
+        assert!(m0.try_lock().is_err(), "the queued request lost its place");
+        assert_eq!(
+            write.as_mut().poll_next(&mut cx),
+            Poll::Ready(Some(ControlFlow::Break(())))
+        );
+        assert!(m0.try_lock().is_ok());
+        assert_eq!(write.as_mut().poll_next(&mut cx), Poll::Ready(None));
     }
 }
 

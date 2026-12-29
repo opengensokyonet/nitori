@@ -84,15 +84,14 @@ pub(crate) mod cells {
         /// As for [`ReceiverSlot::new`], for each cell.
         unsafe fn slots<'s>(&self) -> R::Slots<'s>;
         /// Answer the previous poll's offers and lend this poll's views on
-        /// this thread. With `intercepting`, mark the cells that are lent a
-        /// view or answered while branches wait for them, and return whether
-        /// there are any; without, no branch waits.
+        /// this thread.
         ///
         /// # Safety
         /// The views must outlive the poll, which ends with `clear`.
-        unsafe fn lend(&self, lends: R::Lends<'_>, waker: &Waker, intercepting: bool) -> bool;
-        /// Move the branches of the cells `lend` marked to `out`.
-        fn take_answered(&self, out: &mut Vec<Waker>);
+        unsafe fn lend(&self, lends: R::Lends<'_>, waker: &Waker);
+        /// Extract only branches answered by these lends or an earlier
+        /// offer. Return which views to reacquire after waking them.
+        fn take_answered(&self, lends: &R::Lends<'_>, out: &mut Vec<Waker>) -> R::Flags;
         /// End the poll: no cell lends a view.
         fn clear(&self);
         /// Whether some cell's operation reached a release point with a
@@ -117,12 +116,7 @@ pub(crate) mod cells {
             unsafe { ReceiverSlot::new(self) }
         }
         #[inline]
-        unsafe fn lend(
-            &self,
-            lend: Option<Lend<ViewLoan<'_, F>>>,
-            waker: &Waker,
-            intercepting: bool,
-        ) -> bool {
+        unsafe fn lend(&self, lend: Option<Lend<ViewLoan<'_, F>>>, waker: &Waker) {
             // The previous poll ended at a release point; this poll answers
             // by lending the view again or not.
             let offered = self.release.replace(false);
@@ -137,21 +131,18 @@ pub(crate) mod cells {
             };
             self.releasable.set(releasable);
             self.kept.set(offered && lent);
-            // Set only here, and cleared when the branches are taken right
-            // after, so it is clear whenever the call does not intercept.
-            let answered = intercepting && (offered || lent) && self.waiting();
-            if answered {
-                self.answered.set(true);
-            }
             self.root.set(waker);
             self.requested.set(false);
-            answered
         }
-        #[cold]
-        fn take_answered(&self, out: &mut Vec<Waker>) {
-            if self.answered.replace(false) {
+        fn take_answered(
+            &self,
+            lend: &Option<Lend<ViewLoan<'_, F>>>,
+            out: &mut Vec<Waker>,
+        ) -> bool {
+            if (lend.is_some() || self.release.get()) && self.waiting() {
                 self.take_branches(out);
             }
+            lend.is_some()
         }
         #[inline]
         fn clear(&self) {
@@ -204,13 +195,12 @@ macro_rules! tuple_receivers {
                 &self,
                 lends: <($($name,)+) as Receivers>::Lends<'_>,
                 waker: &Waker,
-                intercepting: bool,
-            ) -> bool {
+            ) {
                 // SAFETY: the caller's contract, for each cell.
-                false $(| unsafe { cells::CellSet::<$name>::lend(&self.$index, lends.$index, waker, intercepting) })+
+                $(unsafe { cells::CellSet::<$name>::lend(&self.$index, lends.$index, waker) };)+
             }
-            fn take_answered(&self, out: &mut Vec<Waker>) {
-                $(cells::CellSet::<$name>::take_answered(&self.$index, out);)+
+            fn take_answered(&self, lends: &<($($name,)+) as Receivers>::Lends<'_>, out: &mut Vec<Waker>) -> ($($name::Flags,)+) {
+                ($(cells::CellSet::<$name>::take_answered(&self.$index, &lends.$index, out),)+)
             }
             #[inline]
             fn clear(&self) {

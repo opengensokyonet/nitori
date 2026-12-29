@@ -29,6 +29,7 @@ impl<Q: Composition> Core<Q> {
         &mut self,
         waker: &Waker,
         responder: &mut impl crate::call::Respond<Q>,
+        mut slot: Option<&mut super::OuterWake>,
     ) -> Poll<()> {
         self.shared.begin_poll(waker);
         let outside_priority = self.edit_priority;
@@ -58,7 +59,7 @@ impl<Q: Composition> Core<Q> {
                     .live_mut(item.node)
                     .and_then(|node| node.hosts.get_mut(j as usize)?.as_mut())
                     .map(|call| &mut call.host);
-                if let Some(p) = waits.finish(host) {
+                if let Some(p) = waits.finish(host, slot.as_deref_mut()) {
                     self.ready.wake(item, p);
                 }
             }

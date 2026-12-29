@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![feature(impl_trait_in_assoc_type)]
 #![doc = include_str!("../README.md")]
 #![warn(missing_docs)]
 
@@ -13,20 +14,21 @@ use nitori_clock::MonotonicClock;
 /// that they take part in arithmetic everywhere. It is read and slept on
 /// from inside the runtime.
 ///
-/// [`sleep_until`](MonotonicClock::sleep_until) panics outside a tokio
-/// runtime, or in one without its time driver enabled, as
-/// [`tokio::time::sleep_until`] does.
+/// For representable deadlines, [`sleep_until`](MonotonicClock::sleep_until)
+/// creates the timer immediately. Like [`tokio::time::sleep_until`], this
+/// panics outside a Tokio runtime or without its time driver enabled.
 ///
 /// Tokio rounds the instant of a sleep up to its next millisecond, so
 /// [`checked_add`](MonotonicClock::checked_add) gives `None` also for a sum
 /// less than a millisecond before the last instant the standard library
-/// represents: every instant it gives can be slept until.
+/// represents. A deadline passed directly without room for rounding
+/// stays pending forever.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TokioClock;
 
 impl MonotonicClock for TokioClock {
     type Instant = Instant;
-    type Sleep = tokio::time::Sleep;
+    type Sleep = impl Future<Output = ()> + Send + Sync;
 
     fn now(&self) -> Instant {
         tokio::time::Instant::now().into_std()
@@ -40,8 +42,17 @@ impl MonotonicClock for TokioClock {
         Some(sum)
     }
 
-    fn sleep_until(&self, at: Instant) -> tokio::time::Sleep {
-        tokio::time::sleep_until(tokio::time::Instant::from_std(at))
+    fn sleep_until(&self, at: Instant) -> Self::Sleep {
+        // Bind to the current runtime now, even if polled on another one.
+        let timer = self
+            .checked_add(at, Duration::ZERO)
+            .map(|deadline| tokio::time::sleep_until(deadline.into()));
+        async move {
+            match timer {
+                Some(timer) => timer.await,
+                None => core::future::pending().await,
+            }
+        }
     }
 
     /// One millisecond: tokio's timer runs at millisecond granularity.

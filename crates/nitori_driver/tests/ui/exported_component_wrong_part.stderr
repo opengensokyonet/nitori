@@ -12,3 +12,12 @@ note: required by a bound in `_::{closure#0}::check`
    |
 52 |         components [Root: [Meter]];
    |                            ^^^^^ required by this bound in `check`
+
+error[E0308]: mismatched types
+  --> tests/ui/exported_component_wrong_part.rs:36:27
+   |
+36 |     type Needs = FromPart<Left, Mut<Self>>;
+   |                           ^^^^ expected `Right`, found `Left`
+   |
+   = note: expected struct `PhantomData<fn(FromPart<Right, Mut<Meter>>) -> FromPart<Right, Mut<Meter>>>`
+              found struct `PhantomData<fn(FromPart<Left, Mut<Meter>>) -> FromPart<Left, Mut<Meter>>>`

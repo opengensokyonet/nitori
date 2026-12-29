@@ -145,3 +145,35 @@ fn a_lifetime_used_only_in_the_yield_type_is_in_scope() {
     let _one: EmitText<'_> = EmitText::new();
     let _two: ShareText<'_> = ShareText::new();
 }
+
+trait Accept<T> {}
+impl<T> Accept<T> for nitori_call::Direct<Vec<u8>> {}
+
+#[call(sync)]
+async fn ranked<F>(_: &mut impl ReceiverAccess<Family = F>) -> usize
+where
+    F: nitori_call::ReceiverFamily + for<'b> Accept<&'b [u8]>,
+    for<'a> F: Accept<&'a str>,
+{
+    1
+}
+
+#[call(sync)]
+async fn ranked_pair<F, G>(
+    _: &mut impl ReceiverAccess<Family = F>,
+    _: &mut impl ReceiverAccess<Family = G>,
+) -> usize
+where
+    F: nitori_call::ReceiverFamily,
+    for<'a> F: Accept<&'a str>,
+    G: nitori_call::ReceiverFamily + for<'b> Accept<&'b [u8]>,
+{
+    2
+}
+
+#[test]
+fn family_bounds_keep_predicate_and_trait_binders() {
+    let mut bytes = Vec::<u8>::new();
+    assert_eq!(bytes.sync_ranked_unpin(), 1);
+    assert_eq!((bytes, Vec::<u8>::new()).sync_ranked_pair_unpin(), 2);
+}

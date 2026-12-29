@@ -33,6 +33,7 @@ use crate::{
 };
 
 std::thread_local! {
+    pub(super) static BRANCH: std::cell::Cell<Option<Waker>> = const { std::cell::Cell::new(None) };
     static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static WAKERS: RefCell<Vec<(u32, Waker)>> = const { RefCell::new(Vec::new()) };
     pub(super) static HANDED_SETTLES: std::cell::Cell<Option<HandedSettles>> =
@@ -571,7 +572,9 @@ pub async fn script<
                     let list_pat![_, _, _, leaves, tops, _] = view.needs();
                     put(ask, *leaves, *tops);
                     let mut polled = view.settle(Level::High);
-                    let waker = Waker::from(Arc::new(RecordBranchWake));
+                    let waker = BRANCH
+                        .take()
+                        .unwrap_or_else(|| Waker::from(Arc::new(RecordBranchWake)));
                     let mut cx = core::task::Context::from_waker(&waker);
                     assert!(Pin::new(&mut polled).poll(&mut cx).is_pending());
                     HANDED_SETTLES.set(Some(HandedSettles {

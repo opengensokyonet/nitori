@@ -29,14 +29,31 @@ use core::{
 /// locks or make a panicked driver usable again.
 #[derive(Default)]
 pub struct OuterWake {
+    branches: Vec<BranchWake>,
     held: Vec<Hold>,
     retired: Vec<Waker>,
 }
 
+// Vec drops the remaining entries even if one wake unwinds. Dispatch
+// branches first so forwarded call wakes still coalesce on the holds.
+struct BranchWake(Option<Waker>);
+impl Drop for BranchWake {
+    fn drop(&mut self) {
+        if let Some(waker) = self.0.take() {
+            waker.wake();
+        }
+    }
+}
+
 impl OuterWake {
+    pub(crate) fn branch(&mut self, waker: Waker) {
+        self.branches.push(BranchWake(Some(waker)));
+    }
+
     /// Create an empty slot outside the shared borrow.
     pub const fn new() -> Self {
         Self {
+            branches: Vec::new(),
             held: Vec::new(),
             retired: Vec::new(),
         }
@@ -163,7 +180,7 @@ impl Drop for PollEntry<'_> {
 
 pub(super) enum PollOuter<'a> {
     Direct(&'a Waker),
-    Shared(&'a Arc<Registration>),
+    Shared(&'a Arc<Registration>, &'a mut OuterWake),
 }
 
 /// An entry to a driver whose outer notifications belong to an [`OuterWake`].
@@ -174,7 +191,7 @@ pub struct DeferredDriver<'a, Q: Composition> {
 }
 
 impl<Q: Composition> Driver<Q> {
-    /// Defer outer wakes and disposal of replaced wakers until `slot` is
+    /// Defer settle branch wakes, outer wakes and disposal of replaced wakers until `slot` is
     /// released. Keep `slot` outside the outermost lock or borrow, including
     /// on panic. Use [`Driver::take_ended`] separately for ended nodes.
     ///
@@ -312,7 +329,7 @@ impl<Q: Composition> DeferredDriver<'_, Q> {
         let entry = PollEntry(&registration);
         let result = self
             .driver
-            .poll_outer(PollOuter::Shared(&registration), responder);
+            .poll_outer(PollOuter::Shared(&registration, self.slot), responder);
         core::mem::forget(entry);
         result
     }

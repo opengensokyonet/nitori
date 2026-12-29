@@ -264,3 +264,14 @@ fn malformed_first_access_keeps_diagnostic_priority() {
         assert!(error.to_string().starts_with(expected), "{error}");
     }
 }
+
+#[test]
+fn yield_attributes_stay_on_the_emission() {
+    let mut block = parse_quote!({
+        #[cfg(any())]
+        yield 1u8;
+    });
+    let emitter = call_body(&mut block, &Options::parse2(quote!(yields = u8)).unwrap()).unwrap();
+    let expected: Block = parse_quote!({ #[cfg(any())] #emitter.emit(1u8).await; });
+    assert_eq!(block, expected);
+}

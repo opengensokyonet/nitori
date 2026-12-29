@@ -1,0 +1,17 @@
+error[E0308]: mismatched types
+  --> tests/ui/component_shadowed_types.rs:40:36
+   |
+40 |         type Needs = List![WakerOf<Meter>, FromPart<Left, Mut<crate::Meter>>];
+   |                                    ^^^^^ expected `consumer::Meter`, found `Meter`
+   |
+   = note: expected struct `PhantomData<fn(consumer::Meter) -> consumer::Meter>`
+              found struct `PhantomData<fn(Meter) -> Meter>`
+
+error[E0308]: mismatched types
+  --> tests/ui/component_shadowed_types.rs:40:53
+   |
+40 |         type Needs = List![WakerOf<Meter>, FromPart<Left, Mut<crate::Meter>>];
+   |                                                     ^^^^ expected `consumer::Left`, found `Left`
+   |
+   = note: expected struct `PhantomData<fn(FromPart<consumer::Left, Mut<Meter>>) -> FromPart<consumer::Left, Mut<Meter>>>`
+              found struct `PhantomData<fn(FromPart<Left, Mut<Meter>>) -> FromPart<Left, Mut<Meter>>>`

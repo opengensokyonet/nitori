@@ -291,3 +291,26 @@ fn the_buffer_is_pinned_and_sendable() {
     let _ = <Buffer<'static, 4> as AmbiguousIfUnpin<_>>::some;
     assert_send::<Buffer<'static, 4>>();
 }
+
+#[test]
+fn a_failed_partial_unit_is_retried_before_accepting_more_input() {
+    let mut units = Units::new();
+    units.failures = 2;
+    let mut buffer = pin!(buffer::<4>(&mut units));
+    run(buffer.as_mut().write_all(&b"ab"[..], ())).0.unwrap();
+    assert_eq!(
+        poll_flush(buffer.as_mut()),
+        Poll::Ready(Err(UnitsError::Unit))
+    );
+    let mut input = &b"cd"[..];
+    assert_eq!(
+        poll_write(buffer.as_mut(), &mut input),
+        Poll::Ready(Err(UnitsError::Unit))
+    );
+    assert_eq!(input, b"cd");
+    assert_eq!(buffer.buffer(), b"ab");
+    assert_eq!(poll_write(buffer.as_mut(), &mut input), Poll::Ready(Ok(2)));
+    assert_eq!(buffer.buffer(), b"cd");
+    assert_eq!(poll_flush(buffer.as_mut()), Poll::Ready(Ok(())));
+    assert_eq!(units.units(), [b"ab", b"cd"]);
+}

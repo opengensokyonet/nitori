@@ -11,7 +11,7 @@ use core::{
     task::{Context, Poll, RawWakerVTable, Waker},
 };
 
-use crate::driver::{CallWaker, SettleSlot};
+use crate::driver::{CallWaker, OuterWake, SettleSlot};
 
 /// The driver borrows the waker for the poll while lending the host.
 pub(crate) struct HostedCall<P> {
@@ -123,22 +123,35 @@ pub(crate) struct Settles<P> {
 impl<P: Ord> Settles<P> {
     /// Complete every wait, including those moved out of a call that
     /// returned or whose node ended. Only suspended waits rank a call.
-    pub(crate) fn finish(mut self, host: Option<&mut CallHost<P>>) -> Option<P> {
+    pub(crate) fn finish(
+        mut self,
+        host: Option<&mut CallHost<P>>,
+        outer: Option<&mut OuterWake>,
+    ) -> Option<P> {
         let state = &mut self.state;
         // A wait can outlive the driver. If a branch wake unwinds, the
         // requests have still been handled, so finish the rest of the batch.
-        struct Remaining<'a, P>(alloc::vec::Drain<'a, (P, Arc<SettleSlot>)>);
+        struct Remaining<'a, P> {
+            slots: alloc::vec::Drain<'a, (P, Arc<SettleSlot>)>,
+            outer: Option<&'a mut OuterWake>,
+        }
         impl<P> Drop for Remaining<'_, P> {
             fn drop(&mut self) {
-                for (_, slot) in &mut self.0 {
-                    slot.finish();
+                for (_, slot) in &mut self.slots {
+                    slot.finish(self.outer.as_deref_mut());
                 }
             }
         }
-        let mut remaining = Remaining(state.others.get_mut().drain(..));
-        let mut priority = state.inline.take().filter(|_| state.call.settle.finish());
-        for (p, slot) in &mut remaining.0 {
-            if slot.finish() {
+        let mut remaining = Remaining {
+            slots: state.others.get_mut().drain(..),
+            outer,
+        };
+        let mut priority = state
+            .inline
+            .take()
+            .filter(|_| state.call.settle.finish(remaining.outer.as_deref_mut()));
+        for (p, slot) in &mut remaining.slots {
+            if slot.finish(remaining.outer.as_deref_mut()) {
                 priority = priority.max(Some(p));
             }
         }
@@ -195,7 +208,7 @@ impl SettleSlot {
         core::mem::forget(guard);
     }
 
-    fn finish(&self) -> bool {
+    fn finish(&self, outer: Option<&mut OuterWake>) -> bool {
         // A concurrent drop must leave the slot free or retired. A poll
         // that wins the race decides which branch, if any, to wake.
         let mut old = self.state.load(SeqCst);
@@ -209,8 +222,13 @@ impl SettleSlot {
                 Err(changed) => old = changed,
             }
         }
-        if old == BRANCH {
-            self.branch.wake();
+        if old == BRANCH
+            && let Some(waker) = self.branch.take()
+        {
+            match outer {
+                Some(slot) => slot.branch(waker),
+                None => waker.wake(),
+            }
         }
         matches!(old & !POISONED, DIRECT | BRANCH)
     }
@@ -247,7 +265,9 @@ impl WakerId {
 ///
 /// A direct `.await` queues the suspended call at the requested priority
 /// `p` without waking the outer task. The driver also wakes any registered
-/// branch. When an intermediate executor such as `FuturesUnordered`
+/// branch. With [deferred wakes](crate::driver::OuterWake), the branch
+/// runs only when the slot is released, possibly after the next call poll.
+/// When an intermediate executor such as `FuturesUnordered`
 /// forwards that wake to the call's standard waker, the call is queued at
 /// the higher of `p` and its wake priority. The outer task may receive one
 /// extra wake.
