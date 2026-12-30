@@ -1,7 +1,9 @@
 [package]
 name = "nitori_clock"
-version = "0.0.0"
-edition = "2024"
-publish = false
-license = "Apache-2.0 OR MIT"
-description = "A monotonic clock and timer as a trait"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "A monotonic clock trait with asynchronous timers"

@@ -215,6 +215,14 @@ trait ReadPairHostExt: ::nitori_call::CallExecutor where
         where Self: ::core::marker::Unpin, ReadPair<>: '__d {
         Self::read_pair(::core::pin::Pin::new(self))
     }
+    #[doc = r" # Panics"]
+    #[doc = r""]
+    #[doc =
+    r" Panics on `Pending`. The executor and every capability, including"]
+    #[doc =
+    r" nested adapters, must stay ready. The operation itself must never"]
+    #[doc =
+    r" wait. Any prefix already consumed or written is not rolled back."]
     #[allow(clippy :: type_complexity)]
     fn sync_read_pair<'__d>(self: ::core::pin::Pin<&'__d mut Self>)
         ->
@@ -224,6 +232,14 @@ trait ReadPairHostExt: ::nitori_call::CallExecutor where
         ReadPair<>: '__d {
         ::nitori_call::__private::run_sync(Self::read_pair(self))
     }
+    #[doc = r" # Panics"]
+    #[doc = r""]
+    #[doc =
+    r" Panics on `Pending`. The executor and every capability, including"]
+    #[doc =
+    r" nested adapters, must stay ready. The operation itself must never"]
+    #[doc =
+    r" wait. Any prefix already consumed or written is not rolled back."]
     #[allow(clippy :: type_complexity)]
     fn sync_read_pair_unpin<'__d>(&'__d mut self)
         ->

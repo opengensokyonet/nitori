@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-nitori_driver = { path = "../..", default-features = false }
+nitori_driver.workspace = true
 
 [features]
 default = ["std"]

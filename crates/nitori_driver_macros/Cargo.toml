@@ -1,10 +1,12 @@
 [package]
 name = "nitori_driver_macros"
-version = "0.0.0"
-edition = "2024"
-publish = false
-license = "Apache-2.0 OR MIT"
-description = "The derive of the type-level numbers of nitori_driver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Procedural macros for component identifiers and resource requirements in nitori_driver"
 
 [lib]
 proc-macro = true

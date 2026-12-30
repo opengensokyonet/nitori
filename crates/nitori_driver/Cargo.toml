@@ -1,10 +1,28 @@
 [package]
 name = "nitori_driver"
-version = "0.0.0"
-edition = "2024"
-publish = false
-license = "Apache-2.0 OR MIT"
-description = "A driver for the state of one connection, its calls and what it lends them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Drive asynchronous calls and coordinate access to shared state within a connection"
+# Cross-crate tests use unpublished workspace fixtures.
+exclude = [
+    "tests/lend_cross/**",
+    "tests/renamed_cross/**",
+    "tests/twin_cross/**",
+    "tests/external_lend.rs",
+    "tests/points_of_two_crates.rs",
+    "tests/ui/deferred_points_of_two_crates.*",
+    "tests/ui/external_authority_forge_lending_fact.*",
+    "tests/ui/lend_unregistered_point.*",
+    "tests/ui/pass/reaction_points_of_two_crates.*",
+    "tests/ui/reaction_point_masked_between_crates.*",
+    "tests/ui/reaction_point_masked_by_later_crate.*",
+    "tests/ui/reaction_point_of_other_crate.*",
+    "tests/ui/reaction_point_of_two_crates.*",
+]
 
 [features]
 default = ["std"]

@@ -1,9 +1,11 @@
 [package]
 name = "nitori_runtime"
-version = "0.0.0"
-edition = "2024"
-license = "Apache-2.0 OR MIT"
-publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
 description = "Async task spawning, blocking work and task tracking"
 
 [features]

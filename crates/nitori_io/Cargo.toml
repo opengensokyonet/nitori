@@ -1,9 +1,12 @@
 [package]
 name = "nitori_io"
-version = "0.0.0"
-edition = "2024"
-publish = false
-license = "Apache-2.0 OR MIT"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Asynchronous I/O capabilities, operations and adapters for bytes and discrete items"
 
 [features]
 default = ["std"]

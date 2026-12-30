@@ -1,0 +1,68 @@
+[package]
+name = "nitori"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Feature-gated access to the Nitori libraries for async calls, I/O, connection drivers and cryptography"
+
+[package.metadata.docs.rs]
+features = ["full"]
+
+[features]
+default = []
+buffer = ["dep:nitori_buffer"]
+bytes = ["dep:nitori_bytes"]
+call = ["dep:nitori_call"]
+clock = ["dep:nitori_clock"]
+codec = ["dep:nitori_codec"]
+crypto = ["dep:nitori_crypto"]
+driver = ["dep:nitori_driver"]
+driver_timer = ["dep:nitori_driver_timer"]
+hetero = ["dep:nitori_hetero"]
+id = ["dep:nitori_id"]
+io = ["dep:nitori_io"]
+iter = ["dep:nitori_iter"]
+runtime = ["dep:nitori_runtime"]
+sync = ["dep:nitori_sync"]
+tlv = ["dep:nitori_tlv"]
+core = [
+    "buffer", "bytes", "call", "clock", "codec", "crypto", "driver", "driver_timer",
+    "hetero", "id", "io", "iter", "runtime", "sync", "tlv",
+]
+std = [
+    "nitori_call?/std",
+    "nitori_codec?/std",
+    "nitori_driver?/std",
+    "nitori_driver_timer?/std",
+    "nitori_io?/std",
+    "nitori_runtime?/std",
+    "nitori_sync?/std",
+]
+tokio = ["std", "clock", "runtime", "dep:nitori_clock_tokio", "dep:nitori_runtime_tokio"]
+aws-lc = ["std", "crypto", "dep:nitori_crypto_aws_lc"]
+ring = ["std", "crypto", "dep:nitori_crypto_ring"]
+full = ["core", "tokio", "aws-lc", "ring"]
+
+[dependencies]
+nitori_buffer = { workspace = true, optional = true }
+nitori_bytes = { workspace = true, optional = true }
+nitori_call = { workspace = true, optional = true }
+nitori_clock = { workspace = true, optional = true }
+nitori_clock_tokio = { workspace = true, optional = true }
+nitori_codec = { workspace = true, optional = true }
+nitori_crypto = { workspace = true, optional = true }
+nitori_crypto_aws_lc = { workspace = true, optional = true }
+nitori_crypto_ring = { workspace = true, optional = true }
+nitori_driver = { workspace = true, optional = true }
+nitori_driver_timer = { workspace = true, optional = true }
+nitori_hetero = { workspace = true, optional = true }
+nitori_id = { workspace = true, optional = true }
+nitori_io = { workspace = true, optional = true }
+nitori_iter = { workspace = true, optional = true }
+nitori_runtime = { workspace = true, optional = true }
+nitori_runtime_tokio = { workspace = true, optional = true }
+nitori_sync = { workspace = true, optional = true }
+nitori_tlv = { workspace = true, optional = true }

@@ -190,6 +190,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "nitori"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "nitori_buffer",
+ "nitori_bytes",
+ "nitori_call",
+ "nitori_clock",
+ "nitori_clock_tokio",
+ "nitori_codec",
+ "nitori_crypto",
+ "nitori_crypto_aws_lc",
+ "nitori_crypto_ring",
+ "nitori_driver",
+ "nitori_driver_timer",
+ "nitori_hetero",
+ "nitori_id",
+ "nitori_io",
+ "nitori_iter",
+ "nitori_runtime",
+ "nitori_runtime_tokio",
+ "nitori_sync",
+ "nitori_tlv",
+]
+
+[[package]]
 name = "nitori-call-bench"
 version = "0.0.0"
 dependencies = [
@@ -210,43 +235,43 @@ dependencies = [
  "futures-core",
  "nitori_call",
  "nitori_io",
- "snafu",
+ "nitori_snafu",
 ]
 
 [[package]]
 name = "nitori_buffer"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "bytes",
  "nitori_bytes",
- "snafu",
+ "nitori_snafu",
 ]
 
 [[package]]
 name = "nitori_bytes"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "bytes",
- "snafu",
+ "nitori_snafu",
 ]
 
 [[package]]
 name = "nitori_call"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "bytes",
  "futures-core",
  "futures-util",
  "nitori_call_macros",
  "nitori_io",
+ "nitori_snafu",
  "pin-project-lite",
- "snafu",
  "tokio",
 ]
 
 [[package]]
 name = "nitori_call_macros"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -255,11 +280,11 @@ dependencies = [
 
 [[package]]
 name = "nitori_clock"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 
 [[package]]
 name = "nitori_clock_tokio"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "nitori_clock",
  "tokio",
@@ -267,52 +292,52 @@ dependencies = [
 
 [[package]]
 name = "nitori_codec"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "bytes",
  "futures-util",
  "nitori_call",
  "nitori_call_macros",
  "nitori_io",
+ "nitori_snafu",
  "pin-project-lite",
- "snafu",
 ]
 
 [[package]]
 name = "nitori_crypto"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
+ "nitori_snafu",
  "smallvec",
- "snafu",
  "zeroize",
 ]
 
 [[package]]
 name = "nitori_crypto_aws_lc"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aws-lc-rs",
  "nitori_crypto",
  "nitori_crypto_ring",
+ "nitori_snafu",
  "ring",
  "rustls-pki-types",
- "snafu",
 ]
 
 [[package]]
 name = "nitori_crypto_ring"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "nitori_crypto",
+ "nitori_snafu",
  "ring",
  "rustls-pki-types",
- "snafu",
  "zeroize",
 ]
 
 [[package]]
 name = "nitori_driver"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "futures-util",
  "nitori_call",
@@ -321,7 +346,7 @@ dependencies = [
  "nitori_driver_macros",
  "nitori_driver_twin_fixture",
  "nitori_hetero",
- "snafu",
+ "nitori_snafu",
  "trybuild",
 ]
 
@@ -334,7 +359,7 @@ dependencies = [
 
 [[package]]
 name = "nitori_driver_macros"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -351,7 +376,7 @@ dependencies = [
 
 [[package]]
 name = "nitori_driver_timer"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "nitori_call",
  "nitori_clock",
@@ -367,61 +392,82 @@ dependencies = [
 
 [[package]]
 name = "nitori_hetero"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 
 [[package]]
 name = "nitori_id"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 
 [[package]]
 name = "nitori_io"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "bytes",
  "futures-core",
  "futures-io",
  "nitori_call",
+ "nitori_snafu",
  "pin-project-lite",
- "snafu",
  "tokio",
 ]
 
 [[package]]
 name = "nitori_iter"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 
 [[package]]
 name = "nitori_runtime"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "nitori_clock",
- "snafu",
+ "nitori_snafu",
 ]
 
 [[package]]
 name = "nitori_runtime_tokio"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "nitori_clock",
  "nitori_clock_tokio",
  "nitori_runtime",
- "snafu",
+ "nitori_snafu",
  "tokio",
 ]
 
 [[package]]
+name = "nitori_snafu"
+version = "0.1.0-alpha.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a738afc57cfcb212df04aa2fd31a5707e8d5c066ed72250f3fb43e55977be6c"
+dependencies = [
+ "nitori_snafu_derive",
+]
+
+[[package]]
+name = "nitori_snafu_derive"
+version = "0.1.0-alpha.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b86be44f29c5c3f0cd347e56fb6450a0a27517aaf95c4db0c86286dc868c886"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "nitori_sync"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 
 [[package]]
 name = "nitori_tlv"
-version = "0.0.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "nitori_call",
  "nitori_codec",
  "nitori_hetero",
  "nitori_io",
- "snafu",
+ "nitori_snafu",
 ]
 
 [[package]]
@@ -551,25 +597,6 @@ name = "smallvec"
 version = "1.16.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
-
-[[package]]
-name = "snafu"
-version = "0.9.2"
-source = "git+https://github.com/opengensokyonet/snafu?rev=e3b2dea3866df6cb7e7f6df4d1fcfbfec01d2520#e3b2dea3866df6cb7e7f6df4d1fcfbfec01d2520"
-dependencies = [
- "snafu-derive",
-]
-
-[[package]]
-name = "snafu-derive"
-version = "0.9.2"
-source = "git+https://github.com/opengensokyonet/snafu?rev=e3b2dea3866df6cb7e7f6df4d1fcfbfec01d2520#e3b2dea3866df6cb7e7f6df4d1fcfbfec01d2520"
-dependencies = [
- "heck",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
 
 [[package]]
 name = "syn"

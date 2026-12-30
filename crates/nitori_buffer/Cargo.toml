@@ -1,10 +1,12 @@
 [package]
 name = "nitori_buffer"
-version = "0.0.0"
-edition = "2024"
-publish = false
-license = "Apache-2.0 OR MIT"
-description = "Byte storage that holds records without keeping the buffers they arrived in, bounded by bytes, that reassembles data written at any offset, and that reuses receive blocks once nothing cut from them is left"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Byte-bounded record queues, out-of-order reassembly, reusable receive buffers and shared byte quotas"
 
 [dependencies]
 bytes.workspace = true

@@ -5,7 +5,8 @@ Usage: check_git_sources.py METADATA_JSON  (output of `cargo metadata --locked -
 
 Every `[workspace.dependencies]` entry with `git` and `rev` is declared; every
 locked package whose source starts with `git+<URL>` must have the source
-`git+<URL>?rev=<rev>#<rev>`, and every declared dependency must appear.
+`git+<URL>?rev=<rev>#<rev>`, and every declared dependency must appear. With no git sources
+declared, the locked graph must be free of git dependencies.
 """
 import json
 import sys
@@ -22,6 +23,8 @@ errors = []
 urls = {url: rev for url, rev in declared.values()}
 for package in packages:
     source = package.get("source") or ""
+    if not declared and source.startswith("git+"):
+        errors.append(f'{package["name"]}: unexpected git source {source}')
     for url, rev in urls.items():
         if source.startswith(f"git+{url}"):
             expected = f"git+{url}?rev={rev}#{rev}"
@@ -33,4 +36,4 @@ for name in declared:
 if errors:
     print("\n".join(errors))
     sys.exit(1)
-print(f"git sources ok: {', '.join(sorted(declared))}")
+print("git sources ok:", ", ".join(sorted(declared)) or "none")
