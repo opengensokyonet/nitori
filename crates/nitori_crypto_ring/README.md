@@ -50,3 +50,23 @@ let client_secret = client.complete(server_share.as_bytes()).unwrap();
 assert_eq!(client_secret.as_bytes(), server_secret.as_bytes());
 assert!(backend.named_group(NamedGroup::X25519MLKEM768).is_none());
 ```
+
+## In-place AEAD
+
+```rust
+use nitori_crypto::{Aead, AeadAlgorithm, AeadKey};
+use nitori_crypto_ring::RingBackend;
+
+let backend = RingBackend;
+let alg = backend.aead_algorithm(AeadAlgorithm::Aes128Gcm).unwrap();
+let key = backend.aead_key(alg, &[0x42; 16]).unwrap();
+let nonce = [7u8; 12];
+let aad = b"header";
+
+let mut buf = b"the quick brown fox".to_vec();
+let tag = key.seal_in_place(&nonce, aad, &mut buf).unwrap();
+assert_ne!(buf, b"the quick brown fox");
+
+key.open_in_place(&nonce, aad, &mut buf, &tag).unwrap();
+assert_eq!(buf, b"the quick brown fox");
+```

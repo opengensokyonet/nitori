@@ -8,6 +8,86 @@ This repository contains the experimental `nitori_call` mechanism, `nitori_io` c
 
 The [`nitori` crate](crates/nitori/README.md) re-exports selected libraries under one name. It has no default dependencies. Enable individual modules or use `core` for all 15 `no_std` modules.
 
+## Core architecture
+
+Nitori is organized around two composable mechanisms that avoid putting shared ownership (`Arc<Mutex<T>>`, `RefCell`) into protocol state machines: **poll-scoped resource borrowing** (`nitori_call`) and a **compile-time-checked connection state driver** (`nitori_driver`).
+
+### Borrowing and ownership model (`nitori_call` + `nitori_io`)
+
+Ordinary futures capture the resources they operate on (or lock handles to them) from construction until completion. In `nitori_call`, an operation written with `#[call]` holds only its own local state. Whoever polls the call lends it a view (`ReceiverView<'view>` / `ViewLoan`) valid only for that poll, and reclaims it as soon as the poll ends (`Pending`, `yield`, `CallPoll::NeedsView`, or an explicit release point `io.release_view().await` via `CallPoll::Releasable`).
+
+Because ownership stays with the caller, the exact same `#[call]` operation runs unchanged across:
+
+- **In-memory buffers** (`&[u8]`, `Vec<u8>`, `BytesMut`), asynchronously or synchronously via `sync_*_unpin`;
+- **Locked resources** (`&std::sync::Mutex<T>`, `&tokio::sync::Mutex<T>`, `&futures::lock::Mutex<T>` via `Drive` / `drive_composed`), locking once at the first access of a poll, sharing the guard across all ready steps in that poll, and unlocking before waiting;
+- **Single-owner drivers** (`LentCall` + `LentAccess`), where one owner lends views to one call at a time with zero runtime borrow checking and `.await` / `yield` mark the exact boundaries where other work can run.
+
+The following operation composes partial writes and yields progress to its caller (from [`crates/nitori_call/examples/call_composition.rs`](crates/nitori_call/examples/call_composition.rs)):
+
+```rust
+#[call(sync, yields = usize)]
+async fn write_line<F: Write<(), Report: nitori_io::Combine>, A: ReceiverAccess<Family = F>>(
+    io: &mut A,
+    line: &[u8],
+) -> Result<usize, WriteLineError<F::Error>> {
+    io.write_all(line, ()).await.context(LineSnafu)?;
+    yield line.len();
+    io.write_all(b"\n".as_slice(), ())
+        .await
+        .context(NewlineSnafu)?;
+    Ok(line.len() + 1)
+}
+```
+
+Compile-time safety boundaries are verified by the UI probe suite in `examples/data-frame-codec/tests/ui/`, covering lent views escaping a poll or closure ([`view_loan_escape.rs`](examples/data-frame-codec/tests/ui/view_loan_escape.rs), [`view_loan_visit_escape.rs`](examples/data-frame-codec/tests/ui/view_loan_visit_escape.rs)), concurrent mutable access or escape of projected adapter state ([`composition_state_exclusive.rs`](examples/data-frame-codec/tests/ui/composition_state_exclusive.rs), [`composition_state_escape.rs`](examples/data-frame-codec/tests/ui/composition_state_escape.rs)), missing capability bounds ([`capability_required.rs`](examples/data-frame-codec/tests/ui/capability_required.rs)), and calls remaining `Send` even when their resource is `!Send` ([`non_send_resource.rs`](examples/data-frame-codec/tests/ui/non_send_resource.rs)). See [`crates/nitori_call/README.md`](crates/nitori_call/README.md) for the full design and [`examples/data-frame-codec/src/current_codec.rs`](examples/data-frame-codec/src/current_codec.rs) for a streaming HTTP/3 DATA frame parser yielding zero-copy `F::Chunk` values.
+
+### Composable connection driver (`nitori_driver`)
+
+[`nitori_driver`](crates/nitori_driver/README.md) applies `LentCall` to the state of an entire connection, driving independent calls, components, timers, and reactions by priority without `RefCell` or protocol-specific logic inside the driver:
+
+- **Tree-owned state**: node kinds (`NodeKind`) declare keyed (`SlotVec<Key, Kind>`) and optional (`AtMostOne<Kind>`) children. Every node is addressed by a type-checked `KeyAddress<Root, Kind>` derived from the kinds alone.
+- **Minimal declared borrows**: components (`Build`, `Component`), calls (`CallKind`), request handlers (`HandleRequest`), and reactions (`Reaction`) declare their exact `Needs` (`Ref`, `Mut`, `FromPart`, `OwnKey`, `Under`, `At`, `SequentialNeeds`, `Clock`, `Requests`, `Wakes`, `Defer`) with `#[export_needs]`. `composition!` resolves and borrow-checks every loan at compile time. External callers access components through `Driver::operate` (using `ViewField<T>`), `Driver::operate_named`, or `Driver::lend`.
+- **Cross-crate static assembly**: independent protocol parts declare their shares with `part!` (and `#[reexport_declarations]` across crate boundaries, as in [`nitori_driver_timer`](crates/nitori_driver_timer/src/lib.rs)) and assemble once in `composition!`.
+- **Structural requests and reactions**: during a loan, calls and components enqueue typed `NodeRequest<Root, Kind>` values, component `Wakes`, or deferred reaction points (`Defer`) rather than mutating tree topology in place. After each loan finishes, the driver runs deferred reactions, dispatches queued requests in submission order to each kind's `HandleRequest` (which edits only its own subtree through `Edit` and fires `NodeStarted` / `NodeEnding`), applies `Wakes`, and completes `Loan::settle` waits before polling the next highest-priority item.
+- **Borrow-free waking and deferred drops**: calls wake the driver through lock-free atomic marks (checked with loom in [`verification/driver-wake-loom`](verification/driver-wake-loom/README.md)). When a `Driver` lives inside an enclosing lock or `RefCell`, an `OuterWake` declared outside the guard and passed to `Driver::with_deferred_wake` defers settle branch wakes, outer `Waker::wake` calls, and replaced-waker drops until the borrow ends, preventing re-entrant deadlocks and borrow panics; `Driver::take_ended` similarly lets ended nodes drop outside the guard.
+
+An excerpt of declaring a stream component's minimal needs, composing parts, and polling with deferred outer wakes (from [`crates/nitori_driver/tests/walkthrough.rs`](crates/nitori_driver/tests/walkthrough.rs) and `Driver::with_deferred_wake`):
+
+```rust
+#[export_needs]
+impl<L> Component<Core, L, Stream> for Flow
+where
+    L: PartList<L> + FindArgs<Audit, L> + 'static,
+{
+    type Needs = List![Mut<Self>, At<Hub, Mut<Tally>>];
+    fn wake<P: Pos>(list_pat![state, tally]: View<'_, Self::Needs, P>) {
+        state.credit = (state.credit + 1).min(state.limit);
+        tally.flow_wakes += 1;
+    }
+}
+
+composition! {
+    impl for Walk: Conn, Still, Level;
+    parts [Core, Audit];
+    views {
+        ConnView for Conn;
+        StreamView for Stream under Conn key u32;
+    }
+    handlers [Conn: ConnHandler];
+    locators { [Hub] on [Conn] => |_root, _from| KeyAddress::here(); }
+}
+
+fn poll_shared(cell: &RefCell<Driver<Walk>>, cx: &Context<'_>) -> Poll<()> {
+    let mut slot = OuterWake::new();
+    let waker = cx.waker().clone();
+    let result = cell.borrow_mut().with_deferred_wake(&mut slot).poll(waker);
+    slot.notify();
+    result
+}
+```
+
+For the full end-to-end trace covering root/stream construction, request handlers, lifecycle reactions, priority ordering, and teardown, see [`crates/nitori_driver/tests/walkthrough.rs`](crates/nitori_driver/tests/walkthrough.rs).
+
 ## Layout
 
 Each package documents itself in its own README or crate documentation. Dependencies are those on other packages in this repository.
@@ -15,10 +95,11 @@ Each package documents itself in its own README or crate documentation. Dependen
 ### Calls
 
 - [`crates/nitori_call`](crates/nitori_call/README.md): operations written as ordinary async functions that run on a resource their caller lends one poll at a time. `AccessOperation` runs the same operation on an existing access or in a call on a receiver. Depends on `nitori_call_macros`.
-- `crates/nitori_call_macros`: the `#[call]` and `#[capability]` macros of `nitori_call` and the `MapIo` derive of `nitori_codec`.
+- [`crates/nitori_call_macros`](crates/nitori_call_macros/README.md): the `#[call]` and `#[capability]` macros of `nitori_call` and the `MapIo` derive of `nitori_codec`.
 - [`crates/nitori_driver`](crates/nitori_driver/README.md): a driver for the state of one connection: the structure of nodes, the needs lent to calls and components, capabilities, reaction points, requests and their handlers, and the driver that runs the calls by priority; depends on `nitori_call`, `nitori_clock`, `nitori_hetero` and `nitori_driver_macros`.
-- [`crates/nitori_iter`](crates/nitori_iter/src/lib.rs) lets an iterator lend an item for a single step and adapts ordinary iterators. It uses only `core`.
-- [`crates/nitori_hetero`](crates/nitori_hetero/src/lib.rs): canonical heterogeneous lists, sums and short indices, and transparent errors for sums, using only `core`.
+- [`crates/nitori_driver_macros`](crates/nitori_driver_macros/README.md): `#[derive(Numbered)]`, `#[export_needs]`, `#[reexport_declarations]`, `part!`, and `composition!` for `nitori_driver`.
+- [`crates/nitori_iter`](crates/nitori_iter/README.md): lets an iterator lend an item for a single step and adapts ordinary iterators. It uses only `core`.
+- [`crates/nitori_hetero`](crates/nitori_hetero/README.md): canonical heterogeneous lists, sums and short indices, and transparent errors for sums, using only `core`.
 - [`crates/nitori_driver_timer`](crates/nitori_driver_timer/README.md): the timer component of `nitori_driver`, which wakes components at the instants they set, and the part that keeps it at the root; depends on `nitori_driver`, `nitori_call` and `nitori_clock`.
 - [`verification/driver-wake-loom`](verification/driver-wake-loom/README.md) uses loom to check how calls wake `nitori_driver` and how it completes their `Settle` waits. It is a workspace of its own, which `scripts/check.sh` does not run.
 
@@ -26,12 +107,12 @@ Each package documents itself in its own README or crate documentation. Dependen
 
 - [`crates/nitori_io`](crates/nitori_io/README.md): capabilities for the IO of bytes and discrete items, their operations and conversion helpers; depends on `nitori_call`.
 - [`crates/nitori_codec`](crates/nitori_codec/README.md): values encoded into sinks and decoded from sources of `nitori_io`. Staged values can keep their IO and use the same codec entry points on accesses and receivers. Depends on `nitori_call`, `nitori_call_macros`, and `nitori_io`.
-- [`crates/nitori_tlv`](crates/nitori_tlv/src/lib.rs) reads and writes protocol-independent type-length-value envelopes. Decode a whole payload or keep a bounded source for later. Type registries can check for overlapping claims at compile time. Depends on `nitori_call`, `nitori_io`, `nitori_codec`, `nitori_hetero` and SNAFU.
+- [`crates/nitori_tlv`](crates/nitori_tlv/README.md): reads and writes protocol-independent type-length-value envelopes. Decode a whole payload or keep a bounded source for later. Type registries can check for overlapping claims at compile time. Depends on `nitori_call`, `nitori_io`, `nitori_codec`, `nitori_hetero` and SNAFU.
 
 ### Buffers
 
 - [`crates/nitori_bytes`](crates/nitori_bytes/README.md): independent read cursors over byte sequences, joining byte sequences, and cutting the first bytes off a buffer as a piece of their own; depends on `bytes` and `snafu` only.
-- [`crates/nitori_buffer`](crates/nitori_buffer/src/lib.rs): first-in first-out storage for byte records, bounded by bytes, in blocks, in exact-size allocations or in a ring, storage that reassembles data written at any offset into pages, blocks to read into again and again that are reused once nothing cut from them is left, with a pool that hands them out, and a byte quota shared by several holders; depends on `nitori_bytes`.
+- [`crates/nitori_buffer`](crates/nitori_buffer/README.md): first-in first-out storage for byte records, bounded by bytes, in blocks, in exact-size allocations or in a ring, storage that reassembles data written at any offset into pages, blocks to read into again and again that are reused once nothing cut from them is left, with a pool that hands them out, and a byte quota shared by several holders; depends on `nitori_bytes`.
 
 ### Synchronization
 
@@ -48,8 +129,8 @@ Each package documents itself in its own README or crate documentation. Dependen
 
 ### Runtime
 
-- [`crates/nitori_runtime`](crates/nitori_runtime/src/lib.rs) defines traits for spawning async tasks and offloading blocking work. The default `std` feature adds `TaskTracker` to wait for a group of tasks to exit. Depends on `nitori_clock` and SNAFU.
-- [`crates/nitori_runtime_tokio`](crates/nitori_runtime_tokio/src/lib.rs) binds task spawning, blocking work and timers to an existing Tokio runtime. Depends on `nitori_runtime`, `nitori_clock`, `nitori_clock_tokio`, Tokio and SNAFU.
+- [`crates/nitori_runtime`](crates/nitori_runtime/README.md): defines traits for spawning async tasks and offloading blocking work. The default `std` feature adds `TaskTracker` to wait for a group of tasks to exit. Depends on `nitori_clock` and SNAFU.
+- [`crates/nitori_runtime_tokio`](crates/nitori_runtime_tokio/README.md): binds task spawning, blocking work and timers to an existing Tokio runtime. Depends on `nitori_runtime`, `nitori_clock`, `nitori_clock_tokio`, Tokio and SNAFU.
 
 ### Cryptography
 

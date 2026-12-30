@@ -13,6 +13,38 @@ This crate gives the mechanism without protocol meaning; the code that
 uses it declares its structure, its parts, their components and calls,
 and what each kind of node can be asked.
 
+## Ownership and execution model
+
+- **Tree-owned state**: `Driver<Q>` owns the entire node tree and its
+  components, calls, clock, and part arguments. Calls keep only their own
+  async state between polls (`nitori_call::LentCall`) and never store
+  references or `RefCell` handles to connection state.
+- **Minimal declared borrows (`Needs`)**: every component (`Build`,
+  `Component`), call (`CallKind`), request handler (`HandleRequest`), and
+  reaction (`Reaction`) declares the exact borrows it touches (`Ref`,
+  `Mut`, `FromPart`, `Under`, `At`, `SequentialNeeds`, `Clock`,
+  `Requests`, `Wakes`, `Defer`) with `#[export_needs]`. `composition!`
+  resolves paths across parts and proves borrow safety statically at
+  compile time.
+- **Post-loan collaboration (`NodeRequest`, `Reaction`, `Wakes`)**: calls
+  and components do not edit tree topology during a loan; they push typed
+  `NodeRequest` values, enqueue component `Wakes`, or record deferred
+  reaction points (`Defer`). After each loan ends, the driver runs
+  deferred reactions, dispatches queued requests in submission order to
+  each kind's `HandleRequest` (which edits only its own subtree via `Edit`
+  and triggers `NodeStarted` / `NodeEnding` reactions), applies `Wakes`,
+  and completes `Loan::settle` waits before polling the next highest
+  priority ready item.
+- **Borrow-free waking and deferred drops**: calls wake the driver through
+  lock-free atomic node marks. When a `Driver` is held inside an enclosing
+  lock or `RefCell`, declare an `OuterWake` outside the borrow and enter
+  through `Driver::with_deferred_wake` so settle branch wakes, outer task
+  `Waker::wake` calls, and replaced-waker drops execute only after the
+  enclosing borrow is released; use `Driver::take_ended` to drop ended
+  nodes outside the borrow as well.
+
+## Modules
+
 - `structure`: node kinds declare their children with `SlotVec<Key, Kind>`
   for keyed children and `AtMostOne<Kind>` for an optional child. Each kind
   also declares what a new node starts from, why it ends, and the request it
@@ -89,6 +121,10 @@ and what each kind of node can be asked.
   access to the methods declared in `composition!`'s `scoped` block.
   Code generic over the composition can use `Driver::lend` at a key address
   with a `Lend<K, Needs>` bound for the supported need expressions.
+  When a driver lives inside an enclosing lock or `RefCell`, pass an
+  `OuterWake` declared outside the guard to `Driver::with_deferred_wake`
+  so external `Waker::wake` notifications and replaced-waker drops run
+  only after the guard is released.
   Dropping the driver ends every node, the nodes below first; after a
   panic through it, no component's operation runs again.
 - `id`: the type-level numbers (`#[derive(Numbered)]`) of components,
@@ -96,3 +132,112 @@ and what each kind of node can be asked.
   The composition checks that every part has one.
 
 The crate re-exports `nitori_hetero` for canonical lists, sums and positions.
+
+## Example
+
+Declare a root node kind, a component with its exported needs, a `part!`, and
+a `composition!`, then wake and drive the component through `Driver`:
+
+```rust
+#![feature(impl_trait_in_assoc_type)]
+use core::{
+    future::Future,
+    pin::Pin,
+    task::{Context, Waker},
+    time::Duration,
+};
+
+use nitori_driver::{
+    component::{ArgsOf, Build, Component, Part, PartList},
+    composition,
+    driver::{Driver, ViewField},
+    export_needs,
+    id::Numbered,
+    need::{Mut, Pos, View},
+    nitori_hetero::{List, list, list::List0, list_pat},
+    part,
+    structure::{KeyAddress, NodeKind},
+};
+
+#[derive(Clone)]
+struct StillClock;
+impl nitori_clock::MonotonicClock for StillClock {
+    type Instant = Duration;
+    type Sleep = core::future::Pending<()>;
+    fn now(&self) -> Duration { Duration::ZERO }
+    fn checked_add(&self, at: Duration, by: Duration) -> Option<Duration> { at.checked_add(by) }
+    fn sleep_until(&self, _: Duration) -> Self::Sleep { core::future::pending() }
+    fn timer_granularity(&self) -> Duration { Duration::ZERO }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Priority(u8);
+
+#[derive(Numbered)]
+struct Conn;
+impl NodeKind for Conn {
+    type Children = List0;
+}
+
+#[derive(Numbered)]
+struct Counter(u32);
+
+#[export_needs]
+impl<L: PartList<L>> Build<Base, L, Conn> for Counter {
+    fn build<P: Pos>(_: &mut (), _: &(), _: &ArgsOf<L>, _: View<'_, List0, P>) -> Self {
+        Counter(0)
+    }
+}
+
+#[export_needs]
+impl<L: PartList<L>> Component<Base, L, Conn> for Counter {
+    type Needs = List![Mut<Self>];
+
+    fn wake<P: Pos>(view: View<'_, Self::Needs, P>) {
+        let list_pat![counter] = view;
+        counter.0 += 1;
+    }
+}
+
+#[derive(Numbered)]
+struct Base;
+part! {
+    impl<L> Part<L> for Base {
+        type Args = ();
+        components [Conn: [Counter]];
+    }
+}
+
+struct Q;
+composition! {
+    impl for Q: Conn, StillClock, Priority;
+    parts [Base];
+    views { ConnView for Conn; }
+}
+
+fn main() {
+    let mut driver = Driver::<Q>::new(StillClock, (), list![()], Priority(0));
+
+    // Schedule `Counter::wake` from an external operation.
+    driver
+        .operate(&KeyAddress::here(), |view| {
+            let waker = ViewField::<Counter>::waker(&view);
+            view.wakes.wake(&waker, Priority(1));
+        })
+        .unwrap()
+        .unwrap();
+
+    // Poll the driver to run ready items by priority.
+    let _ = Pin::new(&mut driver).poll(&mut Context::from_waker(Waker::noop()));
+
+    let value = driver
+        .operate(&KeyAddress::here(), |view| ViewField::<Counter>::field(&view).0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(value, 1);
+}
+```
+
+For a complete multi-part connection walkthrough with keyed child streams,
+request handlers, lifecycle reactions, and scoped operations, see
+`tests/walkthrough.rs` in this crate.

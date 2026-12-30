@@ -14,22 +14,104 @@ they were set with; the driver itself knows nothing of timers.
 `nitori_driver_timer::Part<Q>` keeps the table and that call at the root of
 the composition `Q`, with its clock and priority. Add it to the
 composition's list of parts. The composition generates the root row and
-the timer call's loan.
+the timer call's loan. `Part<Q>` has the same type-level number in every
+composition; the composition type needs no number.
 
-```rust,ignore
-use nitori_driver::composition;
+## Example
 
-composition! {
-    impl for Conn: ConnRoot, SysClock, ConnPriority;
-    parts [Base, nitori_driver_timer::Part<Conn>];
-    views { ConnView for ConnRoot; }
+Add `nitori_driver_timer::Part<Q>` alongside your own parts and schedule a
+component waker through `ViewField::<TimerTable<...>>` (matching the crate
+doctest in `src/lib.rs`):
+
+```rust
+#![feature(impl_trait_in_assoc_type)]
+use core::{
+    pin::Pin,
+    task::{Context, Waker},
+    time::Duration,
+};
+
+use nitori_driver::{
+    component::{ArgsOf, Build, Component, Part, PartList},
+    composition,
+    driver::{Driver, ViewField},
+    export_needs,
+    id::Numbered,
+    need::{Pos, View},
+    nitori_hetero::{list, list::List0},
+    part,
+    structure::{KeyAddress, NodeKind},
+};
+use nitori_driver_timer::{TimerCallPriority, TimerTable};
+
+#[derive(Clone)]
+struct Stopped;
+impl nitori_clock::MonotonicClock for Stopped {
+    type Instant = Duration;
+    type Sleep = core::future::Pending<()>;
+    fn now(&self) -> Duration { Duration::ZERO }
+    fn checked_add(&self, at: Duration, by: Duration) -> Option<Duration> { at.checked_add(by) }
+    fn sleep_until(&self, _: Duration) -> Self::Sleep { core::future::pending() }
+    fn timer_granularity(&self) -> Duration { Duration::ZERO }
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Level(u8);
+impl TimerCallPriority for Level {
+    const TIMER_CALL: Self = Level(2);
+}
+
+#[derive(Numbered)]
+struct Conn;
+impl NodeKind for Conn {
+    type Children = List0;
+}
+
+#[derive(Numbered)]
+struct Idle;
+#[export_needs]
+impl<L: PartList<L>> Build<Base, L, Conn> for Idle {
+    fn build<P: Pos>(_: &mut (), _: &(), _: &ArgsOf<L>, _: View<'_, List0, P>) -> Self {
+        Idle
+    }
+}
+#[export_needs]
+impl<L: PartList<L>> Component<Base, L, Conn> for Idle {}
+
+#[derive(Numbered)]
+struct Base;
+part! {
+    impl<L> Part<L> for Base {
+        type Args = ();
+        components [Conn: [Idle]];
+    }
+}
+
+type Table = TimerTable<Stopped, Level>;
+
+struct Q;
+composition! {
+    impl for Q: Conn, Stopped, Level;
+    parts [Base, nitori_driver_timer::Part<Q>];
+    views { ConnView for Conn; }
+}
+
+let mut driver = Driver::<Q>::new(Stopped, (), list![(), ()], Level(0));
+driver
+    .operate(&KeyAddress::here(), |mut view| {
+        let at = view
+            .clock
+            .checked_add(view.clock.now(), Duration::from_secs(30))
+            .unwrap();
+        let waker = ViewField::<Idle>::waker(&view);
+        ViewField::<Table>::field_mut(&mut view).set(at, &waker, Level(1));
+    })
+    .unwrap()
+    .unwrap();
+let _ = Pin::new(&mut driver).poll(&mut Context::from_waker(Waker::noop()));
 ```
 
-The [crate example](src/lib.rs) uses `ViewField` to set a timer through the
-root view.
-`Part<Q>` has the same type-level number in every composition. The
-composition type needs no number.
+## Architecture & features
 
 It is a package of its own, not part of `nitori_clock`: `nitori_driver`
 depends on `nitori_clock`, and the table is a `nitori_driver` component.
