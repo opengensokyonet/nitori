@@ -38,7 +38,7 @@ optional = true
 
 [dev-dependencies]
 bytes.workspace = true
-nitori_io.workspace = true
+nitori_io = { path = "../nitori_io", default-features = false }
 snafu.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 futures-util = { workspace = true, features = ["std"] }
