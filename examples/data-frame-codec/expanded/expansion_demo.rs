@@ -156,12 +156,15 @@ async fn read_pair<F: Read<Metadata = ()>,
 struct ReadPair where  {}
 #[allow(clippy :: new_without_default)]
 impl ReadPair<> where  {
+    #[doc = "Build the operation without starting it."]
     #[allow(clippy :: too_many_arguments)]
     fn new() -> Self { Self {} }
 }
 impl<F: ::nitori_call::ReceiverFamily + Read<Metadata = ()>>
     ::nitori_call::Operation<F> for ReadPair<> where  {
+    #[doc = "The final result of the operation."]
     type Output = Result<u16, ReadPairError<F::Error>>;
+    #[doc = "The item type, or `!` if none are emitted."]
     type Yield = !;
 }
 impl<'__s, __A, F: ::nitori_call::ReceiverFamily + Read<Metadata = ()>>
@@ -171,9 +174,11 @@ impl<'__s, __A, F: ::nitori_call::ReceiverFamily + Read<Metadata = ()>>
     <__A as
     ::nitori_call::ReceiverAccess>::Family: ::nitori_call::ReceiverFamily +
     Read<Metadata = ()> {
+    #[doc = "The future that runs the operation."]
     type Fut =
         impl ::core::future::Future<Output =
         <Self as ::nitori_call::Operation<F>>::Output>;
+    #[doc = "Bind the operation to the supplied access."]
     #[allow(unused_mut, unused_variables)]
     fn start(self, __io: __A, __emitter: ::nitori_call::Emitter<'__s, !>)
         -> Self::Fut {
@@ -185,10 +190,12 @@ impl<'__s, __A, F: ::nitori_call::ReceiverFamily + Read<Metadata = ()>>
         }
     }
 }
+#[doc = "Run `read_pair` on a receiver access."]
 trait ReadPairExt: ::nitori_call::ReceiverAccess where
     <Self as
     ::nitori_call::ReceiverAccess>::Family: ::nitori_call::ReceiverFamily +
     Read<Metadata = ()> {
+    #[doc = "Start `read_pair` on this access."]
     fn read_pair<'__a>(&'__a mut self)
         -> <ReadPair<> as ::nitori_call::Start<'static, &'__a mut Self>>::Fut
         where Self: ::core::marker::Sized {
@@ -201,20 +208,25 @@ impl<__Receiver: ::nitori_call::ReceiverAccess + ?Sized> ReadPairExt for
     <__Receiver as
     ::nitori_call::ReceiverAccess>::Family: ::nitori_call::ReceiverFamily +
     Read<Metadata = ()> {}
+#[doc = "Run `read_pair` on a call executor."]
 trait ReadPairHostExt: ::nitori_call::CallExecutor where
     <Self as
     ::nitori_call::CallExecutor>::Receivers: ::nitori_call::ReceiverFamily +
     Read<Metadata = ()> {
+    #[doc = "Start `read_pair` on this pinned executor."]
     fn read_pair<'__d>(self: ::core::pin::Pin<&'__d mut Self>)
         -> <Self as ::nitori_call::CallExecutor>::Execution<'__d, ReadPair<>>
         where ReadPair<>: '__d {
         ::nitori_call::CallExecutor::execute(self, ReadPair::new())
     }
+    #[doc = "Start `read_pair` on this `Unpin` executor."]
     fn read_pair_unpin<'__d>(&'__d mut self)
         -> <Self as ::nitori_call::CallExecutor>::Execution<'__d, ReadPair<>>
         where Self: ::core::marker::Unpin, ReadPair<>: '__d {
         Self::read_pair(::core::pin::Pin::new(self))
     }
+    #[doc = "Run `read_pair` synchronously on this pinned executor."]
+    #[doc = r""]
     #[doc = r" # Panics"]
     #[doc = r""]
     #[doc =
@@ -232,6 +244,8 @@ trait ReadPairHostExt: ::nitori_call::CallExecutor where
         ReadPair<>: '__d {
         ::nitori_call::__private::run_sync(Self::read_pair(self))
     }
+    #[doc = "Run `read_pair` synchronously on this `Unpin` executor."]
+    #[doc = r""]
     #[doc = r" # Panics"]
     #[doc = r""]
     #[doc =
@@ -394,13 +408,16 @@ fn main() {
             struct Sum where  {}
             #[allow(clippy :: new_without_default)]
             impl Sum<> where  {
+                #[doc = "Build the operation without starting it."]
                 #[allow(clippy :: too_many_arguments)]
                 fn new() -> Self { Self {} }
             }
             impl<__F: ::nitori_call::ReceiverFamily +
                 Read<Error = !, Metadata = ()>> ::nitori_call::Operation<__F>
                 for Sum<> where  {
+                #[doc = "The final result of the operation."]
                 type Output = Result<u16, SumError>;
+                #[doc = "The item type, or `!` if none are emitted."]
                 type Yield = !;
             }
             impl<'__s, __A> ::nitori_call::Start<'__s, __A> for Sum<> where
@@ -408,11 +425,13 @@ fn main() {
                 <__A as
                 ::nitori_call::ReceiverAccess>::Family: ::nitori_call::ReceiverFamily +
                 Read<Error = !, Metadata = ()> {
+                #[doc = "The future that runs the operation."]
                 type Fut =
                     impl ::core::future::Future<Output =
                     <Self as
                     ::nitori_call::Operation<<__A as
                     ::nitori_call::ReceiverAccess>::Family>>::Output>;
+                #[doc = "Bind the operation to the supplied access."]
                 #[allow(unused_mut, unused_variables)]
                 fn start(self, __io: __A,
                     __emitter: ::nitori_call::Emitter<'__s, !>) -> Self::Fut {
@@ -424,10 +443,12 @@ fn main() {
                     }
                 }
             }
+            #[doc = "Run `sum` on a receiver access."]
             trait SumExt: ::nitori_call::ReceiverAccess where
                 <Self as
                 ::nitori_call::ReceiverAccess>::Family: ::nitori_call::ReceiverFamily +
                 Read<Error = !, Metadata = ()> {
+                #[doc = "Start `sum` on this access."]
                 fn sum<'__a>(&'__a mut self)
                     ->
                         <Sum<> as
@@ -442,10 +463,12 @@ fn main() {
                 <__Receiver as
                 ::nitori_call::ReceiverAccess>::Family: ::nitori_call::ReceiverFamily +
                 Read<Error = !, Metadata = ()> {}
+            #[doc = "Run `sum` on a call executor."]
             trait SumHostExt: ::nitori_call::CallExecutor where
                 <Self as
                 ::nitori_call::CallExecutor>::Receivers: ::nitori_call::ReceiverFamily +
                 Read<Error = !, Metadata = ()> {
+                #[doc = "Start `sum` on this pinned executor."]
                 fn sum<'__d>(self: ::core::pin::Pin<&'__d mut Self>)
                     ->
                         <Self as
@@ -453,6 +476,7 @@ fn main() {
                     Sum<>: '__d {
                     ::nitori_call::CallExecutor::execute(self, Sum::new())
                 }
+                #[doc = "Start `sum` on this `Unpin` executor."]
                 fn sum_unpin<'__d>(&'__d mut self)
                     ->
                         <Self as

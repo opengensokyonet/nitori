@@ -31,6 +31,7 @@ type ChildState<A, Op> = State<(Op, A), Running<A, Op>, Output<A, Op>>;
 /// (it may still deliver an item emitted before the panic or depend on the
 /// inner future's state), though it will not violate the outer `Call`'s
 /// view-borrowing safety.
+#[must_use = "a child operation makes progress only when polled as a future or stream"]
 pub struct Child<A, Op>
 where
     A: Accesses,

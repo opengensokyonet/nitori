@@ -6,6 +6,7 @@
 #                   at exactly its declared rev (scripts/check_git_sources.py)
 #   fmt             cargo fmt --all --check
 #   clippy          workspace, all targets, default features and --all-features, -D warnings
+#   doc             workspace --no-deps, default features and --all-features, -D warnings
 #   no_std          for each package whose src/lib.rs declares no_std (scripts/no_std_packages.py):
 #                   clippy on x86_64-unknown-none --no-default-features; plus nitori_call with
 #                   --features bytes, nitori with --features core and a full no_std build of nitori_tlv
@@ -55,6 +56,8 @@ run "git sources" git_sources
 run "fmt" cargo fmt --all --check
 run "clippy" cargo clippy --locked --workspace --all-targets -- -D warnings
 run "clippy --all-features" cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+run "doc" env RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
+run "doc --all-features" env RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --all-features
 run "no_std build: nitori_tlv" cargo build --locked -p nitori_tlv --target x86_64-unknown-none --no-default-features
 for package in $no_std_packages; do
   run "no_std: $package" cargo clippy --locked -p "$package" --target x86_64-unknown-none --no-default-features -- -D warnings

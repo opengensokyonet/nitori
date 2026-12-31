@@ -45,7 +45,7 @@ pub trait List: sealed::List + Sized {
 ///
 /// This sealed bound restricts the tail of each segment.
 ///
-/// ```compile_fail
+/// ```compile_fail,E0277
 /// use nitori_hetero::list::{List0, List1};
 /// let _ = List1(1, List1(2, List0));
 /// ```

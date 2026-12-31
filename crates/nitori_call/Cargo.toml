@@ -19,7 +19,7 @@ default = ["std"]
 # The parts that need the standard library: slots that are `Send`, checked
 # against the thread polling their call, and the implementations for
 # `std::sync::Mutex` and `std::io::Cursor`.
-std = []
+std = ["bytes?/std", "futures-core/std", "futures-util/std"]
 bytes = ["dep:bytes"]
 # Run operations on values behind `tokio::sync::Mutex`; needs nightly.
 tokio-sync = ["dep:tokio", "tokio/sync"]

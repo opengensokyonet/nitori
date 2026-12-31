@@ -19,9 +19,9 @@ pub trait At<I>: List {
 
 /// Looks up an element by type, using a position to disambiguate duplicate types.
 ///
-/// ```compile_fail
+/// ```compile_fail,E0277
 /// use nitori_hetero::list::{Lookup, list};
-/// let _: &u16 = list![false, 'a'].get();
+/// let _ = Lookup::<u16, _>::get(&list![false, 'a']);
 /// ```
 #[diagnostic::on_unimplemented(
     message = "cannot select a value of type `{T}` from this list",
@@ -91,16 +91,17 @@ pub struct Stop;
 ///
 /// A selection cannot take the same element twice, even if it is `Copy`.
 ///
-/// ```compile_fail
+/// ```compile_fail,E0277
 /// use nitori_hetero::list::{List, Sculpt, Selection, list};
 /// let _: Selection<List![u8, u8], _> = list![1u8].sculpt();
 /// ```
 ///
 /// Requiring an empty remainder ensures that every element was selected.
 ///
-/// ```compile_fail
+/// ```compile_fail,E0308
 /// use nitori_hetero::list::{List, List0, Sculpt, Selection, list};
-/// let _: Selection<List![u8], List0> = list![1u8, true].sculpt();
+/// let selection: Selection<List![u8], _> = list![1u8, true].sculpt();
+/// let _: List0 = selection.rest;
 /// ```
 pub trait Sculpt<Target: List, Plan>: List {
     type Rest: List;

@@ -26,6 +26,32 @@ pub(super) fn expand_capability(mut item: ItemTrait, options: Options) -> Result
         Module::Named(module) => Some(module),
     };
     let ident = &item.ident;
+    if !matches!(item.vis, Visibility::Inherited) {
+        document_if_missing(
+            &mut item.attrs,
+            format!("The `{ident}` capability of a receiver family."),
+        );
+        for member in &mut item.items {
+            match member {
+                TraitItem::Fn(method) => {
+                    let name = &method.sig.ident;
+                    document_if_missing(
+                        &mut method.attrs,
+                        format!("Perform `{ident}::{name}` on the receiver family."),
+                    );
+                }
+                TraitItem::Type(ty) => document_if_missing(
+                    &mut ty.attrs,
+                    format!("The `{}` type used by `{ident}`.", ty.ident),
+                ),
+                TraitItem::Const(value) => document_if_missing(
+                    &mut value.attrs,
+                    format!("The `{}` constant of `{ident}`.", value.ident),
+                ),
+                _ => {}
+            }
+        }
+    }
     let (_, type_generics, _) = item.generics.split_for_impl();
     let capability: Path = parse_quote!(#ident #type_generics);
     // Generated items declare the trait's parameters without defaults.
@@ -112,6 +138,7 @@ pub(super) fn expand_capability(mut item: ItemTrait, options: Options) -> Result
     };
     generated.extend(convenience_trait(
         vis,
+        format!("Use `{ident}` through a receiver access."),
         &format_ident!("{}Ext", item.ident),
         &generics_over(&trait_generics, &access, Some(&capability)),
         &access,
@@ -121,6 +148,7 @@ pub(super) fn expand_capability(mut item: ItemTrait, options: Options) -> Result
     if !operations.is_empty() {
         generated.extend(convenience_trait(
             vis,
+            format!("Run `{ident}` operations on a call executor."),
             &format_ident!("{}HostExt", item.ident),
             &generics_over(&trait_generics, &host, Some(&capability)),
             &host,
@@ -229,7 +257,9 @@ fn primitive(
             <__A as #runtime::ReceiverAccess>::Family: #inside,
             #(#predicates,)*
         {
+            #[doc = "The operation bound to its receiver access."]
             type Fut = #struct_name<#arguments __A>;
+            #[doc = "Bind the operation to the supplied access."]
             fn start(
                 self,
                 __io: __A,
@@ -249,7 +279,9 @@ fn primitive(
             <__A as #runtime::ReceiverAccess>::Family: #inside,
             #(#predicates,)*
         {
+            #[doc = "The value produced when the poll method is ready."]
             type Output = #output;
+            #[doc = "Poll the capability through the bound access."]
             fn poll(
                 self: ::core::pin::Pin<&mut Self>,
                 __cx: &mut ::core::task::Context<'_>,
@@ -274,7 +306,12 @@ fn primitive(
     let path = operation.struct_path();
     let name = &operation.name;
     let method_arguments = operation.arguments_for(Some(&self_family));
+    let doc = format!(
+        "Return a future that drives `{}::{poll}` on this access.",
+        item.ident
+    );
     let method = quote! {
+        #[doc = #doc]
         fn #name<#(#lifetimes,)* '__a, #method_parameters>(
             &'__a mut self,
             #(#names: #types),*

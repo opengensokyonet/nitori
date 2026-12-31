@@ -59,6 +59,7 @@ type Slot<'a, R> = ReceiverSlot<'a, <R as Receiver>::Family>;
 /// let mut receiver = Fixed(PhantomPinned);
 /// Observe.run_on(&mut receiver);
 /// ```
+#[must_use = "access operations do nothing until run_on is called and its future is polled"]
 pub trait AccessOperation<S, How: AccessMode = OnAccess> {
     /// What the operation gives.
     type Output;

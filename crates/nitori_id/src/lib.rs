@@ -128,27 +128,27 @@ impl Identity {
 ///
 /// Neither type is `Copy`, so that their representation can grow:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0277
 /// fn copy<T: Copy>() {}
 /// copy::<nitori_id::UniqueId>();
 /// ```
 ///
-/// ```compile_fail
+/// ```compile_fail,E0277
 /// fn copy<T: Copy>() {}
 /// copy::<nitori_id::Identity>();
 /// ```
 ///
 /// Neither can be built from a number or by default:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0277
 /// let _: nitori_id::UniqueId = 0u64.into();
 /// ```
 ///
-/// ```compile_fail
+/// ```compile_fail,E0277
 /// let _: nitori_id::UniqueId = Default::default();
 /// ```
 ///
-/// ```compile_fail
+/// ```compile_fail,E0277
 /// let _: nitori_id::Identity = Default::default();
 /// ```
 #[cfg(doctest)]

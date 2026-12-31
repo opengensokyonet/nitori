@@ -111,6 +111,7 @@ pub trait ViewAcquisition<'view> {
 
 pin_project_lite::pin_project! {
     /// Acquires views by starting a future from `make` whenever none is pending.
+    #[must_use = "dropping the acquisition state cancels any pending acquisition"]
     pub struct AcquisitionState<F, Make, Acquire> {
         make: Make,
         #[pin]
@@ -181,6 +182,7 @@ pin_project_lite::pin_project! {
     /// released when the scope is dropped at the end of the poll. On polls
     /// whose call did not ask for a view, the executor calls
     /// [`ViewAcquisition::advance_unrequested`] instead.
+    #[must_use = "dropping the scope releases its acquired view"]
     pub struct AcquiredScope<'source, 'view, S: ?Sized, F: ReceiverFamily>
     where
         F: 'view,
@@ -380,6 +382,7 @@ use hosts::{Hosts, LendsVisitor, PollCall};
 
 /// An operation run on a receiver, or a tuple of them, with a view of each
 /// constructed on each poll.
+#[must_use = "a bound call makes progress only when polled as a future or stream"]
 pub struct BoundCall<'a, H, Op>
 where
     H: Hosts + ?Sized,
@@ -507,6 +510,7 @@ use acquire::{AsAcquired, Order, Request};
 /// `R` is always the families of `S`. Naming them apart from `S` keeps the
 /// call's type free of a projection through `'view`, so that a task awaiting
 /// a `Drive` can be shown to be `Send`.
+#[must_use = "the driver acquires views and runs the operation only when polled"]
 pub struct Drive<'view, S, Op, L = AsAcquired, R = <S as Acquisitions<'view, L>>::Receivers>
 where
     S: Acquisitions<'view, L, Receivers = R>,

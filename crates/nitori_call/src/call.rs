@@ -140,6 +140,7 @@ impl Emitter<'_, !> {
 
 /// The result of polling a call.
 #[derive(Debug, PartialEq, Eq)]
+#[must_use = "handle the result or the call may wait indefinitely for a view or release decision"]
 pub enum CallPoll<T> {
     Ready(T),
     Pending,
@@ -425,6 +426,7 @@ type CallState<R, Op> = State<Op, Running<R, Op>, Output<R, Op>>;
 /// wakes the other branches answered by this poll as it unwinds. A second
 /// panic then aborts the process. The call cannot be polled after a panic
 /// during replay.
+#[must_use = "a call starts on its first poll and dropping it cancels unfinished work"]
 pub struct Call<R, Op>
 where
     R: Receivers,

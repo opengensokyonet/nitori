@@ -4,6 +4,7 @@ use core::{fmt, marker::PhantomData, ops::AsyncFnOnce};
 
 /// An operation that runs an async closure over the slots of `R`; see
 /// [`fn_operation`].
+#[must_use = "the async closure runs only when its operation is started and polled"]
 pub struct FnOperation<R, C> {
     closure: C,
     receivers: PhantomData<fn() -> R>,
@@ -36,7 +37,9 @@ impl<R, C> fmt::Debug for FnOperation<R, C> {
 ///
 /// ```compile_fail
 /// # use nitori_call::{Call, Direct, ReceiverSlot, fn_operation};
-/// let _call = Call::new(fn_operation::<Direct<u8>, _>(async |io: ReceiverSlot<'_, Direct<u8>>| io));
+/// let _call = Call::new(fn_operation::<Direct<u8>, _>(
+///     async |io: ReceiverSlot<'_, Direct<u8>>| io,
+/// ));
 /// ```
 ///
 /// nor hand it to a thread scope outside its future:

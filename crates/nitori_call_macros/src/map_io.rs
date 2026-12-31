@@ -239,8 +239,11 @@ pub fn expand(input: DeriveInput) -> Result<Tokens> {
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
     Ok(quote! {
         impl #impl_generics #runtime for #name #ty_generics #where_clause {
+            #[doc = "The I/O value held by this type."]
             type Io = #source;
+            #[doc = "The same structure with a replacement I/O type."]
             type With<#u> = #name<#(#with_args),*>;
+            #[doc = "Transform the I/O value and preserve the other fields."]
             fn map_io<#u>(self, #f: impl ::core::ops::FnOnce(Self::Io) -> #u) -> Self::With<#u> {
                 #body
             }

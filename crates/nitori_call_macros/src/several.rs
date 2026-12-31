@@ -261,6 +261,7 @@ pub(crate) fn expand(
         (
             quote! {
                 #[doc(hidden)]
+                #[doc = "Tracks type and lifetime parameters without storing their values."]
                 #vis __marker: ::core::marker::PhantomData<fn() -> (#(&#lifetime_names (),)* #(*const #marker_types,)*)>,
             },
             quote!(__marker: ::core::marker::PhantomData,),
@@ -293,6 +294,9 @@ pub(crate) fn expand(
     };
     let emitter_argument = yield_type.as_ref().map(|_| quote!(&mut __emitter));
     let doc = format!("The `{function}` operation.");
+    let field_docs = names
+        .iter()
+        .map(|name| format!("The `{name}` argument of `{function}`."));
 
     let definition = quote! {
         #[doc = #doc]
@@ -300,13 +304,14 @@ pub(crate) fn expand(
         #vis struct #name<#parameters>
         where #(#struct_predicates,)*
         {
-            #(#vis #names: #types,)*
+            #(#[doc = #field_docs] #vis #names: #types,)*
             #marker
         }
         #[allow(clippy::new_without_default)]
         impl<#parameters> #name<#struct_arguments>
         where #(#struct_predicates,)*
         {
+            #[doc = "Build the operation without starting it."]
             #[allow(clippy::too_many_arguments)]
             #vis fn new(#(#names: #types),*) -> Self {
                 Self { #(#names,)* #marker_init }
@@ -315,7 +320,9 @@ pub(crate) fn expand(
         impl<#parameters #(#family_bounds,)*> #runtime::Operation<#receivers> for #name<#struct_arguments>
         where #(#all_predicates,)*
         {
+            #[doc = "The final result of the operation."]
             type Output = #output;
+            #[doc = "The item type, or `!` if none are emitted."]
             type Yield = #yield_tokens;
         }
         impl<'__s, #parameters #(#family_bounds,)* #(#access_parameters,)*>
@@ -324,9 +331,11 @@ pub(crate) fn expand(
             #(#access_parameters: #access_bounds<Family = #families>,)*
             #(#all_predicates,)*
         {
+            #[doc = "The future that runs the operation."]
             type Fut = impl ::core::future::Future<
                 Output = <Self as #runtime::Operation<#receivers>>::Output,
             >;
+            #[doc = "Bind the operation to the supplied accesses."]
             #[allow(unused_mut, unused_variables)]
             fn start(
                 self,

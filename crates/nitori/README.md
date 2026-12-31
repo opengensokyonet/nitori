@@ -8,8 +8,10 @@ cryptography, and runtime adapters. Version `0.1.0-alpha.2` is experimental;
 APIs may change between alpha releases. Use nightly Rust (tested with
 `nightly-2026-12-22`).
 
-With default features the facade crate has no dependencies and exports no
-modules. Select the modules you use in your project's `Cargo.toml`:
+The facade enables `std` by default. This forwards standard library support
+to selected crates without enabling any modules or dependencies on its own.
+For `no_std` targets, set `default-features = false` and select the modules
+you need. This example selects three modules with standard library support.
 
 ```toml
 [dependencies]
@@ -267,8 +269,8 @@ module name. For example, `io` exposes `nitori_io` as `nitori::io`.
 
 | Feature | Effect |
 | --- | --- |
-| `core` | Enables all 15 modules above without `std`. Some require `alloc` or 64-bit atomics. |
-| `std` | Enables standard library support in selected crates. Selects no modules on its own. |
+| `core` | Enables all 15 modules above. Disable default features for `no_std`. Some require `alloc` or 64-bit atomics. |
+| `std` | Enabled by default. Forwards standard library support to selected crates. Selects no modules on its own. |
 | `tokio` | Enables `std`, `clock`, `runtime`, `clock_tokio` and `runtime_tokio`. |
 | `aws-lc` | Enables `std`, `crypto` and `crypto_aws_lc`. Requires a C compiler and CMake. |
 | `ring` | Enables `std`, `crypto` and `crypto_ring`. |

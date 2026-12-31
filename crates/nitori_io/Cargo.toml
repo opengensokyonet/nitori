@@ -11,7 +11,7 @@ description = "Asynchronous I/O capabilities, operations and adapters for bytes 
 [features]
 default = ["std"]
 # Adapters of `std::io` and the implementations for `std::io::Cursor`.
-std = ["nitori_call/std", "bytes/std"]
+std = ["nitori_call/std", "bytes/std", "snafu/std", "futures-io?/std"]
 tokio = ["std", "dep:tokio"]
 futures = ["std", "dep:futures-io"]
 

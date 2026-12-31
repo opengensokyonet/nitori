@@ -74,6 +74,16 @@ pub fn derive_map_io(item: TokenStream) -> TokenStream {
         .into()
 }
 
+/// Preserve caller prose. Attributes such as `doc(alias = ...)` add no prose.
+fn document_if_missing(attrs: &mut Vec<syn::Attribute>, doc: String) {
+    if !attrs
+        .iter()
+        .any(|attr| attr.path().is_ident("doc") && matches!(attr.meta, syn::Meta::NameValue(_)))
+    {
+        attrs.push(parse_quote!(#[doc = #doc]));
+    }
+}
+
 /// Where generated operation structs live.
 enum Module {
     /// The macro's default.
@@ -382,6 +392,7 @@ impl Operation {
         Some((
             quote! {
                 #[doc(hidden)]
+                #[doc = "Tracks type and lifetime parameters without storing their values."]
                 #vis __marker: ::core::marker::PhantomData<fn() -> (#(&#lifetimes (),)* #(*const #types,)*)>,
             },
             quote!(__marker: ::core::marker::PhantomData,),
@@ -404,7 +415,11 @@ impl Operation {
         let (access_parameter, access_field, access_init) = if access {
             (
                 quote!(__A = ()),
-                quote!(#[doc(hidden)] #vis __access: __A,),
+                quote! {
+                    #[doc(hidden)]
+                    #[doc = "The bound receiver access, or `()` before the operation starts."]
+                    #vis __access: __A,
+                },
                 quote!(__access: (),),
             )
         } else {
@@ -429,6 +444,9 @@ impl Operation {
         };
         let operation = self.name.to_string();
         let doc = format!("The `{operation}` operation.");
+        let field_docs = names
+            .iter()
+            .map(|name| format!("The `{name}` argument of `{operation}`."));
         quote! {
             #[doc = #doc]
             #[must_use = "operations do nothing until started and polled"]
@@ -436,13 +454,14 @@ impl Operation {
             where #(#predicates,)*
             {
                 #access_field
-                #(#vis #names: #types,)*
+                #(#[doc = #field_docs] #vis #names: #types,)*
                 #marker
             }
             #[allow(clippy::new_without_default)]
             impl<#parameters> #name<#arguments>
             where #(#predicates,)*
             {
+                #[doc = "Build the operation without starting it."]
                 #[allow(clippy::too_many_arguments)]
                 #vis fn new(#(#names: #types),*) -> Self {
                     Self { #access_init #(#names,)* #marker_init }
@@ -451,7 +470,9 @@ impl Operation {
             impl<#parameters #family_parameter> #runtime::Operation<#family> for #name<#arguments>
             where #(#family_predicates,)*
             {
+                #[doc = "The final result of the operation."]
                 type Output = #output;
+                #[doc = "The item type, or `!` if none are emitted."]
                 type Yield = #yield_type;
             }
         }
@@ -472,7 +493,15 @@ impl Operation {
         match &self.module {
             Some(module) => {
                 let vis = &self.vis;
+                let doc = match &self.capability {
+                    Some(path) => format!(
+                        "Operations for the `{}` capability.",
+                        path.segments[0].ident
+                    ),
+                    None => format!("The operation for `{}`.", self.name),
+                };
                 quote! {
+                    #[doc = #doc]
                     #vis mod #module {
                         #[allow(unused_imports)]
                         use super::*;
@@ -555,7 +584,10 @@ fn host_methods(methods: HostMethods<'_, impl quote::ToTokens, impl quote::ToTok
     let unpin = format_ident!("{}_unpin", function);
     let method_parameters = &method_generics.params;
     let forward = turbofish(method_generics);
+    let pinned_doc = format!("Start `{function}` on this pinned executor.");
+    let unpin_doc = format!("Start `{function}` on this `Unpin` executor.");
     let mut methods = quote! {
+        #[doc = #pinned_doc]
         fn #function<'__d, #(#lifetimes,)* #method_parameters>(
             self: ::core::pin::Pin<&'__d mut Self>,
             #(#names: #types),*
@@ -564,6 +596,7 @@ fn host_methods(methods: HostMethods<'_, impl quote::ToTokens, impl quote::ToTok
         {
             #runtime::CallExecutor::execute(self, #path::new(#(#names),*))
         }
+        #[doc = #unpin_doc]
         fn #unpin<'__d, #(#lifetimes,)* #method_parameters>(
             &'__d mut self,
             #(#names: #types),*
@@ -574,7 +607,10 @@ fn host_methods(methods: HostMethods<'_, impl quote::ToTokens, impl quote::ToTok
         }
     };
     if sync {
+        let sync_doc = format!("Run `{function}` synchronously on this pinned executor.");
+        let sync_unpin_doc = format!("Run `{function}` synchronously on this `Unpin` executor.");
         let contract = quote! {
+            ///
             /// # Panics
             ///
             /// Panics on `Pending`. The executor and every capability, including
@@ -586,6 +622,7 @@ fn host_methods(methods: HostMethods<'_, impl quote::ToTokens, impl quote::ToTok
         methods.extend(quote! {
             // The output repeats a type of the caller's code, which cannot allow
             // the lint in here.
+            #[doc = #sync_doc]
             #contract
             #[allow(clippy::type_complexity)]
             fn #sync_name<'__d, #(#lifetimes,)* #method_parameters>(
@@ -596,6 +633,7 @@ fn host_methods(methods: HostMethods<'_, impl quote::ToTokens, impl quote::ToTok
             {
                 #runtime::__private::run_sync(Self::#function #forward(self, #(#names),*))
             }
+            #[doc = #sync_unpin_doc]
             #contract
             #[allow(clippy::type_complexity)]
             fn #sync_unpin<'__d, #(#lifetimes,)* #method_parameters>(
@@ -649,6 +687,7 @@ fn generics_over(generics: &Generics, subject: &Subject, capability: Option<&Pat
 /// A trait with conveniences, and its blanket implementation.
 fn convenience_trait(
     vis: &Visibility,
+    doc: String,
     name: &Ident,
     generics: &Generics,
     subject: &Subject,
@@ -668,6 +707,7 @@ fn convenience_trait(
         .flat_map(|clause| clause.predicates.iter())
         .collect();
     quote! {
+        #[doc = #doc]
         #vis trait #name<#(#parameters),*>: #bound
         where <Self as #family_trait>::#family: #family_bounds, #(#predicates,)*
         {

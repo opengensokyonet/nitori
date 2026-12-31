@@ -66,7 +66,7 @@ impl Random for RingBackend {
 ///
 /// Other crates cannot issue a `Supported` for [`RingBackend`]:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0603
 /// use nitori_crypto::{NamedGroup, Supported};
 /// use nitori_crypto_ring::RingBackend;
 ///
@@ -75,7 +75,7 @@ impl Random for RingBackend {
 ///
 /// Completing a started exchange consumes it:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0382
 /// use nitori_crypto::{KeyExchange, NamedGroup, StartedExchange};
 /// use nitori_crypto_ring::RingBackend;
 ///

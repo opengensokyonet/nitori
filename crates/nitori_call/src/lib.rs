@@ -15,7 +15,7 @@
 //!
 //! Two concurrent uses of one slot are rejected; sharing must be explicit.
 //!
-//! ```compile_fail
+//! ```compile_fail,E0524
 //! # use nitori_call::{Direct, ReceiverAccess, ReceiverSlot};
 //! # use std::{future::poll_fn, task::Poll};
 //! async fn concurrent(io: &mut ReceiverSlot<'_, Direct<Vec<u8>>>) {
@@ -29,7 +29,7 @@
 //!
 //! No operation returns its slot for every brand:
 //!
-//! ```compile_fail
+//! ```compile_fail,E0521
 //! # use nitori_call::{Emitter, Operation, ReceiverFamily, ReceiverSlot, Start};
 //! # use std::future::{Ready, ready};
 //! struct Leak;
@@ -40,7 +40,7 @@
 //! impl<'s, F: ReceiverFamily> Start<'s, ReceiverSlot<'s, F>> for Leak {
 //!     type Fut = Ready<ReceiverSlot<'static, F>>;
 //!     fn start(self, io: ReceiverSlot<'s, F>, _: Emitter<'s, !>) -> Self::Fut {
-//!         ready(io)
+//!         ready::<ReceiverSlot<'static, F>>(io)
 //!     }
 //! }
 //! ```
@@ -108,7 +108,7 @@
 //!
 //! A slot is not `Sync`, so threads cannot share one:
 //!
-//! ```compile_fail
+//! ```compile_fail,E0277
 //! # use nitori_call::{Direct, ReceiverSlot};
 //! fn shared(io: &ReceiverSlot<'_, Direct<Vec<u8>>>) {
 //!     std::thread::scope(|scope| {
@@ -143,7 +143,7 @@
 //! An operation that keeps something else that is not `Send` across a wait
 //! makes its call not `Send`:
 //!
-//! ```compile_fail
+//! ```compile_fail,E0599
 //! #![feature(impl_trait_in_assoc_type)]
 //! # use nitori_call::{Call, Direct, Emitter, Operation, ReceiverAccess, ReceiverFamily, Start};
 //! # use std::{future::{Future, poll_fn}, rc::Rc, task::Poll};
@@ -162,8 +162,9 @@
 //!         }
 //!     }
 //! }
-//! fn assert_send<T: Send>(_: T) {}
-//! assert_send(Call::<Direct<Vec<u8>>, _>::new(Hold));
+//! trait SendCall: Send { fn require_send(&self) {} }
+//! impl<T: Send> SendCall for T {}
+//! Call::<Direct<Vec<u8>>, _>::new(Hold).require_send();
 //! ```
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -364,7 +365,7 @@ pub use lock::{Guarded, Lock, LockAcquisition, Locked};
 /// The crate must enable `yield_expr`, since the compiler checks the syntax
 /// before the macro runs:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0658
 /// #![feature(impl_trait_in_assoc_type)]
 /// # use nitori_call::{ReceiverAccess, call};
 /// #[call(yields = u8)]
@@ -395,7 +396,7 @@ pub use lock::{Guarded, Lock, LockAcquisition, Locked};
 ///
 /// Without `sync`, there are no synchronous host methods:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0599
 /// #![feature(impl_trait_in_assoc_type)]
 /// # use nitori_call::{ReceiverAccess, call};
 /// #[call]

@@ -55,6 +55,7 @@ impl<L: Lock + ?Sized> ReceiverFamily for Locked<L> {
 
 /// Locks on demand and delivers releasable guards, so the lock is also
 /// released at the release points of operations.
+#[must_use = "the lock is acquired only when the acquisition is polled"]
 pub struct LockAcquisition<'lock, L: Lock + ?Sized> {
     lock: &'lock L,
     pending: InPlace<Option<L::Acquire<'lock>>>,
@@ -172,6 +173,7 @@ macro_rules! lock_executor {
 /// same `std::sync::Mutex` locks must request them in a consistent order.
 #[cfg(feature = "std")]
 #[derive(Debug)]
+#[must_use = "the mutex is locked only when this future is polled"]
 pub struct StdMutexAcquire<'a, T: ?Sized>(&'a std::sync::Mutex<T>);
 #[cfg(feature = "std")]
 impl<'a, T: ?Sized> Future for StdMutexAcquire<'a, T> {

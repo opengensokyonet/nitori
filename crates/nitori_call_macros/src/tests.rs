@@ -275,3 +275,86 @@ fn yield_attributes_stay_on_the_emission() {
     let expected: Block = parse_quote!({ #[cfg(any())] #emitter.emit(1u8).await; });
     assert_eq!(block, expected);
 }
+
+#[test]
+fn expansions_document_their_public_surface() {
+    // Check the attributes themselves, including trait impl items that
+    // missing_docs does not require to repeat the trait's documentation.
+    fn documented(name: &Ident, attrs: &[syn::Attribute]) {
+        assert!(
+            attrs
+                .iter()
+                .any(|attr| attr.path().is_ident("doc")
+                    && matches!(attr.meta, syn::Meta::NameValue(_))),
+            "missing documentation for {name}"
+        );
+    }
+
+    fn check(items: &[syn::Item]) {
+        for item in items {
+            match item {
+                syn::Item::Mod(module) => {
+                    documented(&module.ident, &module.attrs);
+                    check(&module.content.as_ref().unwrap().1);
+                }
+                syn::Item::Fn(function) => documented(&function.sig.ident, &function.attrs),
+                syn::Item::Struct(ty) => {
+                    documented(&ty.ident, &ty.attrs);
+                    for field in &ty.fields {
+                        documented(field.ident.as_ref().unwrap(), &field.attrs);
+                    }
+                }
+                syn::Item::Trait(interface) => {
+                    documented(&interface.ident, &interface.attrs);
+                    for member in &interface.items {
+                        match member {
+                            TraitItem::Fn(f) => documented(&f.sig.ident, &f.attrs),
+                            TraitItem::Type(t) => documented(&t.ident, &t.attrs),
+                            _ => panic!("unexpected trait member {member:?}"),
+                        }
+                    }
+                }
+                syn::Item::Impl(block) => {
+                    for member in &block.items {
+                        match member {
+                            syn::ImplItem::Fn(f) => documented(&f.sig.ident, &f.attrs),
+                            syn::ImplItem::Type(t) => documented(&t.ident, &t.attrs),
+                            _ => panic!("unexpected impl member {member:?}"),
+                        }
+                    }
+                }
+                syn::Item::Use(_) => {}
+                _ => panic!("unexpected item {item:?}"),
+            }
+        }
+    }
+
+    let capability = expand_cap(quote!(sync), quote! {
+        pub trait Read: ReceiverFamily {
+            type Value;
+            fn poll_read<'v>(view: Pin<&mut Self::ReceiverView<'v>>, cx: &mut Context<'_>, limit: usize)
+                -> Poll<Self::Value> where Self: 'v;
+            fn size<'v>(view: Pin<&mut Self::ReceiverView<'v>>) -> usize where Self: 'v;
+        }
+    }).unwrap();
+    let single = expand_op(
+        quote!(sync, module = calls),
+        quote! {
+            pub async fn fetch(io: &mut impl ReceiverAccess, count: usize) {}
+        },
+    )
+    .unwrap();
+    let several = expand_op(quote!(sync), quote! {
+        pub(crate) async fn copy(a: &mut impl ReceiverAccess, b: &mut impl ReceiverAccess, count: usize) {}
+    }).unwrap();
+    let mapping = map_io::expand(parse_quote! {
+        #[map_io(S)]
+        pub struct Frame<S> { io: S }
+    })
+    .unwrap();
+    for expansion in [capability, single, several, mapping] {
+        let file: syn::File = syn::parse2(expansion).unwrap();
+        assert!(!file.items.is_empty());
+        check(&file.items);
+    }
+}

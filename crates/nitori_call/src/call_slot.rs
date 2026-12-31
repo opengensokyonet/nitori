@@ -22,6 +22,7 @@ pin_project_lite::pin_project! {
     /// as dropping any [`Call`] does: what the operation finished stays done,
     /// and an operation that must not stop halfway guards itself, for example
     /// by decoding a `nitori_codec::Whole` value.
+    #[must_use = "dropping the slot cancels any call still running in it"]
     pub struct CallSlot<G, Op>
     where
         G: ReceiverFamily,

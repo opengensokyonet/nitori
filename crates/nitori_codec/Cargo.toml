@@ -10,7 +10,7 @@ description = "Encode and decode values on Nitori I/O sinks and sources"
 
 [features]
 default = ["std"]
-std = ["nitori_call/std", "nitori_io/std"]
+std = ["nitori_call/std", "nitori_io/std", "bytes/std", "snafu/std"]
 
 [dependencies]
 bytes.workspace = true

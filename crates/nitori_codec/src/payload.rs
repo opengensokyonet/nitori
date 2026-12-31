@@ -222,6 +222,19 @@ impl<F: ReceiverFamily> ReceiverFamily for Measurable<F> {
         Self: 'v;
 }
 
+nitori_io::declare_capabilities!(for [F: ReceiverFamily] Measurable<F>, inner F {
+    Read: none,
+    ReadChunk: none,
+    Skip: none,
+    AtEnd: own,
+    ExactLen: own,
+    Write: none,
+    WriteLent: none,
+    Flush: none,
+    ReceiveItem: none,
+    SendItem: none,
+});
+
 /// The source's end.
 impl<F: AtEnd> AtEnd for Measurable<F> {
     type RemainderError = F::RemainderError;

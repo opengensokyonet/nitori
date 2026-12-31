@@ -12,10 +12,11 @@
 //! }
 //! ```
 //!
-//! ```compile_fail
+//! ```compile_fail,E0521
 //! use nitori_call::{Direct, LentAccess};
 //! fn step(io: &mut impl LentAccess<Family = Direct<u32>>) {
-//!     let _kept = io.with(|access| access.into_pin());
+//!     let mut kept = None;
+//!     io.with(|access| kept = Some(access.into_pin()));
 //! }
 //! ```
 //!
@@ -508,6 +509,7 @@ type Yield<R, Op> = <Op as Operation<R>>::Yield;
 ///
 /// A family's view is lent as a `Pin<&mut _>`, and a tuple of receivers as a
 /// tuple of them. A [`ViewLoan`](crate::ViewLoan) can stand in for any of them.
+#[must_use = "a lent call must be polled with views to make progress"]
 pub struct LentCall<R, Op>
 where
     R: LentReceivers,

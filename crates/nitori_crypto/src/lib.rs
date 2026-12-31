@@ -46,7 +46,7 @@ pub use supported::{Issuer, Supported};
 ///
 /// A [`Supported`] issued for one type is not accepted for another:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0308
 /// use nitori_crypto::{Issuer, Supported};
 ///
 /// struct First;
@@ -64,7 +64,7 @@ pub use supported::{Issuer, Supported};
 ///
 /// A [`Secret`] cannot be cloned:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0599
 /// let secret = nitori_crypto::Secret::new(&[1]).unwrap();
 /// let _ = secret.clone();
 /// ```

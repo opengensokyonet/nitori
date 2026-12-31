@@ -69,7 +69,7 @@ impl Random for AwsLcBackend {
 ///
 /// Other crates cannot issue a `Supported` for [`AwsLcBackend`]:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0603
 /// use nitori_crypto::{NamedGroup, Supported};
 /// use nitori_crypto_aws_lc::AwsLcBackend;
 ///
@@ -78,7 +78,7 @@ impl Random for AwsLcBackend {
 ///
 /// Completing a started exchange consumes it:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0382
 /// use nitori_crypto::{KeyExchange, NamedGroup, StartedExchange};
 /// use nitori_crypto_aws_lc::AwsLcBackend;
 ///

@@ -80,11 +80,11 @@ const LEAST_CUT: usize = 512;
 /// `PAGE_SIZE` must be a power of two; any other value, zero included, fails
 /// to compile when the buffer is made:
 ///
-/// ```compile_fail
+/// ```compile_fail,E0080
 /// let buffer = nitori_buffer::reassembly::paged::PagedReassemblyBuffer::<u64, 3000>::new();
 /// ```
 ///
-/// ```compile_fail
+/// ```compile_fail,E0080
 /// let buffer = nitori_buffer::reassembly::paged::PagedReassemblyBuffer::<u64, 0>::new();
 /// ```
 ///

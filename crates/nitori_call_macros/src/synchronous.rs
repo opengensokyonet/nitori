@@ -302,6 +302,7 @@ impl SynchronousMethod {
                 #signature;
             },
             quote! {
+                #(#docs)*
                 #[inline]
                 #signature {
                     <#family as #capability>::#name #turbofish(self.as_pin(), #(#names),*)

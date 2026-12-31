@@ -12,7 +12,7 @@ description = "Feature-gated access to the Nitori libraries for async calls, I/O
 features = ["full"]
 
 [features]
-default = []
+default = ["std"]
 buffer = ["dep:nitori_buffer"]
 bytes = ["dep:nitori_bytes"]
 call = ["dep:nitori_call"]

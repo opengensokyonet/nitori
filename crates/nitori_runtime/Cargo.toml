@@ -10,7 +10,7 @@ description = "Async task spawning, blocking work and task tracking"
 
 [features]
 default = ["std"]
-std = []
+std = ["snafu/std"]
 
 [dependencies]
 nitori_clock.workspace = true

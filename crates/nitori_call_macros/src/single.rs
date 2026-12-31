@@ -2,6 +2,13 @@
 use super::*;
 
 pub(super) fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> {
+    if !matches!(item.vis, Visibility::Inherited) {
+        let name = &item.sig.ident;
+        document_if_missing(
+            &mut item.attrs,
+            format!("Run `{name}` with the supplied receiver access."),
+        );
+    }
     let mut generics = item.sig.generics.clone();
     let mut inputs = item.sig.inputs.iter();
     let Some(FnArg::Typed(input)) = inputs.next() else {
@@ -43,6 +50,7 @@ pub(super) fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> 
     let access = Subject::access(access_kind);
     let access_trait = convenience_trait(
         &operation.vis,
+        format!("Run `{}` on a receiver access.", operation.name),
         &format_ident!("{}Ext", camel),
         &operation.convenience_generics(&access),
         &access,
@@ -54,6 +62,7 @@ pub(super) fn expand_call(mut item: ItemFn, options: Options) -> Result<Tokens> 
         let host = Subject::host();
         convenience_trait(
             &operation.vis,
+            format!("Run `{}` on a call executor.", operation.name),
             &format_ident!("{}HostExt", camel),
             &operation.convenience_generics(&host),
             &host,
@@ -292,9 +301,11 @@ fn call_definition(
             <__A as #runtime::ReceiverAccess>::Family: #bounds,
             #(#predicates,)*
         {
+            #[doc = "The future that runs the operation."]
             type Fut = impl ::core::future::Future<
                 Output = <Self as #runtime::Operation<#start_family>>::Output,
             >;
+            #[doc = "Bind the operation to the supplied access."]
             #[allow(unused_mut, unused_variables)]
             fn start(
                 self,
@@ -328,9 +339,15 @@ fn call_access_methods(operation: &Operation) -> Tokens {
     // The operation runs on `&mut Self`, which must satisfy the other bounds.
     let extra_predicate =
         (!extra_bounds.is_empty()).then(|| quote!(&'__a mut Self: #(#extra_bounds)+*,));
+    let doc = if operation.yield_type.is_some() {
+        format!("Start `{function}` as an emitting child on this access.")
+    } else {
+        format!("Start `{function}` on this access.")
+    };
     match &operation.yield_type {
         // An emitting child has a cell of its own for its items.
         Some(_) => quote! {
+            #[doc = #doc]
             fn #function<#(#lifetimes,)* '__a, #method_parameters>(
                 &'__a mut self,
                 #(#names: #types),*
@@ -341,6 +358,7 @@ fn call_access_methods(operation: &Operation) -> Tokens {
             }
         },
         None => quote! {
+            #[doc = #doc]
             fn #function<#(#lifetimes,)* '__a, #method_parameters>(
                 &'__a mut self,
                 #(#names: #types),*
