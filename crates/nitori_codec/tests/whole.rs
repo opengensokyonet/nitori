@@ -314,10 +314,10 @@ impl Read for Dribble {
             this.budget = this.refill;
             return Poll::Pending;
         }
-        assert_ne!(byte, b'!', "the source panics");
         this.budget -= 1;
         out.put_u8(byte);
         this.data = rest;
+        assert_ne!(byte, b'!', "the source panics after consuming a byte");
         Poll::Ready(Ok(Some(ReadSegment {
             count: NonZeroUsize::MIN,
             metadata: (),
@@ -1298,24 +1298,7 @@ fn the_scope_is_restored_after_a_visitor_panics() {
     assert_eq!(payload.io.data, b"bcd");
 }
 
-/// A capability that panics inside a value's call does not leave the call
-/// entered as the value's.
-#[test]
-fn a_call_that_unwinds_exits() {
-    let mut payload = probe(b"a!cd", 9);
-    {
-        let mut call = pin!(payload.read_whole_unpin());
-        let unwound = std::panic::catch_unwind(AssertUnwindSafe(|| poll_once(call.as_mut())));
-        assert!(unwound.is_err());
-    }
-    assert_eq!(payload.seen(), Seen::Midway);
-    payload.io.data = b"cd";
-    assert_eq!(
-        refusal(poll_once(pin!(payload.read_byte_unpin()).as_mut())),
-        Some(Seen::Midway),
-        "a plain call is not the value's"
-    );
-}
+mod unwind;
 
 // ---------------------------------------------------------------------------
 // The other capabilities: loans, chunks, lengths

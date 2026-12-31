@@ -166,8 +166,10 @@ call of the value moves bytes, the resource records the value as midway
 and refuses every call that is not the value's own
 (`PoisonError::Midway`), until the value completes. A value that fails
 after it moved bytes interrupts the resource for good
-(`PoisonError::Interrupted`). A value that fails before moving a byte,
-such as at the end of the source, leaves the resource as it was. A call that
+(`PoisonError::Interrupted`). A tracked call that unwinds also interrupts
+the resource because it may have moved bytes before panicking. An error
+returned before the first byte, such as at the end of the source, leaves
+the resource as it was. A call that
 does not go through a `Whole` value belongs to no value; the calls of a
 non-`Whole` field inside a `Whole` value belong to the value around it.
 

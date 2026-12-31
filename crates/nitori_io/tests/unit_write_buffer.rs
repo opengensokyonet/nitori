@@ -88,6 +88,125 @@ fn an_empty_write_accepts_nothing_and_writes_nothing() {
 }
 
 #[test]
+fn an_empty_write_uses_the_sinks_status_check_by_default() {
+    use core::future::Ready;
+    use nitori_call::{Emitter, Operation, ReceiverSlot, Start, family_receiver};
+    use nitori_io::{WithPayload, WriteUnit};
+
+    struct Closed;
+    family_receiver!(impl [] for Closed);
+
+    impl Flush for Closed {
+        type Error = UnitsError;
+
+        fn poll_flush<'v>(
+            _: Pin<&mut Self::ReceiverView<'v>>,
+            _: &mut Context<'_>,
+        ) -> Poll<Result<(), UnitsError>>
+        where
+            Self: 'v,
+        {
+            Poll::Ready(Err(UnitsError::Closed))
+        }
+    }
+
+    impl Operation<WithPayload<Closed>> for Closed {
+        type Output = Result<(), UnitsError>;
+        type Yield = !;
+    }
+
+    impl<'s> Start<'s, ReceiverSlot<'s, WithPayload<Closed>>> for Closed {
+        type Fut = Ready<Result<(), UnitsError>>;
+
+        fn start(self, _: ReceiverSlot<'s, WithPayload<Closed>>, _: Emitter<'s, !>) -> Self::Fut {
+            panic!("an empty write must not start a unit")
+        }
+    }
+
+    impl WriteUnit for Closed {
+        type WritePayload = Closed;
+
+        fn write_payload() -> Self::WritePayload {
+            Closed
+        }
+    }
+
+    let mut buffer = pin!(UnitWriteBuffer::new(Closed, [0; 2]).unwrap());
+    assert!(matches!(
+        buffer.as_mut().poll_write(&mut cx(), &mut &b""[..], &()),
+        Poll::Ready(Err(UnitsError::Closed))
+    ));
+}
+
+#[test]
+fn an_empty_write_reports_a_closed_sink_without_sending_a_unit() {
+    let mut units = Units::new();
+    let mut buffer = pin!(buffer::<2>(&mut units));
+    run(buffer.as_mut().write_all(&b"ab"[..], ())).0.unwrap();
+    buffer.as_mut().get_pin_mut().closed = true;
+    assert_eq!(
+        poll_write(buffer.as_mut(), &mut &b""[..]),
+        Poll::Ready(Err(UnitsError::Closed))
+    );
+    assert_eq!(buffer.buffer(), b"ab");
+    assert!(units.events.is_empty());
+}
+
+#[test]
+fn an_empty_write_waits_for_the_sink_even_without_buffered_bytes() {
+    let mut units = Units::paced();
+    units.closed = true;
+    let mut buffer = pin!(buffer::<2>(&mut units));
+    let mut input = &b""[..];
+    assert!(poll_write(buffer.as_mut(), &mut input).is_pending());
+    assert_eq!(
+        poll_write(buffer.as_mut(), &mut input),
+        Poll::Ready(Err(UnitsError::Closed))
+    );
+    assert!(units.events.is_empty());
+}
+
+#[test]
+fn an_empty_write_resumes_a_sealed_unit_and_reports_its_failure() {
+    let mut units = Units::paced();
+    units.failures = 1;
+    let mut buffer = pin!(buffer::<4>(&mut units));
+    run(buffer.as_mut().write_all(&b"ab"[..], ())).0.unwrap();
+    assert!(poll_flush(buffer.as_mut()).is_pending());
+    let (result, pending) = until_ready(|| poll_write(buffer.as_mut(), &mut &b""[..]));
+    assert_eq!(result, Err(UnitsError::Unit));
+    assert_eq!(pending, 2);
+    assert_eq!(buffer.buffer(), b"ab");
+    assert_eq!(
+        units.events,
+        [Event::Head(2), Event::Byte(b'a'), Event::Failed]
+    );
+}
+
+#[test]
+fn an_empty_write_does_not_retry_a_failed_unit() {
+    let mut units = Units::new();
+    units.failures = 1;
+    let mut buffer = pin!(buffer::<4>(&mut units));
+    run(buffer.as_mut().write_all(&b"ab"[..], ())).0.unwrap();
+    assert_eq!(
+        poll_flush(buffer.as_mut()),
+        Poll::Ready(Err(UnitsError::Unit))
+    );
+    assert_eq!(
+        poll_write(buffer.as_mut(), &mut &b""[..]),
+        Poll::Ready(Ok(0))
+    );
+    assert_eq!(buffer.buffer(), b"ab");
+    assert_eq!(
+        poll_write(buffer.as_mut(), &mut &b"c"[..]),
+        Poll::Ready(Ok(1))
+    );
+    assert_eq!(buffer.buffer(), b"c");
+    assert_eq!(units.units(), [b"ab"]);
+}
+
+#[test]
 fn flush_writes_out_what_is_held_then_flushes_the_sink() {
     let mut units = Units::new();
     let mut buffer = pin!(buffer::<4>(&mut units));

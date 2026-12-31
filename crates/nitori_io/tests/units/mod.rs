@@ -18,6 +18,8 @@ use nitori_io::{Flush, WithPayload, WithPayloadView, WriteUnit};
 pub enum UnitsError {
     /// A unit write failed after writing some of its bytes.
     Unit,
+    /// The sink refuses all further writes.
+    Closed,
     /// A flush was refused.
     Flush,
 }
@@ -45,6 +47,8 @@ pub struct Units {
     waiting: bool,
     /// Fail this many unit writes at their last byte.
     pub failures: usize,
+    /// Refuse writes even when there is no payload.
+    pub closed: bool,
     /// Refuse every flush.
     pub refuse_flush: bool,
 }
@@ -63,6 +67,7 @@ impl Units {
             paced: false,
             waiting: false,
             failures: 0,
+            closed: false,
             refuse_flush: false,
         }
     }
@@ -158,6 +163,21 @@ impl WriteUnit for Units {
     fn write_payload() -> Emit {
         Emit
     }
+
+    fn poll_write_empty<'v>(
+        host: Pin<&mut Self::ReceiverView<'v>>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<(), UnitsError>>
+    where
+        Self: 'v,
+    {
+        let units = host.get_pin_mut().get_mut();
+        ready!(units.poll_paced(cx));
+        if units.closed {
+            return Poll::Ready(Err(UnitsError::Closed));
+        }
+        Poll::Ready(Ok(()))
+    }
 }
 
 /// Write the payload of the view as one unit.
@@ -175,6 +195,9 @@ impl<'s> Start<'s, ReceiverSlot<'s, WithPayload<Units>>> for Emit {
     fn start(self, mut io: ReceiverSlot<'s, WithPayload<Units>>, _: Emitter<'s, !>) -> Self::Fut {
         async move {
             let length = step(&mut io, |units, payload| {
+                if units.closed {
+                    return Err(UnitsError::Closed);
+                }
                 units.events.push(Event::Head(payload.len()));
                 Ok(payload.len())
             })

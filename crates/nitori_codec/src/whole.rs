@@ -9,8 +9,9 @@
 //! ([`PoisonError::Midway`]): the next value would start inside this one. A
 //! value that fails after it moved bytes leaves the resource out of line for
 //! good, and it refuses every call from then on
-//! ([`PoisonError::Interrupted`]). A value that moved nothing leaves the
-//! resource as it was.
+//! ([`PoisonError::Interrupted`]). A call that unwinds also interrupts the
+//! resource because it may already have moved bytes. A normal return without
+//! progress leaves the resource as it was.
 //!
 //! # The resource
 //!
@@ -167,8 +168,8 @@ impl PoisonState {
     /// # Errors
     ///
     /// [`PoisonError::Interrupted`] once a value failed after it moved
-    /// bytes; [`PoisonError::Midway`] while a value is midway and the call
-    /// is not that value's.
+    /// bytes or a tracked call unwound; [`PoisonError::Midway`] while a value
+    /// is midway and the call is not that value's.
     pub fn check(&self) -> Result<(), PoisonError> {
         match self.standing {
             Standing::InLine => Ok(()),
@@ -260,7 +261,7 @@ impl PoisonState {
         };
     }
 
-    /// A value failed after it moved bytes.
+    /// A value failed after it moved bytes or a call unwound.
     fn failed(&mut self) {
         self.standing = Standing::Interrupted;
     }
@@ -269,8 +270,8 @@ impl PoisonState {
 /// Why a resource refused a capability call for the [`Whole`] values on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Snafu)]
 pub enum PoisonError {
-    /// A `Whole` value failed after it moved bytes: the resource no longer
-    /// lines up with values, for good.
+    /// A `Whole` value failed after it moved bytes or a tracked call unwound.
+    /// The resource can no longer be assumed to line up with values.
     #[snafu(display("a whole value failed midway, the resource is out of line"))]
     Interrupted,
     /// Another `Whole` value stopped midway: it may still go on, or it may
@@ -442,8 +443,8 @@ pin_project_lite::pin_project! {
     }
 }
 
-/// Exits the capability call it was made for when dropped before `track`
-/// finished it, as when the call unwinds.
+/// An unfinished call may already have moved bytes. Interrupt the resource
+/// on unwind without blocking the call's own `PoisonState::check` on entry.
 struct Entered<'a, 'v, F: Poison + 'v> {
     inner: Pin<&'a mut F::ReceiverView<'v>>,
     exited: bool,
@@ -452,7 +453,10 @@ struct Entered<'a, 'v, F: Poison + 'v> {
 impl<'v, F: Poison + 'v> Drop for Entered<'_, 'v, F> {
     fn drop(&mut self) {
         if !self.exited {
-            F::visit_poison_state(self.inner.as_mut(), PoisonState::exit);
+            F::visit_poison_state(self.inner.as_mut(), |state| {
+                state.failed();
+                state.exit();
+            });
         }
     }
 }
@@ -473,6 +477,7 @@ impl Drop for Scoped<'_> {
 impl<'v, F: Poison> TrackedView<'v, F> {
     /// Make `call` on the view of `F` as a call of the value, and record
     /// that the value moved bytes when `moved` says the call's result did.
+    /// If either closure unwinds, the resource is interrupted.
     ///
     /// A crate that defines a capability implements it for [`Tracked<F>`]
     /// through this, with the result that means bytes moved.

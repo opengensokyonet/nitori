@@ -1,6 +1,11 @@
 //! Sinks that write a borrowed payload as one unit, such as one frame.
 use crate::Flush;
-use core::{fmt, marker::PhantomData, pin::Pin};
+use core::{
+    fmt,
+    marker::PhantomData,
+    pin::Pin,
+    task::{Context, Poll},
+};
 use nitori_call::{Operation, ReceiverFamily, ReceiverSlot, Start};
 
 /// The family whose view is a view of `F` together with a borrowed payload:
@@ -82,4 +87,22 @@ pub trait WriteUnit: Flush {
 
     /// An operation that writes the payload of the view it runs with.
     fn write_payload() -> Self::WritePayload;
+
+    /// Handle an empty byte write without emitting a unit or flushing.
+    /// Report a terminal write error even though no bytes are offered.
+    /// A sink with nothing to report returns `Ready(Ok(()))`. Register the
+    /// waker before returning `Pending`.
+    ///
+    /// The default is for sinks whose [`Flush::poll_flush`] only checks
+    /// write status. Override it if flushing has side effects or does not
+    /// report every terminal write error.
+    fn poll_write_empty<'v>(
+        host: Pin<&mut Self::ReceiverView<'v>>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<(), Self::Error>>
+    where
+        Self: 'v,
+    {
+        Self::poll_flush(host, cx)
+    }
 }

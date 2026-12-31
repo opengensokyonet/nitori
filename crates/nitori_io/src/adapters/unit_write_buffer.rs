@@ -53,9 +53,11 @@ pin_project_lite::pin_project! {
     /// allocates.
     ///
     /// [`Write<()>`](Write) copies the input into the storage's free room.
-    /// When the storage is full, a write first writes it out as one unit and
-    /// then accepts as much of the input as fits. [`Flush`] writes out what
-    /// the storage holds, if anything, as one unit, and then flushes `W`.
+    /// When the storage is full, a nonempty write first writes it out as one
+    /// unit and then accepts as much of the input as fits. An empty write
+    /// reaches [`WriteUnit::poll_write_empty`] without sealing the storage.
+    /// [`Flush`] writes out what the storage holds, if anything, as one
+    /// unit, and then flushes `W`.
     /// Both report the errors of `W`'s [`Flush`].
     ///
     /// The unit being written runs in a [`CallSlot`] held inline, which
@@ -64,9 +66,9 @@ pin_project_lite::pin_project! {
     /// write or flush cut short leaves it running, and the next write or
     /// flush finishes it before anything else; the storage does not change
     /// meanwhile. When the unit write fails, its error is returned and the
-    /// storage keeps its bytes: the next write or flush writes them again as
-    /// a new unit, which `W` accepts only if the failed write put nothing
-    /// out ([`WriteUnit`]).
+    /// storage keeps its bytes. The next nonempty write or flush retries
+    /// them as a new unit, which `W` accepts only if the failed write put
+    /// nothing out ([`WriteUnit`]).
     ///
     /// Dropping the buffer discards the bytes the storage holds: flush
     /// first to write them. A unit write still running is dropped with it,
@@ -178,12 +180,15 @@ where
         // guards a storage that changed its length against its contract.
         let payload = &storage[..(*this.filled).min(storage.len())];
         let view = pin!(WithPayloadView::new(this.sink.view(), payload));
-        ready!(this.slot.poll_with(view, cx, |_| {
-            Some(<W::Family as WriteUnit>::write_payload())
-        }))
-        .expect("a sealed unit always supplies a write")?;
-        *this.filled = 0;
-        *this.sealed = false;
+        // An empty write may resume a running unit, but leaves a failed
+        // unit sealed for the next nonempty write or flush.
+        if let Some(result) = ready!(this.slot.poll_with(view, cx, |_| {
+            due.then(<W::Family as WriteUnit>::write_payload)
+        })) {
+            result?;
+            *this.filled = 0;
+            *this.sealed = false;
+        }
         Poll::Ready(Ok(()))
     }
 }
@@ -202,8 +207,8 @@ where
 
 nitori_call::direct_receiver!(impl [W: Receiver<Family: WriteUnit>, B] for UnitWriteBuffer<W, B>);
 
-/// Copies into the storage's free room, after writing a full storage out as
-/// one unit.
+/// Copies nonempty input into the storage's free room, writing out a full
+/// buffer as one unit first.
 impl<W, B> Write<()> for Direct<UnitWriteBuffer<W, B>>
 where
     W: Receiver<Family: WriteUnit>,
@@ -220,13 +225,14 @@ where
     where
         Self: 'v,
     {
-        if !input.has_remaining() {
-            return Poll::Ready(Ok(None));
-        }
         let mut buffer = host.get_pin_mut();
-        let full = buffer.filled >= buffer.capacity();
-        ready!(buffer.as_mut().poll_unit(cx, full))?;
+        let empty = !input.has_remaining();
+        let due = !empty && (buffer.sealed || buffer.filled >= buffer.capacity());
+        ready!(buffer.as_mut().poll_unit(cx, due))?;
         let this = buffer.project();
+        if empty {
+            return W::Family::poll_write_empty(pin!(this.sink.view()), cx).map_ok(|()| None);
+        }
         let storage = this.storage.as_mut();
         let start = (*this.filled).min(storage.len());
         let room = &mut storage[start..];

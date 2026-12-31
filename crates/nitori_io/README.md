@@ -437,21 +437,27 @@ next to the sink's own view. The operation reads the payload's length on its
 first poll and the bytes on each poll, since an operation kept across polls
 cannot hold a borrow of them.
 
+An empty byte write goes to `WriteUnit::poll_write_empty`. Its default uses
+`poll_flush` for sinks where that only checks write status. Sinks whose
+flush has side effects or misses terminal write errors must override it.
+
 `adapters::UnitWriteBuffer::new(sink, storage)` collects writes into storage
 the application gives, any `B: AsRef<[u8]> + AsMut<[u8]>` such as `[u8; N]`
 or `Box<[u8]>`, and refuses empty storage with `ZeroCapacityError`, which
 hands both back. The storage's length is the most a unit holds, and the
 buffer never allocates. It is a sink of `Write<()>` and `Flush`, with the
-errors of the sink's `Flush`. A write copies what fits into the free room;
-when the storage is full, the write first writes it out as one unit. A flush
-writes out what the storage holds, if anything, and then flushes the sink.
+errors of the sink's `Flush`. A nonempty write copies what fits into the free
+room, writing out a full buffer as one unit first. An empty write reaches
+`WriteUnit::poll_write_empty` so the sink can report a terminal error without
+starting a new unit or flushing. A flush writes out what the storage holds,
+if anything, and then flushes the sink.
 
 The unit being written runs in a `nitori_call::CallSlot` held inline, so the
 buffer is `!Unpin`: pin it with `pin!` or `Box::pin`. A write or flush cut
 short leaves the unit running, and the next write or flush finishes it
 before anything else; the storage does not change meanwhile. A failed unit
-write returns its error and leaves the storage as it was, so the next write
-or flush writes the same bytes again as a new unit, which the sink may
+write returns its error and leaves the storage as it was, so the next nonempty
+write or flush writes the same bytes again as a new unit, which the sink may
 refuse after a failure. Dropping the buffer discards what the storage holds,
 so flush first; a unit still being written is dropped with it, which cancels
 it as the sink's operation defines.
