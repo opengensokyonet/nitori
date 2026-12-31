@@ -5,7 +5,7 @@ use nitori_hetero::{List, list, list::List0, list_pat};
 
 use super::{Driver, core};
 use crate::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::{OperateError, ViewField, check_reactions},
@@ -95,7 +95,7 @@ impl<P: PartList<P>, K: NodeKind> Component<PartWithStates, P, K> for State {}
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, u8;
+    impl for Q: Root, NoClock, u8;
     parts [PartWithStates];
     views {
         RootView for Root;
@@ -142,7 +142,7 @@ impl QOperations<'_> {
 
 #[test]
 fn segmented_peer_plan_borrows_only_claims_with_the_local_key() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    let mut driver = Driver::<Q>::new(NoClock, (), list![()], 0);
     let core = core(&mut driver);
     core.add::<Source, _>(nitori_hetero::list![7], 16, 0)
         .unwrap();
@@ -191,7 +191,7 @@ fn segmented_peer_plan_borrows_only_claims_with_the_local_key() {
 
 #[test]
 fn a_named_optional_projection_matches_a_different_key_type_within_its_own_batch() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    let mut driver = Driver::<Q>::new(NoClock, (), list![()], 0);
     let core = core(&mut driver);
     for key in [20u16, 21, 22] {
         core.add::<Batch, _>(list![key], (), 0).unwrap();
@@ -229,7 +229,7 @@ fn a_named_optional_projection_matches_a_different_key_type_within_its_own_batch
 #[test]
 #[should_panic(expected = "a claim must match the batch key")]
 fn a_named_required_projection_rejects_an_absent_match() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    let mut driver = Driver::<Q>::new(NoClock, (), list![()], 0);
     core(&mut driver)
         .add::<Batch, _>(list![20u16], (), 0)
         .unwrap();

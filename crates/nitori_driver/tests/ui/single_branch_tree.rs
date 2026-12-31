@@ -35,7 +35,7 @@ impl<L: PartList<L>> Component<Fields, L, Root> for State {}
 
 struct Q;
 composition! {
-    impl for Q: Root, nitori_driver::__private::calls::StillClock, u8;
+    impl for Q: Root, nitori_driver::clock::NoClock, u8;
     parts [Fields];
     views { RootView for Root; }
     scoped {

@@ -1,6 +1,6 @@
 use crate::client::*;
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor},
@@ -16,7 +16,7 @@ use nitori_driver::{
 mod local {
     use crate::client::*;
     use nitori_driver::{
-        __private::calls::StillClock,
+        clock::NoClock,
         component::{ArgsOf, Build, Component, Part, PartList},
         composition,
         driver::{Driver, OperateError},
@@ -57,13 +57,13 @@ mod local {
     struct Local;
 
     composition! {
-        impl for Local: Leaf, StillClock, ();
+        impl for Local: Leaf, NoClock, ();
         parts [LocalCounter];
         views { LocalView for Leaf; }
     }
 
     pub(super) fn bump_local_counter() -> Result<Option<u32>, OperateError> {
-        let mut driver = Driver::<Local>::new(StillClock, 11, list![()], ());
+        let mut driver = Driver::<Local>::new(NoClock, 11, list![()], ());
         bump_and_fire(&mut driver, &KeyAddress::here())
     }
 }
@@ -76,7 +76,7 @@ mod gauged {
 
     use crate::client::*;
     use nitori_driver::{
-        __private::calls::StillClock,
+        clock::NoClock,
         composition,
         driver::{Driver, OperateError},
         need::Mut,
@@ -87,14 +87,14 @@ mod gauged {
     struct Gauged;
 
     composition! {
-        impl for Gauged: Leaf, StillClock, ();
+        impl for Gauged: Leaf, NoClock, ();
         parts [GaugePart];
         views { GaugedView for Leaf; }
     }
 
     /// Lends a component whose exported needs name a path of the part crate.
     pub(super) fn lend_gauge() -> Result<Option<u32>, OperateError> {
-        let mut driver = Driver::<Gauged>::new(StillClock, 5, list![()], ());
+        let mut driver = Driver::<Gauged>::new(NoClock, 5, list![()], ());
         driver.lend::<Leaf, Mut<Gauge>, _>(&KeyAddress::here(), |gauge| {
             gauge.0 += 1;
             gauge.0
@@ -168,7 +168,7 @@ part! {
 struct Nested;
 
 composition! {
-    impl for Nested: Root, StillClock, ();
+    impl for Nested: Root, NoClock, ();
     parts [AncestorCounter];
     views {
         RootView for Root;
@@ -180,7 +180,7 @@ composition! {
 
 #[test]
 fn a_generic_client_lends_a_local_or_ancestor_counter() {
-    let mut nested = Driver::<Nested>::new(StillClock, (), list![()], ());
+    let mut nested = Driver::<Nested>::new(NoClock, (), list![()], ());
     let root = KeyAddress::here();
     let child = KeyAddress::<Root, Root>::child::<Leaf, _>(4_u32);
     let sibling = KeyAddress::<Root, Root>::child::<Leaf, _>(9_u32);
@@ -210,7 +210,7 @@ fn a_generic_client_lends_a_local_or_ancestor_counter() {
 
 #[test]
 fn each_child_reborrows_an_ancestor_and_under_preserves_branch_keys() {
-    let mut driver = Driver::<Nested>::new(StillClock, (), list![()], ());
+    let mut driver = Driver::<Nested>::new(NoClock, (), list![()], ());
     let root = KeyAddress::here();
     let child = KeyAddress::<Root, Root>::child::<Leaf, _>(4_u32);
     let sibling = KeyAddress::<Root, Root>::child::<Leaf, _>(9_u32);
@@ -270,7 +270,7 @@ mod optional {
     use crate::client::*;
     use core::marker::PhantomData;
     use nitori_driver::{
-        __private::calls::StillClock,
+        clock::NoClock,
         composition,
         driver::Driver,
         id::{False, True},
@@ -281,7 +281,7 @@ mod optional {
 
     struct Gauged<C: GaugeChoices>(PhantomData<C>);
     composition! {
-        impl<C: GaugeChoices> for Gauged<C>: Leaf, StillClock, ();
+        impl<C: GaugeChoices> for Gauged<C>: Leaf, NoClock, ();
         parts [GaugePart, WatchGauge<C>];
         views { GaugeView for Leaf; }
         scoped {
@@ -291,7 +291,7 @@ mod optional {
     }
 
     fn change<C: GaugeChoices>() -> u32 {
-        let mut driver = Driver::<Gauged<C>>::new(StillClock, 5, list![(), ()], ());
+        let mut driver = Driver::<Gauged<C>>::new(NoClock, 5, list![(), ()], ());
         let leaf = KeyAddress::here();
         driver
             .operate_named()

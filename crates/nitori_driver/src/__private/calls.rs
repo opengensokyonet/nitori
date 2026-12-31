@@ -1,7 +1,6 @@
 //! The structure the examples of the calls compose, `Root { Total; [Item
 //! by u32 { Count }] }`: its kinds and components, every component built
-//! with nothing for any part, and a clock that stands still.
-use core::time::Duration;
+//! with nothing for any part.
 
 use crate::{
     component::{ArgsOf, Build, Component, Part, PartList},
@@ -49,23 +48,3 @@ macro_rules! from_default {
     )*};
 }
 from_default!(Total, Count);
-
-/// A clock that stands still at zero.
-#[derive(Clone, Debug)]
-pub struct StillClock;
-impl nitori_clock::MonotonicClock for StillClock {
-    type Instant = Duration;
-    type Sleep = core::future::Pending<()>;
-    fn now(&self) -> Duration {
-        Duration::ZERO
-    }
-    fn checked_add(&self, at: Duration, by: Duration) -> Option<Duration> {
-        at.checked_add(by)
-    }
-    fn sleep_until(&self, _: Duration) -> Self::Sleep {
-        core::future::pending()
-    }
-    fn timer_granularity(&self) -> Duration {
-        Duration::ZERO
-    }
-}

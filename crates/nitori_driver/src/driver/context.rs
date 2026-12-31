@@ -3,17 +3,17 @@
 use alloc::{collections::VecDeque, vec::Vec};
 use core::cell::Cell;
 
-use nitori_clock::MonotonicClock;
+use crate::clock::ClockSlot;
 
 use crate::{
-    need::{ComponentWaker, LentClock, RequestBox, WakeBox},
+    need::{ComponentWaker, RequestBox, WakeBox},
     structure::NodeIdent,
 };
 
 /// The clock, wake box, request queues and deferred points lent during
 /// operations.
-pub struct DriverContext<C: MonotonicClock, P, Requests> {
-    pub(crate) clock: LentClock<C>,
+pub struct DriverContext<C: ClockSlot, P, Requests> {
+    pub(crate) clock: C::Loan,
     pub(crate) wakes: WakeList<P>,
     pub(crate) requests: Requests,
     pub(crate) order: u64,

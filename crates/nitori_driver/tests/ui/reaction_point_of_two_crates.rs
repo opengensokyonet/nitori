@@ -2,7 +2,7 @@
 #![feature(impl_trait_in_assoc_type)]
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::Part, composition, export_needs,
     id::Numbered,
     need::{Fire, Pos, View},
@@ -49,7 +49,7 @@ nitori_driver_lend_fixture::observe_changed!(Foreign, Root, Any);
 macro_rules! compose {
     ($q:ident: $($part:ident),+) => {
         composition! {
-            impl for $q: Root, StillClock, ();
+            impl for $q: Root, NoClock, ();
             parts [$($part),+];
             views { RootView for Root; }
             scoped { [Announce] on [Root] needs [Fire<$crate::Changed>]; }

@@ -3,7 +3,7 @@
 #![feature(impl_trait_in_assoc_type)]
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::Part, composition, export_needs,
     id::Numbered,
     need::{Pos, View},
@@ -63,7 +63,7 @@ mod beta {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [beta::Observe];
     views { RootView for Root; }
 }

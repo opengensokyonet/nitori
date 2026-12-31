@@ -222,7 +222,7 @@ impl<'e, K: NodeKind, P: EditPos<K>> Edit<'e, K, P> {
     /// Add a child of the kind `CK` under `key`, starting from `start`;
     /// its position `I` is inferred from its kind. Its calls first wake
     /// at the inherited priority. The edit is refused if the key is
-    /// occupied or the process has no node serials left.
+    /// occupied.
     pub fn add<CK: NodeKind, I>(
         &mut self,
         key: KeyAt<K::Children, I>,
@@ -275,8 +275,7 @@ impl<'e, K: NodeKind, P: EditPos<K>> Edit<'e, K, P> {
     /// End the child of the kind `CK` kept under `key` for `reason`, as
     /// [`end`](Edit::end) does, and add a new one under the key from
     /// `start` with nothing in between. Its calls first wake at the
-    /// inherited priority. The tree stays as it was if the key has no child
-    /// or the process has no node serials left.
+    /// inherited priority. The tree stays as it was if the key has no child.
     ///
     /// Requests use key addresses. A request dispatched after this replacement
     /// reaches the new child, even if it was queued before the replacement or
@@ -319,7 +318,7 @@ impl<'e, K: NodeKind, P: EditPos<K>> Edit<'e, K, P> {
         let number = <ChildOp<K, P, I> as ChildOps<_, _, CK, _>>::number(self.core, &fk)
             .ok_or(NoChildError)
             .context(replace_child_error::NoChildSnafu)?;
-        let ident = NodeIdent::fresh().context(replace_child_error::SerialsExhaustedSnafu)?;
+        let ident = NodeIdent::fresh();
         <ChildOp<K, P, I> as ChildOps<_, _, CK, _>>::end(self.core, number, &reason);
         <ChildOp<K, P, I> as AddChild<_, _, CK, _>>::add_reserved(self.core, fk, start, p, ident);
         Ok(())
@@ -417,11 +416,6 @@ impl<K: NodeKind, P: EditPos<K>> fmt::Debug for Edit<'_, K, P> {
 #[snafu(display("no child of this kind under this key"))]
 pub struct NoChildError;
 
-/// The process-wide supply of node serials is exhausted.
-#[derive(Debug, snafu::Snafu, PartialEq, Eq, Clone, Copy)]
-#[snafu(display("no node serials remain"))]
-pub struct SerialsExhaustedError;
-
 /// Why [`Edit::add`] or [`Edit::add_at`] refused to add a child.
 #[derive(Debug, snafu::Snafu, PartialEq, Eq, Clone, Copy)]
 #[snafu(module)]
@@ -431,12 +425,6 @@ pub enum AddChildError {
     Occupied {
         /// Why the key is unavailable.
         source: OccupiedError,
-    },
-    /// No node serials remain.
-    #[snafu(display("the child was not added"))]
-    SerialsExhausted {
-        /// Why a new node could not be identified.
-        source: SerialsExhaustedError,
     },
 }
 
@@ -449,11 +437,5 @@ pub enum ReplaceChildError {
     NoChild {
         /// Why there was no previous child.
         source: NoChildError,
-    },
-    /// No node serials remain.
-    #[snafu(display("the child was not replaced"))]
-    SerialsExhausted {
-        /// Why a new node could not be identified.
-        source: SerialsExhaustedError,
     },
 }

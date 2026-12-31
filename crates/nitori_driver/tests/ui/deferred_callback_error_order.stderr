@@ -10,7 +10,7 @@ error: expected square brackets
    | |_- this error originates in the macro `__nitori_Capability_BadFormat` which comes from the expansion of the macro `::nitori_driver::__composition_finish`
 ...
 76 | / composition! {
-77 | |     impl for MalformedCallback: Root, StillClock, ();
+77 | |     impl for MalformedCallback: Root, NoClock, ();
 78 | |     parts [];
 79 | |     views { SecondView for Root; }
 ...  |

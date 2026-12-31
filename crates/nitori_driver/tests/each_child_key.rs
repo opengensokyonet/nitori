@@ -2,7 +2,7 @@
 #![feature(impl_trait_in_assoc_type)]
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor, ViewField},
@@ -115,7 +115,7 @@ impl<L: PartList<L>> Component<Fields, L, Leaf> for LeafValue {}
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [Fields];
     views {
         RootView for Root;
@@ -138,7 +138,7 @@ fn below_branch<T>(branch: u32, at: KeyAddress<Anchor, T>) -> KeyAddress<Root, T
 
 #[test]
 fn with_unit_key_lends_the_optional_child_of_a_nested_anchor() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
+    let mut driver = Driver::<Q>::new(NoClock, (), list![()], ());
     let root = KeyAddress::here();
     assert_eq!(
         driver.operate(&root, |view| {

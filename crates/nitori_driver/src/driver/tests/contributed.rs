@@ -14,12 +14,13 @@ use alloc::{vec, vec::Vec};
 use nitori_hetero::{List, Sum, list, list::List0, list_pat, sum::inject};
 
 use crate::{
-    __private::calls::{Item, Root, StillClock},
+    __private::calls::{Item, Root},
     call::PartsOf,
     capability::{
         BranchOwner, BranchParts, Contribute, ContributionOf, DispatchBranch, DispatchByPart,
         DispatchRun, EachByPart, EachRun, EmptyBranch, PartContribution,
     },
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList, PartSequenceOf},
     composition,
     driver::{Driver, ScopedProjection, ShortContribution, ViewField},
@@ -280,7 +281,7 @@ struct WritersView<'a> {
 
 struct TestComposition;
 composition! {
-    impl for TestComposition: Root, StillClock, u8, Contributions;
+    impl for TestComposition: Root, NoClock, u8, Contributions;
     parts [Proto, Ext, Trailing];
     views {
         RootView for Root;
@@ -401,7 +402,7 @@ const _: () = {
 
 #[test]
 fn each_frame_lends_its_part_alone_and_the_protocol_part_borrows_in_steps() {
-    let mut driver = Driver::<TestComposition>::new(StillClock, (), list![(), (), ()], 0);
+    let mut driver = Driver::<TestComposition>::new(NoClock, (), list![(), (), ()], 0);
     let wire: [FrameSum; 5] = [
         inject(ProtoFrame {
             add: 40,
@@ -444,7 +445,7 @@ fn each_frame_lends_its_part_alone_and_the_protocol_part_borrows_in_steps() {
 
 #[test]
 fn every_part_runs_in_turn_lent_alone() {
-    let mut driver = Driver::<TestComposition>::new(StillClock, (), list![(), (), ()], 0);
+    let mut driver = Driver::<TestComposition>::new(NoClock, (), list![(), (), ()], 0);
     let seen = driver
         .operate_named()
         .bump(&KeyAddress::here(), |mut value| {
@@ -459,7 +460,7 @@ fn every_part_runs_in_turn_lent_alone() {
 
 #[test]
 fn one_part_is_lent_by_name() {
-    let mut driver = Driver::<TestComposition>::new(StillClock, (), list![(), (), ()], 0);
+    let mut driver = Driver::<TestComposition>::new(NoClock, (), list![(), (), ()], 0);
     let seen = driver
         .operate_named()
         .summaries(
@@ -477,7 +478,7 @@ fn one_part_is_lent_by_name() {
 
 #[test]
 fn each_planned_item_lends_its_writer_alone_both_changing_the_publisher() {
-    let mut driver = Driver::<TestComposition>::new(StillClock, (), list![(), (), ()], 0);
+    let mut driver = Driver::<TestComposition>::new(NoClock, (), list![(), (), ()], 0);
     let root = KeyAddress::here();
     driver
         .operate(&root, |mut view| {
@@ -522,7 +523,7 @@ fn each_planned_item_lends_its_writer_alone_both_changing_the_publisher() {
 
 #[test]
 fn packet_writer_reborrows_its_fields_while_the_planner_is_live() {
-    let mut driver = Driver::<TestComposition>::new(StillClock, (), list![(), (), ()], 0);
+    let mut driver = Driver::<TestComposition>::new(NoClock, (), list![(), (), ()], 0);
     let root = KeyAddress::here();
     driver
         .operate(&root, |mut view| {

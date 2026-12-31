@@ -3,7 +3,7 @@
 // children of links. Include this file, then write the needs of one
 // operation with `route_forms!`.
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition, export_needs,
     id::Numbered,
@@ -107,7 +107,7 @@ macro_rules! route_forms {
     ($($scoped:tt)*) => {
         struct Q;
         composition! {
-            impl for Q: Conn, StillClock, ();
+            impl for Q: Conn, NoClock, ();
             parts [Fields];
             views {
                 ConnView for Conn;

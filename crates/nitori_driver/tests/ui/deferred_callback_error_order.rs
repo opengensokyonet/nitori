@@ -10,7 +10,7 @@
 )]
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     capability::Capability,
     composition, export_needs,
     id::Numbered,
@@ -63,7 +63,7 @@ macro_rules! __nitori_Capability_BadFormat {
 
 struct MissingCallback;
 composition! {
-    impl for MissingCallback: Root, StillClock, ();
+    impl for MissingCallback: Root, NoClock, ();
     parts [];
     views { FirstView for Root; }
     scoped {
@@ -74,7 +74,7 @@ composition! {
 
 struct MalformedCallback;
 composition! {
-    impl for MalformedCallback: Root, StillClock, ();
+    impl for MalformedCallback: Root, NoClock, ();
     parts [];
     views { SecondView for Root; }
     scoped {

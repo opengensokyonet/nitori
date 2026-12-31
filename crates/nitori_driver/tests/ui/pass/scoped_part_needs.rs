@@ -1,6 +1,6 @@
 #![feature(impl_trait_in_assoc_type)]
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     capability::{Contribute, Contribution, PartNeeds},
     call::BindLoan,
     component::Part,
@@ -40,7 +40,7 @@ part! {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, u8;
+    impl for Q: Root, NoClock, u8;
     parts [Owner];
     views { RootView for Root; }
     scoped {

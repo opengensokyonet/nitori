@@ -2,7 +2,7 @@ error[E0271]: type mismatch resolving `<Below<SlotStorage<u32>, Below<OptionStor
   --> tests/ui/support/build_under.rs
    |
    | / composition! {
-   | |     impl for Q: Root, StillClock, ();
+   | |     impl for Q: Root, NoClock, ();
    | |     parts [Fields];
    | |     views {
 ...  |
@@ -20,7 +20,7 @@ note: required by a bound in `require_at_most_one`
   ::: tests/ui/support/build_under.rs
    |
    | / composition! {
-   | |     impl for Q: Root, StillClock, ();
+   | |     impl for Q: Root, NoClock, ();
    | |     parts [Fields];
    | |     views {
 ...  |

@@ -2,7 +2,7 @@ error[E0277]: the trait bound `List1<&mut Meter<First>>: nitori_driver::need::Lo
   --> tests/ui/same_name_parameter_mismatch.rs:65:1
    |
 65 | / composition! {
-66 | |     impl for Q: Root, StillClock, ();
+66 | |     impl for Q: Root, NoClock, ();
 67 | |     parts [Fields];
 68 | |     views { RootView for Root; }
 ...  |
@@ -21,7 +21,7 @@ error[E0308]: mismatched types
   --> tests/ui/same_name_parameter_mismatch.rs:71:17
    |
 65 | / composition! {
-66 | |     impl for Q: Root, StillClock, ();
+66 | |     impl for Q: Root, NoClock, ();
 67 | |     parts [Fields];
 68 | |     views { RootView for Root; }
 ...  |
@@ -38,7 +38,7 @@ error[E0308]: mismatched types
   --> tests/ui/same_name_parameter_mismatch.rs:74:21
    |
 65 | / composition! {
-66 | |     impl for Q: Root, StillClock, ();
+66 | |     impl for Q: Root, NoClock, ();
 67 | |     parts [Fields];
 68 | |     views { RootView for Root; }
 ...  |

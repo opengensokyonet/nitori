@@ -5,7 +5,7 @@ error: reaction cycle fires `Changed` again
    |                         ^^^^^^^
 ...
 72 | / composition! {
-73 | |     impl<C: Choices> for Q<C>: Root, nitori_driver::__private::calls::StillClock, ();
+73 | |     impl<C: Choices> for Q<C>: Root, nitori_driver::clock::NoClock, ();
 74 | |     parts [Observers<C>];
 75 | |     views { RootView for Root; }
 ...  |

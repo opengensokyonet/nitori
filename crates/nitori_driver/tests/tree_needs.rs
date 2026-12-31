@@ -15,10 +15,10 @@ use std::{
 };
 
 use nitori_driver::{
-    __private::calls::StillClock,
     capability::{
         Capability, Contribute, Contribution, ContributionOf, EachRun, PartContribution, PartNeeds,
     },
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor, ShortContribution, ViewField, child_key_step},
@@ -261,7 +261,7 @@ fn select_leaf(
     leaf_at(3)
 }
 composition! {
-    impl for Q: Root, StillClock, u8, List![List![PartContribution<Added, Family, Double>]];
+    impl for Q: Root, NoClock, u8, List![List![PartContribution<Added, Family, Double>]];
     parts [Fields, Added];
     views {
         RootView for Root;
@@ -326,7 +326,7 @@ fn read_shapes(
 
 #[test]
 fn zero_edge_and_unkeyed_routes_have_distinct_shapes() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
+    let mut driver = Driver::<Q>::new(NoClock, (), list![(), ()], 0);
     assert_eq!(
         driver
             .operate_named()
@@ -344,7 +344,7 @@ fn zero_edge_and_unkeyed_routes_have_distinct_shapes() {
 
 #[test]
 fn keyed_members_split_own_branch_and_share_a_reused_at_target() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
+    let mut driver = Driver::<Q>::new(NoClock, (), list![(), ()], 0);
     add(&mut driver, Add::Leaf(9, 90));
     add(&mut driver, Add::Leaf(3, 30));
     let at = KeyAddress::<Root, Root>::child::<Leaf, _>(3);
@@ -386,7 +386,7 @@ fn keyed_members_split_own_branch_and_share_a_reused_at_target() {
 
 #[test]
 fn splitting_the_own_branch_does_not_allocate_and_writes_both_parts() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
+    let mut driver = Driver::<Q>::new(NoClock, (), list![(), ()], 0);
     for (key, value) in [(9, 90), (3, 30), (5, 50), (7, 70)] {
         add(&mut driver, Add::Leaf(key, value));
     }
@@ -421,7 +421,7 @@ fn splitting_the_own_branch_does_not_allocate_and_writes_both_parts() {
 
 #[test]
 fn single_and_optional_paths_do_not_allocate() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
+    let mut driver = Driver::<Q>::new(NoClock, (), list![(), ()], 0);
     let root = KeyAddress::here();
 
     assert_eq!(
@@ -455,7 +455,7 @@ fn single_and_optional_paths_do_not_allocate() {
 
 #[test]
 fn loans_below_a_key_and_at_a_selected_sibling_do_not_allocate() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
+    let mut driver = Driver::<Q>::new(NoClock, (), list![(), ()], 0);
     add(&mut driver, Add::Leaf(9, 90));
     add(&mut driver, Add::Leaf(3, 30));
     add(&mut driver, Add::Optional(17));
@@ -483,7 +483,7 @@ fn loans_below_a_key_and_at_a_selected_sibling_do_not_allocate() {
 
 #[test]
 fn operate_takes_two_component_fields_together() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
+    let mut driver = Driver::<Q>::new(NoClock, (), list![(), ()], 0);
     add(&mut driver, Add::Leaf(9, 90));
 
     assert_eq!(
@@ -499,7 +499,7 @@ fn operate_takes_two_component_fields_together() {
 
 #[test]
 fn each_child_fixed_projection_does_not_allocate() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
+    let mut driver = Driver::<Q>::new(NoClock, (), list![(), ()], 0);
     add(&mut driver, Add::Leaf(9, 90));
     add(&mut driver, Add::Leaf(3, 30));
     add(&mut driver, Add::Optional(17));
@@ -531,7 +531,7 @@ impl Wake for TestWaker {
 
 #[test]
 fn component_projection_below_a_key_does_not_allocate() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
+    let mut driver = Driver::<Q>::new(NoClock, (), list![(), ()], 0);
     add(&mut driver, Add::Leaf(9, 90));
     add(&mut driver, Add::Optional(17));
     let at = leaf_at(9);
@@ -558,14 +558,14 @@ fn component_projection_below_a_key_does_not_allocate() {
     expected = "At selector `select_leaf` plan `tree_needs::LocatedLeaf` for kind `tree_needs::Leaf`"
 )]
 fn selector_panic_names_the_locator_plan_and_kind() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
+    let mut driver = Driver::<Q>::new(NoClock, (), list![(), ()], 0);
     add(&mut driver, Add::Leaf(9, 90));
     let _ = driver.operate_named().located_leaf(&leaf_at(9), |_| ());
 }
 
 #[test]
 fn nested_needs_keep_the_list_shape_for_local_fields() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
+    let mut driver = Driver::<Q>::new(NoClock, (), list![(), ()], 0);
     add(&mut driver, Add::Leaf(3, 30));
     assert_eq!(
         without_allocations(|| driver.operate_named().local_nested(
@@ -581,7 +581,7 @@ fn nested_needs_keep_the_list_shape_for_local_fields() {
 
 #[test]
 fn a_capability_assembles_at_each_selected_member() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
+    let mut driver = Driver::<Q>::new(NoClock, (), list![(), ()], 0);
     add(&mut driver, Add::Leaf(3, 30));
     add(&mut driver, Add::Leaf(8, 80));
     assert_eq!(
@@ -601,7 +601,7 @@ fn a_capability_assembles_at_each_selected_member() {
 
 #[test]
 fn contribution_branches_borrow_the_same_field_in_turn() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], 0);
+    let mut driver = Driver::<Q>::new(NoClock, (), list![(), ()], 0);
     add(&mut driver, Add::Leaf(3, 30));
     let at = leaf_at(3);
     assert_eq!(

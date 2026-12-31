@@ -25,7 +25,6 @@ mod tails;
 mod write_at;
 
 use nitori_driver::{
-    __private::calls::StillClock,
     capability::Capability,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
@@ -288,7 +287,7 @@ fn other_link_of(from: &KeyRoute<Conn>) -> KeyAddress<Conn, Link> {
 
 struct Q;
 composition! {
-    impl for Q: Conn, StillClock, ();
+    impl for Q: Conn, TestClock, ();
     parts [Fields];
     views {
         ConnView for Conn;
@@ -353,7 +352,7 @@ composition! {
         ]];
         // Contexts and capabilities in the member values.
         member_context [MemberContext] on [Conn] needs [
-            Under<RootMark, List![OwnKey<u32>, Clock<StillClock>, Wakes<()>, Ref<LinkValue>]>
+            Under<RootMark, List![OwnKey<u32>, Clock<TestClock>, Wakes<()>, Ref<LinkValue>]>
         ];
         member_cap [MemberCap] on [Conn] needs [
             Under<RootMark, List![Ref<LinkTag>, Cap<ReadBoth>]>
@@ -364,7 +363,7 @@ composition! {
         ]];
         write_member_context [WriteMemberContext] on [Path] needs [List![
             Mut<PathMark>,
-            Under<RootMark, List![Clock<StillClock>, Mut<LinkValue>]>,
+            Under<RootMark, List![Clock<TestClock>, Mut<LinkValue>]>,
         ]];
         // The key of an anchor that is its own member.
         anchor_key [AnchorKey] on [Link] needs [
@@ -501,7 +500,7 @@ composition! {
         ];
         no_under_cap [NoUnderCap] on [Link] needs [List![
             Cap<ReadBoth>,
-            Clock<StillClock>,
+            Clock<TestClock>,
             Wakes<()>,
             Requests<NodeRequest<Conn, Conn>>,
         ]];
@@ -586,7 +585,7 @@ composition! {
 }
 
 fn new_driver() -> Driver<Q> {
-    Driver::<Q>::new(StillClock, (), list![()], ())
+    Driver::<Q>::new(TestClock, (), list![()], ())
 }
 
 fn path_at(key: u32) -> KeyAddress<Conn, Path> {
@@ -695,3 +694,5 @@ fn link_value(driver: &mut Driver<Q>, path: u32, key: u32) -> u32 {
         .unwrap()
         .unwrap()
 }
+
+include!("../support/clock.rs");

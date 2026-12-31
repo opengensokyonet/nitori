@@ -2,7 +2,7 @@
 #![feature(impl_trait_in_assoc_type)]
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor},
@@ -115,7 +115,7 @@ macro_rules! layout {
 
             struct Q;
             composition! {
-                impl for Q: Root, StillClock, ();
+                impl for Q: Root, NoClock, ();
                 parts [$($part),+];
                 views {
                     RootView for Root;
@@ -155,7 +155,7 @@ macro_rules! layout {
 
             #[test]
             fn reaction_and_operations_reborrow_the_active_fields() {
-                let mut driver = Driver::<Q>::new(StillClock, (), list![$($initial),+], ());
+                let mut driver = Driver::<Q>::new(NoClock, (), list![$($initial),+], ());
                 let root = KeyAddress::here();
                 let leaf = KeyAddress::<Root, Root>::child::<Leaf, _>(7);
                 assert_eq!(

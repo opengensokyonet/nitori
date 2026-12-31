@@ -3,7 +3,7 @@
 #![feature(impl_trait_in_assoc_type)]
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::Part,
     composition,
     driver::Driver,
@@ -38,12 +38,12 @@ impl ReactionPoint for Never {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [Observes];
     views { RootView for Root; }
 }
 
 fn main() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
+    let mut driver = Driver::<Q>::new(NoClock, (), list![()], ());
     let _ = driver.lend::<Root, Fire<Never>, _>(&KeyAddress::here(), |_| ());
 }

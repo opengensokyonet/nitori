@@ -8,8 +8,8 @@ use core::task::Waker;
 
 use nitori_hetero::{List, list, list_pat};
 
-use super::fixture::clock;
 use crate::{
+    clock::NoClock,
     component::{ArgsOf, Build, Component, EndCause, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor, ViewField},
@@ -19,7 +19,6 @@ use crate::{
     part,
     request::{HandleRequest, NodeRequest},
     structure::{KeyAddress, NodeKind, SlotVec},
-    test_fixtures::fixtures::TestClock,
 };
 
 #[derive(Numbered)]
@@ -243,7 +242,7 @@ part! {
 
 struct Grouped;
 composition! {
-    impl for Grouped: Root, TestClock, u8;
+    impl for Grouped: Root, NoClock, u8;
     parts [Mixed];
     views {
         GroupedRootView for Root;
@@ -254,7 +253,7 @@ composition! {
 
 struct Ungrouped;
 composition! {
-    impl for Ungrouped: Root, TestClock, u8;
+    impl for Ungrouped: Root, NoClock, u8;
     parts [Single];
     views {
         SingleRootView for Root;
@@ -269,7 +268,7 @@ fn leaf(key: u32) -> KeyAddress<Root, Leaf> {
 
 #[test]
 fn a_group_builds_once_per_added_key_and_its_members_lend_separately() {
-    let mut driver = Driver::<Grouped>::new(clock(), (), list![()], 0);
+    let mut driver = Driver::<Grouped>::new(NoClock, (), list![()], 0);
     driver
         .operate(
             &KeyAddress::here(),
@@ -338,7 +337,7 @@ fn a_group_builds_once_per_added_key_and_its_members_lend_separately() {
 
 #[test]
 fn a_group_member_uses_the_same_operations_when_built_on_its_own() {
-    let mut driver = Driver::<Ungrouped>::new(clock(), (), list![()], 0);
+    let mut driver = Driver::<Ungrouped>::new(NoClock, (), list![()], 0);
     driver
         .operate(
             &KeyAddress::here(),

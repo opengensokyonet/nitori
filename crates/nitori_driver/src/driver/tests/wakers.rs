@@ -183,3 +183,54 @@ fn an_operation_wakes_the_outer_waker_a_call_has_woken() {
     assert_eq!(asked, Ok(Some(())));
     assert_eq!(count.0.load(SeqCst), 2);
 }
+
+#[test]
+fn external_wakers_copy_the_owner_and_survive_exclusive_loans() {
+    use super::fixture::Hub;
+    use crate::need::{Mut, Ref, Under, WakerOf, Wakes};
+    use nitori_hetero::{List, list_pat};
+
+    let mut d = Driver::<QT>::new(clock(), (), list![()], Level::Low);
+    core(&mut d)
+        .add::<Leaf, _>(list![5], vec![], Level::Low)
+        .unwrap();
+    let (_, task) = outer();
+    assert!(poll(&mut d, &task).is_pending());
+    notes();
+    let leaf = KeyAddress::<Top, Top>::child::<Leaf, _>(5);
+    let here = KeyAddress::here();
+    let hub = d
+        .lend_public::<Top, WakerOf<Hub>, _>(&here, |w| w)
+        .unwrap()
+        .unwrap();
+    let expected = d
+        .operate(&leaf, |v| ViewField::<Ctl>::waker(&v))
+        .unwrap()
+        .unwrap();
+    d.lend::<Leaf, List![Mut<Ctl>, WakerOf<Ctl>, WakerOf<Hub>, Wakes<Level>], _>(
+        &leaf,
+        |list_pat![ctl, own, parent, wakes]| {
+            assert_eq!(ctl.key, 5);
+            assert_eq!(own, expected);
+            assert_eq!(parent, hub);
+            wakes.wake(&own, Level::High);
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert!(poll(&mut d, &task).is_pending());
+    assert_eq!(notes(), ["ctl 5"]);
+    d.lend_public::<Leaf, List![WakerOf<Ctl>, Ref<Ctl>], _>(&leaf, |list_pat![w, ctl]| {
+        assert_eq!(ctl.key, 5);
+        assert_eq!(w, expected);
+    })
+    .unwrap()
+    .unwrap();
+    d.lend::<Top, Under<Hub, List![WakerOf<Ctl>, Mut<Ctl>]>, _>(&here, |members| {
+        let list_pat![w, ctl] = members.get(&5).unwrap();
+        assert_eq!(*w, expected);
+        assert_eq!(ctl.key, 5);
+    })
+    .unwrap()
+    .unwrap();
+}

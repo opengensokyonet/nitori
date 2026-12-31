@@ -4,7 +4,7 @@
 use core::marker::PhantomData;
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::Driver,
@@ -114,7 +114,7 @@ part! {
 
 struct Q<C: Choices>(PhantomData<C>);
 composition! {
-    impl<C: Choices> for Q<C>: Root, StillClock, ();
+    impl<C: Choices> for Q<C>: Root, NoClock, ();
     parts [Storage, Observers<C>];
     views { RootView for Root; }
     scoped {
@@ -125,7 +125,7 @@ composition! {
 }
 
 fn exercise<C: Choices>() {
-    let mut driver = Driver::<Q<C>>::new(StillClock, (), list![(), ()], ());
+    let mut driver = Driver::<Q<C>>::new(NoClock, (), list![(), ()], ());
     let root = KeyAddress::here();
     driver
         .operate_named()

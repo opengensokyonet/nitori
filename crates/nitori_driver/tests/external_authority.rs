@@ -17,7 +17,6 @@ use std::{
 };
 
 use nitori_driver::{
-    __private::calls::StillClock,
     call::{Composition, RootOf},
     capability::Capability,
     component::{ArgsOf, Build, Component, Part, PartList},
@@ -351,7 +350,7 @@ use domain::*;
 struct Q;
 
 composition! {
-    impl for Q: Root, StillClock, Prio;
+    impl for Q: Root, TestClock, Prio;
     parts [DomainPart];
     views {
         RootView for Root;
@@ -397,7 +396,7 @@ impl AuthorizedCapability for OuterPanickingCap {
 
 #[test]
 fn lend_public_borrows_all_public_need_forms_and_multi_segment_lists() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], Prio(0));
+    let mut driver = Driver::<Q>::new(TestClock, (), list![()], Prio(0));
     let root = KeyAddress::here();
 
     // Add leaf key 7 via authorized request so Under / At / EachChild all observe it.
@@ -419,7 +418,7 @@ fn lend_public_borrows_all_public_need_forms_and_multi_segment_lists() {
     let read = driver.lend_public::<Root, Ref<UnownedRead>, _>(&root, |v| v.0);
     assert_eq!(read, Ok(Some(10)));
 
-    let now = driver.lend_public::<Root, Clock<StillClock>, _>(&root, |clock| clock.now());
+    let now = driver.lend_public::<Root, Clock<TestClock>, _>(&root, |clock| clock.now());
     assert_eq!(now, Ok(Some(Duration::ZERO)));
 
     let bumped = driver.lend_public::<Root, Cap<ValidCap>, _>(&root, |(owned, read)| {
@@ -450,7 +449,7 @@ fn lend_public_borrows_all_public_need_forms_and_multi_segment_lists() {
     assert_eq!(each_child, Ok(Some(vec![(7, 42)])));
 
     // SequentialNeeds of public needs
-    let seq = driver.lend_public::<Root, SequentialNeeds<List![Ref<UnownedRead>, Clock<StillClock>, Cap<ValidCap>]>, _>(
+    let seq = driver.lend_public::<Root, SequentialNeeds<List![Ref<UnownedRead>, Clock<TestClock>, Cap<ValidCap>]>, _>(
         &root,
         |seq| {
             let (r, seq) = seq.next(|u| u.0);
@@ -482,7 +481,7 @@ fn lend_public_borrows_all_public_need_forms_and_multi_segment_lists() {
 
 #[test]
 fn lend_authorized_borrows_mut_requests_wakes_fire_and_mixed_composites() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], Prio(0));
+    let mut driver = Driver::<Q>::new(TestClock, (), list![()], Prio(0));
     let root = KeyAddress::here();
     let proof = grant();
 
@@ -583,7 +582,7 @@ fn lend_authorized_borrows_mut_requests_wakes_fire_and_mixed_composites() {
 
 #[test]
 fn panicking_capability_proof_fails_before_entering_driver_without_poisoning() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], Prio(0));
+    let mut driver = Driver::<Q>::new(TestClock, (), list![()], Prio(0));
     let root = KeyAddress::here();
 
     // Direct Cap<PanickingCap> via lend_public
@@ -677,7 +676,7 @@ where
 
 #[test]
 fn boundary_positive_cases_nested_cap_empty_lists_under_list_8_items_and_generic() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], Prio(0));
+    let mut driver = Driver::<Q>::new(TestClock, (), list![()], Prio(0));
     let root = KeyAddress::here();
     let proof = grant();
 
@@ -758,7 +757,7 @@ fn boundary_positive_cases_nested_cap_empty_lists_under_list_8_items_and_generic
 #[test]
 fn absent_node_ended_root_and_closure_panic_outcomes() {
     // 1. Absent node -> Ok(None), ended root -> Err(OperateError::Ended)
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], Prio(0));
+    let mut driver = Driver::<Q>::new(TestClock, (), list![()], Prio(0));
     let root = KeyAddress::here();
     let absent = KeyAddress::<Root, Root>::child::<Leaf, _>(999);
 
@@ -789,7 +788,7 @@ fn absent_node_ended_root_and_closure_panic_outcomes() {
     );
 
     // 2. Closure panic during lend_public wakes outer waker and returns Panicked thereafter
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], Prio(0));
+    let mut driver = Driver::<Q>::new(TestClock, (), list![()], Prio(0));
     let wake_count = Arc::new(CountWaker(AtomicUsize::new(0)));
     let waker = Waker::from(Arc::clone(&wake_count));
     let mut cx = Context::from_waker(&waker);
@@ -812,7 +811,7 @@ fn absent_node_ended_root_and_closure_panic_outcomes() {
     assert_eq!(Pin::new(&mut driver).poll(&mut cx), Poll::Ready(()));
 
     // 3. Closure panic during lend_authorized wakes outer waker and returns Panicked thereafter
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], Prio(0));
+    let mut driver = Driver::<Q>::new(TestClock, (), list![()], Prio(0));
     let wake_count = Arc::new(CountWaker(AtomicUsize::new(0)));
     let waker = Waker::from(Arc::clone(&wake_count));
     let mut cx = Context::from_waker(&waker);
@@ -835,3 +834,5 @@ fn absent_node_ended_root_and_closure_panic_outcomes() {
     );
     assert_eq!(Pin::new(&mut driver).poll(&mut cx), Poll::Ready(()));
 }
+
+include!("support/clock.rs");

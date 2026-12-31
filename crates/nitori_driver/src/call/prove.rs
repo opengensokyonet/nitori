@@ -392,9 +392,7 @@ where
         data: <K as KindFor<PartsOf<Q>>>::Data,
         number: u32,
     ) -> Result<(NodeIdent, NodeIdent), <K as KindFor<PartsOf<Q>>>::Data> {
-        let Ok(mut ident) = NodeIdent::fresh() else {
-            return Err(data);
-        };
+        let mut ident = NodeIdent::fresh();
         ident.number = number;
         Self::insert_reserved(root, at, data, ident).map(|parent| (ident, parent))
     }

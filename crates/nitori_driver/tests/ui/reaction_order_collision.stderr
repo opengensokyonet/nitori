@@ -2,7 +2,7 @@ error[E0277]: the point `Changed` and a point spelled differently have the same 
   --> tests/ui/reaction_order_collision.rs:52:1
    |
 52 | / composition! {
-53 | |     impl for Q: Root, StillClock, ();
+53 | |     impl for Q: Root, NoClock, ();
 54 | |     parts [Observers];
 55 | |     views { RootView for Root; }
 56 | |     scoped { [Announce] on [Root] needs [Fire<Changed>]; }

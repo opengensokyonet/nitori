@@ -2,10 +2,10 @@ error[E0277]: a deferred reaction point carries no payload, not `&'static u64`
   --> tests/ui/deferred_point_payload.rs:11:19
    |
 11 |     type Timing = Deferred;
-   |                   ^^^^^^^^ the trait `ReactionTiming<&'static u64>` is not implemented for `Deferred`
+   |                   ^^^^^^^^ the trait `ReactionTiming<&'static u64>` is not implemented for `nitori_driver::react::Deferred`
    |
    = note: a point whose `Timing` is `Deferred` has `type Payload<'a> = ();` its reactions read what they need from components
-help: the trait `ReactionTiming<&'static u64>` is not implemented for `Deferred`
+help: the trait `ReactionTiming<&'static u64>` is not implemented for `nitori_driver::react::Deferred`
       but trait `ReactionTiming<()>` is implemented for it
   --> src/react.rs
    |

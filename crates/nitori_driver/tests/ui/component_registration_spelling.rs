@@ -4,7 +4,7 @@
 )]
 
 use nitori_driver::{
-    __private::calls::StillClock, component::Part, composition, id::Numbered, nitori_hetero::List,
+    clock::NoClock, component::Part, composition, id::Numbered, nitori_hetero::List,
     part, structure::NodeKind,
 };
 
@@ -35,7 +35,7 @@ part! {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [Left, Right];
     views { RootView for Root; }
 }

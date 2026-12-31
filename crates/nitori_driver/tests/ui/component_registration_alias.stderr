@@ -11,7 +11,7 @@ error[E0119]: conflicting implementations of trait `nitori_driver::__private::le
   --> tests/ui/component_registration_alias.rs:55:1
    |
 55 | / composition! {
-56 | |     impl for Q: Root, StillClock, ();
+56 | |     impl for Q: Root, NoClock, ();
    | |              ^
    | |              |
    | |______________first implementation here
@@ -23,7 +23,7 @@ error[E0119]: conflicting implementations of trait `nitori_driver::__private::le
   --> tests/ui/component_registration_alias.rs:55:1
    |
 55 | / composition! {
-56 | |     impl for Q: Root, StillClock, ();
+56 | |     impl for Q: Root, NoClock, ();
    | |              ^
    | |              |
    | |______________first implementation here
@@ -35,7 +35,7 @@ error[E0119]: conflicting implementations of trait `nitori_driver::__private::le
   --> tests/ui/component_registration_alias.rs:55:1
    |
 55 | / composition! {
-56 | |     impl for Q: Root, StillClock, ();
+56 | |     impl for Q: Root, NoClock, ();
    | |              ^
    | |              |
    | |______________first implementation here
@@ -47,7 +47,7 @@ error[E0119]: conflicting implementations of trait `ViewField<Meter<Byte>>` for 
   --> tests/ui/component_registration_alias.rs:55:1
    |
 55 | / composition! {
-56 | |     impl for Q: Root, StillClock, ();
+56 | |     impl for Q: Root, NoClock, ();
 57 | |     parts [Left, Right];
 58 | |     views { RootView for Root; }
 59 | | }
@@ -62,7 +62,7 @@ error[E0119]: conflicting implementations of trait `ViewFieldSlot<Meter<Byte>>` 
   --> tests/ui/component_registration_alias.rs:55:1
    |
 55 | / composition! {
-56 | |     impl for Q: Root, StillClock, ();
+56 | |     impl for Q: Root, NoClock, ();
 57 | |     parts [Left, Right];
 58 | |     views { RootView for Root; }
 59 | | }

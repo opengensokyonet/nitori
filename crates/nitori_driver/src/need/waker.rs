@@ -5,6 +5,8 @@ use super::{MemberNeed, Need, Pos, Shape};
 use crate::structure::NodeIdent;
 
 /// The waker of a component of type `X`, without borrowing that component.
+///
+#[doc = include_str!("waker.md")]
 pub struct WakerOf<X>(PhantomData<fn() -> X>);
 impl<X: 'static> Need for WakerOf<X> {
     type View<'t, P: Pos> = ComponentWaker;

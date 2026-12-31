@@ -5,7 +5,7 @@
 )]
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::Part,
     composition,
     id::Numbered,
@@ -36,7 +36,7 @@ struct Capability;
 
 struct Nested;
 composition! {
-    impl for Nested: Root, StillClock, ();
+    impl for Nested: Root, NoClock, ();
     parts [Owner];
     views { NestedView for Root; }
     scoped {
@@ -46,7 +46,7 @@ composition! {
 
 struct ListOfFields;
 composition! {
-    impl for ListOfFields: Root, StillClock, ();
+    impl for ListOfFields: Root, NoClock, ();
     parts [Owner];
     views { ListView for Root; }
     scoped {
@@ -56,7 +56,7 @@ composition! {
 
 struct Members;
 composition! {
-    impl for Members: Root, StillClock, ();
+    impl for Members: Root, NoClock, ();
     parts [Owner];
     views { MemberView for Root; }
     scoped {
@@ -66,7 +66,7 @@ composition! {
 
 struct Assembled;
 composition! {
-    impl for Assembled: Root, StillClock, ();
+    impl for Assembled: Root, NoClock, ();
     parts [Owner];
     views { AssembledView for Root; }
     scoped {
@@ -76,7 +76,7 @@ composition! {
 
 struct Located;
 composition! {
-    impl for Located: Root, StillClock, ();
+    impl for Located: Root, NoClock, ();
     parts [Owner];
     views { LocatedView for Root; }
     scoped {
@@ -121,7 +121,7 @@ mod under_member {
 
     struct Q;
     composition! {
-        impl for Q: Root, StillClock, ();
+        impl for Q: Root, NoClock, ();
         parts [UnderOwner];
         views { RootView for Root; }
         scoped {
@@ -144,7 +144,7 @@ mod flat {
 
     #[export_needs]
     impl Reaction<NodeStarted<Root>> for OnStart {
-        type Needs = FromPart<FlatOwner, Clock<StillClock>>;
+        type Needs = FromPart<FlatOwner, Clock<TestClock>>;
 
         fn run<P: Pos>(_: View<'_, Self::Needs, P>, _: ()) {}
     }
@@ -159,10 +159,12 @@ mod flat {
 
     struct Q;
     composition! {
-        impl for Q: Root, StillClock, ();
+        impl for Q: Root, TestClock, ();
         parts [FlatOwner];
         views { RootView for Root; }
     }
 }
 
 fn main() {}
+
+include!("../support/clock.rs");

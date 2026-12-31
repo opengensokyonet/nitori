@@ -4,7 +4,7 @@
 #![feature(impl_trait_in_assoc_type)]
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::Driver,
@@ -89,14 +89,14 @@ part! {
 
 struct Plain;
 composition! {
-    impl for Plain: Root, StillClock, ();
+    impl for Plain: Root, NoClock, ();
     parts [Storage, LendPart, TwinPart, PathPart];
     views { PlainRoot for Root; }
 }
 
 struct Guarded;
 composition! {
-    impl for Guarded: Root, StillClock, ();
+    impl for Guarded: Root, NoClock, ();
     parts [Storage, LendIf, TwinIf, PathPart];
     views { GuardedRoot for Root; }
 }
@@ -105,7 +105,7 @@ composition! {
 fn a_loan_runs_the_reactions_of_its_own_point() {
     macro_rules! check {
         ($q:ty) => {
-            let mut driver = Driver::<$q>::new(StillClock, (), list![(), (), (), ()], ());
+            let mut driver = Driver::<$q>::new(NoClock, (), list![(), (), (), ()], ());
             let root = KeyAddress::<Root, Root>::here();
             driver
                 .lend::<_, Fire<Twinned>, _>(&root, |mut firing| firing.fire(1))

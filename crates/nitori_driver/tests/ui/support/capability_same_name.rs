@@ -1,6 +1,6 @@
 use core::ops::{Deref, DerefMut};
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition, export_needs,
     id::Numbered,

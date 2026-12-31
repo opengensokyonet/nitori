@@ -111,7 +111,7 @@ part! {
 
 struct Q<C: Choices>(core::marker::PhantomData<C>);
 composition! {
-    impl<C: Choices> for Q<C>: Root, nitori_driver::__private::calls::StillClock, ();
+    impl<C: Choices> for Q<C>: Root, nitori_driver::clock::NoClock, ();
     parts [Switch<C>, Fields];
     views {
         RootView for Root;

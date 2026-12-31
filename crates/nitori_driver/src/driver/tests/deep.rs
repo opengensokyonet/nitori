@@ -16,9 +16,10 @@ use nitori_hetero::{List, list, list::List0, list_pat};
 
 use super::{
     core,
-    fixture::{clock, note, notes},
+    fixture::{note, notes},
 };
 use crate::{
+    clock::NoClock,
     component::{ArgsOf, Build, Component, EndCause, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor, ViewField},
@@ -28,7 +29,6 @@ use crate::{
     part,
     request::{HandleRequest, NodeRequest},
     structure::{KeyAddress, NodeKind, SlotVec},
-    test_fixtures::fixtures::TestClock,
 };
 
 #[derive(Numbered)]
@@ -112,7 +112,7 @@ part! {
 
 struct QD;
 composition! {
-    impl for QD: Root, TestClock, u8;
+    impl for QD: Root, NoClock, u8;
     parts [Deep];
     views {
         RootView for Root;
@@ -144,7 +144,7 @@ fn mark_at(
 #[test]
 fn nodes_below_the_one_moved_move_their_keys() {
     notes();
-    let mut d = Driver::<QD>::new(clock(), (), list![()], 0);
+    let mut d = Driver::<QD>::new(NoClock, (), list![()], 0);
     let c = core(&mut d);
     c.add::<Mid, _>(nitori_hetero::list![1], (), 0).unwrap();
     let to = c.add::<Mid, _>(nitori_hetero::list![2], (), 0).unwrap();

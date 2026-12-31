@@ -8,7 +8,7 @@ use core::{
 };
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::{ArgsOf, Build, Component, EndCause, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor, ViewField},
@@ -166,7 +166,7 @@ impl Reaction<Changed> for ObserveFromLeaf {
 struct Q;
 
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [Counters];
     views {
         RootView for Root;
@@ -196,7 +196,7 @@ fn observed(driver: &mut Driver<Q>) -> Vec<(Observer, Change, u8)> {
 
 #[test]
 fn wake_releases_state_before_notifying_root_and_leaf() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
+    let mut driver = Driver::<Q>::new(NoClock, (), list![()], ());
     send(&mut driver, LeafRequest::Add);
     let leaf = KeyAddress::child::<Leaf, _>(LEAF_KEY);
     assert_eq!(
@@ -221,7 +221,7 @@ fn wake_releases_state_before_notifying_root_and_leaf() {
 
 #[test]
 fn end_notifies_while_the_leaf_is_still_live() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
+    let mut driver = Driver::<Q>::new(NoClock, (), list![()], ());
     send(&mut driver, LeafRequest::Add);
     send(&mut driver, LeafRequest::End);
     assert_eq!(

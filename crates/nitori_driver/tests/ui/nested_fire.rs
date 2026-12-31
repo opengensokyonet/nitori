@@ -2,7 +2,7 @@
 #![allow(unused_imports, reason = "the diagnostic stops expansion before the needs are used")]
 
 use nitori_driver::{
-    __private::calls::StillClock, component::Part, composition, id::Numbered, need::Fire,
+    clock::NoClock, component::Part, composition, id::Numbered, need::Fire,
     nitori_hetero::List, part, react::ReactionPoint, structure::NodeKind,
 };
 
@@ -29,7 +29,7 @@ part! {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [Fields];
     views { RootView for Root; }
     scoped {

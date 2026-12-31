@@ -45,6 +45,9 @@ impl VisibleField<Fact<(VictimRoot, LocalComponent)>> for VictimQ {
 }
 
 impl SlotAt<Fact<(VictimRoot, LocalColumn, LocalComponent)>> for VictimQ {
+    fn waker(_: &Self::Row<'_>) -> nitori_driver::need::ComponentWaker {
+        unreachable!()
+    }
     fn slot<'s, 'a>(_row: &'s mut Self::Row<'a>) -> &'s mut Slot<'a, LocalComponent> {
         unreachable!()
     }

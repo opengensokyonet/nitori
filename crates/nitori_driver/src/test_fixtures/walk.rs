@@ -4,8 +4,8 @@
     reason = "only some fields of the generated views are exercised"
 )]
 
+use crate::clock::NoClock;
 use alloc::{vec, vec::Vec};
-use core::time::Duration;
 
 use nitori_hetero::{List, list, list_pat};
 
@@ -61,7 +61,7 @@ fn matching_entry(
 }
 
 composition! {
-    impl for WalkComposition: Conn1, TestClock, u8;
+    impl for WalkComposition: Conn1, NoClock, u8;
     parts [Core, Loss, Watch];
     views {
         WalkRootView for Conn1;
@@ -132,9 +132,7 @@ fn link_at(path: u32, link: u32) -> KeyAddress<Conn1, LinkPath> {
 /// The topology and borrowed initial values of `tree_one`.
 fn walk_driver() -> Driver<WalkComposition> {
     let mut driver = Driver::<WalkComposition>::new(
-        TestClock {
-            last: Duration::from_secs(10),
-        },
+        NoClock,
         (),
         list![CoreArgs, LossArgs { window: 0 }, WatchArgs],
         0,
@@ -634,7 +632,7 @@ crate::part! {
 struct SingletonComposition;
 
 composition! {
-    impl for SingletonComposition: SingletonRoot, TestClock, u8;
+    impl for SingletonComposition: SingletonRoot, NoClock, u8;
     parts [SingletonPart];
     views {
         SingletonRootView for SingletonRoot;
@@ -649,14 +647,7 @@ composition! {
 }
 
 fn singleton_driver() -> Driver<SingletonComposition> {
-    let mut driver = Driver::<SingletonComposition>::new(
-        TestClock {
-            last: Duration::from_secs(10),
-        },
-        (),
-        list![()],
-        0,
-    );
+    let mut driver = Driver::<SingletonComposition>::new(NoClock, (), list![()], 0);
     let core = test_core(&mut driver);
     core.add::<Entry, _>(
         list![EntryKey {

@@ -136,10 +136,14 @@ fn an_unwind_only_records_the_wake_even_across_two_guards() {
                 1 => {
                     let _ = held.lend::<_, Ref<Hub>, _>(&here, |_| panic!("lend"));
                 }
-                2 => held.with_named_operations(|mut ops| {
-                    let _ = ops.leaf_requests(&here, |_| panic!("named"));
-                }),
-                _ => held.with_named_operations(|_| panic!("callback")),
+                2 => held
+                    .with_named_operations(|mut ops| {
+                        let _ = ops.leaf_requests(&here, |_| panic!("named"));
+                    })
+                    .unwrap(),
+                _ => held
+                    .with_named_operations::<()>(|_| panic!("callback"))
+                    .unwrap(),
             }
         }));
         assert!(unwound.is_err());
@@ -403,5 +407,68 @@ fn deferred_branch_keeps_the_higher_priority_until_dispatch() {
         slot.notify();
         assert!(poll(&mut d, &w).is_pending());
         assert_eq!(notes(), ["call 1 sees twigs []", "call 2 #2"]);
+    }
+}
+
+#[test]
+fn stopped_named_batches_do_not_enter_the_callback() {
+    let mut tree = driver();
+    let mut slot = OuterWake::new();
+    let mut entry = tree.with_deferred_wake(&mut slot);
+    assert_eq!(entry.with_named_operations(|_| 17), Ok(17));
+    entry.end();
+    assert_eq!(
+        entry.with_named_operations::<()>(|_| panic!("ended")),
+        Err(OperateError::Ended)
+    );
+}
+
+#[cfg(feature = "std")]
+#[test]
+fn outer_dispatch_isolates_wakes_and_retirements_even_during_unwind() {
+    struct Fail;
+    impl Wake for Fail {
+        fn wake(self: Arc<Self>) {
+            panic!("first wake");
+        }
+    }
+    struct Retired(Arc<AtomicUsize>);
+    impl Wake for Retired {
+        fn wake(self: Arc<Self>) {
+            panic!("obsolete wake");
+        }
+    }
+    impl Drop for Retired {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, SeqCst);
+            panic!("retired");
+        }
+    }
+
+    for unwinding in [false, true] {
+        let (count, waker) = outer();
+        let retired = Arc::new(AtomicUsize::new(0));
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let mut slot = OuterWake::new();
+            slot.branch(Waker::from(Arc::new(Fail)));
+            slot.branch(waker.clone());
+            for task in [Waker::from(Arc::new(Fail)), waker] {
+                let mut tree = driver();
+                let mut entry = tree.with_deferred_wake(&mut slot);
+                assert!(entry.poll(task).is_pending());
+                entry.end();
+            }
+            for _ in 0..2 {
+                slot.retire_branch(Waker::from(Arc::new(Retired(retired.clone()))));
+            }
+            if unwinding {
+                panic!("original");
+            }
+            slot.notify();
+        }));
+        let expected = if unwinding { "original" } else { "first wake" };
+        assert_eq!(result.unwrap_err().downcast_ref::<&str>(), Some(&expected));
+        assert_eq!(count.0.load(SeqCst), 2);
+        assert_eq!(retired.load(SeqCst), 2);
     }
 }

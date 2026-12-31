@@ -7,15 +7,13 @@ use nitori_hetero::{list, list::List0, list_pat, position::In};
 
 use super::{
     core,
-    fixture::{
-        Ask, Ctl, FixtureRootView, Leaf, Level, QT, Step, Tip, Top, TopAsk, Twig, clock, notes,
-    },
+    fixture::{Ask, FixtureRootView, Leaf, Level, QT, Step, Tip, Top, TopAsk, Twig, clock, notes},
     outer, poll,
 };
 use crate::{
     driver::{
         AddChildError, ChildEditAt, Driver, Edit, NoChildError, OperateError, ReplaceChildError,
-        SerialsExhaustedError, ViewField,
+        ViewField,
     },
     request::NodeRequest,
     structure::{KeyAddress, OccupiedError, with_test_serials},
@@ -377,7 +375,8 @@ fn the_root_ended_the_driver_is_done() {
 }
 
 #[test]
-fn adding_after_the_last_serial_leaves_the_tree_as_it_was() {
+#[should_panic(expected = "node serials exhausted")]
+fn adding_after_the_last_serial_panics() {
     let mut d = with_leaves(&[]);
     with_test_serials(u64::MAX - 1, || {
         let c = core(&mut d);
@@ -391,59 +390,24 @@ fn adding_after_the_last_serial_leaves_the_tree_as_it_was() {
                 source: OccupiedError
             }),
         );
-        let exhausted = Err(AddChildError::SerialsExhausted {
-            source: SerialsExhaustedError,
-        });
-        assert_eq!(edit.add::<Leaf, _>(2, vec![]), exhausted);
-        assert_eq!(
-            edit.add_at::<Leaf, _>(2, vec![Step::Pend], Level::High),
-            exhausted,
-        );
+        let _ = edit.add::<Leaf, _>(2, vec![]);
     });
-
-    assert_eq!(d.operate(&leaf_at(1), |_| ()), Ok(Some(())));
-    assert_eq!(d.operate(&leaf_at(2), |_| ()), Ok(None));
 }
 
 #[test]
-fn replacing_without_a_serial_does_not_end_the_child_or_its_subtree() {
+#[should_panic(expected = "node serials exhausted")]
+fn replacing_without_a_serial_panics() {
     let mut d = with_leaves(&[1]);
-    ask(&mut d, vec![TopAsk::AddTwig(1, 8, false)]);
-    let leaf = d
-        .operate(&leaf_at(1), |view| ViewField::<Ctl>::waker(&view))
-        .unwrap();
-    let twig = d
-        .operate(&twig_at(1, 8), |view| ViewField::<Tip>::waker(&view))
-        .unwrap();
-    notes();
-
     with_test_serials(u64::MAX, || {
         let c = core(&mut d);
         let root = c.root.ident.number;
         let mut edit = Edit::<Top, ChildEditAt<QT, In<0>>>::new(c, root, List0);
-        let exhausted = Err(ReplaceChildError::SerialsExhausted {
-            source: SerialsExhaustedError,
-        });
-        assert_eq!(edit.replace::<Leaf, _>(1, vec![Step::Pend], 7), exhausted);
-        assert_eq!(
-            edit.replace_at::<Leaf, _>(1, vec![Step::Pend], 7, Level::High),
-            exhausted,
-        );
         assert_eq!(
             edit.replace_at::<Leaf, _>(2, vec![], 7, Level::High),
             Err(ReplaceChildError::NoChild {
                 source: NoChildError
             }),
         );
+        let _ = edit.replace::<Leaf, _>(1, vec![Step::Pend], 7);
     });
-
-    assert!(notes().is_empty());
-    assert_eq!(
-        d.operate(&leaf_at(1), |view| ViewField::<Ctl>::waker(&view)),
-        Ok(leaf)
-    );
-    assert_eq!(
-        d.operate(&twig_at(1, 8), |view| { ViewField::<Tip>::waker(&view) }),
-        Ok(twig)
-    );
 }

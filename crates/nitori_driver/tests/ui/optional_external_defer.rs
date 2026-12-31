@@ -60,7 +60,7 @@ part! {
 
 struct Q<C: Choices>(PhantomData<C>);
 composition! {
-    impl<C: Choices> for Q<C>: Root, nitori_driver::__private::calls::StillClock, ();
+    impl<C: Choices> for Q<C>: Root, nitori_driver::clock::NoClock, ();
     parts [Observers<C>];
     views { RootView for Root; }
 }
@@ -72,7 +72,7 @@ impl Choices for Enabled {
 
 fn main() {
     let mut driver = nitori_driver::driver::Driver::<Q<Enabled>>::new(
-        nitori_driver::__private::calls::StillClock, (), list![()], (),
+        nitori_driver::clock::NoClock, (), list![()], (),
     );
     let _ = driver.lend::<Root, Fire<Changed>, _>(&KeyAddress::here(), |_| ());
 }

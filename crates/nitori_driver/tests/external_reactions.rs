@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::Part,
     composition,
     driver::Driver,
@@ -72,14 +72,14 @@ part! {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [A, B];
     views { RootView for Root; LeafView for Leaf under Root; }
 }
 
 #[test]
 fn a_loan_runs_the_reactions_of_every_part_in_order() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], ());
+    let mut driver = Driver::<Q>::new(NoClock, (), list![(), ()], ());
     driver
         .lend::<_, Fire<Changed>, _>(&KeyAddress::<Root, Root>::here(), |mut firing| {
             firing.fire(());

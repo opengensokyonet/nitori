@@ -194,7 +194,6 @@ where
                 AddRefused::Occupied => AddChildError::Occupied {
                     source: OccupiedError,
                 },
-                AddRefused::SerialsExhausted(source) => AddChildError::SerialsExhausted { source },
                 // Invariant: the parent is the node of a live edit handle.
                 AddRefused::NoParent => unreachable!("the parent of a child added is in the tree"),
             })

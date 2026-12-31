@@ -18,6 +18,23 @@ use crate::TimerCallPriority;
 /// `Part<Q>` is written only among the parts of `Q`, so the parts of two
 /// compositions having one number does not matter; `Q` need not have a
 /// number.
+///
+/// Requires a monotonic clock. Clockless compositions cannot store a timer table.
+///
+/// ```compile_fail,E0277
+/// use nitori_driver::clock::NoClock;
+/// use nitori_driver_timer::TimerTable;
+/// fn table(_: &TimerTable<NoClock, u8>) {}
+/// ```
+///
+/// ```compile_fail,E0277
+/// use nitori_driver::{call::Composition, clock::NoClock, component::Part};
+/// use nitori_driver_timer::TimerCallPriority;
+/// fn require<L, T: Part<L>>() {}
+/// fn clockless<Q: Composition<Clock = NoClock, Priority: TimerCallPriority>>() {
+///     require::<Q::Parts, nitori_driver_timer::Part<Q>>();
+/// }
+/// ```
 pub struct Part<Q>(PhantomData<fn() -> Q>);
 
 mod number {
@@ -36,6 +53,7 @@ part! {
     pub impl<L, Q> nitori_driver::component::Part<L> for Part<Q>
     where
         Q: nitori_driver::call::Composition,
+        nitori_driver::call::ClockOf<Q>: nitori_clock::MonotonicClock,
         nitori_driver::call::PriorityOf<Q>: TimerCallPriority,
     {
         type Args = ();

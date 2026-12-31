@@ -235,8 +235,7 @@ part! {
 
 pub mod victim {
     use nitori_driver::{
-        __private::calls::StillClock, composition, id::Numbered, nitori_hetero::List,
-        structure::NodeKind,
+        clock::NoClock, composition, id::Numbered, nitori_hetero::List, structure::NodeKind,
     };
 
     #[derive(Numbered)]
@@ -249,7 +248,7 @@ pub mod victim {
     pub struct VictimQ;
 
     composition! {
-        impl for VictimQ: VictimRoot, StillClock, ();
+        impl for VictimQ: VictimRoot, NoClock, ();
         parts [];
         views { pub VictimRootView for VictimRoot; }
     }

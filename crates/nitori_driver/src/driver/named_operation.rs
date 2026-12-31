@@ -9,8 +9,7 @@ use crate::{
     structure::{KeyAddress, NodeKind},
 };
 
-/// The external operations generated for a composition.
-#[doc(hidden)]
+/// The external operations generated for a composition by [`composition!`](crate::composition).
 pub trait OperationSet: Composition {
     /// The operations available on this driver.
     type Operations<'a>;
@@ -100,9 +99,18 @@ impl<Q: Composition + OperationSet> Driver<Q> {
     /// Run a callback with the named operations. A panic that crosses the
     /// callback stops the driver even outside an individual operation. The
     /// callback is one entry for [`take_ended`](Driver::take_ended).
-    #[doc(hidden)]
-    pub fn with_named_operations<R>(&mut self, f: impl FnOnce(Q::Operations<'_>) -> R) -> R {
+    /// Returns [`OperateError::Ended`] or [`OperateError::Panicked`]
+    /// without invoking the callback if the driver has stopped. Individual
+    /// operations still check for termination during the batch.
+    pub fn with_named_operations<R>(
+        &mut self,
+        f: impl FnOnce(Q::Operations<'_>) -> R,
+    ) -> Result<R, OperateError> {
         self.drop_panicked();
+        if let Err(error) = self.entry_status() {
+            self.drop_untaken();
+            return Err(error);
+        }
         let mut entry = NamedEntry {
             driver: self,
             armed: true,
@@ -111,7 +119,7 @@ impl<Q: Composition + OperationSet> Driver<Q> {
         entry.driver.in_named_entry = true;
         let result = f(entry.driver.operate_named());
         entry.armed = false;
-        result
+        Ok(result)
     }
 }
 

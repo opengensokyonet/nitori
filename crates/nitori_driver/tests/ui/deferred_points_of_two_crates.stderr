@@ -2,7 +2,7 @@ error[E0308]: mismatched types
   --> tests/ui/deferred_points_of_two_crates.rs:41:9
    |
 41 | /         composition! {
-42 | |             impl for Q: Root, StillClock, ();
+42 | |             impl for Q: Root, NoClock, ();
 43 | |             parts [Observers];
 44 | |             views { RootView for Root; }
 ...  |

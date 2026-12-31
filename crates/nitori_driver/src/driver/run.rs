@@ -6,7 +6,7 @@ use core::{
     task::{Context, Poll, Waker},
 };
 
-use nitori_clock::MonotonicClock;
+use crate::clock::ClockSlot;
 
 use super::{
     Core, PollBudget, PollWork,
@@ -39,7 +39,7 @@ impl<Q: Composition> Core<Q> {
             let Some(priority) = self.ready.next_priority() else {
                 return Poll::Pending;
             };
-            let now = self.clock.now();
+            let now = self.clock.read();
             if self.poll_work.items == 0 {
                 self.budget.begin(now);
             } else if !self.budget.go_on(priority, now, &self.poll_work) {
@@ -73,7 +73,7 @@ impl<Q: Composition> Core<Q> {
 
     /// Read the clock for the lendings that follow.
     pub(super) fn read_clock(&mut self) {
-        let now = self.clock.now();
+        let now = self.clock.read();
         set_now::<Q>(&mut self.cx, now);
     }
 

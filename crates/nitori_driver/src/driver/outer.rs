@@ -13,6 +13,7 @@ use core::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     task::{Poll, Waker},
 };
+use nitori_sync::unwinding::Steps;
 
 /// Holds notifications and replaced wakers until the enclosing borrow ends.
 ///
@@ -23,26 +24,41 @@ use core::{
 /// registration coalesce. A replacement keeps any earlier notification.
 ///
 /// On unwind, the driver records the wake and the slot dispatches on drop.
-/// To avoid running a potentially panicking waker during unwind, keep the
-/// slot outside the panic catcher and dispatch after catching. A second
-/// panic during unwind aborts. This mechanism does not recover poisoned
-/// locks or make a panicked driver usable again.
+/// With `std` and unwinding enabled, each action is isolated. The first
+/// panic is resumed after dispatch unless already unwinding. Without
+/// `std` a panic can interrupt cleanup.
 #[derive(Default)]
+#[must_use = "release the slot only after leaving all enclosing borrows"]
 pub struct OuterWake {
-    branches: Vec<BranchWake>,
+    branches: Vec<Waker>,
     resumes: Vec<Resume>,
     held: Vec<Hold>,
     retired: Vec<Waker>,
 }
 
-// Vec drops the remaining entries even if one wake unwinds. Dispatch
-// branches first so forwarded call wakes still coalesce on the holds.
-struct BranchWake(Option<Waker>);
-impl Drop for BranchWake {
+impl Drop for OuterWake {
     fn drop(&mut self) {
-        if let Some(waker) = self.0.take() {
-            waker.wake();
+        // Forwarded branch wakes coalesce while the registrations are held.
+        let mut steps = Steps::new();
+        for branch in self.branches.drain(..) {
+            steps.run(|| branch.wake());
         }
+        for resume in self.resumes.drain(..) {
+            steps.run(|| {
+                resume.delivered.store(true, SeqCst);
+                resume.call.wake_by_ref();
+            });
+            steps.run(|| drop(resume));
+        }
+        for hold in self.held.drain(..) {
+            steps.run(|| hold.release());
+            // The final registration can itself own a panicking destructor.
+            steps.run(|| drop(hold));
+        }
+        for old in self.retired.drain(..) {
+            steps.run(|| drop(old));
+        }
+        steps.finish();
     }
 }
 
@@ -52,13 +68,6 @@ struct Resume {
     call: Arc<super::CallWaker>,
     delivered: Arc<AtomicBool>,
 }
-impl Drop for Resume {
-    fn drop(&mut self) {
-        self.delivered.store(true, SeqCst);
-        self.call.wake_by_ref();
-    }
-}
-
 impl OuterWake {
     pub(crate) fn resume_after_branches(&mut self, call: Arc<super::CallWaker>) -> Arc<AtomicBool> {
         let delivered = Arc::new(AtomicBool::new(false));
@@ -74,7 +83,7 @@ impl OuterWake {
     }
 
     pub(crate) fn branch(&mut self, waker: Waker) {
-        self.branches.push(BranchWake(Some(waker)));
+        self.branches.push(waker);
     }
 
     /// Create an empty slot outside the shared borrow.
@@ -163,8 +172,8 @@ impl Wake for Registration {
 }
 
 struct Hold(Arc<Registration>);
-impl Drop for Hold {
-    fn drop(&mut self) {
+impl Hold {
+    fn release(&self) {
         let old = self.0.state.update(SeqCst, SeqCst, |state| {
             if state < 2 * HOLD { 0 } else { state - HOLD }
         });
@@ -192,7 +201,10 @@ impl Outer {
     // only transfers the obligation to wake, without cloning or dispatching.
     pub(super) fn on_unwind(&self) {
         match self {
-            Self::Direct(waker) => waker.wake_by_ref(),
+            Self::Direct(waker) => {
+                let mut steps = Steps::new();
+                steps.run(|| waker.wake_by_ref());
+            }
             Self::Shared(registration) => registration.request(),
         }
     }
@@ -213,6 +225,7 @@ pub(super) enum PollOuter<'a> {
 
 /// An entry to a driver whose outer notifications belong to an [`OuterWake`].
 /// The operations have the same results and panic boundaries as on [`Driver`].
+#[must_use = "use this entry to defer notifications until the outer borrow ends"]
 pub struct DeferredDriver<'a, Q: Composition> {
     driver: &'a mut Driver<Q>,
     slot: &'a mut OuterWake,
@@ -324,9 +337,11 @@ impl<Q: Composition> DeferredDriver<'_, Q> {
         self.driver.operate_named()
     }
 
-    /// Run one batch of named operations with deferred notification.
-    #[doc(hidden)]
-    pub fn with_named_operations<R>(&mut self, f: impl FnOnce(Q::Operations<'_>) -> R) -> R
+    /// [`Driver::with_named_operations`] with deferred notification.
+    pub fn with_named_operations<R>(
+        &mut self,
+        f: impl FnOnce(Q::Operations<'_>) -> R,
+    ) -> Result<R, OperateError>
     where
         Q: OperationSet,
     {

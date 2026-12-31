@@ -9,7 +9,7 @@ use core::{
 };
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::Driver,
@@ -74,7 +74,7 @@ impl<O: Part<L> + 'static, L: PartList<L>> Component<O, L, Root> for Meter {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [Left, Right];
     views { RootView for Root; }
     scoped {
@@ -89,7 +89,7 @@ composition! {
 
 #[test]
 fn part_qualified_loans_and_wakers_select_separate_fields() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![7, 11], ());
+    let mut driver = Driver::<Q>::new(NoClock, (), list![7, 11], ());
     let at = KeyAddress::here();
     assert_eq!(
         driver

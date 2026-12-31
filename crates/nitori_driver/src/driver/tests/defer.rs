@@ -18,6 +18,7 @@ use nitori_hetero::{List, list, list_pat};
 use super::{fixture::*, outer, poll};
 use crate::{
     call::{CallFamily, CallKind, Composition, Declared, LoanNeeds},
+    clock::NoClock,
     component::Part,
     composition,
     driver::{Driver, ViewField},
@@ -28,7 +29,6 @@ use crate::{
     react::{Deferred, NodeEnding, NodeStarted, Reaction, ReactionPoint},
     request::NodeRequest,
     structure::KeyAddress,
-    test_fixtures::fixtures::TestClock,
 };
 
 /// The leaf's count is to be recomputed: the reactions add one to it.
@@ -193,7 +193,7 @@ mod defer_driver {
     pub(super) struct QD;
 
     composition! {
-        impl for QD: Top, TestClock, Level;
+        impl for QD: Top, NoClock, Level;
         parts [Run, Recompute];
         views {
             pub(super) DeferRootView for Top;
@@ -224,7 +224,7 @@ use defer_driver::{DeferRootView, QD};
 
 /// A driver with the leaves `keys`, the notes dropped.
 fn with_leaves(keys: &[u32]) -> Driver<QD> {
-    let mut d = Driver::<QD>::new(clock(), (), list![(), ()], Level::Low);
+    let mut d = Driver::<QD>::new(NoClock, (), list![(), ()], Level::Low);
     let out = d.operate(&KeyAddress::here(), |DeferRootView { requests, .. }| {
         for &k in keys {
             requests.push(NodeRequest::new(

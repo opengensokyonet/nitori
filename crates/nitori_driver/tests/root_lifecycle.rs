@@ -6,8 +6,8 @@ use core::marker::PhantomData;
 use std::cell::RefCell;
 
 use nitori_driver::{
-    __private::calls::StillClock,
     call::{Composition, RootOf},
+    clock::NoClock,
     component::Part,
     composition,
     driver::Driver,
@@ -70,14 +70,14 @@ part! {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [WatchRoot<Q>];
     views { RootView for Root; }
 }
 
 #[test]
 fn the_reactions_run_once_as_the_root_starts_and_ends() {
-    let driver = Driver::<Q>::new(StillClock, (), list![()], ());
+    let driver = Driver::<Q>::new(NoClock, (), list![()], ());
     assert_eq!(logged(), ["started"]);
     drop(driver);
     assert_eq!(logged(), ["ending"]);

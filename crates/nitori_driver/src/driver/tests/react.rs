@@ -19,6 +19,7 @@ use nitori_hetero::{List, list, list_pat};
 
 use super::{core, fixture::*, outer, poll};
 use crate::{
+    clock::NoClock,
     component::Part,
     composition,
     driver::{Driver, OperateError, ViewField},
@@ -32,7 +33,6 @@ use crate::{
     react::{NodeEnding, NodeStarted, Reaction, ReactionPoint},
     request::NodeRequest,
     structure::KeyAddress,
-    test_fixtures::fixtures::TestClock,
 };
 
 /// Notes the nodes added and ending, below the top.
@@ -142,7 +142,7 @@ mod quit_driver {
     pub(super) struct QE;
 
     composition! {
-        impl for QE: Top, TestClock, Level;
+        impl for QE: Top, NoClock, Level;
         parts [Run, Quit];
         views {
             pub(super) QuitRootView for Top;
@@ -267,7 +267,7 @@ mod watch_driver {
     pub(super) struct QW;
 
     composition! {
-        impl for QW: Top, TestClock, Level;
+        impl for QW: Top, NoClock, Level;
         parts [Run, Watch, Audit];
         views {
             pub(super) WatchRootView for Top;
@@ -297,7 +297,7 @@ use watch_driver::{QW, WatchRootView};
 
 /// A driver with nothing but the top, the notes dropped.
 fn watched() -> Driver<QW> {
-    let d = Driver::<QW>::new(clock(), (), list![(), (), ()], Level::Low);
+    let d = Driver::<QW>::new(NoClock, (), list![(), (), ()], Level::Low);
     notes();
     d
 }
@@ -597,7 +597,7 @@ fn an_ending_loan_gives_each_reaction_an_owned_clone_of_the_key() {
     }
     struct CloneKeys;
     composition! {
-        impl for CloneKeys: Parent, TestClock, u8;
+        impl for CloneKeys: Parent, NoClock, u8;
         parts [Empty];
         views {
             ParentView for Parent;
@@ -610,7 +610,7 @@ fn an_ending_loan_gives_each_reaction_an_owned_clone_of_the_key() {
     }
 
     let id = Rc::new(7);
-    let mut driver = Driver::<CloneKeys>::new(clock(), (), list![()], 0);
+    let mut driver = Driver::<CloneKeys>::new(NoClock, (), list![()], 0);
     driver
         .operate(&KeyAddress::here(), |view| {
             view.requests
@@ -694,7 +694,7 @@ fn a_move_fires_neither() {
 #[test]
 fn a_root_ended_in_new_is_done_at_once() {
     notes();
-    let mut d = Driver::<QE>::new(clock(), (), list![(), ()], Level::Low);
+    let mut d = Driver::<QE>::new(NoClock, (), list![(), ()], Level::Low);
     assert_eq!(
         notes(),
         ["started top", "top EndSelf", "end top Reason(())"]
@@ -855,7 +855,7 @@ pub(super) mod dropped_requests {
 
     struct Q;
     composition! {
-        impl for Q: Top, TestClock, Level;
+        impl for Q: Top, NoClock, Level;
         parts [Run, QueueOnDrop];
         views {
             RootView for Top;
@@ -868,7 +868,7 @@ pub(super) mod dropped_requests {
     /// Runs `end` on a driver with a leaf, and checks that the requests the
     /// ending actions queue come back undelivered, each once.
     fn check_requests_from_ending_actions(end: impl FnOnce(Driver<Q>)) {
-        let mut driver = Driver::<Q>::new(clock(), (), list![(), ()], Level::Low);
+        let mut driver = Driver::<Q>::new(NoClock, (), list![(), ()], Level::Low);
         core(&mut driver)
             .add::<Leaf, _>(list![42], vec![], Level::Low)
             .unwrap();

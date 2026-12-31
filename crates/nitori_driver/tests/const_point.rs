@@ -4,7 +4,7 @@
 use std::cell::Cell;
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::Part,
     composition,
     driver::Driver,
@@ -57,7 +57,7 @@ part! {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [Counts];
     views { RootView for Root; }
     scoped { reach [Reach] on [Root] needs [Fire<Level<3>>]; }
@@ -65,7 +65,7 @@ composition! {
 
 #[test]
 fn a_point_with_a_constant_argument_is_fired_in_the_tree_and_by_a_loan() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
+    let mut driver = Driver::<Q>::new(NoClock, (), list![()], ());
     let root = KeyAddress::<Root, Root>::here();
     driver
         .operate_named()

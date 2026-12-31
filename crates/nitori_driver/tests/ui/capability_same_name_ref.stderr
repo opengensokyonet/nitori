@@ -5,7 +5,7 @@ error[E0308]: mismatched types
    |               ^^^^^^^^^^^^^ expected `Second`, found `First`
 ...
 22 | / composition! {
-23 | |     impl for Q: Root, StillClock, ();
+23 | |     impl for Q: Root, NoClock, ();
 24 | |     parts [Fields];
 25 | |     views { RootView for Root; }
 ...  |

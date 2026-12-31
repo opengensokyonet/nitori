@@ -2,7 +2,7 @@ error[E0271]: type mismatch resolving `<List3<ReactsTo<Changed, Any>, ReactsTo<C
   --> tests/ui/reaction_point_masked_by_later_crate.rs:43:1
    |
 43 | / composition! {
-44 | |     impl for Q: Root, StillClock, ();
+44 | |     impl for Q: Root, NoClock, ();
 45 | |     parts [Lend, Twin, ByPath];
 46 | |     views { RootView for Root; }
 47 | |     scoped { [Announce] on [Root] needs [Fire<nitori_driver_lend_fixture::Changed>]; }

@@ -2,7 +2,7 @@
 #![allow(unused_imports, reason = "the diagnostic stops expansion before the needs are used")]
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     capability::Capability,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition, export_needs,
@@ -71,7 +71,7 @@ part! {
 
 struct Top;
 composition! {
-    impl for Top: Root, StillClock, ();
+    impl for Top: Root, NoClock, ();
     parts [Fields];
     views { RootView for Root; }
     scoped {
@@ -84,7 +84,7 @@ composition! {
 
 struct Located;
 composition! {
-    impl for Located: Root, StillClock, ();
+    impl for Located: Root, NoClock, ();
     parts [Fields];
     views { LocatedView for Root; }
     locators { [State] on [Root] => |_, _| KeyAddress::here(); }
@@ -98,7 +98,7 @@ composition! {
 
 struct Internal;
 composition! {
-    impl for Internal: Root, StillClock, ();
+    impl for Internal: Root, NoClock, ();
     parts [Fields];
     views { InternalView for Root; }
     scoped {

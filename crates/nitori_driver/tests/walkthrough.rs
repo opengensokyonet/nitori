@@ -13,12 +13,12 @@ use std::{
     future::{Future, poll_fn},
     pin::Pin,
     task::{Context, Poll, Waker},
-    time::Duration,
 };
 
 use nitori_call::{LentAccess, call};
 use nitori_driver::{
     call::{BindLoan, CallFamily, CallKind, Composition, LoanHost, LoanNeeds},
+    clock::NoClock,
     component::{ArgsOf, Build, Component, EndCause, FindArgs, Part, PartList, part_args},
     composition,
     driver::{Driver, Edit, HandlerFor, OperateError, ViewField},
@@ -45,27 +45,7 @@ fn notes() -> Vec<String> {
     LOG.with(|l| std::mem::take(&mut *l.borrow_mut()))
 }
 
-// ------------------------------------------------------------------ clock and priority
-
-/// A clock that stands still.
-#[derive(Clone)]
-struct Still;
-impl nitori_clock::MonotonicClock for Still {
-    type Instant = Duration;
-    type Sleep = std::future::Pending<()>;
-    fn now(&self) -> Duration {
-        Duration::ZERO
-    }
-    fn checked_add(&self, at: Duration, by: Duration) -> Option<Duration> {
-        at.checked_add(by)
-    }
-    fn sleep_until(&self, _: Duration) -> Self::Sleep {
-        std::future::pending()
-    }
-    fn timer_granularity(&self) -> Duration {
-        Duration::ZERO
-    }
-}
+// ------------------------------------------------------------------ priority
 
 /// The priorities, the highest handled first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -353,7 +333,7 @@ const value: () = ();
 /// The composition.
 struct Walk;
 composition! {
-    impl for Walk: Conn, Still, Level;
+    impl for Walk: Conn, NoClock, Level;
     parts [Core, Audit];
     views {
         ConnView for Conn;
@@ -391,7 +371,7 @@ fn poll(driver: &mut Driver<Walk>) -> Poll<()> {
 
 fn new_driver() -> Driver<Walk> {
     Driver::<Walk>::new(
-        Still,
+        NoClock,
         (),
         list![CoreArgs, AuditArgs { limit: 25 }],
         Level::Low,

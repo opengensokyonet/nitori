@@ -20,7 +20,7 @@ impl Capability for ReadMeter {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [Fields];
     views { RootView for Root; }
     scoped {

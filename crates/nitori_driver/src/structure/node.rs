@@ -5,7 +5,6 @@ use core::{
 };
 
 use super::{ChildIndex, ChildList, NodeKind, StoreOf, share::Shares};
-use crate::driver::SerialsExhaustedError;
 
 static SERIALS: AtomicU64 = AtomicU64::new(0);
 
@@ -87,22 +86,24 @@ impl NodeIdent {
     /// The number of a node no driver keeps.
     pub(crate) const NO_NUMBER: u32 = u32::MAX;
     /// Reserve a process-wide serial, with no driver number yet.
-    pub(crate) fn fresh() -> Result<Self, SerialsExhaustedError> {
+    pub(crate) fn fresh() -> Self {
         // Serials are only told apart. A relaxed update is enough to assign
         // each value once, and the counter stops at MAX.
-        let reserve =
-            |counter: &AtomicU64| counter.try_update(Relaxed, Relaxed, |next| next.checked_add(1));
+        let reserve = |counter: &AtomicU64| {
+            counter.update(Relaxed, Relaxed, |next| {
+                next.checked_add(1).expect("node serials exhausted")
+            })
+        };
         #[cfg(test)]
-        let reserved =
+        let serial =
             TEST_SERIALS.with_borrow(|counter| reserve(counter.as_ref().unwrap_or(&SERIALS)));
         #[cfg(not(test))]
-        let reserved = reserve(&SERIALS);
+        let serial = reserve(&SERIALS);
 
-        let serial = reserved.map_err(|_| SerialsExhaustedError)?;
-        Ok(Self {
+        Self {
             number: Self::NO_NUMBER,
             serial,
-        })
+        }
     }
 }
 
@@ -120,7 +121,7 @@ pub struct Node<K: KindFor<P>, P> {
 impl<K: KindFor<P>, P> Node<K, P> {
     /// A node with the shares `data` and no children.
     pub(crate) fn new(data: K::Data) -> Self {
-        let ident = NodeIdent::fresh().unwrap_or_else(|source| panic!("{source}"));
+        let ident = NodeIdent::fresh();
         Self::with_ident(data, ident)
     }
 

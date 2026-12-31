@@ -38,7 +38,7 @@ error[E0277]: the trait bound `List1<&Meter<First>>: nitori_driver::need::LoanVa
    --> tests/ui/projected_component_mismatch.rs:114:1
     |
 114 | / composition! {
-115 | |     impl for Q: Root, StillClock, ();
+115 | |     impl for Q: Root, NoClock, ();
 116 | |     parts [Fields];
 117 | |     views {
 ...   |
@@ -61,7 +61,7 @@ error[E0277]: the trait bound `List1<&Meter<First>>: nitori_driver::need::LoanVa
    --> tests/ui/projected_component_mismatch.rs:114:1
     |
 114 | / composition! {
-115 | |     impl for Q: Root, StillClock, ();
+115 | |     impl for Q: Root, NoClock, ();
 116 | |     parts [Fields];
 117 | |     views {
 ...   |
@@ -83,7 +83,7 @@ error[E0308]: mismatched types
     |                             ^^^^^^^^^^^^^^^^^^^^^ expected `Wrong`, found `First`
 ...
 114 | / composition! {
-115 | |     impl for Q: Root, StillClock, ();
+115 | |     impl for Q: Root, NoClock, ();
 116 | |     parts [Fields];
 117 | |     views {
 ...   |
@@ -98,7 +98,7 @@ error[E0277]: the trait bound `List1<&Meter<First>>: nitori_driver::need::LoanVa
    --> tests/ui/projected_component_mismatch.rs:114:1
     |
 114 | / composition! {
-115 | |     impl for Q: Root, StillClock, ();
+115 | |     impl for Q: Root, NoClock, ();
 116 | |     parts [Fields];
 117 | |     views {
 ...   |
@@ -120,7 +120,7 @@ error[E0308]: mismatched types
     |                        ^^^^^^^^^^^^ expected `Wrong`, found `First`
 ...
 114 | / composition! {
-115 | |     impl for Q: Root, StillClock, ();
+115 | |     impl for Q: Root, NoClock, ();
 116 | |     parts [Fields];
 117 | |     views {
 ...   |

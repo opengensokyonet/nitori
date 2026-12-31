@@ -103,7 +103,7 @@ mod tests {
     use nitori_hetero::{list, list::List0};
 
     use crate::{
-        __private::calls::StillClock,
+        clock::NoClock,
         component::{ArgsOf, Build, Component, Part, PartList},
         composition,
         driver::Driver,
@@ -169,7 +169,7 @@ mod tests {
 
     struct Q;
     composition! {
-        impl for Q: Root, StillClock, u8;
+        impl for Q: Root, NoClock, u8;
         parts [
             Empty<A>, Empty<B>, Empty<C>, Empty<D>, Empty<E>, Empty<F>, Empty<G>, CounterPart
         ];
@@ -181,7 +181,7 @@ mod tests {
 
     #[test]
     fn arguments_and_owned_fields_keep_the_part_order_across_a_segment() {
-        let mut driver = Driver::<Q>::new(StillClock, (), list![(), (), (), (), (), (), (), 23], 0);
+        let mut driver = Driver::<Q>::new(NoClock, (), list![(), (), (), (), (), (), (), 23], 0);
         assert_eq!(
             driver
                 .operate_named()

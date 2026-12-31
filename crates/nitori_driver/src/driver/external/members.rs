@@ -6,7 +6,7 @@ use crate::{
     call::{Composition, PartsOf},
     driver::{operation_context, route_walk::RouteWalk},
     id::And,
-    need::{MemberNeed, MemberRoute, Mut, Ref, Shape, TreePosition, Under, View},
+    need::{MemberNeed, MemberRoute, Mut, Ref, Shape, TreePosition, Under, View, WakerOf},
     structure::{KindFor, NodeKind},
 };
 
@@ -50,6 +50,10 @@ impl<Q: MemberCandidates<Fact<(A, T)>>, A, T> Candidates<Q, A> for Mut<T> {
 }
 
 impl<Q: MemberCandidates<Fact<(A, T)>>, A, T> Candidates<Q, A> for Ref<T> {
+    type Mask = Q::Mask;
+}
+
+impl<Q: MemberCandidates<Fact<(A, T)>>, A, T> Candidates<Q, A> for WakerOf<T> {
     type Mask = Q::Mask;
 }
 
@@ -116,7 +120,9 @@ where
         let node = Q::node_at(loan.root, loan.address);
         let own = BranchMatch::Below(Q::route_at(&loan.route));
         let context = operation_context::<Q>(loan.context);
-        Q::members(node, own, |data| N::borrow(&mut Q::split(data), &context))
+        Q::members(node, own, |source, data| {
+            N::borrow(&mut Q::split(source, data), &context)
+        })
     }
 }
 
@@ -155,5 +161,7 @@ where
     V: 'a,
 {
     let (anchor, own) = <Q as NodeAt<Fact<A>>>::Route::descend_mut(root.into_parts(), route)?;
-    Some(Q::members(anchor, BranchMatch::Below(own), project))
+    Some(Q::members(anchor, BranchMatch::Below(own), |_, data| {
+        project(data)
+    }))
 }

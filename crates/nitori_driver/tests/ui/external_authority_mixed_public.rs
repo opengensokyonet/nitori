@@ -1,7 +1,7 @@
 #![feature(impl_trait_in_assoc_type)]
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::{Driver, ExternalAuthority},
@@ -61,13 +61,13 @@ part! {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [TestPart];
     views { RootView for Root; }
 }
 
 fn main() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
+    let mut driver = Driver::<Q>::new(NoClock, (), list![()], ());
     let _ = driver.lend_public::<Root, List![Ref<Unowned>, Mut<Owned>], _>(
         &KeyAddress::here(),
         |_| (),

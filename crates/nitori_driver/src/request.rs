@@ -81,7 +81,7 @@ impl<R: NodeKind, K: NodeKind<Request: fmt::Debug>> fmt::Debug for NodeRequest<R
 /// ```
 /// #![feature(impl_trait_in_assoc_type)]
 /// use nitori_driver::{
-///     __private::calls::StillClock,
+///     clock::NoClock,
 ///     composition, export_needs,
 ///     driver::{Driver, Edit, HandlerFor, OperateError},
 ///     id::Numbered,
@@ -109,14 +109,14 @@ impl<R: NodeKind, K: NodeKind<Request: fmt::Debug>> fmt::Debug for NodeRequest<R
 ///
 /// struct Q;
 /// composition! {
-///     impl for Q: Top, StillClock, u8;
+///     impl for Q: Top, NoClock, u8;
 ///     parts [];
 ///     views { TopView for Top; }
 ///     handlers [Top: Closing];
 /// }
 ///
 /// let at = KeyAddress::here();
-/// let mut driver = Driver::<Q>::new(StillClock, (), List0, 0);
+/// let mut driver = Driver::<Q>::new(NoClock, (), List0, 0);
 /// assert_eq!(driver.operate(&at, |TopView { requests, .. }| {
 ///     requests.push(NodeRequest::new(KeyAddress::here(), 1));
 /// }), Ok(Some(())));

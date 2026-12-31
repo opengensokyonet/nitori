@@ -303,11 +303,12 @@ impl<V> Members<V> for Option<V> {
 /// copyable value, such as a component waker, copy the value out during
 /// the loan.
 ///
-/// ```compile_fail
+/// ```compile_fail,E0521
 /// use nitori_driver::need::{ComponentWaker, KeyedView};
 ///
-/// fn escape(view: KeyedView<'_, u32, ComponentWaker>) -> KeyedView<'static, u32, ComponentWaker> {
-///     view
+/// fn keep(_: KeyedView<'static, u32, ComponentWaker>) {}
+/// fn escape(view: KeyedView<'_, u32, ComponentWaker>) {
+///     keep(view);
 /// }
 /// ```
 pub struct KeyedView<'t, K, V> {

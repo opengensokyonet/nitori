@@ -6,7 +6,7 @@ use crate::{
         __pack::{RequestAt, RequestStorage},
         ClockOf, Composition, ContextOf, PriorityOf, RootOf,
     },
-    need::{DeferredPoint, Deferring, LentClock, WakeBox},
+    need::{DeferredPoint, Deferring, WakeBox},
     request::NodeRequest,
     structure::{
         Address, ChildAt, ChildIndex, ChildOfKind, ChildRef, ChildStores, HandleAt, KeyAddress,
@@ -19,7 +19,7 @@ type RequestLoans<'a, Q> =
 
 /// The operation context, borrowed once for all the views on a path.
 pub struct OperationContext<'a, Q: Composition> {
-    pub(super) clock: &'a LentClock<ClockOf<Q>>,
+    pub(super) clock: &'a <ClockOf<Q> as crate::clock::ClockSlot>::Loan,
     pub(super) wakes: WakeBox<'a, PriorityOf<Q>>,
     requests: RequestLoans<'a, Q>,
     deferred: &'a core::cell::Cell<super::context::DeferredList>,
@@ -209,8 +209,8 @@ macro_rules! __compose_child_view {
             pub key: $key,)?
             /// The view of this node's parent.
             pub parent: $crate::__compose_child_view!(@parent 'a [$($g_args_lead)*]; $($ancestor),+),
-            /// The time read for this operation.
-            pub clock: &'a $crate::need::LentClock<$crate::call::ClockOf<$q>>,
+            /// The current clock loan or the empty clock slot.
+            pub clock: &'a <$crate::call::ClockOf<$q> as $crate::clock::ClockSlot>::Loan,
             /// Wakes to deliver after this operation.
             pub wakes: $crate::need::WakeBox<'a, $crate::call::PriorityOf<$q>>,
             /// Requests addressed to nodes of this kind.

@@ -1,6 +1,6 @@
 //! The root's independently borrowed components and wakers.
 
-use nitori_clock::MonotonicClock;
+use crate::clock::ClockSlot;
 use nitori_hetero::list::{FullList, List, List0, NonEmpty, for_list_shapes};
 
 use crate::{
@@ -9,15 +9,15 @@ use crate::{
         ClockOf, Composition, ContextOf, PriorityOf, RootOf,
     },
     id::{False, Numbered},
-    need::{ComponentWaker, LentClock, RequestBox, WakeBox},
+    need::{ComponentWaker, RequestBox, WakeBox},
     request::NodeRequest,
     structure::{KindFor, NodeIdent, NodeRead},
 };
 
 /// Context fields of an external operation at the root.
-pub struct RootContext<'a, C: MonotonicClock, P, R> {
-    /// The time read for this operation.
-    pub clock: &'a LentClock<C>,
+pub struct RootContext<'a, C: ClockSlot, P, R> {
+    /// The current clock loan or the empty clock slot.
+    pub clock: &'a C::Loan,
     /// Wakes to deliver after this operation.
     pub wakes: WakeBox<'a, P>,
     /// Requests addressed to nodes of this kind.
@@ -105,8 +105,8 @@ macro_rules! __compose_root_view {
             $(__nitori_scope: ::core::marker::PhantomData<fn() -> $scope>,)?
             $($(#[doc = concat!("Borrows the `", stringify!($name), "` component.")]
                 $name: &'a mut $ty,)*)*
-            /// The time read for this operation.
-            pub clock: &'a $crate::need::LentClock<$crate::call::ClockOf<$q>>,
+            /// The current clock loan or the empty clock slot.
+            pub clock: &'a <$crate::call::ClockOf<$q> as $crate::clock::ClockSlot>::Loan,
             /// Wakes to deliver after this operation.
             pub wakes: $crate::need::WakeBox<'a, $crate::call::PriorityOf<$q>>,
             /// Requests addressed to nodes of this kind.

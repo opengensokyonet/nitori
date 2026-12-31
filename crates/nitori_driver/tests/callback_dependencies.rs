@@ -2,8 +2,8 @@
 #![feature(impl_trait_in_assoc_type)]
 
 use nitori_driver::{
-    __private::calls::StillClock,
     capability::Capability,
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::{Driver, ViewField},
@@ -114,7 +114,7 @@ part! {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [Owner];
     views { RootView for Root; }
     scoped {
@@ -127,7 +127,7 @@ composition! {
 
 #[test]
 fn lends_independent_needs_in_branch_and_reaction_order() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
+    let mut driver = Driver::<Q>::new(NoClock, (), list![()], ());
     let root = KeyAddress::here();
 
     assert_eq!(

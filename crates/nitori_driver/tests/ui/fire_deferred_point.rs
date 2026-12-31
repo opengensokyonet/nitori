@@ -31,7 +31,7 @@ part! {
 
 struct Q;
 composition! {
-    impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+    impl for Q: Root, nitori_driver::clock::NoClock, ();
     parts [Fields];
     views { RootView for Root; }
     scoped {

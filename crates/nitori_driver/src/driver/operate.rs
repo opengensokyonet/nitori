@@ -84,8 +84,7 @@ impl<Q: Composition> Driver<Q> {
     /// the driver unable to run further operations. So does one in dropping
     /// what ended in the entry before and was not
     /// [taken](Driver::take_ended), which comes before the closure and also
-    /// when no node is at `at`. A second panic in dropping it aborts the
-    /// process.
+    /// when no node is at `at`. See [`super::EndedNodes`] for the cleanup policy.
     pub fn operate<K: NodeKind, O>(
         &mut self,
         at: &KeyAddress<RootOf<Q>, K>,

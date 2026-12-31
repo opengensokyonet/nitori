@@ -185,7 +185,7 @@ fn with_named_operations_panic_wakes_the_pending_outer_waker() {
     let before = count.0.load(Ordering::SeqCst);
 
     let unwound = catch_unwind(AssertUnwindSafe(|| {
-        d.with_named_operations(|_| panic!("named entry panic"));
+        let _ = d.with_named_operations(|_| panic!("named entry panic"));
     }));
     assert!(unwound.is_err());
     assert_eq!(count.0.load(Ordering::SeqCst), before + 1);

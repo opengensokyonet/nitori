@@ -11,7 +11,6 @@ use core::{
 
 use nitori_call::{LentAccess, call};
 use nitori_driver::{
-    __private::calls::StillClock,
     call::{CallFamily, CallKind, ClockOf, Composition, Declared, LoanNeeds, PriorityOf, RootOf},
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
@@ -174,7 +173,7 @@ impl LeafLoans for Q {
 }
 
 composition! {
-    impl for Q: Root, StillClock, u8;
+    impl for Q: Root, TestClock, u8;
     parts [Fields];
     views {
         RootView for Root;
@@ -216,7 +215,7 @@ fn wake_count(driver: &mut Driver<Q>) -> u32 {
 
 #[test]
 fn a_generic_call_lends_its_context_in_under_at_and_sequential_needs() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    let mut driver = Driver::<Q>::new(TestClock, (), list![()], 0);
     dispatch(&mut driver, Request::AddLeaf(17, 24));
     poll(&mut driver);
 
@@ -230,8 +229,10 @@ fn a_generic_call_lends_its_context_in_under_at_and_sequential_needs() {
 
 #[test]
 fn the_handler_lends_its_generic_priority_to_the_wake_box() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    let mut driver = Driver::<Q>::new(TestClock, (), list![()], 0);
     dispatch(&mut driver, Request::WakeRoot);
     poll(&mut driver);
     assert_eq!(wake_count(&mut driver), 1);
 }
+
+include!("support/clock.rs");

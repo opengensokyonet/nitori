@@ -28,7 +28,7 @@ part! {
 
 struct Q;
 composition! {
-    impl for Q: Conn, StillClock, ();
+    impl for Q: Conn, NoClock, ();
     parts [Fields, Owner];
     views {
         ConnView for Conn;

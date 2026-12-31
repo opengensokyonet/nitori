@@ -15,7 +15,7 @@ use core::{
 };
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::Driver,
@@ -95,7 +95,7 @@ where
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [Fields];
     views { RootView for Root; }
     scoped {
@@ -108,7 +108,7 @@ composition! {
 
 #[test]
 fn spelled_and_projected_needs_lend_the_same_fields() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
+    let mut driver = Driver::<Q>::new(NoClock, (), list![()], ());
     let at = KeyAddress::here();
     assert_eq!(
         driver

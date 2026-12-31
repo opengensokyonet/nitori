@@ -6,7 +6,7 @@
 use std::cell::Cell;
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::Part,
     composition,
     driver::Driver,
@@ -60,7 +60,7 @@ part! {
 
 struct InTree;
 composition! {
-    impl for InTree: Root, StillClock, ();
+    impl for InTree: Root, NoClock, ();
     parts [Named];
     views { InTreeRoot for Root; }
     scoped {
@@ -71,14 +71,14 @@ composition! {
 
 struct Lent;
 composition! {
-    impl for Lent: Root, StillClock, ();
+    impl for Lent: Root, NoClock, ();
     parts [Named];
     views { LentRoot for Root; }
 }
 
 #[test]
 fn points_named_as_the_driver_s_own_are_fired_in_the_tree() {
-    let mut driver = Driver::<InTree>::new(StillClock, (), list![()], ());
+    let mut driver = Driver::<InTree>::new(NoClock, (), list![()], ());
     assert_eq!(RUNS.get(), 0);
     let root = KeyAddress::<Root, Root>::here();
     let mut operations = driver.operate_named();
@@ -98,7 +98,7 @@ fn points_named_as_the_driver_s_own_are_fired_in_the_tree() {
 
 #[test]
 fn points_named_as_the_driver_s_own_are_fired_by_a_loan() {
-    let mut driver = Driver::<Lent>::new(StillClock, (), list![()], ());
+    let mut driver = Driver::<Lent>::new(NoClock, (), list![()], ());
     let root = KeyAddress::<Root, Root>::here();
     driver
         .lend::<_, Fire<NodeStarted>, _>(&root, |mut firing| firing.fire(()))

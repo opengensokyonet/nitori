@@ -1,13 +1,13 @@
 //! The budget that schedules a driver's work within one poll.
 
-use nitori_clock::MonotonicClock;
+use crate::clock::ClockSlot;
 
 use crate::call::{ClockOf, Composition, PriorityOf};
 
 /// When a driver poll gives way to the executor.
 pub trait PollBudget<Q: Composition>: Default {
-    /// A poll with work to do begins, at the instant read from the clock.
-    fn begin(&mut self, now: <ClockOf<Q> as MonotonicClock>::Instant);
+    /// A poll with work to do begins, with the current instant or `()` for a clockless driver.
+    fn begin(&mut self, now: <ClockOf<Q> as ClockSlot>::Reading);
 
     /// Whether to handle the next item, at priority `next` and time
     /// `now`, after the work completed in this poll.
@@ -17,7 +17,7 @@ pub trait PollBudget<Q: Composition>: Default {
     fn go_on(
         &mut self,
         next: PriorityOf<Q>,
-        now: <ClockOf<Q> as MonotonicClock>::Instant,
+        now: <ClockOf<Q> as ClockSlot>::Reading,
         spent: &PollWork,
     ) -> bool;
 }
@@ -42,12 +42,12 @@ pub struct PollWork {
 pub struct ItemLimit<const N: u32>;
 
 impl<Q: Composition, const N: u32> PollBudget<Q> for ItemLimit<N> {
-    fn begin(&mut self, _: <ClockOf<Q> as MonotonicClock>::Instant) {}
+    fn begin(&mut self, _: <ClockOf<Q> as ClockSlot>::Reading) {}
 
     fn go_on(
         &mut self,
         _: PriorityOf<Q>,
-        _: <ClockOf<Q> as MonotonicClock>::Instant,
+        _: <ClockOf<Q> as ClockSlot>::Reading,
         spent: &PollWork,
     ) -> bool {
         spent.items < u64::from(N)

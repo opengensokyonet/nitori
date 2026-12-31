@@ -2,7 +2,7 @@
 #![feature(impl_trait_in_assoc_type)]
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     composition,
     driver::Driver,
     id::Numbered,
@@ -92,7 +92,7 @@ use contributor::*;
 struct Q;
 
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [contributor::Fields];
     views { RootView for Root; }
     scoped {
@@ -102,7 +102,7 @@ composition! {
 
 #[test]
 fn capability_lends_a_contribution_with_a_private_family() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
+    let mut driver = Driver::<Q>::new(NoClock, (), list![()], ());
     let result = driver
         .operate_named()
         .increment(&KeyAddress::here(), |steps| {

@@ -3,7 +3,7 @@
 
 use core::marker::PhantomData;
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition, export_needs,
     id::Numbered,
@@ -67,7 +67,7 @@ mod under {
     use super::*;
     struct Q;
     composition! {
-        impl for Q: Root, StillClock, ();
+        impl for Q: Root, NoClock, ();
         parts [Fields];
         views {
             RootView for Root;
@@ -84,7 +84,7 @@ mod each_child {
 
     struct Q;
     composition! {
-        impl for Q: Root, StillClock, ();
+        impl for Q: Root, NoClock, ();
         parts [Fields];
         views {
             RootView for Root;
@@ -101,7 +101,7 @@ mod at {
 
     struct Q;
     composition! {
-        impl for Q: Root, StillClock, ();
+        impl for Q: Root, NoClock, ();
         parts [Fields];
         views {
             RootView for Root;

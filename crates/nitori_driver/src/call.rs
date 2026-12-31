@@ -36,7 +36,7 @@
 //! use core::{future::Future, pin::Pin, task::{Context, Waker}};
 //! use nitori_call::{LentAccess, call};
 //! use nitori_driver::{
-//!     __private::calls::StillClock,
+//!     clock::NoClock,
 //!     call::{CallFamily, CallKind, Composition, Declared, LoanNeeds},
 //!     component::{ArgsOf, Build, Component, Part, PartList},
 //!     composition, export_needs,
@@ -93,12 +93,12 @@
 //!
 //! struct Q;
 //! composition! {
-//!     impl for Q: Root, StillClock, u8;
+//!     impl for Q: Root, NoClock, u8;
 //!     parts [Counter];
 //!     views { RootView for Root; }
 //! }
 //!
-//! let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+//! let mut driver = Driver::<Q>::new(NoClock, (), list![()], 0);
 //! let _ = Pin::new(&mut driver).poll(&mut Context::from_waker(Waker::noop()));
 //! let total = driver.operate(&KeyAddress::here(), |view| ViewField::<Total>::field(&view).0);
 //! assert_eq!(total, Ok(Some(1)));

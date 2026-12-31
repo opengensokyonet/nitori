@@ -2,7 +2,7 @@ error[E0271]: type mismatch resolving `<List1<ReactsTo<Changed, Any>> as Filter<
   --> tests/ui/reaction_point_of_other_crate.rs:39:9
    |
 39 | /         composition! {
-40 | |             impl for $q: Root, StillClock, ();
+40 | |             impl for $q: Root, NoClock, ();
 41 | |             parts [$($part),+];
 42 | |             views { RootView for Root; }
 43 | |             scoped { [Announce] on [Root] needs [Fire<$crate::Changed>]; }

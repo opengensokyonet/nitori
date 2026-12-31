@@ -29,7 +29,7 @@ default = ["std"]
 # Call slots that are `Send`, so that a driver is `Send` when what it holds
 # is: its components, calls, requests and keys, its clock and the parts'
 # arguments.
-std = ["nitori_call/std"]
+std = ["nitori_call/std", "nitori_sync/std", "snafu/std"]
 
 [dependencies]
 futures-util.workspace = true
@@ -37,6 +37,7 @@ nitori_call.workspace = true
 nitori_clock.workspace = true
 nitori_driver_macros.workspace = true
 nitori_hetero.workspace = true
+nitori_sync.workspace = true
 snafu.workspace = true
 
 [dev-dependencies]

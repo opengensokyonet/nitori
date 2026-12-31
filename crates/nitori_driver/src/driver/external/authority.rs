@@ -15,7 +15,7 @@ use crate::{
     capability::Capability,
     need::{
         At, AtTarget, BranchList, Cap, Clock, EachChild, Fire, MemberNeed, Mut, Need, Ref,
-        Requests, SequentialNeeds, Under, Wakes,
+        Requests, SequentialNeeds, Under, WakerOf, Wakes,
     },
     react::{Immediate, ReactionPoint},
     request::NodeRequest,
@@ -58,7 +58,7 @@ mod sealed {
 /// ```compile_fail,E0277
 /// #![feature(impl_trait_in_assoc_type)]
 /// use nitori_driver::{
-///     __private::calls::StillClock,
+///     clock::NoClock,
 ///     component::{ArgsOf, Build, Component, Part, PartList},
 ///     composition,
 ///     driver::Driver,
@@ -101,12 +101,12 @@ mod sealed {
 ///
 /// struct Q;
 /// composition! {
-///     impl for Q: Root, StillClock, ();
+///     impl for Q: Root, NoClock, ();
 ///     parts [TestPart];
 ///     views { RootView for Root; }
 /// }
 ///
-/// let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
+/// let mut driver = Driver::<Q>::new(NoClock, (), list![()], ());
 /// let _ = driver.lend_authorized::<Root, Mut<Unowned>, _>(&KeyAddress::here(), (), |_| ());
 /// ```
 ///
@@ -116,7 +116,7 @@ mod sealed {
 /// ```compile_fail,E0603
 /// #![feature(impl_trait_in_assoc_type)]
 /// use nitori_driver::{
-///     __private::calls::StillClock,
+///     clock::NoClock,
 ///     composition,
 ///     driver::Driver,
 ///     id::Numbered,
@@ -182,13 +182,13 @@ mod sealed {
 ///
 /// struct Q;
 /// composition! {
-///     impl for Q: Root, StillClock, ();
+///     impl for Q: Root, NoClock, ();
 ///     parts [OwnedPart];
 ///     views { RootView for Root; }
 /// }
 ///
 /// fn main() {
-///     let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
+///     let mut driver = Driver::<Q>::new(NoClock, (), list![()], ());
 ///     let _ = driver.lend_authorized::<Root, Mut<Secret>, _>(
 ///         &KeyAddress::here(),
 ///         owned::Auth(()),
@@ -218,7 +218,7 @@ pub trait AuthorizedNeed: sealed::Sealed + Need {
 /// ```compile_fail,E0277
 /// #![feature(impl_trait_in_assoc_type)]
 /// use nitori_driver::{
-///     __private::calls::StillClock,
+///     clock::NoClock,
 ///     component::{ArgsOf, Build, Component, Part, PartList},
 ///     composition,
 ///     driver::{Driver, ExternalAuthority},
@@ -267,12 +267,12 @@ pub trait AuthorizedNeed: sealed::Sealed + Need {
 ///
 /// struct Q;
 /// composition! {
-///     impl for Q: Root, StillClock, ();
+///     impl for Q: Root, NoClock, ();
 ///     parts [TestPart];
 ///     views { RootView for Root; }
 /// }
 ///
-/// let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
+/// let mut driver = Driver::<Q>::new(NoClock, (), list![()], ());
 /// let _ = driver.lend_public::<Root, Mut<Owned>, _>(&KeyAddress::here(), |_| ());
 /// ```
 ///
@@ -282,7 +282,7 @@ pub trait AuthorizedNeed: sealed::Sealed + Need {
 /// ```compile_fail,E0277
 /// #![feature(impl_trait_in_assoc_type)]
 /// use nitori_driver::{
-///     __private::calls::StillClock,
+///     clock::NoClock,
 ///     composition, export_needs,
 ///     driver::{Driver, Edit, ExternalAuthority, HandlerFor},
 ///     id::Numbered,
@@ -316,13 +316,13 @@ pub trait AuthorizedNeed: sealed::Sealed + Need {
 ///
 /// struct Q;
 /// composition! {
-///     impl for Q: Root, StillClock, ();
+///     impl for Q: Root, NoClock, ();
 ///     parts [];
 ///     views { RootView for Root; }
 ///     handlers [Root: Handler];
 /// }
 ///
-/// let mut driver = Driver::<Q>::new(StillClock, (), List0, ());
+/// let mut driver = Driver::<Q>::new(NoClock, (), List0, ());
 /// let _ = driver.lend_public::<Root, Requests<NodeRequest<Root, Root>>, _>(&KeyAddress::here(), |_| ());
 /// ```
 ///
@@ -332,7 +332,7 @@ pub trait AuthorizedNeed: sealed::Sealed + Need {
 /// ```compile_fail,E0277
 /// #![feature(impl_trait_in_assoc_type)]
 /// use nitori_driver::{
-///     __private::calls::StillClock,
+///     clock::NoClock,
 ///     composition,
 ///     driver::{Driver, ExternalAuthority},
 ///     id::Numbered,
@@ -358,12 +358,12 @@ pub trait AuthorizedNeed: sealed::Sealed + Need {
 ///
 /// struct Q;
 /// composition! {
-///     impl for Q: Root, StillClock, Prio;
+///     impl for Q: Root, NoClock, Prio;
 ///     parts [];
 ///     views { RootView for Root; }
 /// }
 ///
-/// let mut driver = Driver::<Q>::new(StillClock, (), List0, Prio(0));
+/// let mut driver = Driver::<Q>::new(NoClock, (), List0, Prio(0));
 /// let _ = driver.lend_public::<Root, Wakes<Prio>, _>(&KeyAddress::here(), |_| ());
 /// ```
 ///
@@ -373,7 +373,7 @@ pub trait AuthorizedNeed: sealed::Sealed + Need {
 /// ```compile_fail,E0277
 /// #![feature(impl_trait_in_assoc_type)]
 /// use nitori_driver::{
-///     __private::calls::StillClock,
+///     clock::NoClock,
 ///     component::{Part, PartList},
 ///     composition,
 ///     driver::{Driver, ExternalAuthority},
@@ -423,18 +423,18 @@ pub trait AuthorizedNeed: sealed::Sealed + Need {
 ///
 /// struct Q;
 /// composition! {
-///     impl for Q: Root, StillClock, ();
+///     impl for Q: Root, NoClock, ();
 ///     parts [TestPart];
 ///     views { RootView for Root; }
 /// }
 ///
-/// let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
+/// let mut driver = Driver::<Q>::new(NoClock, (), list![()], ());
 /// let _ = driver.lend_public::<Root, Fire<Changed>, _>(&KeyAddress::here(), |_| ());
 /// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be lent publicly without an authority proof",
     label = "not a public external need",
-    note = "only `Ref`, `Clock`, `Cap<impl AuthorizedCapability>`, and composite needs built solely from public needs can use `Driver::lend_public`"
+    note = "only `Ref`, `WakerOf`, `Clock`, `Cap<impl AuthorizedCapability>`, and composite needs built solely from public needs can use `Driver::lend_public`"
 )]
 pub trait PublicNeed: sealed::Sealed + AuthorizedNeed {
     /// Produces the proof value for a public external loan.
@@ -450,7 +450,7 @@ pub trait PublicNeed: sealed::Sealed + AuthorizedNeed {
 /// ```compile_fail,E0277
 /// #![feature(impl_trait_in_assoc_type)]
 /// use nitori_driver::{
-///     __private::calls::StillClock,
+///     clock::NoClock,
 ///     capability::Capability,
 ///     composition,
 ///     driver::Driver,
@@ -477,12 +477,12 @@ pub trait PublicNeed: sealed::Sealed + AuthorizedNeed {
 ///
 /// struct Q;
 /// composition! {
-///     impl for Q: Root, StillClock, ();
+///     impl for Q: Root, NoClock, ();
 ///     parts [];
 ///     views { RootView for Root; }
 /// }
 ///
-/// let mut driver = Driver::<Q>::new(StillClock, (), List0, ());
+/// let mut driver = Driver::<Q>::new(NoClock, (), List0, ());
 /// let _ = driver.lend_public::<Root, Cap<RawCap>, _>(&KeyAddress::here(), |_| ());
 /// ```
 ///
@@ -491,7 +491,7 @@ pub trait PublicNeed: sealed::Sealed + AuthorizedNeed {
 /// ```compile_fail,E0277
 /// #![feature(impl_trait_in_assoc_type)]
 /// use nitori_driver::{
-///     __private::calls::StillClock,
+///     clock::NoClock,
 ///     capability::Capability,
 ///     composition,
 ///     driver::Driver,
@@ -518,12 +518,12 @@ pub trait PublicNeed: sealed::Sealed + AuthorizedNeed {
 ///
 /// struct Q;
 /// composition! {
-///     impl for Q: Root, StillClock, ();
+///     impl for Q: Root, NoClock, ();
 ///     parts [];
 ///     views { RootView for Root; }
 /// }
 ///
-/// let mut driver = Driver::<Q>::new(StillClock, (), List0, ());
+/// let mut driver = Driver::<Q>::new(NoClock, (), List0, ());
 /// let _ = driver.lend_authorized::<Root, Cap<RawCap>, _>(&KeyAddress::here(), (), |_| ());
 /// ```
 #[diagnostic::on_unimplemented(
@@ -545,6 +545,20 @@ impl<T: 'static> AuthorizedNeed for Ref<T> {
 }
 
 impl<T: 'static> PublicNeed for Ref<T> {
+    #[inline(always)]
+    fn public_proof() -> Self::Proof {}
+}
+
+impl<T: 'static> sealed::Sealed for WakerOf<T> {}
+
+impl<T: 'static> AuthorizedNeed for WakerOf<T> {
+    type Proof = ();
+
+    #[inline(always)]
+    fn authorize((): ()) {}
+}
+
+impl<T: 'static> PublicNeed for WakerOf<T> {
     #[inline(always)]
     fn public_proof() -> Self::Proof {}
 }

@@ -10,9 +10,9 @@ use core::{
 
 use nitori_call::{LentAccess, call};
 use nitori_driver::{
-    __private::calls::StillClock,
     call::{CallFamily, CallKind, Composition, Declared, LoanNeeds},
     capability::{Capability, Contribute, Contribution, PartNeeds},
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor, ViewField},
@@ -272,7 +272,7 @@ mod consumer {
     pub struct Q;
 
     composition! {
-        impl for Q: Root, StillClock, ();
+        impl for Q: Root, NoClock, ();
         parts [ExposedPart];
         views {
             pub RootView for Root;
@@ -294,7 +294,7 @@ mod consumer {
 #[test]
 fn reexported_declarations_compose_and_run_end_to_end() {
     consumer::verify_same_mod_alias_types_match();
-    let mut driver = Driver::<consumer::Q>::new(StillClock, (), list![()], ());
+    let mut driver = Driver::<consumer::Q>::new(NoClock, (), list![()], ());
 
     // Add the child node via `RootHandler`.
     driver
@@ -381,7 +381,7 @@ mod alias_consumer {
     pub struct QAlias;
 
     composition! {
-        impl for QAlias: Root, StillClock, ();
+        impl for QAlias: Root, NoClock, ();
         parts [AliasPart];
         views {
             pub AliasRootView for Root;
@@ -397,7 +397,7 @@ mod alias_consumer {
 
     #[test]
     fn part_and_composition_consume_reexported_type_aliases_and_renames() {
-        let mut driver = Driver::<QAlias>::new(StillClock, (), list![()], ());
+        let mut driver = Driver::<QAlias>::new(NoClock, (), list![()], ());
         driver
             .operate(&KeyAddress::here(), |view| {
                 view.requests.push(NodeRequest::new(KeyAddress::here(), 0));
@@ -459,7 +459,7 @@ mod override_consumer {
     pub struct QOverride;
 
     composition! {
-        impl for QOverride: Root, StillClock, ();
+        impl for QOverride: Root, NoClock, ();
         parts [OverridePart];
         views {
             pub OverrideRootView for Root;
@@ -470,7 +470,7 @@ mod override_consumer {
 
     #[test]
     fn from_override_composes_without_type_only_callbacks() {
-        let mut driver = Driver::<QOverride>::new(StillClock, (), list![()], ());
+        let mut driver = Driver::<QOverride>::new(NoClock, (), list![()], ());
         driver
             .operate(&KeyAddress::here(), |view| {
                 view.requests.push(NodeRequest::new(KeyAddress::here(), 0));

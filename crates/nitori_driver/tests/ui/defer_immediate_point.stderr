@@ -2,7 +2,7 @@ error[E0271]: type mismatch resolving `<Changed as ReactionPoint>::Timing == Def
   --> tests/ui/defer_immediate_point.rs:48:1
    |
 48 | / composition! {
-49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+49 | |     impl for Q: Root, nitori_driver::clock::NoClock, ();
 50 | |     parts [Fields];
 51 | |     views { RootView for Root; }
 ...  |
@@ -19,7 +19,7 @@ error[E0271]: type mismatch resolving `<Changed as ReactionPoint>::Timing == Def
   --> tests/ui/defer_immediate_point.rs:48:1
    |
 48 | / composition! {
-49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+49 | |     impl for Q: Root, nitori_driver::clock::NoClock, ();
 50 | |     parts [Fields];
 51 | |     views { RootView for Root; }
 ...  |
@@ -41,7 +41,7 @@ error[E0271]: type mismatch resolving `<Q as ScopedProjection<Root, RootChanged>
   --> tests/ui/defer_immediate_point.rs:48:1
    |
 48 | / composition! {
-49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+49 | |     impl for Q: Root, nitori_driver::clock::NoClock, ();
 50 | |     parts [Fields];
 51 | |     views { RootView for Root; }
 ...  |
@@ -55,7 +55,7 @@ error[E0271]: type mismatch resolving `<Q as ScopedProjection<Root, RootChanged>
   --> tests/ui/defer_immediate_point.rs:48:1
    |
 48 | / composition! {
-49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+49 | |     impl for Q: Root, nitori_driver::clock::NoClock, ();
 50 | |     parts [Fields];
 51 | |     views { RootView for Root; }
 ...  |
@@ -66,7 +66,7 @@ note: types differ
   --> tests/ui/defer_immediate_point.rs:48:1
    |
 48 | / composition! {
-49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+49 | |     impl for Q: Root, nitori_driver::clock::NoClock, ();
 50 | |     parts [Fields];
 51 | |     views { RootView for Root; }
 ...  |
@@ -78,7 +78,7 @@ error[E0276]: impl has stricter requirements than trait
   --> tests/ui/defer_immediate_point.rs:48:1
    |
 48 | / composition! {
-49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+49 | |     impl for Q: Root, nitori_driver::clock::NoClock, ();
 50 | |     parts [Fields];
 51 | |     views { RootView for Root; }
 ...  |
@@ -91,7 +91,7 @@ error[E0271]: type mismatch resolving `<Changed as ReactionPoint>::Timing == Def
   --> tests/ui/defer_immediate_point.rs:48:1
    |
 48 | / composition! {
-49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+49 | |     impl for Q: Root, nitori_driver::clock::NoClock, ();
 50 | |     parts [Fields];
 51 | |     views { RootView for Root; }
 ...  |
@@ -108,7 +108,7 @@ error: the type `Option<<List2<nitori_driver::need::Ref<RootMark>, Defer<Changed
   --> tests/ui/defer_immediate_point.rs:48:1
    |
 48 | / composition! {
-49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+49 | |     impl for Q: Root, nitori_driver::clock::NoClock, ();
 50 | |     parts [Fields];
 51 | |     views { RootView for Root; }
 ...  |
@@ -121,7 +121,7 @@ error[E0271]: type mismatch resolving `<Changed as ReactionPoint>::Timing == Def
   --> tests/ui/defer_immediate_point.rs:48:1
    |
 48 | / composition! {
-49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+49 | |     impl for Q: Root, nitori_driver::clock::NoClock, ();
 50 | |     parts [Fields];
 51 | |     views { RootView for Root; }
 ...  |
@@ -138,7 +138,7 @@ error[E0271]: type mismatch resolving `<Q as ScopedProjection<Root, RootChanged>
   --> tests/ui/defer_immediate_point.rs:48:1
    |
 48 | / composition! {
-49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+49 | |     impl for Q: Root, nitori_driver::clock::NoClock, ();
 50 | |     parts [Fields];
 51 | |     views { RootView for Root; }
 ...  |
@@ -149,7 +149,7 @@ note: types differ
   --> tests/ui/defer_immediate_point.rs:48:1
    |
 48 | / composition! {
-49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+49 | |     impl for Q: Root, nitori_driver::clock::NoClock, ();
 50 | |     parts [Fields];
 51 | |     views { RootView for Root; }
 ...  |
@@ -161,7 +161,7 @@ error: the type `Option<<Q as nitori_driver::driver::ScopedProjection<Root, Root
   --> tests/ui/defer_immediate_point.rs:48:1
    |
 48 | / composition! {
-49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+49 | |     impl for Q: Root, nitori_driver::clock::NoClock, ();
 50 | |     parts [Fields];
 51 | |     views { RootView for Root; }
 ...  |
@@ -174,7 +174,7 @@ error[E0271]: type mismatch resolving `<Changed as ReactionPoint>::Timing == Def
   --> tests/ui/defer_immediate_point.rs:53:67
    |
 48 | / composition! {
-49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+49 | |     impl for Q: Root, nitori_driver::clock::NoClock, ();
 50 | |     parts [Fields];
 51 | |     views { RootView for Root; }
 52 | |     scoped {
@@ -195,7 +195,7 @@ error[E0271]: type mismatch resolving `<Q as ScopedProjection<Root, RootChanged>
   --> tests/ui/defer_immediate_point.rs:48:1
    |
 48 | / composition! {
-49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+49 | |     impl for Q: Root, nitori_driver::clock::NoClock, ();
 50 | |     parts [Fields];
 51 | |     views { RootView for Root; }
 ...  |
@@ -209,7 +209,7 @@ note: types differ
   --> tests/ui/defer_immediate_point.rs:48:1
    |
 48 | / composition! {
-49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+49 | |     impl for Q: Root, nitori_driver::clock::NoClock, ();
 50 | |     parts [Fields];
 51 | |     views { RootView for Root; }
 ...  |
@@ -221,7 +221,7 @@ error[E0271]: type mismatch resolving `<Changed as ReactionPoint>::Timing == Def
   --> tests/ui/defer_immediate_point.rs:48:1
    |
 48 | / composition! {
-49 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+49 | |     impl for Q: Root, nitori_driver::clock::NoClock, ();
 50 | |     parts [Fields];
 51 | |     views { RootView for Root; }
 ...  |

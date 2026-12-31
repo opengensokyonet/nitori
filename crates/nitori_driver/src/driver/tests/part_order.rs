@@ -13,6 +13,7 @@ use crate::{
     capability::{
         Contribute, Contribution, ContributionsOf, DispatchBranch, DispatchByPart, EachByPart,
     },
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::Driver,
@@ -118,7 +119,7 @@ macro_rules! check_order {
 
             struct Q;
             composition! {
-                impl for Q: Root, StillClock, ();
+                impl for Q: Root, NoClock, ();
                 parts [$($part),+];
                 views {
                     RootView for Root;
@@ -135,7 +136,7 @@ macro_rules! check_order {
             #[test]
             fn ticks_follow_part_order_and_target_the_left_meter() {
                 type Branches = ContributionsOf<Q, Tick>;
-                let mut driver = Driver::<Q>::new(StillClock, (), $args, ());
+                let mut driver = Driver::<Q>::new(NoClock, (), $args, ());
                 let root = KeyAddress::here();
                 let mut seen = Vec::new();
                 driver

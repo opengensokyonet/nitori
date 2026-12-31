@@ -1,7 +1,7 @@
 #![feature(impl_trait_in_assoc_type)]
 
+include!("../support/clock.rs");
 use nitori_driver::{
-    __private::calls::StillClock,
     capability::{Contribute, Contribution, PartNeeds},
     component::Part,
     composition, export_needs,
@@ -27,7 +27,7 @@ mod alias {
 struct GiveClock;
 #[export_needs]
 impl Contribute<Family> for GiveClock {
-    type Needs = Clock<StillClock>;
+    type Needs = Clock<TestClock>;
 }
 
 #[derive(Numbered)]
@@ -42,7 +42,7 @@ part! {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, TestClock, ();
     parts [Owner];
     views { RootView for Root; }
     scoped {

@@ -1,7 +1,7 @@
 error[E0271]: type mismatch resolving `<Q as VisibleReactions<Root, WithLendPoint>>::Declarations == List1<ReactsTo<Changed, Any>>`
   --> tests/ui/lend_reaction_point_of_other_module.rs:66:14
    |
-66 |     impl for Q: Root, StillClock, ();
+66 |     impl for Q: Root, NoClock, ();
    |              ^ expected `alpha::Changed`, found `beta::Changed`
    |
    = note: `beta::Changed` and `alpha::Changed` have similar names, but are actually distinct types

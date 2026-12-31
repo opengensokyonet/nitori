@@ -5,7 +5,7 @@ Place each child's whole subtree before the next child in
 `NodeKind::Children`. Here the expected order is
 `Root`, `Established`, `Path`, `Link`.
 
-```compile_fail
+```compile_fail,E0277
 #![feature(impl_trait_in_assoc_type)]
 use nitori_driver::{
     composition,
@@ -41,7 +41,7 @@ impl NodeKind for Link {
 
 struct Layout;
 composition! {
-    impl for Layout: Root, nitori_driver::__private::calls::StillClock, ();
+    impl for Layout: Root, nitori_driver::clock::NoClock, ();
     parts [];
     views {
         RootView for Root;
@@ -58,7 +58,7 @@ These two reaction impls would both export the same callback for `Notify`.
 Put the point in the receiver type, for example `Notify<P>` with one generic
 impl, or use separate receiver types for the two reactions.
 
-```compile_fail
+```compile_fail,E0428
 use nitori_driver::{
     export_needs,
     id::Numbered,
@@ -142,7 +142,7 @@ part! {
 
 struct Layout;
 composition! {
-    impl for Layout: Root, nitori_driver::__private::calls::StillClock, ();
+    impl for Layout: Root, nitori_driver::clock::NoClock, ();
     parts [Reports];
     views { RootView for Root; }
 }
@@ -226,7 +226,7 @@ part! {
 
 struct Layout;
 composition! {
-    impl for Layout: Root, nitori_driver::__private::calls::StillClock, ();
+    impl for Layout: Root, nitori_driver::clock::NoClock, ();
     parts [ParentMeters, ChildMeters];
     views {
         RootView for Root;
@@ -306,7 +306,7 @@ part! {
 
 struct Layout;
 composition! {
-    impl for Layout: Root, nitori_driver::__private::calls::StillClock, ();
+    impl for Layout: Root, nitori_driver::clock::NoClock, ();
     parts [Meters];
     views { RootView for Root; }
 }
@@ -359,7 +359,7 @@ part! {
 
 struct Layout;
 composition! {
-    impl for Layout: Root, nitori_driver::__private::calls::StillClock, ();
+    impl for Layout: Root, nitori_driver::clock::NoClock, ();
     parts [Reports];
     views { RootView for Root; }
 }
@@ -405,7 +405,7 @@ impl<L: PartList<L>> Component<Fields, L, Root> for State {}
 
 struct Q;
 composition! {
-    impl for Q: Root, nitori_driver::__private::calls::StillClock, u8;
+    impl for Q: Root, nitori_driver::clock::NoClock, u8;
     parts [Fields];
     views { RootView for Root; }
     scoped {
@@ -429,7 +429,7 @@ capability's needs contain a contribution that borrows in steps.
 #![allow(unused_imports, reason = "the diagnostic stops expansion before the needs are used")]
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     capability::Capability,
     component::Part,
     composition, export_needs,
@@ -475,7 +475,7 @@ part! {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [Owner];
     views { RootView for Root; }
     scoped {
@@ -492,7 +492,7 @@ composition! {
 A generated view lends each requested component once when calling
 `into_fields`.
 
-```compile_fail
+```compile_fail,E0277
 #![feature(impl_trait_in_assoc_type)]
 use nitori_driver::{
     component::{ArgsOf, Build, Component, Part, PartList},
@@ -532,7 +532,7 @@ part! {
 
 struct Q;
 composition! {
-    impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+    impl for Q: Root, nitori_driver::clock::NoClock, ();
     parts [Fields];
     views { RootView for Root; }
 }

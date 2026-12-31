@@ -3,7 +3,6 @@
 
 use core::time::Duration;
 use nitori_driver::{
-    __private::calls::StillClock,
     capability::{Contribute, Contribution, PartNeeds},
     component::Part,
     composition,
@@ -36,7 +35,7 @@ mod unimported_contribution {
 
         #[export_needs]
         impl Contribute<Family> for Unimported {
-            type Needs = Clock<StillClock>;
+            type Needs = Clock<TestClock>;
         }
 
         #[derive(Numbered)]
@@ -57,7 +56,7 @@ mod unimported_contribution {
     struct Q;
 
     composition! {
-        impl for Q: Root, StillClock, ();
+        impl for Q: Root, TestClock, ();
         parts [declared::Owner];
         views { RootView for Root; }
         scoped {
@@ -67,7 +66,7 @@ mod unimported_contribution {
 
     #[test]
     fn scoped_lends_an_unimported_contribution() {
-        let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
+        let mut driver = Driver::<Q>::new(TestClock, (), list![()], ());
         assert_eq!(
             driver
                 .operate_named()
@@ -90,7 +89,7 @@ mod private_contribution {
 
             #[export_needs]
             impl Contribute<Family> for Private {
-                type Needs = Clock<StillClock>;
+                type Needs = Clock<TestClock>;
             }
         }
 
@@ -116,7 +115,7 @@ mod private_contribution {
     struct Q;
 
     composition! {
-        impl for Q: Root, StillClock, ();
+        impl for Q: Root, TestClock, ();
         parts [hidden::Owner];
         views { RootView for Root; }
         scoped {
@@ -126,7 +125,7 @@ mod private_contribution {
 
     #[test]
     fn scoped_lends_a_contribution_behind_a_private_module() {
-        let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
+        let mut driver = Driver::<Q>::new(TestClock, (), list![()], ());
         assert_eq!(
             driver
                 .operate_named()
@@ -135,3 +134,5 @@ mod private_contribution {
         );
     }
 }
+
+include!("support/clock.rs");

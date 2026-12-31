@@ -117,6 +117,7 @@ mod tests {
     use nitori_hetero::{List, list, list::List0};
 
     use crate::{
+        clock::NoClock,
         component::Part,
         composition,
         driver::{Driver, Edit, HandlerFor},
@@ -126,7 +127,6 @@ mod tests {
         part,
         request::{HandleRequest, NodeRequest},
         structure::{AtMostOne, KeyAddress, NodeKind, SlotVec},
-        test_fixtures::fixtures::TestClock,
     };
 
     #[derive(Numbered)]
@@ -198,7 +198,7 @@ mod tests {
 
     struct Q;
     composition! {
-        impl for Q: Root, TestClock, u8;
+        impl for Q: Root, NoClock, u8;
         parts [Empty];
         views {
             RootView for Root;
@@ -219,10 +219,7 @@ mod tests {
 
     #[test]
     fn generated_tables_route_requests_to_a_kind_in_the_next_segment() {
-        let clock = TestClock {
-            last: core::time::Duration::ZERO,
-        };
-        let mut driver = Driver::<Q>::new(clock, (), list![()], 0);
+        let mut driver = Driver::<Q>::new(NoClock, (), list![()], 0);
         let at = KeyAddress::<Root, Root>::child::<Last, _>(7);
         assert_eq!(driver.operate_named().ask_last(&at, |_| ()), Ok(None));
         driver

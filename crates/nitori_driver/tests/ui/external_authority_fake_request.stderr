@@ -35,7 +35,7 @@ help: the trait `RequestFor<Fact<FakeReq>>` is not implemented for `Q`
   --> tests/ui/external_authority_fake_request.rs:28:1
    |
 28 | / composition! {
-29 | |     impl for Q: Root, StillClock, ();
+29 | |     impl for Q: Root, NoClock, ();
    | |______________^
    = help: for that trait implementation, expected `NodeRequest<Root, Root>`, found `FakeReq`
    = note: required for `Requests<FakeReq>` to implement `driver::external::Project<Q, Root>`
@@ -67,7 +67,7 @@ help: the trait `RequestFor<Fact<FakeReq>>` is not implemented for `Q`
   --> tests/ui/external_authority_fake_request.rs:28:1
    |
 28 | / composition! {
-29 | |     impl for Q: Root, StillClock, ();
+29 | |     impl for Q: Root, NoClock, ();
    | |______________^
    = help: for that trait implementation, expected `NodeRequest<Root, Root>`, found `FakeReq`
    = note: required for `Requests<FakeReq>` to implement `driver::external::Project<Q, Root>`

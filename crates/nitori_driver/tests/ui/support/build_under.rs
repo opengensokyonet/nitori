@@ -1,6 +1,6 @@
 // The keyed branch deliberately does not export its key in the view.
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition, export_needs,
     id::Numbered,
@@ -83,7 +83,7 @@ macro_rules! build_with {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [Fields];
     views {
         RootView for Root;

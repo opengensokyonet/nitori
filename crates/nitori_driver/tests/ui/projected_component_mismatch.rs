@@ -3,7 +3,7 @@
 
 use core::marker::PhantomData;
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     capability::{Contribute, Contribution, PartNeeds},
     component::{ArgsOf, Build, Component, Part, PartList},
     composition, export_needs,
@@ -112,7 +112,7 @@ part! {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [Fields];
     views {
         RootView for Root;

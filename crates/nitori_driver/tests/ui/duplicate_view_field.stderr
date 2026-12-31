@@ -15,7 +15,7 @@ note: required by a bound in `RootView::<'a>::into_fields`
   --> tests/ui/duplicate_view_field.rs:39:1
    |
 39 | / composition! {
-40 | |     impl for Q: Root, nitori_driver::__private::calls::StillClock, ();
+40 | |     impl for Q: Root, nitori_driver::clock::NoClock, ();
 41 | |     parts [Fields];
 42 | |     views { RootView for Root; }
 43 | | }

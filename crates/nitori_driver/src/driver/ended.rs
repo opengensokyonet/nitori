@@ -36,25 +36,13 @@ impl<Q: Composition> NodeTables<Q> {
     /// Drop the ended nodes, in the order they ended, also when one of the
     /// drops panics.
     fn drop_ended(&mut self) {
-        /// Drops the nodes that a panic leaves.
-        struct Rest<'a, Q: Composition>(&'a mut NodeTables<Q>);
-        impl<Q: Composition> Drop for Rest<'_, Q> {
-            fn drop(&mut self) {
-                while self.0.drop_first() {}
-            }
+        let mut steps = nitori_sync::unwinding::Steps::new();
+        while let Some(kind) = self.ended.pop_front() {
+            steps.run(|| {
+                <Q::Pack as PackList<Q, KindsOf<Q>>>::visit(&mut self.kinds, kind, DropEnded);
+            });
         }
-        let rest = Rest(self);
-        while rest.0.drop_first() {}
-    }
-
-    /// Drop the node that ended first of those kept; `false` when there is
-    /// none.
-    fn drop_first(&mut self) -> bool {
-        let Some(kind) = self.ended.pop_front() else {
-            return false;
-        };
-        <Q::Pack as PackList<Q, KindsOf<Q>>>::visit(&mut self.kinds, kind, DropEnded);
-        true
+        steps.finish();
     }
 
     /// Whether an ended node is kept.
@@ -78,8 +66,9 @@ impl<Q: Composition> NodeTables<Q> {
 /// They are dropped in the order they ended, the calls of each node before
 /// its components; what the driver kept is dropped last: the parts'
 /// arguments, the clock and the waker of the last poll, for one. When a
-/// drop panics, the others still run, in the same order, and a second panic
-/// among them aborts the process, as in a collection.
+/// node drop panics, `std` with unwinding isolates the remaining nodes
+/// and resumes the first panic unless already unwinding. Destructors
+/// within one node must still tolerate unwinding.
 ///
 /// Calls that returned before their node ended are not in it: each was
 /// dropped as it returned, in the entry. So were the keys, the reasons to
@@ -103,7 +92,7 @@ enum Kept<Q: Composition> {
 impl<Q: Composition> EndedNodes<Q> {
     /// A later entry can drop the whole untaken tree. Retire both outer
     /// registrations first if that entry is behind a shared borrow.
-    pub(super) fn retire_outer(&mut self, slot: &mut super::OuterWake) {
+    pub(crate) fn retire_outer(&mut self, slot: &mut super::OuterWake) {
         if let Kept::Tree(core) = &mut self.kept {
             slot.retire(core);
         }
@@ -149,7 +138,8 @@ impl<Q: Composition> Driver<Q> {
     /// [`poll_with`](Driver::poll_with), [`operate`](Driver::operate),
     /// [`lend`](Driver::lend), [`lend_authorized`](Driver::lend_authorized),
     /// [`lend_public`](Driver::lend_public), [`end`](Driver::end) or named
-    /// operation; [`Driver::new`] counts as one. Nodes not taken are dropped
+    /// operation. [`Driver::with_named_operations`] groups its entire callback
+    /// into one entry. [`Driver::new`] counts as one. Nodes not taken are dropped
     /// as the next entry begins, or with the driver; `end` alone keeps them,
     /// with those it ends. An entry that leaves some wakes
     /// the outer waker, so that a poll follows and drops them if nobody

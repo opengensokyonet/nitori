@@ -70,7 +70,7 @@ part! {
 
 struct Q<C: Choices>(PhantomData<C>);
 composition! {
-    impl<C: Choices> for Q<C>: Root, nitori_driver::__private::calls::StillClock, ();
+    impl<C: Choices> for Q<C>: Root, nitori_driver::clock::NoClock, ();
     parts [Observers<C>];
     views { RootView for Root; }
     scoped {

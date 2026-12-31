@@ -141,3 +141,31 @@ fn a_driver_with_the_part_is_send() {
     fn send<T: Send>() {}
     send::<Driver<AlarmDriver>>();
 }
+
+#[test]
+fn an_external_loan_arms_the_owner_through_the_ancestor_table() {
+    use nitori_driver::{
+        need::{Clock, Mut, WakerOf},
+        nitori_hetero::{List, list_pat},
+    };
+
+    let clock = FakeClock::default();
+    let (mut d, task) = driver(&clock, &[7]);
+    d.lend::<Leaf, List![Mut<Table>, Clock<FakeClock>, WakerOf<Alarm>], _>(
+        &leaf(7),
+        |list_pat![table, time, alarm]| {
+            table.set(
+                time.checked_add(time.now(), s(3)).unwrap(),
+                &alarm,
+                Level::High,
+            );
+        },
+    )
+    .unwrap()
+    .unwrap();
+    poll(&mut d, &task);
+    assert!(woken().is_empty());
+    clock.advance(s(3));
+    poll(&mut d, &task);
+    assert_eq!(woken(), [7]);
+}

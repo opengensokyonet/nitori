@@ -1,7 +1,7 @@
 error[E0271]: type mismatch resolving `<Q as VisibleReactions<Root, WithLendPoint>>::Declarations == List1<ReactsTo<Changed, Any>>`
   --> tests/ui/lend_reaction_kind_spelling.rs:61:14
    |
-61 |     impl for Q: Root, StillClock, ();
+61 |     impl for Q: Root, NoClock, ();
    |              ^ expected `List1<ReactsTo<Changed, Any>>`, found `List2<ReactsTo<Changed, Any>, _>`
    |
    = note: expected struct `List1<ReactsTo<Changed, Any>>`

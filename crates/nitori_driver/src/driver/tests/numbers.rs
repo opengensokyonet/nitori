@@ -1,10 +1,8 @@
 //! Node numbers: one given out again only when nothing refers to the
 //! node's head, the standard waker of a call that ended wakes nothing, and
 //! a call that settled in the batch its node ended in does not wake.
-extern crate std;
 
-use alloc::{string::String, vec};
-use std::panic::catch_unwind;
+use alloc::vec;
 
 use nitori_hetero::list;
 
@@ -86,19 +84,15 @@ fn a_call_that_settled_is_not_woken_once_its_node_ended() {
 }
 
 #[test]
+#[should_panic(expected = "node serials exhausted")]
 fn an_exhausted_serial_counter_panics_when_constructing_the_root() {
-    let error = catch_unwind(|| {
-        with_test_serials(u64::MAX, || {
-            Driver::<QT>::new(clock(), (), list![()], Level::Low)
-        })
-    })
-    .err()
-    .expect("the exhausted root construction panics");
-    assert_eq!(
-        error.downcast_ref::<String>().map(String::as_str),
-        Some("no node serials remain"),
-    );
+    with_test_serials(u64::MAX, || {
+        drop(Driver::<QT>::new(clock(), (), list![()], Level::Low))
+    });
+}
 
+#[test]
+fn independent_trees_have_distinct_serials() {
     let mut first = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     let mut second = Driver::<QT>::new(clock(), (), list![()], Level::Low);
     assert_ne!(

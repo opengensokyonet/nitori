@@ -19,7 +19,6 @@ use crate::{
         Composition, KindOpsInternal, KindsOf, PriorityOf,
         pack_at::{IxDesc, IxFk, IxOps, IxStart, RowsOf, ix_table},
     },
-    driver::SerialsExhaustedError,
     structure::NodeIdent,
 };
 
@@ -32,8 +31,6 @@ pub(crate) enum AddRefused {
     NoParent,
     /// Its parent keeps another node of its kind under its key.
     Occupied,
-    /// No process-wide serial is left for the child.
-    SerialsExhausted(SerialsExhaustedError),
 }
 
 impl<Q: Composition> Core<Q> {
@@ -143,7 +140,7 @@ impl<Q: Composition> Core<Q> {
             Some(false) => return Err(AddRefused::Occupied),
             Some(true) => {}
         }
-        let ident = NodeIdent::fresh().map_err(AddRefused::SerialsExhausted)?;
+        let ident = NodeIdent::fresh();
         Ok(self.add_reserved_at::<I>(fk, start, p, ident))
     }
 

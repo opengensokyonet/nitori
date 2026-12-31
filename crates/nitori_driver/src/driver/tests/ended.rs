@@ -19,6 +19,7 @@ use nitori_hetero::{List, list, list_pat};
 
 use super::{fixture::*, outer, poll};
 use crate::{
+    clock::NoClock,
     component::{ArgsOf, Build, Component, EndCause, Part, PartList},
     composition,
     driver::{Driver, EndedNodes, OperateError},
@@ -29,7 +30,6 @@ use crate::{
     react::{NodeStarted, Reaction},
     request::NodeRequest,
     structure::KeyAddress,
-    test_fixtures::fixtures::TestClock,
 };
 
 /// Notes its drop, as the args of a part do.
@@ -154,7 +154,7 @@ impl Reaction<NodeStarted<Top>> for EndAtOnce {
 
 struct QD;
 composition! {
-    impl for QD: Top, TestClock, Level;
+    impl for QD: Top, NoClock, Level;
     parts [Run, Drops];
     views {
         TopView for Top;
@@ -170,7 +170,7 @@ composition! {
 fn driver(ends_at_once: bool) -> Driver<QD> {
     notes();
     Driver::new(
-        clock(),
+        NoClock,
         (),
         list![(), NotedArgs { ends_at_once }],
         Level::Low,
@@ -515,9 +515,11 @@ fn a_callback_with_named_operations_after_a_panic_drops_the_tree_first() {
     notes();
     let before = count.0.load(Ordering::SeqCst);
 
-    d.with_named_operations(|_| note(String::from("callback")));
+    assert_eq!(
+        d.with_named_operations::<()>(|_| panic!("stopped")),
+        Err(OperateError::Panicked)
+    );
     let noted = notes();
-    assert_eq!(noted.last().map(String::as_str), Some("callback"));
     for line in ["drop leaf 5", "drop leaf 2", "drop top", "drop args"] {
         assert!(noted.iter().any(|n| n == line), "{line}: {noted:?}");
     }
@@ -628,10 +630,10 @@ fn the_outer_waker_is_kept_when_an_entry_panics() {
                 .ask_top(&KeyAddress::here(), |_| -> () { panic!("operation") });
         }),
         ("callback", |d| {
-            d.with_named_operations(|_| panic!("callback"));
+            let _ = d.with_named_operations(|_| panic!("callback"));
         }),
         ("operation in a callback", |d| {
-            d.with_named_operations(|mut operations| {
+            let _ = d.with_named_operations(|mut operations| {
                 let _ = operations.ask_top(&KeyAddress::here(), |_| -> () { panic!("operation") });
             });
         }),
@@ -712,7 +714,7 @@ fn a_drop_that_panics_as_a_poll_or_a_callback_begins_stops_the_driver() {
 
     let mut called = about_to_panic();
     let unwound = catch_unwind(AssertUnwindSafe(|| {
-        called.with_named_operations(|_| unreachable!("the callback does not run"));
+        let _ = called.with_named_operations(|_| unreachable!("the callback does not run"));
     }));
     assert!(unwound.is_err());
     let refused = called.operate(&KeyAddress::here(), |_| ());
@@ -845,7 +847,8 @@ fn what_ended_in_a_callback_with_named_operations_is_dropped_after_it() {
         }
         let refused = operations.ask_top(&KeyAddress::here(), |_| ());
         assert_eq!(refused, Err(OperateError::Ended));
-    });
+    })
+    .unwrap();
     assert_eq!(
         notes(),
         [
@@ -875,7 +878,8 @@ fn an_operation_after_the_callback_drops_what_ended_in_it() {
             })
             .unwrap()
             .unwrap();
-    });
+    })
+    .unwrap();
     notes();
     ask(&mut d, []);
     assert_eq!(notes(), [&LEAF_DROPS[..], &["operate"]].concat());
@@ -887,4 +891,81 @@ fn what_ended_is_send_as_the_driver_is() {
     fn send<T: Send>() {}
     send::<EndedNodes<QT>>();
     send::<EndedNodes<crate::call::tests::Q1>>();
+}
+
+#[test]
+fn deferred_runs_five_stages_in_order() {
+    use crate::host::Deferred;
+    use alloc::{sync::Arc, task::Wake};
+    use core::task::Waker;
+
+    struct Record(&'static str);
+    impl Wake for Record {
+        fn wake(self: Arc<Self>) {
+            note(self.0.into());
+        }
+    }
+
+    let mut tree = driver(false);
+    ask(
+        &mut tree,
+        [TopAsk::Add(1, vec![], Level::Low), TopAsk::End(1, 7)],
+    );
+    let mut deferred = Deferred::with_wakes_capacity(3);
+    deferred
+        .wakes()
+        .wake(Waker::from(Arc::new(Record("waiter"))));
+    deferred
+        .outer()
+        .branch(Waker::from(Arc::new(Record("outer"))));
+    deferred.push_ended(tree.take_ended().unwrap());
+    deferred.retire_tree(tree);
+    deferred.later().defer(|| note("later".into()));
+    notes();
+    deferred.release();
+    assert_eq!(
+        notes(),
+        [
+            "later",
+            "drop leaf 1",
+            "end top Dropped",
+            "drop top",
+            "drop args",
+            "outer",
+            "waiter"
+        ]
+    );
+}
+
+#[test]
+fn host_collects_constructor_and_intermediate_ended_nodes() {
+    use crate::host::{DriverHost, Termination};
+    use core::cell::RefCell;
+    let stopped = DriverHost::new(driver(true), ());
+    assert_eq!(stopped.termination(), Some(Termination::Completed));
+    assert!(notes().iter().any(|line| line == "drop top"));
+
+    let state = RefCell::new(DriverHost::new(grown(), ()));
+    let _claim = DriverHost::claim(&state).unwrap();
+    DriverHost::transact(&state, |tx| {
+        tx.with_named_operations(|mut ops| {
+            ops.ask_top(&KeyAddress::here(), |requests| {
+                requests.push(NodeRequest::new(KeyAddress::here(), TopAsk::End(1, 7)));
+            })
+            .unwrap()
+            .unwrap();
+        })
+        .unwrap();
+        tx.operate(&KeyAddress::here(), |_| ()).unwrap().unwrap();
+        assert_eq!(
+            notes(),
+            [
+                "top End(1, 7)",
+                "end twig 10 Above",
+                "end twig 11 Above",
+                "end 1 Reason(7)"
+            ]
+        );
+    });
+    assert_eq!(notes(), LEAF_DROPS);
 }

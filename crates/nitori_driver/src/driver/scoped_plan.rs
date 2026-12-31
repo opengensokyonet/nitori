@@ -5,7 +5,7 @@
 //! ```compile_fail
 //! #![feature(impl_trait_in_assoc_type)]
 //! use nitori_driver::{
-//!     __private::calls::StillClock,
+//!     clock::NoClock,
 //!     component::Part,
 //!     composition, export_needs,
 //!     id::Numbered,
@@ -43,7 +43,7 @@
 //! }
 //!
 //! composition! {
-//!     impl for Q: Root, StillClock, u8;
+//!     impl for Q: Root, NoClock, u8;
 //!     parts [Observer];
 //!     views { RootView for Root; }
 //!     scoped { notify [Notify] on [Root] needs [Fire<Changed>]; }

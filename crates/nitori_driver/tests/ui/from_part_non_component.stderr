@@ -1,8 +1,8 @@
 error: FromPart qualifies one component need; put it directly on each Mut, Ref, or WakerOf
    --> tests/ui/from_part_non_component.rs:147:22
     |
-147 |         type Needs = FromPart<FlatOwner, Clock<StillClock>>;
-    |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+147 |         type Needs = FromPart<FlatOwner, Clock<TestClock>>;
+    |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 error: FromPart qualifies one component need; put it directly on each Mut, Ref, or WakerOf
    --> tests/ui/from_part_non_component.rs:128:43

@@ -51,9 +51,9 @@ error[E0117]: only traits defined in the current crate can be implemented for ty
    = note: define and implement a trait or new type instead
 
 error[E0117]: only traits defined in the current crate can be implemented for types defined outside of the crate
-  --> tests/ui/external_authority_forge_lending_fact.rs:53:1
+  --> tests/ui/external_authority_forge_lending_fact.rs:56:1
    |
-53 | impl SelectAt<Fact<LocalComponent>> for VictimQ {
+56 | impl SelectAt<Fact<LocalComponent>> for VictimQ {
    | ^^^^^------------------------------^^^^^-------
    |      |                                  |
    |      |                                  `VictimQ` is not defined in the current crate
@@ -64,9 +64,9 @@ error[E0117]: only traits defined in the current crate can be implemented for ty
    = note: define and implement a trait or new type instead
 
 error[E0117]: only traits defined in the current crate can be implemented for types defined outside of the crate
-  --> tests/ui/external_authority_forge_lending_fact.rs:64:1
+  --> tests/ui/external_authority_forge_lending_fact.rs:67:1
    |
-64 | impl RequestFor<Fact<LocalRequest>> for VictimQ {
+67 | impl RequestFor<Fact<LocalRequest>> for VictimQ {
    | ^^^^^------------------------------^^^^^-------
    |      |                                  |
    |      |                                  `VictimQ` is not defined in the current crate

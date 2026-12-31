@@ -2,7 +2,7 @@
 
 use core::marker::PhantomData;
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition, export_needs,
     id::Numbered,
@@ -54,7 +54,7 @@ impl<L: PartList<L>, T: 'static> Component<Wrap<Right, T>, L, Root> for Meter {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [Wrap<Left, Tag>, Wrap<Right, Tag>];
     views { RootView for Root; }
 }

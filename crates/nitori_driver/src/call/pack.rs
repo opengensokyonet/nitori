@@ -291,7 +291,7 @@ pub trait KindOps<Q: Composition, D: KindDesc<Q>>: kind_ops::Sealed<Q, D> {
     /// Put a new node with the shares `data` into the tree at `at`, kept
     /// by the driver under `number`: which node it is and which its parent
     /// is. The shares come back when its parent is not there or keeps
-    /// another node under its key, it is the root or no node serials remain.
+    /// another node under its key, or it is the root.
     fn insert(
         root: &mut RootNode<Q>,
         at: &D::Fk,

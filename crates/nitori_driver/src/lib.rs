@@ -17,8 +17,10 @@ pub use nitori_hetero;
 
 pub mod call;
 pub mod capability;
+pub mod clock;
 pub mod component;
 pub mod driver;
+pub mod host;
 pub mod id;
 pub mod need;
 pub mod react;

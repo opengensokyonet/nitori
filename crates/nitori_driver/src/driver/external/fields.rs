@@ -8,7 +8,7 @@ use crate::{
     call::{Composition, PartsOf},
     driver::{OperationContext, operation_context},
     id::{False, NumberEq},
-    need::{EmptyPos, Mut, Need, Pos, Ref, View},
+    need::{ComponentWaker, EmptyPos, Mut, Need, Pos, Ref, View, WakerOf},
     structure::{KindFor, NodeKind},
 };
 
@@ -46,6 +46,7 @@ impl<Q: PathSlots<Fact<K>>, K> Slots<Q, K> for OnPath {
 
 pub trait Field<Q: Composition, K, T: 'static>: Slots<Q, K> {
     type Column;
+    fn waker(split: &mut Self::Split<'_>) -> ComponentWaker;
     fn field<'s, 'a>(split: &'s mut Self::Split<'a>) -> &'s mut Slot<'a, T>;
 }
 
@@ -58,6 +59,9 @@ where
 
     fn field<'s, 'a>(split: &'s mut Self::Split<'a>) -> &'s mut Slot<'a, T> {
         Q::slot(split)
+    }
+    fn waker(split: &mut Self::Split<'_>) -> ComponentWaker {
+        Q::waker(split)
     }
 }
 
@@ -72,6 +76,9 @@ where
 
     fn field<'s, 'a>(split: &'s mut Self::Split<'a>) -> &'s mut Slot<'a, T> {
         Q::slot(Q::row(split))
+    }
+    fn waker(split: &mut Self::Split<'_>) -> ComponentWaker {
+        Q::waker(Q::row(split))
     }
 }
 
@@ -144,6 +151,26 @@ macro_rules! field_needs {
 }
 
 field_needs!((Mut, Exclusive, take), (Ref, Shared, share));
+
+impl<Q: Composition, K, S: Field<Q, K, T>, T: 'static> Simultaneous<Q, K, S> for WakerOf<T> {
+    type Position = EmptyPos;
+    type Columns = NoColumns;
+
+    fn borrow<'a>(split: &mut S::Split<'a>, _: &OperationContext<'a, Q>) -> ComponentWaker {
+        S::waker(split)
+    }
+}
+
+impl<Q: PathSlots<Fact<K>>, K: NodeKind, T: 'static> Project<Q, K> for WakerOf<T>
+where
+    Q: VisibleField<Fact<(K, T)>>,
+    Self: Simultaneous<Q, K, OnPath, Position = EmptyPos>,
+{
+    type Position = EmptyPos;
+    fn project(loan: Loan<'_, Q>) -> View<'_, Self, EmptyPos> {
+        borrow_path::<Q, K, Self>(loan)
+    }
+}
 
 impl<Q: Composition, K, S: Slots<Q, K>> Simultaneous<Q, K, S> for List0 {
     type Position = EmptyPos;

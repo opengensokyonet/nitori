@@ -1,5 +1,5 @@
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::Driver,
@@ -44,12 +44,12 @@ part! {
 struct Layout;
 
 composition! {
-    impl for Layout: Root, StillClock, ();
+    impl for Layout: Root, NoClock, ();
     parts [Fields];
     views { RootView for Root; }
     locators { [State] on [Root] => |_, _| KeyAddress::here(); }
 }
 
 fn driver() -> Driver<Layout> {
-    Driver::new(StillClock, (), list![()], ())
+    Driver::new(NoClock, (), list![()], ())
 }

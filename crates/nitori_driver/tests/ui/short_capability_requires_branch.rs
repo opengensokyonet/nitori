@@ -2,7 +2,7 @@
 #![allow(unused_imports, reason = "the diagnostic stops expansion before the needs are used")]
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     capability::{Capability, Contribute, Contribution, PartNeeds},
     component::Part,
     composition, export_needs,
@@ -58,7 +58,7 @@ part! {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [Owner];
     views { RootView for Root; }
     scoped {
@@ -71,7 +71,7 @@ composition! {
 
 struct Contributed;
 composition! {
-    impl for Contributed: Root, StillClock, ();
+    impl for Contributed: Root, NoClock, ();
     parts [Owner];
     views { ContributedView for Root; }
     scoped {

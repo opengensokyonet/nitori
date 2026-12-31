@@ -2,8 +2,8 @@
 #![feature(impl_trait_in_assoc_type)]
 
 use nitori_driver::{
-    __private::calls::StillClock,
     capability::{Capability, Contribute, Contribution, PartNeeds},
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor, ViewField},
@@ -236,7 +236,7 @@ part! {
 struct Q;
 
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [Owner, Later];
     views {
         RootView for Root;
@@ -273,7 +273,7 @@ fn leaf_at(key: u32) -> KeyAddress<Root, Leaf> {
 }
 
 fn with_leaves(keys: &[u32]) -> Driver<Q> {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], ());
+    let mut driver = Driver::<Q>::new(NoClock, (), list![(), ()], ());
     let root = KeyAddress::here();
     assert_eq!(
         driver.operate(&root, |view| {

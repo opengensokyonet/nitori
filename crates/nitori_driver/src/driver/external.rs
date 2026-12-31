@@ -89,7 +89,8 @@ pub type Lent<'a, Q, K, N> = View<'a, N, <Q as Lend<K, N>>::Position>;
 /// it exclusively once.
 ///
 /// External lending supports [`Mut`](crate::need::Mut), [`Ref`](crate::need::Ref),
-/// lists of simultaneous field and context needs, [`Cap`](crate::need::Cap),
+/// [`WakerOf`](crate::need::WakerOf), lists of simultaneous field and context
+/// needs, [`Cap`](crate::need::Cap),
 /// [`Requests`](crate::need::Requests), [`Clock`](crate::need::Clock), and
 /// [`Wakes`](crate::need::Wakes). An [`Under`](crate::need::Under) loan
 /// uses only the member's local components to select the kind and form the view.
@@ -98,10 +99,12 @@ pub type Lent<'a, Q, K, N> = View<'a, N, <Q as Lend<K, N>>::Position>;
 /// [`Fire`](crate::need::Fire) take a whole loan or short branch.
 /// An external `Fire` requires a reaction point registered by the composition
 /// and externally lendable needs for each eligible reaction.
+/// A component waker copies identity only. It can accompany a mutable
+/// or shared reference to the same component, including within `Under`.
 ///
 /// External lending currently rejects mixed tree paths in a simultaneous list,
 /// nested or ancestor needs within `Under` members, part-qualified and
-/// contribution needs, and own-key, own-address, component-waker and
+/// contribution needs, and own-key, own-address and
 /// [`Defer`](crate::need::Defer) needs.
 /// Compositions can declare such loans in `scoped` for
 /// [`Driver::operate_named`].

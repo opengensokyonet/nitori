@@ -89,9 +89,13 @@ fn row_slots(model: &Model<'_>, index: usize, columns: &[TokenStream]) -> TokenS
             .clone()
             .zip(types.clone())
             .zip(columns)
-            .map(|((field, ty), column)| {
+            .enumerate().map(|(slot, ((field, ty), column))| {
                 quote! {
                     impl<#decl_trail> __nitori_lending::SlotAt<__nitori_lending::Fact<(#kind, #column, #ty)>> for #q #where_clause {
+                        #[inline]
+                        fn waker(row: &Self::Row<'_>) -> __nitori_need::ComponentWaker {
+                            row._source.component_at(#slot)
+                        }
                         #[inline]
                         fn slot<'s, 'a>(
                             row: &'s mut Self::Row<'a>,
@@ -105,6 +109,7 @@ fn row_slots(model: &Model<'_>, index: usize, columns: &[TokenStream]) -> TokenS
         #[doc(hidden)]
         #visibility struct #row<'a #decl_lead> #where_clause {
             #(#fields: __nitori_lending::Slot<'a, #types>,)*
+            _source: __nitori_driver::WakerSource,
             _lifetime: ::core::marker::PhantomData<(&'a (), fn() -> #gen_end)>,
         }
 
@@ -113,10 +118,12 @@ fn row_slots(model: &Model<'_>, index: usize, columns: &[TokenStream]) -> TokenS
 
             #[inline]
             fn split(
+                _source: __nitori_driver::WakerSource,
                 _data: &mut <#kind as __nitori_structure::KindFor<__nitori_call::PartsOf<Self>>>::Data,
             ) -> Self::Row<'_> {
                 #row {
                     #(#names: __nitori_lending::Slot::exclusive(&mut _data.#names),)*
+                    _source,
                     _lifetime: ::core::marker::PhantomData,
                 }
             }
@@ -165,7 +172,7 @@ fn path_slots(model: &Model<'_>, index: usize) -> TokenStream {
                 __nitori_driver::operation_step::<#parent, #child, _, _>(node, address, false),
                 "external lending path",
             );
-            let #field = <#q as __nitori_lending::RowSlots<__nitori_lending::Fact<#parent>>>::split(step.data);
+            let #field = <#q as __nitori_lending::RowSlots<__nitori_lending::Fact<#parent>>>::split(step.source, step.data);
             let (node, address) = (step.child, step.below);
         }
     });
@@ -187,7 +194,7 @@ fn path_slots(model: &Model<'_>, index: usize) -> TokenStream {
                 let node = root.into_parts();
                 #(#steps)*
                 debug_assert!(address.below_here().is_none());
-                let #last = <#q as __nitori_lending::RowSlots<__nitori_lending::Fact<#lend_kind>>>::split(node.data);
+                let #last = <#q as __nitori_lending::RowSlots<__nitori_lending::Fact<#lend_kind>>>::split(__nitori_driver::waker_source(&node), node.data);
                 #path { #(#fields,)* }
             }
         }

@@ -7,6 +7,7 @@
 use nitori_hetero::{List, list, list::List0};
 
 use crate::{
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor, ViewField},
@@ -16,7 +17,6 @@ use crate::{
     part,
     request::{HandleRequest, NodeRequest},
     structure::{KeyAddress, NodeKind, SlotVec},
-    test_fixtures::fixtures::TestClock,
 };
 
 /// The root: leaves by number; it is asked to add one.
@@ -88,7 +88,7 @@ part! {
 
 struct QA;
 composition! {
-    impl for QA: Top, TestClock, u8;
+    impl for QA: Top, NoClock, u8;
     parts [First, Second];
     views {
         TopView for Top;
@@ -99,10 +99,7 @@ composition! {
 
 #[test]
 fn build_is_handed_its_own_parts_arguments() {
-    let clock = TestClock {
-        last: core::time::Duration::from_secs(10),
-    };
-    let mut d = Driver::<QA>::new(clock, (), list![5, "second"], 0);
+    let mut d = Driver::<QA>::new(NoClock, (), list![5, "second"], 0);
     let at_top = d
         .operate(&KeyAddress::here(), |view| {
             (

@@ -40,7 +40,7 @@ part! {
 
 struct Layout;
 composition! {
-    impl for Layout: Root, nitori_driver::__private::calls::StillClock, ();
+    impl for Layout: Root, nitori_driver::clock::NoClock, ();
     parts [Reports];
     views { RootView for Root; }
 }

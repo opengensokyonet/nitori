@@ -33,7 +33,7 @@ use core::{
     task::{Context, Poll, Waker},
 };
 
-use nitori_clock::MonotonicClock;
+use crate::clock::ClockSlot;
 
 use crate::{
     call::{ClockOf, Composition, ContextOf, PartsOf, PriorityOf, RootNode, RootOf, context},
@@ -86,7 +86,6 @@ pub use construction_plan::{BuildChild, BuildRoot};
 pub use context::DeferredRunnerNumber;
 pub use edit::{
     AddChildError, Edit, EditPos, HandlerFor, HandlerPos, NoChildError, ReplaceChildError,
-    SerialsExhaustedError,
 };
 #[doc(hidden)]
 pub use edit::{
@@ -97,10 +96,9 @@ pub use ended::EndedNodes;
 pub use external::{
     AuthorizedCapability, AuthorizedNeed, ExternalAuthority, Lend, Lent, PublicNeed,
 };
+pub use named_operation::OperationSet;
 #[doc(hidden)]
-pub use named_operation::{
-    GeneratedProjection, OperationSet, Projection, ScopedOperation, ScopedProjection,
-};
+pub use named_operation::{GeneratedProjection, Projection, ScopedOperation, ScopedProjection};
 /// Compiles the branch views used by generated borrowing plans.
 ///
 /// A branch cannot borrow the same field mutably and shared at once.
@@ -234,7 +232,7 @@ pub(crate) type Tables<Q> = <Q as Composition>::Tables;
 /// If a driver entry unwinds, no component operations run afterwards.
 /// This includes a panic in the caller's closure of [`operate`](Driver::operate),
 /// [`lend`](Driver::lend), [`lend_authorized`](Driver::lend_authorized),
-/// [`lend_public`](Driver::lend_public), or [`operate_named`](Driver::operate_named). When
+/// [`lend_public`](Driver::lend_public), or [`with_named_operations`](Driver::with_named_operations). When
 /// an external operation unwinds, the driver also wakes the outer waker
 /// registered by the last poll. If the panic is caught, the driver is ready
 /// on its next poll and further operations return [`OperateError::Panicked`].
@@ -243,6 +241,7 @@ pub(crate) type Tables<Q> = <Q as Composition>::Tables;
 /// The nodes that end in an entry are dropped after it, with their
 /// components and calls: by the caller that takes them with
 /// [`take_ended`](Driver::take_ended), or as the next entry begins.
+#[must_use = "poll the driver to run its tree, dropping it ends all live nodes"]
 pub struct Driver<Q: Composition> {
     phase: Phase<Q>,
     /// A callback runs with the named operations: they are one entry.
@@ -312,18 +311,13 @@ impl<Q: Composition> Driver<Q> {
     /// The root's [`NodeStarted`](crate::react::NodeStarted) reactions run
     /// during construction. They can cause the root to end before the
     /// first poll.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the process-wide 64-bit sequence of node serials is
-    /// exhausted. The counter reserves `u64::MAX` for the exhausted state.
     pub fn new(
         clock: ClockOf<Q>,
         mut start: <RootOf<Q> as NodeKind>::Start,
         args: ArgsOf<PartsOf<Q>>,
         p: PriorityOf<Q>,
     ) -> Self {
-        let now = clock.now();
+        let now = clock.read();
         let root = Q::root(&mut start, &args);
         let mut core = alloc::boxed::Box::new(Core {
             running: true,
@@ -357,6 +351,29 @@ impl<Q: Composition> Driver<Q> {
         // done then.
         driver.leave();
         driver
+    }
+
+    pub(crate) fn entry_status(&self) -> Result<(), OperateError> {
+        match &self.phase {
+            Phase::Live(core) if !core.running => Ok(()),
+            Phase::Ended(_) => Err(OperateError::Ended),
+            Phase::Live(_) | Phase::Panicked => Err(OperateError::Panicked),
+        }
+    }
+
+    // A host transaction can unwind outside an individual driver entry.
+    // The host already holds the outer registration for this transaction.
+    pub(crate) fn abort_host_entry(&mut self) {
+        if let Phase::Live(core) = &mut self.phase {
+            core.shared.closed.store(true, SeqCst);
+            // A driver entry already armed its own unwind notification.
+            if !core.running {
+                core.running = true;
+                if let Some(outer) = &core.outer {
+                    outer.on_unwind();
+                }
+            }
+        }
     }
 
     /// The live core, for an entry: `None` once the driver is done, or
@@ -430,8 +447,7 @@ impl<Q: Composition> Driver<Q> {
     ///
     /// A panic in what the poll runs, or in dropping what ended in the entry
     /// before and was not [taken](Driver::take_ended), unwinds through it
-    /// and stops the driver. A second panic in dropping what ended aborts the
-    /// process.
+    /// and stops the driver. See [`EndedNodes`] for the cleanup policy.
     pub fn poll_with(
         &mut self,
         cx: &mut Context<'_>,

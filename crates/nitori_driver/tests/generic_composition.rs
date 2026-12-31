@@ -3,7 +3,7 @@
 use core::marker::PhantomData;
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::Driver,
@@ -131,7 +131,7 @@ part! {
 struct GenericComp<C: Family>(PhantomData<fn() -> C>);
 
 composition! {
-    impl<C: Family> for GenericComp<C>: Root, StillClock, C::Priority;
+    impl<C: Family> for GenericComp<C>: Root, NoClock, C::Priority;
     parts [StorePart<C>, FirstTagPart<C>, SecondTagPart<C>];
     views {
         RootView for Root;
@@ -160,7 +160,7 @@ impl Family for PairB {
 
 fn check_composition<C: Family>(initial: C::Value, updated: C::Value, priority: C::Priority) {
     let mut driver =
-        Driver::<GenericComp<C>>::new(StillClock, (), list![initial.clone(), (), ()], priority);
+        Driver::<GenericComp<C>>::new(NoClock, (), list![initial.clone(), (), ()], priority);
     let addr = KeyAddress::<Root, Root>::here();
 
     let got = driver

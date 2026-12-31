@@ -4,7 +4,7 @@
 use alloc::vec::Vec;
 use core::marker::PhantomData;
 
-use nitori_clock::MonotonicClock;
+use crate::clock::ClockSlot;
 
 use super::{
     kinds::{AllKinds, RequestStorage, RootRequestStorage},
@@ -20,7 +20,6 @@ use crate::{
         ItemLimit, PollBudget,
         context::{DeferredRunnerNumber, DriverContext, WakeList},
     },
-    need::LentClock,
     structure::{ChildAddresses, KeyRoute, KindFor, Node, NodeKind, RootBorrow},
 };
 
@@ -36,10 +35,8 @@ pub trait Composition: 'static + Sized {
         + AllKinds<Kinds: KindList<Self, Head: KindDesc<Self, Kind = Self::Root, Fk = List0>>>;
     /// The list of parts.
     type Parts: PartList<Self::Parts> + 'static;
-    /// The clock the driver reads for every lending; a
-    /// [`Clock`](crate::need::Clock)`<C>` of another clock does not
-    /// compile.
-    type Clock: MonotonicClock + 'static;
+    /// The monotonic clock used by clock needs, or [`NoClock`](crate::clock::NoClock).
+    type Clock: ClockSlot;
     /// What a waking is ranked by, the highest handled first; its levels
     /// are the user's.
     type Priority: Ord + Copy + 'static;
@@ -75,10 +72,6 @@ pub trait Composition: 'static + Sized {
     fn pack() -> PhantomData<(Self::Pack, Self::Tables)>;
     /// The root of a new tree: every component of the root built in the
     /// order of the parts, from `start` and the arguments.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the process-wide node serials are exhausted.
     fn root(
         start: &mut <Self::Root as NodeKind>::Start,
         args: &ArgsOf<Self::Parts>,
@@ -129,10 +122,10 @@ pub fn new_root_data<K: KindFor<P>, P>(data: K::Data) -> Node<K, P> {
 /// and every request box empty.
 pub(crate) fn context<Q: Composition>(
     clock: ClockOf<Q>,
-    now: <ClockOf<Q> as MonotonicClock>::Instant,
+    now: <ClockOf<Q> as ClockSlot>::Reading,
 ) -> ContextOf<Q> {
     DriverContext {
-        clock: LentClock::new(clock, now),
+        clock: clock.loan(now),
         wakes: WakeList::new(),
         requests: Q::RequestBoxes::empty(),
         order: 0,
@@ -179,9 +172,9 @@ pub(crate) fn swap_wakes<Q: Composition>(
 /// Read the clock of `cx` again, at `now`.
 pub(crate) fn set_now<Q: Composition>(
     cx: &mut ContextOf<Q>,
-    now: <ClockOf<Q> as MonotonicClock>::Instant,
+    now: <ClockOf<Q> as ClockSlot>::Reading,
 ) {
-    cx.clock.set_now(now);
+    ClockOf::<Q>::refresh(&mut cx.clock, now);
 }
 
 /// Expands the registered rows and plans of a composition.

@@ -1,7 +1,7 @@
 #![feature(impl_trait_in_assoc_type)]
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     composition,
     driver::{Driver, ExternalAuthority},
     id::Numbered,
@@ -26,13 +26,13 @@ impl NodeKind for Root {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [];
     views { RootView for Root; }
 }
 
 fn main() {
-    let mut driver = Driver::<Q>::new(StillClock, (), List0, ());
+    let mut driver = Driver::<Q>::new(NoClock, (), List0, ());
     let _ = driver.lend_authorized::<Root, Requests<FakeReq>, _>(
         &KeyAddress::here(),
         Auth,

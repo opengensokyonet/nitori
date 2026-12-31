@@ -9,8 +9,8 @@ use core::{
 
 use nitori_call::{LentAccess, call};
 use nitori_driver::{
-    __private::calls::StillClock,
     call::{CallFamily, CallKind, Composition, Declared, LoanNeeds},
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor, ViewField},
@@ -183,7 +183,7 @@ part! {
 
 struct Q;
 composition! {
-    impl for Q: Conn, StillClock, ();
+    impl for Q: Conn, NoClock, ();
     parts [Fields];
     views {
         ConnView for Conn;
@@ -224,7 +224,7 @@ composition! {
 }
 
 fn new_driver() -> Driver<Q> {
-    Driver::<Q>::new(StillClock, (), list![()], ())
+    Driver::<Q>::new(NoClock, (), list![()], ())
 }
 
 fn tree_with_links() -> (Driver<Q>, KeyAddress<Conn, Path>) {

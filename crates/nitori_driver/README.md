@@ -5,9 +5,10 @@ connection: a tree of nodes the code that uses it declares, the calls it
 runs at the nodes by priority, and what it lends them. It is experimental
 and builds without the standard library, with `alloc`, when its default
 `std` feature is off; it needs the nightly toolchain the repository pins.
-The `std` feature turns on `nitori_call`'s, whose call slots are then
-`Send`: a driver is `Send` when what it holds is, the components, calls,
-requests and keys, the clock and the parts' arguments.
+The `std` feature enables standard library support in `nitori_call`,
+`nitori_sync` and `snafu`. The driver can then be sent between threads
+when its stored components, calls, requests, keys, budget, clock and part
+arguments can be sent.
 
 This crate gives the mechanism without protocol meaning; the code that
 uses it declares its structure, its parts, their components and calls,
@@ -22,7 +23,7 @@ and what each kind of node can be asked.
 - **Minimal declared borrows (`Needs`)**: every component (`Build`,
   `Component`), call (`CallKind`), request handler (`HandleRequest`), and
   reaction (`Reaction`) declares the exact borrows it touches (`Ref`,
-  `Mut`, `FromPart`, `Under`, `At`, `SequentialNeeds`, `Clock`,
+  `Mut`, `WakerOf`, `FromPart`, `Under`, `At`, `SequentialNeeds`, `Clock`,
   `Requests`, `Wakes`, `Defer`) with `#[export_needs]`. `composition!`
   resolves paths across parts and proves borrow safety statically at
   compile time.
@@ -43,8 +44,73 @@ and what each kind of node can be asked.
   enclosing borrow is released; use `Driver::take_ended` to drop ended
   nodes outside the borrow as well.
 
+## Hosting a connection
+
+Use [`host::DriverHost`] to keep a tree and protocol state under one borrow.
+Implement [`host::DriverLifecycle`] to record the terminal outcome and close
+wait or turn queues. Use `()` if no protocol summary is needed. A host takes
+any `MutState` wrapper, including `Exclusive` for ownership or a reference
+to a `SharedState` for shared access. Claim the polling right once.
+
+```rust
+use core::cell::RefCell;
+use nitori_driver::{call::Composition, driver::Driver,
+    host::{Deferred, DriverHost, DriverLifecycle, Termination}};
+use nitori_sync::WaitQueue;
+
+#[derive(Default)]
+struct Connection {
+    outcome: Option<Termination>,
+    readers: WaitQueue,
+}
+
+impl<Q: Composition> DriverLifecycle<Q> for Connection {
+    fn terminated(&mut self, reason: Termination, deferred: &mut Deferred<'_, Q>) {
+        self.outcome = Some(reason);
+        self.readers.close(deferred.wakes());
+    }
+}
+
+fn run<Q: Composition>(tree: Driver<Q>) {
+    let state = RefCell::new(DriverHost::new(tree, Connection::default()));
+    if let Ok(claim) = DriverHost::claim(&state) {
+        DriverHost::transact(&state, |tx| {
+            tx.update(|connection, deferred| connection.readers.wake_all(deferred.wakes()));
+            tx.end();
+        });
+        drop(claim);
+        assert_eq!(DriverHost::inspect(&state, |h| h.lifecycle().outcome),
+                   Some(Termination::Ended));
+    }
+}
+```
+
+Poll the claim as a future or use `poll_with` for a custom responder.
+Root completion, explicit end, dropping a live claim and unwinding through a
+live transaction each publish a single terminal outcome. A stopped host
+cannot be claimed again. `operate`, `lend_public`, `lend_authorized` and
+`with_named_operations` work both as host functions and in a transaction.
+The named callback is one entry for ended nodes. It returns
+`Result<R, OperateError>` and is skipped on a stopped driver.
+
+The host releases [`host::Deferred`] after the borrow. Callbacks run first,
+then ended nodes, detached drivers, outer notifications and waiter actions.
+Use `hold_wakes` to transfer waiter actions to an enclosing `HeldWakes`.
+If a surrounding layer already holds a borrow, create the batch outside
+that borrow and use `transact_deferred`. Clone task wakers before entry
+and avoid reentry from protocol callbacks.
+With `std` and an unwinding runtime, independent cleanup steps run even
+after a panic. An operation panic takes precedence over cleanup failures,
+and cleanup during unwind suppresses secondary panics. Without `std` a
+panic can interrupt the sequence. Destructors inside one component or
+node must themselves tolerate unwinding.
+
 ## Modules
 
+- `clock` supplies the sealed [`clock::ClockSlot`]. Use `NoClock` when
+  nothing requests time. It stores no instant and budgets receive `()`.
+  A `MonotonicClock` provides its real instant for budgeting and lending.
+  A clock need or the timer part requires such a clock.
 - `structure`: node kinds declare their children with `SlotVec<Key, Kind>`
   for keyed children and `AtMostOne<Kind>` for an optional child. Each kind
   also declares what a new node starts from, why it ends, and the request it
@@ -58,7 +124,11 @@ and what each kind of node can be asked.
   along the node's chain of ancestors. Use `FromPart<P, N>` to select a
   component contributed by part `P`. Use `Under` to borrow from a subtree,
   `At` to select a lend point, and `SequentialNeeds` to borrow overlapping
-  fields in separate steps.
+  fields in separate steps. External `WakerOf<T>` copies identity without
+  borrowing data, even inside `Under`. It can accompany `Mut<T>` or `Ref<T>`.
+  Use [`need::NeedPos`] with an inferred index to forward one need by
+  type, or [`subset_pos!`] to pack several positions in a new order.
+  Missing or ambiguous types fail inference across all list segments.
   Some combinations of `Under` and `At` with each other and with
   exclusive borrows are rejected when the composition is expanded, with
   an error that names the form; the rustdoc of `Under` and `At` gives
@@ -100,10 +170,10 @@ and what each kind of node can be asked.
   receives the address, request and reason through `undelivered`. New calls first run
   at the priority of the current item, or at the initial priority passed to
   `Driver::new` during an external operation. Use `add_at` or `replace_at`
-  to give the new calls another priority. Addition and replacement report
-  when the process-wide node serials are exhausted. A refused replacement
-  keeps the old child and its subtree.
-- `driver`: `Driver::new` builds the root and panics if no node serials remain.
+  to give the new calls another priority. Addition reports an occupied
+  key and replacement reports a missing child. The internal 64-bit serial
+  counter checks every increment to prevent reuse.
+- `driver`: `Driver::new` builds the root.
   The driver is a future that handles what was woken, the highest priority
   first, until the root ended. After each lending it handles the requests put in, in order,
   before anything else runs. A poll gives way after 128 ready items by
@@ -144,31 +214,21 @@ use core::{
     future::Future,
     pin::Pin,
     task::{Context, Waker},
-    time::Duration,
 };
 
 use nitori_driver::{
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::{Driver, ViewField},
     export_needs,
     id::Numbered,
-    need::{Mut, Pos, View},
+    need::{Mut, Pos, View, WakerOf, Wakes},
     nitori_hetero::{List, list, list::List0, list_pat},
     part,
     structure::{KeyAddress, NodeKind},
 };
 
-#[derive(Clone)]
-struct StillClock;
-impl nitori_clock::MonotonicClock for StillClock {
-    type Instant = Duration;
-    type Sleep = core::future::Pending<()>;
-    fn now(&self) -> Duration { Duration::ZERO }
-    fn checked_add(&self, at: Duration, by: Duration) -> Option<Duration> { at.checked_add(by) }
-    fn sleep_until(&self, _: Duration) -> Self::Sleep { core::future::pending() }
-    fn timer_granularity(&self) -> Duration { Duration::ZERO }
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Priority(u8);
@@ -210,20 +270,20 @@ part! {
 
 struct Q;
 composition! {
-    impl for Q: Conn, StillClock, Priority;
+    impl for Q: Conn, NoClock, Priority;
     parts [Base];
     views { ConnView for Conn; }
 }
 
 fn main() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], Priority(0));
+    let mut driver = Driver::<Q>::new(NoClock, (), list![()], Priority(0));
 
     // Schedule `Counter::wake` from an external operation.
     driver
-        .operate(&KeyAddress::here(), |view| {
-            let waker = ViewField::<Counter>::waker(&view);
-            view.wakes.wake(&waker, Priority(1));
-        })
+        .lend::<Conn, List![WakerOf<Counter>, Wakes<Priority>], _>(
+            &KeyAddress::here(),
+            |list_pat![waker, wakes]| wakes.wake(&waker, Priority(1)),
+        )
         .unwrap()
         .unwrap();
 

@@ -2,8 +2,8 @@
 #![feature(impl_trait_in_assoc_type)]
 
 use nitori_driver::{
-    __private::calls::StillClock,
     capability::{Capability, Contribute, Contribution, PartNeeds},
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor, ViewField},
@@ -214,7 +214,7 @@ type Unit = ();
 
 struct Q;
 composition! {
-    impl for Q: Connection, StillClock, ();
+    impl for Q: Connection, NoClock, ();
     parts [Fields, Extension];
     views {
         ConnectionView for Connection;
@@ -261,7 +261,7 @@ fn link_at(path: u32, link: u32) -> KeyAddress<Connection, Link> {
 }
 
 fn exercise(phase: Phase) {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![(), ()], ());
+    let mut driver = Driver::<Q>::new(NoClock, (), list![(), ()], ());
     assert_eq!(
         driver.operate(&KeyAddress::here(), |view| {
             assert_eq!(ViewField::<Anchor>::field(&view).0, 1);

@@ -7,7 +7,7 @@ error[E0308]: mismatched types
   ::: tests/ui/support/build_under.rs
    |
    | / composition! {
-   | |     impl for Q: Root, StillClock, ();
+   | |     impl for Q: Root, NoClock, ();
    | |     parts [Fields];
    | |     views {
 ...  |
@@ -27,7 +27,7 @@ error[E0308]: mismatched types
   ::: tests/ui/support/build_under.rs
    |
    | / composition! {
-   | |     impl for Q: Root, StillClock, ();
+   | |     impl for Q: Root, NoClock, ();
    | |     parts [Fields];
    | |     views {
 ...  |

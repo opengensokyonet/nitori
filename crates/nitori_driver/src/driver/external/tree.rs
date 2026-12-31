@@ -2,7 +2,7 @@
 
 use crate::{
     call::{Composition, PartsOf, RootMut, RootOf},
-    driver::{child_key_step, route_walk::RouteWalk},
+    driver::{WakerSource, child_key_step, route_walk::RouteWalk},
     need::{MemberRoute, Shape},
     structure::{
         Address, ChildAt, ChildMut, ChildOfKind, ChildRef, ChildStores, KeyAt, KeyRoute, KindFor,
@@ -63,7 +63,10 @@ where
     /// The generated row of slots.
     type Row<'a>;
     /// Splits a row into independently borrowable slots.
-    fn split(data: &mut <F::First as KindFor<PartsOf<Self>>>::Data) -> Self::Row<'_>;
+    fn split(
+        source: WakerSource,
+        data: &mut <F::First as KindFor<PartsOf<Self>>>::Data,
+    ) -> Self::Row<'_>;
 }
 
 /// The slot at a composition-local column of a row.
@@ -72,6 +75,8 @@ where
     F::First: KindFor<PartsOf<Self>>,
     F::Third: 'static,
 {
+    /// Copies the node identity and local component index without taking the slot.
+    fn waker(row: &Self::Row<'_>) -> crate::need::ComponentWaker;
     /// Selects the slot at the generated column.
     fn slot<'s, 'a>(row: &'s mut Self::Row<'a>) -> &'s mut Slot<'a, F::Third>;
 }
@@ -170,7 +175,7 @@ where
     fn members<'a, V>(
         node: NodeMut<'a, F::First, PartsOf<Self>>,
         own: BranchMatch<'_, F::First>,
-        project: impl Fn(&'a mut <F::Second as KindFor<PartsOf<Self>>>::Data) -> V + Copy,
+        project: impl Fn(WakerSource, &'a mut <F::Second as KindFor<PartsOf<Self>>>::Data) -> V + Copy,
     ) -> <<Self::Route as MemberRoute>::Shape as Shape>::Out<'a, V>
     where
         V: 'a;

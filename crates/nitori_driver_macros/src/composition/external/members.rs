@@ -246,7 +246,7 @@ fn route(model: &Model<'_>, anchor: usize, member: usize) -> TokenStream {
     let path = member_route(model, anchor, member);
     let body = if anchor == member {
         quote! {
-            <Self::Route as __nitori_need::MemberRoute>::from_single(Some(project(node.data)))
+            <Self::Route as __nitori_need::MemberRoute>::from_single(Some(project(__nitori_driver::waker_source(&node), node.data)))
         }
     } else {
         let edges: Vec<_> = model
@@ -271,7 +271,7 @@ fn route(model: &Model<'_>, anchor: usize, member: usize) -> TokenStream {
             },
         );
         let values = edges.iter().fold(
-            quote!(::core::iter::once((#keys, project(node.data), _own.is_own()))),
+            quote!(::core::iter::once((#keys, project(__nitori_driver::waker_source(&node), node.data), _own.is_own()))),
             |inner, &(parent, child)| {
                 let key = format_ident!("key_{child}");
                 let parent_kind = kind(model, parent);
@@ -296,7 +296,7 @@ fn route(model: &Model<'_>, anchor: usize, member: usize) -> TokenStream {
             fn members<'a, V>(
                 node: __nitori_structure::NodeMut<'a, #anchor_kind, __nitori_call::PartsOf<Self>>,
                 _own: __nitori_lending::BranchMatch<'_, #anchor_kind>,
-                project: impl Fn(&'a mut <#member_kind as
+                project: impl Fn(__nitori_driver::WakerSource, &'a mut <#member_kind as
                     __nitori_structure::KindFor<__nitori_call::PartsOf<Self>>>::Data) -> V + Copy,
             ) -> <<Self::Route as __nitori_need::MemberRoute>::Shape as __nitori_need::Shape>::Out<'a, V>
             where

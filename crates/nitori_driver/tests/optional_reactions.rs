@@ -3,8 +3,8 @@
 
 use core::marker::PhantomData;
 use nitori_driver::{
-    __private::calls::StillClock,
     capability::Capability,
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor},
@@ -184,7 +184,7 @@ type ReplayAlias<C> = ReplayPart<C>;
 
 struct Q<C: Choices>(PhantomData<C>);
 composition! {
-    impl<C: Choices> for Q<C>: Root, StillClock, ();
+    impl<C: Choices> for Q<C>: Root, NoClock, ();
     parts [Observers<C>, ReplayAlias<C>];
     views {
         RootView for Root;
@@ -208,7 +208,7 @@ impl<W: ReactionChoice, Q: ReactionChoice, T: ReactionChoice> Choices for Select
 }
 
 fn exercise<C: Choices>() -> Vec<&'static str> {
-    let mut driver = Driver::<Q<C>>::new(StillClock, (), list![(), ()], ());
+    let mut driver = Driver::<Q<C>>::new(NoClock, (), list![(), ()], ());
     let root = KeyAddress::here();
     let leaf = KeyAddress::<Root, Root>::child::<Leaf, _>(1_u32);
     driver
@@ -266,7 +266,7 @@ fn external_fire_skips_the_disabled_defer_and_only_visits_eligible_kinds() {
     macro_rules! fire {
         ($watch:ty, $tail:ty) => {{
             let mut driver =
-                Driver::<Q<Select<$watch, False, $tail>>>::new(StillClock, (), list![(), ()], ());
+                Driver::<Q<Select<$watch, False, $tail>>>::new(NoClock, (), list![(), ()], ());
             let root = KeyAddress::here();
             driver
                 .lend::<Root, Fire<Changed>, _>(&root, |mut fire| fire.fire(()))

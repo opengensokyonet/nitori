@@ -7,7 +7,7 @@ error[E0277]: `Mut<Owned>` cannot be lent publicly without an authority proof
    |                    required by a bound introduced by this call
    |
    = help: the trait `PublicNeed` is not implemented for `Mut<Owned>`
-   = note: only `Ref`, `Clock`, `Cap<impl AuthorizedCapability>`, and composite needs built solely from public needs can use `Driver::lend_public`
+   = note: only `Ref`, `WakerOf`, `Clock`, `Cap<impl AuthorizedCapability>`, and composite needs built solely from public needs can use `Driver::lend_public`
    = help: the following other types implement trait `PublicNeed`:
              Cap<C>
              Clock<C>

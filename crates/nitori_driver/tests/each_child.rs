@@ -3,7 +3,7 @@
 #![allow(dead_code, reason = "the test exercises selected generated views")]
 
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor, ViewField},
@@ -90,7 +90,7 @@ impl<L: PartList<L>> Component<Fields, L, Leaf> for LeafValue {}
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, u8;
+    impl for Q: Root, NoClock, u8;
     parts [Fields];
     views {
         // Public views and kinds do not make the private composition public.
@@ -112,7 +112,7 @@ composition! {
 
 #[test]
 fn each_child_reborrows_the_same_ancestor_in_storage_order() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    let mut driver = Driver::<Q>::new(NoClock, (), list![()], 0);
     let root = KeyAddress::here();
 
     assert_eq!(
@@ -166,7 +166,7 @@ fn each_child_reborrows_the_same_ancestor_in_storage_order() {
 
 #[test]
 fn branches_can_borrow_under_at_and_each_child_in_order() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], 0);
+    let mut driver = Driver::<Q>::new(NoClock, (), list![()], 0);
     let root = KeyAddress::here();
     assert_eq!(
         driver.operate(&root, |view| {

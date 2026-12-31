@@ -11,7 +11,7 @@ error: cannot find macro `__nitori_Component_Alias` in this scope
    | |_- this error originates in the macro `__nitori_part_Right` which comes from the expansion of the attribute macro `export_needs`
 ...
 81 | / composition! {
-82 | |     impl<C: Family> for Q<C>: Root, StillClock, ();
+82 | |     impl<C: Family> for Q<C>: Root, NoClock, ();
 83 | |     parts [Left<C>, Right<C>];
 84 | |     views { RootView for Root; }
 85 | | }
@@ -28,10 +28,10 @@ help: a macro with a similar name exists
 75 +         components [Root: [__nitori_Component_Slot<C>]];
    |
 
-warning: unused import: `__private::calls::StillClock`
+warning: unused import: `clock::NoClock`
  --> tests/ui/generic_component_registration_alias.rs:6:5
   |
-6 |     __private::calls::StillClock,
-  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+6 |     clock::NoClock,
+  |     ^^^^^^^^^^^^^^
   |
   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

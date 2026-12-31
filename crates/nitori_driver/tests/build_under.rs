@@ -2,7 +2,6 @@
 #![feature(impl_trait_in_assoc_type)]
 
 use nitori_driver::{
-    __private::calls::StillClock,
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::{Driver, Edit, HandlerFor, ViewField},
@@ -161,7 +160,7 @@ mod registration {
     use super::*;
     use nitori_driver::need::{Clock, FromPart, WakerOf, Wakes};
 
-    type LocalClock = StillClock;
+    type LocalClock = TestClock;
     type Priority = ();
 
     #[derive(Numbered)]
@@ -339,7 +338,7 @@ impl HandleRequest<Root, ()> for Populate {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, TestClock, ();
     parts [Fields];
     views {
         RootView for Root;
@@ -355,7 +354,7 @@ composition! {
 
 #[test]
 fn constructors_reborrow_the_factory_and_see_only_the_live_phases() {
-    let mut driver = Driver::<Q>::new(StillClock, (), list![()], ());
+    let mut driver = Driver::<Q>::new(TestClock, (), list![()], ());
     assert_eq!(
         driver.operate(&KeyAddress::here(), |view| {
             assert_eq!(ViewField::<RootAnchor>::field(&view).0, 1);
@@ -393,3 +392,5 @@ fn constructors_reborrow_the_factory_and_see_only_the_live_phases() {
         );
     }
 }
+
+include!("support/clock.rs");

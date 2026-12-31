@@ -2,7 +2,7 @@
 
 use core::marker::PhantomData;
 use nitori_driver::{
-    __private::calls::StillClock,
+    clock::NoClock,
     component::Part,
     composition, export_needs,
     id::Numbered,
@@ -60,7 +60,7 @@ part! {
 
 struct Q;
 composition! {
-    impl for Q: Root, StillClock, ();
+    impl for Q: Root, NoClock, ();
     parts [Observer];
     views { RootView for Root; }
     scoped { [NotifyRight] on [Root] needs [Fire<Point<Right>>]; }
