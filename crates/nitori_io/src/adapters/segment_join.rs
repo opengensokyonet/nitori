@@ -11,7 +11,9 @@ pin_project_lite::pin_project! {
     /// A source whose segments read as one stream: before each read, chunk
     /// read, skip and end query, the source moves into its next segment
     /// when the current one is used up, with [`Segmented::poll_ready`], and
-    /// then answers the operation itself.
+    /// then answers the operation itself. A single [`Skip`](crate::Skip)
+    /// poll reports a `usize` step within one segment. Use
+    /// [`skip_exact`](crate::calls::skip_exact) to span segments.
     ///
     /// What an operation returns, and how the stream ends or fails, is the
     /// source's own: the errors are those of `G`, which take the error of

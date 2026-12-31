@@ -1,44 +1,47 @@
 //! Skip operations and their operation-specific failures.
-use crate::{Infinite, Min, Skip as SkipHost, SkipExt as _};
-use core::{fmt, ops::SubAssign};
+use crate::{ByteLength, Skip as SkipHost, SkipExt as _};
+use core::fmt;
 use nitori_call::{ReceiverAccess, call};
 use snafu::{IntoError, Snafu};
 
 /// Skip exactly `length` bytes, reporting premature EOF with what was left.
 ///
-/// Each poll asks the source for at most the remaining count, so the source
-/// never skips past `length`. A zero length completes without polling the
-/// source.
-///
-/// The count needs `Clone`, `Min<Output = Count>` to offer the remainder as
-/// the maximum, `Min<usize, Output = usize>` to tell whether the remainder is
-/// zero (its minimum with one), and `SubAssign` to deduct each skip. No
-/// comparison beyond `Min` is needed: a source skips at most the maximum, so
-/// the deduction cannot underflow.
+/// Each poll requests at most `usize::MAX` bytes and never more than the
+/// remaining budget. A zero length completes without polling the source.
+/// The remainder retains the caller's length type even on early EOF.
 #[call(sync)]
-pub async fn skip_exact<F>(
+pub async fn skip_exact<F, L: ByteLength>(
     io: &mut impl ReceiverAccess<Family = F>,
-    length: <F as SkipHost>::Count,
-) -> Result<(), SkipExactError<F::Error, <F as SkipHost>::Count>>
+    length: L,
+) -> Result<(), SkipExactError<F::Error, L>>
 where
     F: SkipHost,
-    <F as SkipHost>::Count:
-        Clone + Min<Output = <F as SkipHost>::Count> + Min<usize, Output = usize> + SubAssign,
 {
     let mut remaining = length;
-    while let Some(left) = SkipRemainder::new(remaining) {
-        match io.skip(left.0.clone()).await {
+    loop {
+        let maximum = remaining.limit(usize::MAX);
+        if maximum == 0 {
+            return Ok(());
+        }
+        match io.skip(maximum).await {
             Ok(Some(count)) => {
-                remaining = left.0;
-                remaining -= count;
+                assert!(count > 0 && count <= maximum, "invalid skip count");
+                remaining.deduct(count);
             }
-            Ok(None) => return Err(skip_exact_error::IncompleteSnafu { remaining: left }.build()),
+            Ok(None) => {
+                return Err(skip_exact_error::IncompleteSnafu {
+                    remaining: SkipRemainder(remaining),
+                }
+                .build());
+            }
             Err(source) => {
-                return Err(skip_exact_error::ReceiverSnafu { remaining: left }.into_error(source));
+                return Err(skip_exact_error::ReceiverSnafu {
+                    remaining: SkipRemainder(remaining),
+                }
+                .into_error(source));
             }
         }
     }
-    Ok(())
 }
 
 /// A positive count left to skip. Only a failed skip exposes this count.
@@ -51,14 +54,7 @@ where
 pub struct SkipRemainder<C>(C);
 
 impl<C> SkipRemainder<C> {
-    fn new(count: C) -> Option<Self>
-    where
-        C: Clone + Min<usize, Output = usize>,
-    {
-        (Min::min(count.clone(), 1usize) != 0).then_some(Self(count))
-    }
-
-    /// Borrow the count in the source's own units.
+    /// Borrow the remaining count in the caller's length type.
     pub const fn get(&self) -> &C {
         &self.0
     }
@@ -104,15 +100,17 @@ impl<E, C> SkipExactError<E, C> {
     }
 }
 
-/// Skip until EOF. The total is not reported, since it need not fit the
-/// source's `Count`; query [`ExactLen`](crate::ExactLen) first to know it.
+/// Skip until EOF in steps of up to `usize::MAX` bytes. The total may
+/// exceed `usize`, so this operation does not accumulate it. Query
+/// [`ExactLen`](crate::ExactLen) first to know the length.
 /// The only failure is the source's own, which is returned as it is.
 #[call(sync)]
 pub async fn skip_to_end<F>(io: &mut impl ReceiverAccess<Family = F>) -> Result<(), F::Error>
 where
     F: SkipHost,
-    Infinite: Min<<F as SkipHost>::Count, Output = <F as SkipHost>::Count>,
 {
-    while io.skip(Infinite).await?.is_some() {}
+    while let Some(count) = io.skip(usize::MAX).await? {
+        assert!(count > 0, "skip made no progress");
+    }
     Ok(())
 }

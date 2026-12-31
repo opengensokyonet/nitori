@@ -10,47 +10,51 @@ use core::{
 };
 use nitori_call::{Call, CallPoll, Lend, Receiver, ReceiverAccess, call};
 use nitori_io::{
-    Infinite, Min,
+    Infinite,
     adapters::{Chunked, Limited, ReadLimit},
     prelude::*,
 };
-use std::{collections::VecDeque, io::Cursor};
+use std::collections::VecDeque;
 
 #[test]
 fn memory_sources_skip_by_advancing() {
     let mut slice = &b"abcdef"[..];
-    assert_eq!(slice.sync_skip_unpin(2u8), Ok(Some(2usize)));
+    assert_eq!(slice.sync_skip_unpin(2), Ok(Some(2usize)));
     assert_eq!(slice, b"cdef");
-    assert_eq!(slice.sync_skip_unpin(Infinite), Ok(Some(4)));
-    assert_eq!(slice.sync_skip_unpin(Infinite), Ok(None));
+    assert_eq!(slice.sync_skip_unpin(usize::MAX), Ok(Some(4)));
+    assert_eq!(slice.sync_skip_unpin(usize::MAX), Ok(None));
 
     let mut bytes = Bytes::from_static(b"abcdef");
     assert_eq!(bytes.sync_skip_unpin(4usize), Ok(Some(4)));
     assert_eq!(bytes, &b"ef"[..]);
 
     let mut bytes = BytesMut::from(&b"abcdef"[..]);
-    assert_eq!(bytes.sync_skip_unpin(10u64), Ok(Some(6)));
-    assert_eq!(bytes.sync_skip_unpin(10u64), Ok(None));
+    assert_eq!(bytes.sync_skip_unpin(10), Ok(Some(6)));
+    assert_eq!(bytes.sync_skip_unpin(10), Ok(None));
 
     let mut deque = VecDeque::from(b"abcdef".to_vec());
     deque.rotate_left(3); // the bytes wrap around the ring
-    assert_eq!(deque.sync_skip_unpin(4u16), Ok(Some(4)));
+    assert_eq!(deque.sync_skip_unpin(4), Ok(Some(4)));
     assert_eq!(deque.iter().copied().collect::<Vec<_>>(), b"bc");
+}
 
-    let mut cursor = Cursor::new(b"abcdef".to_vec());
-    assert_eq!(cursor.sync_skip_unpin(3u32), Ok(Some(3)));
+#[cfg(feature = "std")]
+#[test]
+fn cursor_skips_by_advancing_its_position() {
+    let mut cursor = std::io::Cursor::new(b"abcdef".to_vec());
+    assert_eq!(cursor.sync_skip_unpin(3), Ok(Some(3)));
     assert_eq!(cursor.position(), 3);
-    assert_eq!(cursor.sync_skip_unpin(u128::MAX), Ok(Some(3)));
-    assert_eq!(cursor.sync_skip_unpin(1u8), Ok(None));
+    assert_eq!(cursor.sync_skip_unpin(usize::MAX), Ok(Some(3)));
+    assert_eq!(cursor.sync_skip_unpin(1), Ok(None));
 }
 
 #[test]
 fn a_zero_maximum_makes_no_progress_and_eof_stays_eof() {
     let mut slice = &b"ab"[..];
-    assert_eq!(slice.sync_skip_unpin(0u8), Ok(Some(0usize)));
+    assert_eq!(slice.sync_skip_unpin(0), Ok(Some(0usize)));
     assert_eq!(slice, b"ab");
     let mut empty = &b""[..];
-    assert_eq!(empty.sync_skip_unpin(0u8), Ok(None));
+    assert_eq!(empty.sync_skip_unpin(0), Ok(None));
 }
 
 #[test]
@@ -61,40 +65,40 @@ fn chunked_skips_on_its_inner_source_between_chunks() {
         .unwrap()
         .map(|segment| segment.chunk);
     assert_eq!(chunk.as_deref(), Some(&b"a"[..]));
-    assert_eq!(chunked.sync_skip_unpin(2u8), Ok(Some(2usize)));
+    assert_eq!(chunked.sync_skip_unpin(2), Ok(Some(2usize)));
     let chunk = chunked
         .sync_read_chunk_unpin(NonZeroUsize::MAX)
         .unwrap()
         .map(|segment| segment.chunk);
     assert_eq!(chunk.as_deref(), Some(&b"def"[..]));
-    assert_eq!(chunked.sync_skip_unpin(Infinite), Ok(None));
+    assert_eq!(chunked.sync_skip_unpin(usize::MAX), Ok(None));
 }
 
 #[test]
 fn a_budget_bounds_skips_and_reports_eof_at_its_boundary() {
     let mut framed = ReadLimit::new(&b"abcdef"[..], 4u8);
-    assert_eq!(framed.sync_skip_unpin(Infinite), Ok(Some(4usize)));
+    assert_eq!(framed.sync_skip_unpin(usize::MAX), Ok(Some(4usize)));
     assert_eq!(framed.get_ref(), &&b"ef"[..]);
     assert_eq!(framed.quota(), &0);
-    assert_eq!(framed.sync_skip_unpin(Infinite), Ok(None));
+    assert_eq!(framed.sync_skip_unpin(usize::MAX), Ok(None));
     assert_eq!(framed.get_ref(), &&b"ef"[..]);
 }
 
 #[test]
-fn budgets_and_maxima_of_other_widths_meet_a_usize_count() {
+fn wide_and_infinite_budgets_bound_native_steps() {
     let mut framed = ReadLimit::new(&b"abcdef"[..], u64::MAX);
-    assert_eq!(framed.sync_skip_unpin(2u8), Ok(Some(2usize)));
+    assert_eq!(framed.sync_skip_unpin(2), Ok(Some(2usize)));
     assert_eq!(framed.quota(), &(u64::MAX - 2));
     let mut framed = ReadLimit::new(&b"abcdef"[..], Infinite);
-    assert_eq!(framed.sync_skip_unpin(5u128), Ok(Some(5usize)));
-    assert_eq!(framed.sync_skip_unpin(5u128), Ok(Some(1)));
-    assert_eq!(framed.sync_skip_unpin(5u128), Ok(None));
+    assert_eq!(framed.sync_skip_unpin(5), Ok(Some(5usize)));
+    assert_eq!(framed.sync_skip_unpin(5), Ok(Some(1)));
+    assert_eq!(framed.sync_skip_unpin(5), Ok(None));
 }
 
 #[test]
 fn the_boundary_answers_without_polling_the_parent() {
     let mut framed = ReadLimit::new(Failing, 0usize);
-    assert_eq!(framed.sync_skip_unpin(Infinite), Ok(None));
+    assert_eq!(framed.sync_skip_unpin(usize::MAX), Ok(None));
     // Within the budget, even an empty request reaches the parent.
     let mut framed = ReadLimit::new(Failing, 1usize);
     assert_eq!(framed.sync_skip_unpin(0usize), Err(Broken));
@@ -109,23 +113,18 @@ fn a_zero_maximum_at_a_zero_budget_answers_none_without_polling_the_parent() {
 
 #[test]
 fn a_host_failure_displays_the_count_left() {
-    let error = Failing.sync_skip_exact_unpin(3).unwrap_err();
+    let error = Failing.sync_skip_exact_unpin(3usize).unwrap_err();
     assert_eq!(error.to_string(), "skip failed with 3 bytes left");
 }
 
 /// Skips up to `maximum` within a budget of `budget` composed on the access,
 /// through the loan of the access's view, and returns what is left of it.
 #[call(sync)]
-async fn skip_within<F: Skip, M>(
+async fn skip_within<F: Skip>(
     io: &mut impl ReceiverAccess<Family = F>,
     budget: u8,
-    maximum: M,
-) -> (Result<Option<<F as Skip>::Count>, F::Error>, u8)
-where
-    M: Min<<F as Skip>::Count, Output = <F as Skip>::Count> + Clone,
-    u8: Min<<F as Skip>::Count, Output = <F as Skip>::Count>,
-    <F as Skip>::Count: Min<u8, Output = u8> + Clone + PartialOrd,
-{
+    maximum: usize,
+) -> (Result<Option<usize>, F::Error>, u8) {
     let mut limited = ReadLimit::new(&mut *io, budget);
     let result = limited.skip(maximum).await;
     (result, limited.into_parts().quota)
@@ -134,9 +133,12 @@ where
 #[test]
 fn a_loan_skips_on_the_view_it_lends() {
     let mut input = &b"abcdef"[..];
-    assert_eq!(input.sync_skip_within_unpin(3, Infinite), (Ok(Some(3)), 0));
+    assert_eq!(
+        input.sync_skip_within_unpin(3, usize::MAX),
+        (Ok(Some(3)), 0)
+    );
     assert_eq!(input, b"def");
-    assert_eq!(input.sync_skip_within_unpin(3, 1u16), (Ok(Some(1)), 2));
+    assert_eq!(input.sync_skip_within_unpin(3, 1), (Ok(Some(1)), 2));
     assert_eq!(input, b"ef");
 }
 
@@ -180,25 +182,24 @@ impl Read for Delayed<'_> {
     }
 }
 impl Skip for Delayed<'_> {
-    type Count = usize;
-    fn poll_skip<'v, M: Min<usize, Output = usize> + Clone>(
+    fn poll_skip<'v>(
         host: Pin<&mut Self::ReceiverView<'v>>,
         cx: &mut Context<'_>,
-        maximum: M,
+        maximum: usize,
     ) -> Poll<Result<Option<usize>, Self::Error>>
     where
         Self: 'v,
     {
         let this = host.get_pin_mut().get_mut();
         let empty = this.bytes.is_empty();
-        let count = core::task::ready!(this.take(cx, Min::min(maximum, usize::MAX)));
+        let count = core::task::ready!(this.take(cx, maximum));
         Poll::Ready(Ok((!empty).then_some(count)))
     }
 }
 
 /// Skips `length` bytes, one poll's skip at a time.
 #[call(sync)]
-async fn skip_all<F: Skip<Count = usize>>(
+async fn skip_all<F: Skip>(
     io: &mut impl ReceiverAccess<Family = F>,
     mut length: usize,
 ) -> Result<(), F::Error> {
@@ -319,11 +320,10 @@ impl Read for Failing {
     }
 }
 impl Skip for Failing {
-    type Count = usize;
-    fn poll_skip<'v, M: Min<usize, Output = usize> + Clone>(
+    fn poll_skip<'v>(
         _: Pin<&mut Self::ReceiverView<'v>>,
         _: &mut Context<'_>,
-        _: M,
+        _: usize,
     ) -> Poll<Result<Option<usize>, Broken>>
     where
         Self: 'v,
@@ -350,16 +350,15 @@ impl Read for Overskip {
     }
 }
 impl Skip for Overskip {
-    type Count = usize;
-    fn poll_skip<'v, M: Min<usize, Output = usize> + Clone>(
+    fn poll_skip<'v>(
         _: Pin<&mut Self::ReceiverView<'v>>,
         _: &mut Context<'_>,
-        maximum: M,
+        maximum: usize,
     ) -> Poll<Result<Option<usize>, !>>
     where
         Self: 'v,
     {
-        Poll::Ready(Ok(Some(Min::min(maximum, usize::MAX) + 1)))
+        Poll::Ready(Ok(Some(maximum + 1)))
     }
 }
 
@@ -367,7 +366,7 @@ impl Skip for Overskip {
 #[should_panic = "skip exceeded the requested maximum"]
 fn a_parent_skipping_past_the_budget_panics() {
     let mut framed = ReadLimit::new(Overskip, 2usize);
-    let _ = framed.sync_skip_unpin(Infinite);
+    let _ = framed.sync_skip_unpin(usize::MAX);
 }
 
 fn segment(count: usize) -> Option<nitori_io::ReadSegment<()>> {

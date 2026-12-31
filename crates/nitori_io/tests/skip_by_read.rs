@@ -10,7 +10,6 @@ use core::{
 };
 use nitori_call::{Call, CallPoll, Lend, Receiver, ReceiverAccess, call};
 use nitori_io::{
-    Infinite,
     adapters::{Chunked, Limited, ReadChunkSkip, ReadLimit, ReadSkip, Skippable},
     bridge::Std,
     calls::{SkipExact, SkipExactError},
@@ -70,7 +69,7 @@ impl ReadChunk for Chunks {
 #[test]
 fn reading_skips_on_a_receiver_and_forwards_the_reads() {
     let mut io = ReadSkip::new(reader(b"abcdefgh"));
-    assert_eq!(io.sync_skip_unpin(2u8).unwrap(), Some(2usize));
+    assert_eq!(io.sync_skip_unpin(2).unwrap(), Some(2usize));
     let mut out = [0; 2];
     assert_eq!(
         io.sync_read_unpin(&mut out.as_mut_slice())
@@ -79,37 +78,37 @@ fn reading_skips_on_a_receiver_and_forwards_the_reads() {
         Some(2)
     );
     assert_eq!(&out, b"cd");
-    assert_eq!(io.sync_skip_unpin(Infinite).unwrap(), Some(4));
-    assert_eq!(io.sync_skip_unpin(Infinite).unwrap(), None);
+    assert_eq!(io.sync_skip_unpin(usize::MAX).unwrap(), Some(4));
+    assert_eq!(io.sync_skip_unpin(usize::MAX).unwrap(), None);
     assert_eq!(io.into_inner().into_inner().position(), 8);
 }
 
 #[test]
 fn reading_skips_at_most_its_scratch_storage_in_one_poll() {
     let mut io = ReadSkip::new(reader(&[7; 20_000]));
-    assert_eq!(io.sync_skip_unpin(Infinite).unwrap(), Some(8192usize));
-    assert_eq!(io.sync_skip_unpin(u64::MAX).unwrap(), Some(8192));
+    assert_eq!(io.sync_skip_unpin(usize::MAX).unwrap(), Some(8192usize));
+    assert_eq!(io.sync_skip_unpin(usize::MAX).unwrap(), Some(8192));
     assert_eq!(
-        io.sync_skip_unpin(Infinite).unwrap(),
+        io.sync_skip_unpin(usize::MAX).unwrap(),
         Some(20_000 - 2 * 8192)
     );
-    assert_eq!(io.sync_skip_unpin(Infinite).unwrap(), None);
+    assert_eq!(io.sync_skip_unpin(usize::MAX).unwrap(), None);
 }
 
 #[test]
 fn a_zero_maximum_reaches_the_parent_as_an_empty_request() {
     // An empty read cannot tell EOF, so reading reports no progress.
     let mut io = ReadSkip::new(reader(b""));
-    assert_eq!(io.sync_skip_unpin(0u8).unwrap(), Some(0usize));
+    assert_eq!(io.sync_skip_unpin(0).unwrap(), Some(0usize));
     let mut io = ReadSkip::new(Failing);
-    assert_eq!(io.sync_skip_unpin(0u8), Err(Broken));
+    assert_eq!(io.sync_skip_unpin(0), Err(Broken));
     let mut io = ReadChunkSkip::new(Failing);
-    assert_eq!(io.sync_skip_unpin(0u8), Err(Broken));
+    assert_eq!(io.sync_skip_unpin(0), Err(Broken));
     let mut io = ReadChunkSkip::new(Chunks {
         bytes: b"ab".to_vec(),
         chunk_requests: 0,
     });
-    assert_eq!(io.sync_skip_unpin(0u8), Ok(Some(0usize)));
+    assert_eq!(io.sync_skip_unpin(0), Ok(Some(0usize)));
     assert_eq!(io.get_ref().chunk_requests, 0);
 }
 
@@ -119,14 +118,14 @@ fn chunks_skip_by_dropping_one_bounded_chunk_per_poll() {
         bytes: b"abcdef".to_vec(),
         chunk_requests: 0,
     });
-    assert_eq!(io.sync_skip_unpin(2u8), Ok(Some(2usize)));
+    assert_eq!(io.sync_skip_unpin(2), Ok(Some(2usize)));
     let chunk = io
         .sync_read_chunk_unpin(NonZeroUsize::MIN)
         .unwrap()
         .map(|segment| segment.chunk);
     assert_eq!(chunk.as_deref(), Some(&b"c"[..]));
-    assert_eq!(io.sync_skip_unpin(Infinite), Ok(Some(3)));
-    assert_eq!(io.sync_skip_unpin(u128::MAX), Ok(None));
+    assert_eq!(io.sync_skip_unpin(usize::MAX), Ok(Some(3)));
+    assert_eq!(io.sync_skip_unpin(usize::MAX), Ok(None));
     assert_eq!(io.get_ref().chunk_requests, 4);
 }
 
@@ -134,9 +133,9 @@ fn chunks_skip_by_dropping_one_bounded_chunk_per_poll() {
 fn a_copying_chunk_adapter_can_skip_by_chunks() {
     let chunked = Chunked::new(reader(b"abcdef"), NonZeroUsize::new(4).unwrap());
     let mut io = ReadChunkSkip::new(chunked);
-    assert_eq!(io.sync_skip_unpin(Infinite).unwrap(), Some(4usize));
-    assert_eq!(io.sync_skip_unpin(Infinite).unwrap(), Some(2));
-    assert_eq!(io.sync_skip_unpin(Infinite).unwrap(), None);
+    assert_eq!(io.sync_skip_unpin(usize::MAX).unwrap(), Some(4usize));
+    assert_eq!(io.sync_skip_unpin(usize::MAX).unwrap(), Some(2));
+    assert_eq!(io.sync_skip_unpin(usize::MAX).unwrap(), None);
 }
 
 #[test]
@@ -266,7 +265,7 @@ fn a_cancelled_skip_by_reading_leaves_a_budget_above_it_in_step() {
         }),
         5usize,
     );
-    let mut call = Box::pin(Call::<Framed<'_>, _>::new(SkipExact::new(4)));
+    let mut call = Box::pin(Call::<Framed<'_>, _>::new(SkipExact::new(4usize)));
     let mut cx = Context::from_waker(Waker::noop());
     // The second poll skips the first byte, then waits for the second.
     for _ in 0..2 {
@@ -281,7 +280,7 @@ fn a_cancelled_skip_by_reading_leaves_a_budget_above_it_in_step() {
     let budget = framed.quota();
     assert_eq!(inner.get_ref().bytes, b"bcdef");
     assert_eq!(budget, &4);
-    let mut call = pin!(Call::<Framed<'_>, _>::new(SkipExact::new(4)));
+    let mut call = pin!(Call::<Framed<'_>, _>::new(SkipExact::new(4usize)));
     let result = loop {
         let poll = call.as_mut().poll_with(
             Some(Lend::Fixed(pin!(Pin::new(&mut framed).view()))),
@@ -310,7 +309,7 @@ fn a_cancelled_skip_by_chunks_leaves_a_budget_above_it_in_step() {
         }),
         5usize,
     );
-    let mut call = Box::pin(Call::<ChunkFramed<'_>, _>::new(SkipExact::new(4)));
+    let mut call = Box::pin(Call::<ChunkFramed<'_>, _>::new(SkipExact::new(4usize)));
     let mut cx = Context::from_waker(Waker::noop());
     // The second poll skips the first byte, then waits for the second.
     for _ in 0..2 {
@@ -325,7 +324,7 @@ fn a_cancelled_skip_by_chunks_leaves_a_budget_above_it_in_step() {
     let budget = framed.quota();
     assert_eq!(inner.get_ref().bytes, b"bcdef");
     assert_eq!(budget, &4);
-    let mut call = pin!(Call::<ChunkFramed<'_>, _>::new(SkipExact::new(4)));
+    let mut call = pin!(Call::<ChunkFramed<'_>, _>::new(SkipExact::new(4usize)));
     let result = loop {
         let poll = call.as_mut().poll_with(
             Some(Lend::Fixed(pin!(Pin::new(&mut framed).view()))),
@@ -447,12 +446,12 @@ fn both_wrappers_skip_when_polling_the_view_directly() {
     type Bytes<'a> = Direct<&'a [u8]>;
 
     let view = ReadSkip::new(Pin::new(&mut source).view());
-    let skipped = <Skippable<Bytes<'_>, ReadSkip<()>> as Skip>::poll_skip(pin!(view), &mut cx, 1u8);
+    let skipped = <Skippable<Bytes<'_>, ReadSkip<()>> as Skip>::poll_skip(pin!(view), &mut cx, 1);
     assert_eq!(skipped, Poll::Ready(Ok(Some(1))));
 
     let view = ReadChunkSkip::new(Pin::new(&mut source).view());
     let skipped =
-        <Skippable<Bytes<'_>, ReadChunkSkip<()>> as Skip>::poll_skip(pin!(view), &mut cx, 2u8);
+        <Skippable<Bytes<'_>, ReadChunkSkip<()>> as Skip>::poll_skip(pin!(view), &mut cx, 2);
     assert_eq!(skipped, Poll::Ready(Ok(Some(2))));
     assert_eq!(source, b"d");
 }
@@ -469,11 +468,11 @@ fn nested_skip_wrappers_keep_send_for_borrowed_sources() {
     let mut chunk_reader = ReadChunkSkip::new(ReadLimit::new(bytes.as_slice(), 3u8));
     let mut cx = Context::from_waker(Waker::noop());
     assert_eq!(
-        pin!(require_send(reader.skip_unpin(2u8))).poll(&mut cx),
+        pin!(require_send(reader.skip_unpin(2))).poll(&mut cx),
         Poll::Ready(Ok(Some(2)))
     );
     assert_eq!(
-        pin!(require_send(chunk_reader.skip_unpin(2u8))).poll(&mut cx),
+        pin!(require_send(chunk_reader.skip_unpin(2))).poll(&mut cx),
         Poll::Ready(Ok(Some(2)))
     );
     for parts in [

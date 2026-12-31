@@ -8,7 +8,7 @@ use core::{
 };
 use nitori_call::{Receiver, ReceiverAccess, call};
 use nitori_io::{
-    Infinite,
+    Infinite, KnownLen,
     adapters::{Chunked, ReadLimit},
     prelude::*,
 };
@@ -36,6 +36,45 @@ async fn query_len<F: ExactLen>(
     io: &mut impl ReceiverAccess<Family = F>,
 ) -> <F as ExactLen>::Length {
     query(io).await
+}
+
+#[test]
+fn byte_containers_report_their_contents_without_consuming_them() {
+    fn check(value: impl KnownLen<Length = usize>) {
+        assert_eq!(value.known_len(), 3);
+    }
+    check(vec![1, 2, 3]);
+    check(vec![1, 2, 3].into_boxed_slice());
+    check(&mut [1, 2, 3][..]);
+    check(VecDeque::from([1, 2, 3]));
+    check(BytesMut::from(&b"abc"[..]));
+}
+
+#[test]
+fn receiver_polls_and_sync_queries_observe_the_same_cursor() {
+    let mut source = ReadLimit::new(BytesMut::from(&b"abc"[..]), 2u8);
+    let mut cx = Context::from_waker(core::task::Waker::noop());
+    assert_eq!(source.sync_remaining_len_unpin(), Ok(2u8));
+    assert_eq!(source.sync_at_end_unpin(), Ok(false));
+    let mut pinned = Pin::new(&mut source);
+    assert_eq!(
+        pinned.as_mut().poll_skip(&mut cx, 0),
+        Poll::Ready(Ok(Some(0)))
+    );
+    assert_eq!(
+        pinned.as_mut().poll_remaining_len(&mut cx),
+        Poll::Ready(Ok(2u8))
+    );
+    assert_eq!(pinned.as_mut().poll_at_end(&mut cx), Poll::Ready(Ok(false)));
+    assert_eq!(
+        pinned.as_mut().poll_skip(&mut cx, 3),
+        Poll::Ready(Ok(Some(2)))
+    );
+    assert_eq!(pinned.as_mut().poll_at_end(&mut cx), Poll::Ready(Ok(true)));
+    assert_eq!(pinned.poll_remaining_len(&mut cx), Poll::Ready(Ok(0u8)));
+    assert_eq!(source.sync_at_end_unpin(), Ok(true));
+    assert_eq!(source.sync_remaining_len_unpin(), Ok(0u8));
+    assert_eq!(source.get_ref().known_len(), 1);
 }
 
 #[test]
@@ -212,7 +251,7 @@ impl AtEnd for Received {
     where
         Self: 'v,
     {
-        Self::poll_remaining_len(host, cx).map(|result| result.map(|len| len == 0))
+        <Self as ExactLen>::poll_remaining_len(host, cx).map(|result| result.map(|len| len == 0))
     }
 }
 impl ExactLen for Received {
@@ -471,6 +510,15 @@ where
     let OpaqueQuota(remaining) = query(&mut limited).await;
     let OpaqueQuota(quota) = limited.into_parts().quota;
     (remaining, quota)
+}
+
+#[test]
+fn skipping_only_needs_byte_length_on_the_quota() {
+    let mut limited = ReadLimit::new(&b"abcd"[..], OpaqueQuota(3));
+    let error = limited.sync_skip_exact_unpin(OpaqueQuota(4)).unwrap_err();
+    assert_eq!(error.remaining().0, 1);
+    assert_eq!(limited.quota().0, 0);
+    assert_eq!(limited.get_ref(), &&b"d"[..]);
 }
 
 #[test]

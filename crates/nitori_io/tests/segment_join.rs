@@ -53,6 +53,14 @@ fn segments_read_as_one_stream() {
 }
 
 #[test]
+fn wide_exact_skip_spans_segments_without_consuming_the_suffix() {
+    let data = [DATA, 1, b'a', DATA, 0, DATA, 2, b'b', b'c'];
+    let mut stream = pin!(SegmentJoin::new(Frames::new(&data)));
+    run(stream.as_mut().skip_exact(2u128)).0.unwrap();
+    assert_eq!(read_all(stream), (b"c".to_vec(), Ok(())));
+}
+
+#[test]
 fn other_segments_are_skipped_on_the_way_to_the_next() {
     let data = [
         7, 2, b'x', b'y', DATA, 1, b'a', 9, 0, 8, 1, b'z', DATA, 1, b'b',

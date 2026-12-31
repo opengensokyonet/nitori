@@ -21,7 +21,7 @@ use nitori_codec::{
 };
 use nitori_io::{
     AtEnd, AtEndExt, ChunkResult, ChunkSegment, ExactLen, ExactLenExt, Filled, LentBuffer,
-    LentOutcome, LentSegment, Min, Read, ReadChunk, ReadChunkExt, ReadResult, ReadSegment, Skip,
+    LentOutcome, LentSegment, Read, ReadChunk, ReadChunkExt, ReadResult, ReadSegment, Skip,
     SkipExt, Write, WriteLent, WriteLentResult, WriteResult, WriteSegment,
     adapters::ReadLimit,
     calls::{ReadArrayError, WriteArrayError},
@@ -192,15 +192,13 @@ impl<F: Write<()>> Write<()> for PayloadFamily<F> {
     }
 }
 impl<F: Skip> Skip for PayloadFamily<F> {
-    type Count = F::Count;
-    fn poll_skip<'v, M>(
+    fn poll_skip<'v>(
         host: Pin<&mut PayloadView<'v, F>>,
         cx: &mut Context<'_>,
-        maximum: M,
-    ) -> Poll<Result<Option<F::Count>, PayloadError<F::Error>>>
+        maximum: usize,
+    ) -> Poll<Result<Option<usize>, PayloadError<F::Error>>>
     where
         Self: 'v,
-        M: Min<F::Count, Output = F::Count> + Clone,
     {
         let this = host.project();
         if let Err(refusal) = this.state.check() {
@@ -353,11 +351,10 @@ impl ReadChunk for Dribble {
     }
 }
 impl Skip for Dribble {
-    type Count = usize;
-    fn poll_skip<'v, M: Min<usize, Output = usize> + Clone>(
+    fn poll_skip<'v>(
         host: Pin<&mut Self::ReceiverView<'v>>,
         _: &mut Context<'_>,
-        maximum: M,
+        maximum: usize,
     ) -> Poll<Result<Option<usize>, ()>>
     where
         Self: 'v,
@@ -580,7 +577,7 @@ where
 struct SkipThenRead<const N: usize>;
 impl<'x, const N: usize, S> DecodeOn<&'x mut S> for SkipThenRead<N>
 where
-    S: ReceiverAccess<Family: Skip<Count = usize> + Read<Metadata = ()>>,
+    S: ReceiverAccess<Family: Skip + Read<Metadata = ()>>,
 {
     type Error = ();
     type DecodingOn = impl Future<Output = Result<Self, ()>>;
@@ -786,7 +783,7 @@ async fn read_interleaved<F: Read<Metadata = ()> + Poison>(
 
 /// Decodes a whole value that skips two bytes, or none, then reads one.
 #[call]
-async fn decode_skip_then_read<F: Skip<Count = usize> + Read<Metadata = ()> + Poison>(
+async fn decode_skip_then_read<F: Skip + Read<Metadata = ()> + Poison>(
     io: &mut impl ReceiverAccess<Family = F>,
     skipping: bool,
 ) -> bool {
@@ -1322,6 +1319,24 @@ fn a_loan_moves_bytes_only_when_the_sink_keeps_them() {
         }
         assert_eq!(payload.seen(), seen, "{loan:?}");
         assert_eq!(payload.io.written, written, "{loan:?}");
+    }
+}
+
+#[test]
+fn poisonable_refuses_other_writes_only_after_a_kept_loan() {
+    for (loan, status, written) in [
+        (Loan::Put, Err(PoisonError::Midway), &b"x"[..]),
+        (Loan::Nothing, Ok(()), b""),
+        (Loan::GiveUp, Ok(()), b""),
+    ] {
+        let mut sink = nitori_codec::Poisonable::new(BytesMut::new());
+        {
+            let mut call = pin!(sink.lend_then_wait_unpin(loan));
+            assert!(poll_once(call.as_mut()).is_pending());
+        }
+        assert_eq!(sink.check(), status);
+        assert_eq!(&sink.get_mut()[..], written);
+        assert_eq!(sink.sync_encode_unpin(*b"y").is_ok(), status.is_ok());
     }
 }
 

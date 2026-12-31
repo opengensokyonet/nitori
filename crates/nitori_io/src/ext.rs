@@ -1,7 +1,7 @@
 //! Synchronous capability polls on receivers.
 use crate::{
-    ChunkSegment, Filled, LentBuffer, LentOutcome, Read, ReadChunk, ReadSegment, Write, WriteLent,
-    WriteSegment,
+    AtEnd, ChunkSegment, ExactLen, Filled, Flush, LentBuffer, LentOutcome, Read, ReadChunk,
+    ReadSegment, Skip, Write, WriteLent, WriteSegment,
 };
 use bytes::{Buf, BufMut};
 use core::{
@@ -11,6 +11,34 @@ use core::{
 };
 use nitori_call::Receiver;
 
+/// Poll a receiver's end and length queries without consuming any bytes.
+pub trait PollAtEndExt: Receiver
+where
+    Self::Family: AtEnd,
+{
+    /// Make one [`AtEnd::poll_at_end`] query.
+    fn poll_at_end(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<bool, <Self::Family as AtEnd>::RemainderError>> {
+        Self::Family::poll_at_end(core::pin::pin!(self.view()), cx)
+    }
+
+    /// Make one [`ExactLen::poll_remaining_len`] query.
+    #[allow(clippy::type_complexity)]
+    fn poll_remaining_len(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<<Self::Family as ExactLen>::Length, <Self::Family as AtEnd>::RemainderError>>
+    where
+        Self::Family: ExactLen,
+    {
+        Self::Family::poll_remaining_len(core::pin::pin!(self.view()), cx)
+    }
+}
+impl<H: Receiver + ?Sized> PollAtEndExt for H where H::Family: AtEnd {}
+
+/// Poll reads and skips on a receiver.
 pub trait PollReadExt: Receiver
 where
     Self::Family: Read,
@@ -32,8 +60,36 @@ where
     {
         Self::Family::poll_read_chunk(core::pin::pin!(self.view()), cx, maximum)
     }
+
+    /// Make one [`Skip::poll_skip`] request, including when `maximum` is zero.
+    fn poll_skip(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        maximum: usize,
+    ) -> Poll<Result<Option<usize>, <Self::Family as Read>::Error>>
+    where
+        Self::Family: Skip,
+    {
+        Self::Family::poll_skip(core::pin::pin!(self.view()), cx, maximum)
+    }
 }
 impl<H: Receiver + ?Sized> PollReadExt for H where H::Family: Read {}
+
+/// Poll a receiver's flush independently of its write capabilities.
+pub trait PollFlushExt: Receiver
+where
+    Self::Family: Flush,
+{
+    /// Make one [`Flush::poll_flush`] request.
+    fn poll_flush(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<(), <Self::Family as Flush>::Error>> {
+        Self::Family::poll_flush(core::pin::pin!(self.view()), cx)
+    }
+}
+impl<H: Receiver + ?Sized> PollFlushExt for H where H::Family: Flush {}
+
 pub trait PollWriteExt<O>: Receiver
 where
     Self::Family: Write<O>,

@@ -9,9 +9,7 @@ use core::{
 };
 use nitori_call::{AccessOperation, DirectAccess, ReceiverAccess};
 use nitori_codec::{PoisonError, Poisonable, PoisonableError, Whole, payload::*, prelude::*};
-use nitori_io::{
-    Infinite, Min, ReadResult, adapters::WriteLimit, calls::WriteArrayError, prelude::*,
-};
+use nitori_io::{ByteLength, ReadResult, adapters::WriteLimit, calls::WriteArrayError, prelude::*};
 
 fn run_ready<T>(future: impl Future<Output = T>) -> T {
     match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
@@ -79,7 +77,7 @@ fn truncation_is_sticky_and_distinct_from_an_empty_request() {
         matches!(error.host_error(), Some(PayloadError::Truncated { missing }) if missing.get() == u64::MAX - 1)
     );
     assert!(matches!(
-        payload.sync_skip_unpin(Infinite),
+        payload.sync_skip_unpin(usize::MAX),
         Err(PayloadError::Failed)
     ));
     assert!(payload.truncated());
@@ -121,7 +119,7 @@ fn interrupted_values_refuse_reads_and_queries_but_finish_resynchronizes() {
     );
     assert_eq!(run_ready(payload.at_end_unpin()), Err(PoisonError::Midway));
     assert!(matches!(
-        payload.sync_skip_unpin(Infinite),
+        payload.sync_skip_unpin(usize::MAX),
         Err(PayloadError::Interrupted {
             source: PoisonError::Midway
         })
@@ -175,7 +173,7 @@ fn poisonable_distinguishes_zero_progress_from_a_failed_prefix() {
 
 #[derive(Debug)]
 struct Large {
-    remaining: u64,
+    remaining: u128,
     skips: u8,
     pause: bool,
 }
@@ -195,12 +193,11 @@ impl Read for Large {
     }
 }
 impl Skip for Large {
-    type Count = u64;
-    fn poll_skip<'v, M: Min<u64, Output = u64> + Clone>(
+    fn poll_skip<'v>(
         view: Pin<&mut Self::ReceiverView<'v>>,
         cx: &mut Context<'_>,
-        maximum: M,
-    ) -> Poll<Result<Option<u64>, !>>
+        maximum: usize,
+    ) -> Poll<Result<Option<usize>, !>>
     where
         Self: 'v,
     {
@@ -213,8 +210,8 @@ impl Skip for Large {
         if source.remaining == 0 {
             return Poll::Ready(Ok(None));
         }
-        let count = Min::min(maximum, Ord::min(source.remaining, 1 << 63));
-        source.remaining -= count;
+        let count = source.remaining.limit(maximum);
+        source.remaining.deduct(count);
         source.skips += 1;
         Poll::Ready(Ok(Some(count)))
     }
@@ -223,11 +220,12 @@ impl Skip for Large {
 #[test]
 fn finish_skips_wide_counts_and_keeps_the_next_byte() {
     let source = Large {
-        remaining: u64::MAX,
+        remaining: usize::MAX as u128 + 3,
         skips: 0,
         pause: false,
     };
-    let mut source = run_ready(BoundedPayload::new(source, u64::MAX - 1).finish()).unwrap();
+    let mut source =
+        run_ready(BoundedPayload::new(source, usize::MAX as u128 + 2).finish()).unwrap();
     assert_eq!(source.remaining, 1);
     assert_eq!(source.skips, 2);
     assert_eq!(
@@ -291,11 +289,11 @@ fn encoding_reports_short_values_and_preserves_overrun_errors() {
 #[test]
 fn cancelled_finish_resumes_with_a_borrowed_limit() {
     let mut io = Large {
-        remaining: u64::MAX,
+        remaining: usize::MAX as u128 + 3,
         skips: 0,
         pause: true,
     };
-    let mut limit = PayloadLimit::new(u64::MAX - 1);
+    let mut limit = PayloadLimit::new(usize::MAX as u128 + 2);
     {
         let mut finish = pin!(BoundedPayload::borrowing(&mut io, &mut limit).finish());
         assert!(
@@ -305,7 +303,7 @@ fn cancelled_finish_resumes_with_a_borrowed_limit() {
                 .is_pending()
         );
     }
-    assert_eq!(limit.remaining(), u64::MAX - 1 - (1 << 63));
+    assert_eq!(limit.remaining(), 2);
     run_ready(BoundedPayload::borrowing(&mut io, &mut limit).finish()).unwrap();
     assert_eq!((io.skips, io.remaining, limit.remaining()), (2, 1, 0));
 }
@@ -378,7 +376,7 @@ fn nested_source_failure_keeps_the_cause_and_the_failed_region() {
     use core::error::Error as _;
     let source = Poisonable::new(BoundedPayload::new(Bytes::new(), 2usize));
     let mut region = BoundedPayload::new(source, 1usize);
-    let error = region.sync_skip_unpin(Infinite).unwrap_err();
+    let error = region.sync_skip_unpin(usize::MAX).unwrap_err();
     assert_eq!(error.to_string(), "could not read payload");
     assert_eq!(
         error.source().unwrap().source().unwrap().to_string(),
@@ -534,16 +532,15 @@ impl ReadChunk for Overreporting {
 }
 
 impl Skip for Overreporting {
-    type Count = u128;
-    fn poll_skip<'v, M: Min<u128, Output = u128> + Clone>(
+    fn poll_skip<'v>(
         _: Pin<&mut Self::ReceiverView<'v>>,
         _: &mut Context<'_>,
-        maximum: M,
-    ) -> Poll<Result<Option<u128>, !>>
+        maximum: usize,
+    ) -> Poll<Result<Option<usize>, !>>
     where
         Self: 'v,
     {
-        Poll::Ready(Ok(Some(Min::min(maximum, u128::from(u64::MAX)) + 1)))
+        Poll::Ready(Ok(Some(maximum + 1)))
     }
 }
 
@@ -561,14 +558,14 @@ fn a_chunk_cannot_exceed_the_callers_maximum() {
 
 #[test]
 #[should_panic = "skip exceeded the requested maximum"]
-fn a_wide_skip_cannot_wrap_or_saturate_at_the_payload_boundary() {
-    let _ = BoundedPayload::new(Overreporting, u64::MAX).sync_skip_unpin(Infinite);
+fn a_skip_cannot_wrap_or_saturate_at_a_narrow_payload_boundary() {
+    let _ = BoundedPayload::new(Overreporting, u8::MAX).sync_skip_unpin(usize::MAX);
 }
 
 #[test]
 #[should_panic = "skip exceeded the requested maximum"]
 fn a_skip_cannot_exceed_a_tighter_caller_maximum() {
-    let _ = BoundedPayload::new(Overreporting, u64::MAX).sync_skip_unpin(1u8);
+    let _ = BoundedPayload::new(Overreporting, u64::MAX).sync_skip_unpin(1);
 }
 
 #[test]

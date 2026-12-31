@@ -131,8 +131,6 @@ skip_wrapper!(
 skip_wrapper!(
     /// A source that skips by reading and dropping one chunk per poll.
     ///
-    /// The skipped count is `usize`. A maximum above `usize::MAX` or
-    /// [`Infinite`](crate::Infinite) requests a chunk of at most `usize::MAX`.
     /// A maximum of zero polls an empty read, which can still report the
     /// source's terminal error.
     ReadChunkSkip,
@@ -141,17 +139,16 @@ skip_wrapper!(
 
 /// Reads into scratch storage and drops what was read.
 impl<F: Read> Skip for Skippable<F, ReadSkip<()>> {
-    type Count = usize;
-    fn poll_skip<'v, M: crate::Min<usize, Output = usize> + Clone>(
+    fn poll_skip<'v>(
         host: Pin<&mut Self::ReceiverView<'v>>,
         cx: &mut Context<'_>,
-        maximum: M,
+        maximum: usize,
     ) -> Poll<Result<Option<usize>, Self::Error>>
     where
         Self: 'v,
     {
         let mut scratch = [0; SCRATCH_LEN];
-        let allowed = crate::Min::min(maximum, SCRATCH_LEN);
+        let allowed = maximum.min(SCRATCH_LEN);
         let segment = ready!(F::poll_read(
             host.get_pin_mut(),
             cx,
@@ -166,18 +163,18 @@ impl<F: Read> Skip for Skippable<F, ReadSkip<()>> {
 
 /// Takes one chunk and drops it.
 impl<F: ReadChunk> Skip for Skippable<F, ReadChunkSkip<()>> {
-    type Count = usize;
-    fn poll_skip<'v, M: crate::Min<usize, Output = usize> + Clone>(
+    fn poll_skip<'v>(
         host: Pin<&mut Self::ReceiverView<'v>>,
         cx: &mut Context<'_>,
-        maximum: M,
+        maximum: usize,
     ) -> Poll<Result<Option<usize>, Self::Error>>
     where
         Self: 'v,
     {
-        let Some(allowed) = NonZeroUsize::new(crate::Min::min(maximum, usize::MAX)) else {
+        let Some(allowed) = NonZeroUsize::new(maximum) else {
             let mut empty: &mut [u8] = &mut [];
-            ready!(F::poll_read(host.get_pin_mut(), cx, &mut empty))?;
+            let segment = ready!(F::poll_read(host.get_pin_mut(), cx, &mut empty))?;
+            assert!(segment.is_none(), "read exceeded the requested capacity");
             return Poll::Ready(Ok(Some(0)));
         };
         let chunk = ready!(F::poll_read_chunk(host.get_pin_mut(), cx, allowed))?;

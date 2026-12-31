@@ -137,12 +137,11 @@ impl<T: Receiver> Skip for Direct<Chunked<T>>
 where
     T::Family: Skip,
 {
-    type Count = <T::Family as Skip>::Count;
-    fn poll_skip<'visit, M: crate::Min<Self::Count, Output = Self::Count> + Clone>(
+    fn poll_skip<'visit>(
         host: Pin<&mut Self::ReceiverView<'visit>>,
         cx: &mut Context<'_>,
-        maximum: M,
-    ) -> Poll<Result<Option<Self::Count>, Self::Error>>
+        maximum: usize,
+    ) -> Poll<Result<Option<usize>, Self::Error>>
     where
         Self: 'visit,
     {
@@ -390,12 +389,11 @@ impl<F: Flush> Flush for Lent<F> {
 }
 /// Skips on the lent view.
 impl<F: Skip> Skip for Lent<F> {
-    type Count = F::Count;
-    fn poll_skip<'v, M: crate::Min<F::Count, Output = F::Count> + Clone>(
+    fn poll_skip<'v>(
         host: Pin<&mut Self::ReceiverView<'v>>,
         cx: &mut Context<'_>,
-        maximum: M,
-    ) -> Poll<Result<Option<F::Count>, Self::Error>>
+        maximum: usize,
+    ) -> Poll<Result<Option<usize>, Self::Error>>
     where
         Self: 'v,
     {

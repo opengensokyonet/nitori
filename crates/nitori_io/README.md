@@ -5,7 +5,7 @@ repository builds and tests with is pinned in the root `rust-toolchain.toml`.
 
 ## Capabilities and operations
 
-`Read`, `ReadChunk`, `Skip`, `Write`, `WriteLent`, `Flush`, `ReceiveItem`, and
+`Read`, `ReadChunk`, `Skip`, `AtEnd`, `ExactLen`, `Write`, `WriteLent`, `Flush`, `ReceiveItem`, and
 `SendItem` are capabilities on `ReceiverFamily` types.
 Each method accepts a pinned `Self::ReceiverView<'visit>` for any valid visit lifetime;
 errors, chunks and items are stable associated types independent of that visit.
@@ -26,17 +26,18 @@ and each segment is written with its options (see [Write options](#write-options
 to the methods. Neither hosts nor buffers require `Send`, `Sync`, `Unpin`, or
 `'static`. These traits are not dyn-compatible; buffer arguments can be unsized.
 
-`#[capability]` generates a primitive operation for each poll method: `read::Read`,
-`read_chunk::ReadChunk`, `skip::Skip`, `write::Write`, `flush::Flush`,
+`#[capability(sync)]` generates a primitive operation for each poll method: `read::Read`,
+`read_chunk::ReadChunk`, `skip::Skip`, `at_end::AtEnd`, `exact_len::RemainingLen`,
+`write::Write`, `flush::Flush`,
 `receive_item::ReceiveItem` and `send_item::SendItem`. Each borrows its buffer or slot, if it has one, and completes
 with the poll's result. `WriteLent` has none: its fill runs within one poll and
 is dropped on `Pending`, so an operation that lends calls `poll_write_lent`
 inside the sink access's `poll_access`, as `calls::copy_into_lent` does. The operations derived from them live in `calls`,
 together with their errors. Import the generated extension traits to call them:
-`ReadExt`, `ReadChunkExt`, `SkipExt`, `WriteExt`, `FlushExt`, `ReceiveItemExt`,
+`ReadExt`, `ReadChunkExt`, `SkipExt`, `AtEndExt`, `ExactLenExt`, `WriteExt`, `FlushExt`, `ReceiveItemExt`,
 `SendItemExt` and `calls::{Name}Ext` on receiver
 accesses inside operations, and `ReadHostExt`, `ReadChunkHostExt`, `SkipHostExt`,
-`WriteHostExt`, `FlushHostExt`, `ReceiveItemHostExt`, `SendItemHostExt` and
+`AtEndHostExt`, `ExactLenHostExt`, `WriteHostExt`, `FlushHostExt`, `ReceiveItemHostExt`, `SendItemHostExt` and
 `calls::{Name}HostExt` on executors such as memory buffers and bridges.
 `use nitori_io::prelude::*` imports all of them anonymously, together with the
 capabilities.
@@ -79,7 +80,8 @@ Crates that define operations enable `impl_trait_in_assoc_type`; using the
 generated host methods needs no features. Local buffers and their cursor views
 may stay borrowed across Pending.
 
-In the table `M` is `F::Metadata`, and for writes with options of type `O`,
+In the table `M` is `F::Metadata` and `L: ByteLength` is the type of the length
+given to `SkipExact`. For writes with options of type `O`,
 `R` is `<F as Write<O>>::Report` and `F::Error` is `<F as Write<O>>::Error`;
 for sends they are those of `F as SendItem<Item, O>`.
 
@@ -87,7 +89,9 @@ for sends they are those of `F as SendItem<Item, O>`.
 | --- | --- |
 | `read::Read::new(&mut destination)` | `Result<Option<ReadSegment<M>>, F::Error>` |
 | `read_chunk::ReadChunk::new(nonzero_maximum)` | `Result<Option<ChunkSegment<F::Chunk, M>>, F::Error>` |
-| `skip::Skip::new(maximum)` | `Result<Option<F::Count>, F::Error>` |
+| `skip::Skip::new(maximum)` | `Result<Option<usize>, F::Error>` |
+| `at_end::AtEnd::new()` | `Result<bool, F::RemainderError>` |
+| `exact_len::RemainingLen::new()` | `Result<F::Length, F::RemainderError>` |
 | `write::Write::new(&mut input, &options)` | `Result<Option<WriteSegment<R>>, F::Error>` |
 | `receive_item::ReceiveItem::new()` | `Result<Option<Value<F::Item, M>>, F::Error>` |
 | `send_item::SendItem::new(&mut slot)` | `Result<Option<R>, F::Error>` |
@@ -95,7 +99,7 @@ for sends they are those of `F as SendItem<Item, O>`.
 | `ReadToEnd::new(&mut destination)` | `Result<ReadTotal<M>, ReadToEndError<F::Error>>` |
 | `ReadChunks::new(maximum, nonzero_chunk_maximum)` | yields `ChunkSegment`s; `Result<usize, ReadChunksError<F::Error>>` |
 | `ReadChunksExact::new(length, nonzero_chunk_maximum)` | yields `ChunkSegment`s; `Result<(), ReadChunksExactError<F::Error>>` |
-| `SkipExact::new(length)` | `Result<(), SkipExactError<F::Error, F::Count>>` |
+| `SkipExact::new(length)` | `Result<(), SkipExactError<F::Error, L>>` |
 | `SkipToEnd::new()` | `Result<(), F::Error>` |
 | `WriteAll::new(input, options)` | `Result<R, WriteAllError<F::Error>>` |
 | `ReadArray::<LENGTH>::new()` | `Result<Value<[u8; LENGTH], M>, ReadArrayError<F::Error>>` |
@@ -120,10 +124,13 @@ and `f32`/`f64`, preserving floating-point bits. They read a `size_of::<T>()` ar
 before synchronous decoding. Pointer-sized encodings depend on the target width.
 
 Host methods have pinned and `_unpin` entries, plus `sync_` entries for
-resources that never wait. Receivers also provide `PollReadExt` and
-`PollWriteExt` for one synchronous poll through their family; the latter
-includes `poll_write_lent`. Access methods
-work on the root access and on wrapped accesses. A local resource can use
+resources that never wait. The `sync_` methods panic on `Pending`, including
+from nested adapters. They do not roll back completed work. To poll once
+and handle `Pending` directly, use `PollReadExt` for reads and `poll_skip`,
+`PollWriteExt` for writes including `poll_write_lent`, `PollFlushExt` for
+`poll_flush` and `PollAtEndExt` for `poll_at_end` and `poll_remaining_len`.
+Access methods work on the root access and on wrapped accesses.
+A local resource can use
 `nitori_call::family_receiver!` and implement the capability on itself; custom
 wrapper families define their own views. Host methods also work on custom
 `CallExecutor` implementations.
@@ -213,6 +220,8 @@ Allocation uses `BytesMut`'s infallible allocation policy; the allocator may rou
 capacity up. Native chunk hosts do not need this adapter.
 
 ```rust
+# #[cfg(feature = "std")]
+# {
 use nitori_io::{adapters::Chunked, bridge::Std, ChunkSegment, PollReadExt};
 use std::{io::Cursor, num::NonZeroUsize, pin::Pin, task::{Context, Poll, Waker}};
 
@@ -226,6 +235,7 @@ let Poll::Ready(Ok(Some(ChunkSegment { chunk, .. }))) = Pin::new(&mut io)
 else { panic!("synchronous memory IO completes immediately") };
 assert_eq!(chunk, &b"hel"[..]);
 assert_eq!(io.into_inner().into_inner().position(), 3);
+# }
 ```
 
 ## Source end
@@ -239,6 +249,9 @@ still unknown. Inside an operation, `at_end()` awaits `poll_at_end`.
 ## Known encoded length
 
 `KnownLen` gives the encoded byte count of a value without waiting.
+Byte arrays, `&[u8]`, `&mut [u8]`, `Box<[u8]>`, `Vec<u8>`, `VecDeque<u8>`,
+`Bytes` and `BytesMut` report their current length as `usize`, including
+without `std`. For a slice writer this is the unwritten suffix.
 A `DirectAccess<T>` makes it available through `remaining_len()` when
 `T: Unpin + KnownLen` and `T::Length: From<u8> + PartialEq`.
 The query keeps the value's length type and cannot fail. The access
@@ -259,6 +272,8 @@ its final size only once the peer sends it. It fails with the source's
 `RemainderError` when the length cannot be known, such as after a reset.
 Both queries share this error type, which is `!` for memory sources.
 Inside an operation, `remaining_len()` awaits the length query.
+On an always-ready host, use `sync_at_end()` and `sync_remaining_len()`
+or their `_unpin` forms.
 
 ```rust
 #![feature(impl_trait_in_assoc_type)]
@@ -272,6 +287,8 @@ async fn bounded_len<F: ExactLen<Length = usize>>(
     ReadLimit::new(io, 4u8).remaining_len().await
 }
 let mut input = &b"abc"[..];
+assert_eq!(input.sync_at_end_unpin(), Ok(false));
+assert_eq!(input.sync_remaining_len_unpin(), Ok(3usize));
 assert_eq!(input.sync_bounded_len_unpin(), Ok(3u8));
 assert_eq!(input, b"abc");
 ```
@@ -342,58 +359,59 @@ fn main() {
 }
 ```
 
+## Forwarding capabilities
+
+A wrapper family can declare its complete set of capabilities with
+`nitori_io::declare_capabilities!`. Use `pass` for transparent forwarding,
+`with(helper)` for a checked or adjusted call, `own` for an independent
+implementation and `none` for an unavailable capability. When a helper
+maps errors, `Read`, `AtEnd`, `Write` and `Flush` can specify the resulting
+type with `=> ErrorType`. Their sub-capabilities inherit that type.
+The macro is intended for adapter authors and its syntax is unstable.
+
 ## Skipping
 
-`Skip` advances past bytes without delivering them. Its associated `Count`
-is chosen by the source: memory hosts skip natively, by advancing their
-cursor, and report `usize`. Each `poll_skip` takes a maximum, a finite
-count of any unsigned width or `Infinite`, and skips `maximum.min(available)`
-bytes by the `Min` rules above, so the result has the source's `Count` type.
-`Some(n)` is the count this poll skipped, at most the maximum, and `None` is
-EOF. As with reads, the count is exactly what was consumed and `Pending` and
-`Err` consume nothing, so a budget or a payload's remainder kept above the
-source stays in step with it, cancellation included. A zero maximum is an
-empty request: `Some(0)` reports no progress and says nothing about EOF, and
-the request still reaches the host.
+`Skip` advances the read cursor without delivering bytes. The maximum and
+the count returned by one `poll_skip` are both `usize`. A positive maximum
+yields `Some(n)` for one to that many bytes, or `None` at EOF. A zero
+maximum still reaches the host. It can report `Some(0)` for no progress,
+`None` at EOF, or a terminal error. `Pending` and `Err` consume nothing.
 
-A loan of a view, `Chunked` and a read budget forward `Skip` with the
-parent's `Count`; a budget bounds each skip by itself too and reports EOF at
-its boundary without polling the parent. For it, the quota must also satisfy
-`L: Min<F::Count, Output = F::Count>` and `F::Count: Min<L> + Clone`, with
-`L: SubAssign` of that minimum, which the built-in widths and `Infinite` do.
+A loan of a view and `Chunked` forward `Skip` to the same cursor.
+`ReadLimit` bounds each request by its remaining `ByteLength` quota,
+deducts only the bytes consumed and answers EOF without polling the
+parent once the quota is spent. Cancelling a skip leaves the quota in
+step with the source.
 
 Wrap a reader with `ReadSkip::new(io)` to skip by reading up to 8 KiB into
 a stack buffer on each poll and dropping the bytes. `ReadChunkSkip::new(io)`
 takes a chunk of at most the maximum and drops it without copying. Both
-wrappers skip with `Count = usize` and forward the inner family's `Read`,
-`ReadChunk`, `AtEnd`, `ExactLen`, `Write`, `WriteLent`, `Flush`, `ReceiveItem`
-and `SendItem` when available.
+wrappers forward the inner family's other capabilities.
 
-`calls::skip_exact(io, length)` skips exactly `length`, asking for at most
-the remainder on each poll; on EOF or a host failure its `SkipExactError`
-reports the count still left. It needs `Count: Clone + Min<Output = Count> +
-Min<usize, Output = usize> + SubAssign`. `calls::skip_to_end(io)` skips to
-EOF with an `Infinite` maximum and reports no total, which need not fit the
-`Count`; its only failure is the host's own error.
+`calls::skip_exact(io, length)` accepts a budget of any `L: ByteLength`.
+Use a typed length such as `4u64` when the width is otherwise unknown.
+Each poll requests at most `usize::MAX` bytes and never more than the
+remainder. A zero length succeeds without polling. On early EOF or host
+failure, `SkipExactError` reports the unspent length in the original type.
+`calls::skip_to_end(io)` requests `usize::MAX` bytes per poll until EOF,
+without accumulating a total. Only a host error can make it fail.
 
 ```rust
 #![feature(impl_trait_in_assoc_type)]
 use nitori_call::{ReceiverAccess, call};
 use nitori_io::{
-    adapters::{ReadLimit, ReadSkip},
-    bridge::Std,
+    adapters::ReadLimit,
     calls::SkipExactError,
     prelude::*,
 };
-use std::io::Cursor;
 
 /// Skip the first `header` bytes of a frame of `length`, then the rest.
 #[call(sync)]
-async fn skip_frame<F: Skip<Count = usize>>(
+async fn skip_frame<F: Skip>(
     io: &mut impl ReceiverAccess<Family = F>,
-    length: usize,
-    header: usize,
-) -> (Result<(), SkipExactError<F::Error, usize>>, Result<(), F::Error>) {
+    length: u64,
+    header: u64,
+) -> (Result<(), SkipExactError<F::Error, u64>>, Result<(), F::Error>) {
     let mut frame = ReadLimit::new(io, length);
     let header = frame.skip_exact(header).await;
     (header, frame.skip_to_end().await)
@@ -404,9 +422,14 @@ let (header, rest) = input.sync_skip_frame_unpin(5, 2);
 assert!(header.is_ok() && rest.is_ok());
 assert_eq!(input, b"next");
 
-// A reader without native skipping skips by reading.
+// With the std feature, a bridged reader can skip by reading.
+# #[cfg(feature = "std")]
+# {
+use nitori_io::{adapters::ReadSkip, bridge::Std};
+use std::io::Cursor;
 let mut reader = ReadSkip::new(Std::new(Cursor::new(b"abcdef")));
-assert_eq!(reader.sync_skip_unpin(4u8).unwrap(), Some(4usize));
+assert_eq!(reader.sync_skip_unpin(4).unwrap(), Some(4usize));
+# }
 ```
 
 ## Reading across segments

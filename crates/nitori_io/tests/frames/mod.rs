@@ -196,23 +196,20 @@ impl ReadChunk for Frames<'_> {
 
 /// Skips what has arrived of the current payload.
 impl Skip for Frames<'_> {
-    type Count = usize;
-
-    fn poll_skip<'v, M>(
+    fn poll_skip<'v>(
         host: Pin<&mut Self::ReceiverView<'v>>,
         cx: &mut Context<'_>,
-        maximum: M,
+        maximum: usize,
     ) -> Poll<Result<Option<usize>, StreamError>>
     where
         Self: 'v,
-        M: nitori_io::Min<usize, Output = usize> + Clone,
     {
         let this = source(host);
         let remaining = match this.remaining() {
             Ok(remaining) => remaining,
             Err(answer) => return Poll::Ready(answer.map(|()| None)),
         };
-        let wanted = nitori_io::Min::min(maximum, remaining);
+        let wanted = maximum.min(remaining);
         if wanted == 0 {
             return Poll::Ready(Ok(Some(0)));
         }

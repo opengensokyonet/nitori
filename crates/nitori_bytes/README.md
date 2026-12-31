@@ -1,7 +1,7 @@
 # nitori_bytes
 
-Borrow independent read cursors, join byte sequences, and cut the first
-bytes off a buffer as a piece of their own.
+Borrow independent read cursors, join byte sequences, and take a prefix
+as a fixed-size array or a piece of the source.
 
 ## Read the same bytes more than once
 
@@ -62,6 +62,23 @@ let first = Bytes::from_static(b"red");
 let rest = [Bytes::new(), Bytes::from_static(b"blue")];
 let joined = first.join(b", ", rest);
 assert_eq!(&joined[..], b"red, , blue");
+```
+
+## Read a fixed-size field
+
+[`read_array`] copies a field from any [`bytes::Buf`], even across chunk
+boundaries. An integer conversion determines the field width and byte
+order. If the field is short, [`SplitToError`] reports the requested and
+available lengths and the cursor stays in place.
+
+```rust
+use bytes::Buf;
+use nitori_bytes::read_array;
+
+let mut input = b"\x00".as_slice().chain(b"\x03abc".as_slice());
+let length = u16::from_be_bytes(read_array(&mut input).unwrap());
+assert_eq!(length, 3);
+assert_eq!(read_array::<3>(&mut input).unwrap(), *b"abc");
 ```
 
 ## Cut a prefix off a buffer

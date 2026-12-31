@@ -1,6 +1,6 @@
 //! Operations derived from the capabilities, with their operation-specific
 //! failures. The primitive operations are generated in [`crate::read`],
-//! [`crate::read_chunk`], [`crate::skip`], [`crate::write`],
+//! [`crate::read_chunk`], [`crate::skip`], [`crate::at_end`], [`crate::exact_len`], [`crate::write`],
 //! [`crate::flush`], [`crate::receive_item`] and [`crate::send_item`].
 //!
 //! Each `name` function is also an operation struct `Name` with conveniences:

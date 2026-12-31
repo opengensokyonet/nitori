@@ -18,6 +18,7 @@ pub mod option;
 pub mod payload;
 pub mod poisonable;
 pub mod prelude;
+pub mod progress;
 pub mod staged;
 mod value;
 pub mod whole;

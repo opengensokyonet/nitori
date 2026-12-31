@@ -1,22 +1,18 @@
 //! An IO that can be poisoned by the [`Whole`](crate::Whole) values
-//! read from it.
+//! read from it or written to it.
 //!
-//! [`Poisonable<I>`] is an IO `I` and a [`PoisonState`]. Its family,
-//! [`PoisonableSource<F>`], is [`Poison`], and each capability it passes on
-//! ([`Read`], [`ReadChunk`], [`Skip`], [`AtEnd`], [`ExactLen`]) first asks the
-//! poison state ([`PoisonState::check`]): once a `Whole` value stopped midway
-//! on it or failed after it moved bytes, every other use fails with
-//! [`PoisonableError::Refused`]. It knows nothing of what the bytes are: a
-//! reader of frames, of integers or of anything else puts its values on it as
-//! `Whole`, and the poison state outlives each of them.
+//! [`Poisonable<I>`] keeps a [`PoisonState`] across calls. Its family,
+//! [`PoisonableSource<F>`], implements [`Poison`]. Every read, skip, length
+//! query, write, loan and flush checks that state before entering the host.
+//! A call refused by the state returns [`PoisonableError::Refused`].
+//! An unwind during the host poll interrupts the resource even outside a
+//! `Whole` operation. Normal returns preserve the host's reports and metadata.
 //!
-//! It is a receiver when `I` is one (reading it as a call on the receiver) and
-//! an access when `I` is one (reading it on the access it holds).
+//! The wrapper is a receiver when `I` is a receiver and an access when `I`
+//! is an access.
 use crate::{Poison, PoisonError, PoisonState, staged::MapIo};
-use bytes::BufMut;
 use core::{
     marker::PhantomData,
-    num::NonZeroUsize,
     pin::Pin,
     task::{Context, Poll},
 };
@@ -24,12 +20,12 @@ use nitori_call::{
     AccessPlan, Lent, ProvideAccess, Receiver, ReceiverAccess, ReceiverFamily, ViewProjection,
     project_access,
 };
-use nitori_io::{AtEnd, ChunkResult, ExactLen, Min, Read, ReadChunk, ReadResult, Skip};
+use nitori_io::{AtEnd, Flush, Read, Write};
 use snafu::{ResultExt as _, Snafu};
 
 pin_project_lite::pin_project! {
     /// An IO `I` and the [`PoisonState`] of the [`Whole`](crate::Whole)
-    /// values read from it.
+    /// values read from it or written to it.
     ///
     /// The poison state must stay with the IO for as long as values may be midway
     /// on it: take the IO out ([`into_inner`](Self::into_inner)) only to give up
@@ -56,9 +52,9 @@ impl<I> Poisonable<I> {
         self.io
     }
 
-    /// The IO, to use without the poison state. A read through it is not refused
-    /// while a value is midway. Only bypass the check at a known value
-    /// boundary, with no outstanding decoder using this state.
+    /// Access the IO without checking the poison state, even while a value
+    /// is midway. Only bypass the check at a known value
+    /// boundary, with no outstanding codec using this state.
     pub const fn get_mut(&mut self) -> &mut I {
         &mut self.io
     }
@@ -201,106 +197,57 @@ impl<F: ReceiverFamily> Poison for PoisonableSource<F> {
     }
 }
 
-/// A refused call, as the result of the capability that was asked for.
-fn refused<T, E>(refusal: PoisonError) -> Poll<Result<T, PoisonableError<E>>> {
-    Poll::Ready(Err(PoisonableError::Refused { source: refusal }))
-}
+// Refuse before entering the host, including for empty requests. A normal
+// return gives Whole its exact progress. On unwind the cursor is uncertain
+// even for a direct call outside Whole.
+impl<'v, F: ReceiverFamily> PoisonableView<'v, F> {
+    fn checked<T, E>(
+        self: Pin<&mut Self>,
+        call: impl FnOnce(Pin<&mut F::ReceiverView<'v>>) -> Poll<Result<T, E>>,
+    ) -> Poll<Result<T, PoisonableError<E>>> {
+        let view = self.project();
+        view.state.check().context(poisonable_error::RefusedSnafu)?;
+        let result = view.state.interrupt_on_unwind(|| call(view.inner));
+        result.map(|out| out.context(poisonable_error::HostSnafu))
+    }
 
-impl<F: Read> Read for PoisonableSource<F> {
-    type Error = PoisonableError<F::Error>;
-    type Metadata = F::Metadata;
-
-    fn poll_read<'visit, B: BufMut + ?Sized>(
-        host: Pin<&mut Self::ReceiverView<'visit>>,
+    fn query<T, E>(
+        self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        destination: &mut B,
-    ) -> Poll<ReadResult<Self>>
-    where
-        Self: 'visit,
-    {
-        let this = host.project();
-        if let Err(refusal) = this.state.check() {
-            return refused(refusal);
-        }
-        F::poll_read(this.inner, cx, destination)
-            .map(|result| result.context(poisonable_error::HostSnafu))
+        call: impl FnOnce(Pin<&mut F::ReceiverView<'v>>, &mut Context<'_>) -> Poll<Result<T, E>>,
+    ) -> Poll<Result<T, PoisonableError<E>>> {
+        self.checked(|inner| call(inner, cx))
+    }
+
+    fn forward<A, T, E>(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        arg: A,
+        call: impl FnOnce(Pin<&mut F::ReceiverView<'v>>, &mut Context<'_>, A) -> Poll<Result<T, E>>,
+    ) -> Poll<Result<T, PoisonableError<E>>> {
+        self.checked(|inner| call(inner, cx, arg))
+    }
+
+    fn write_with<I, O, T, E>(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        input: I,
+        options: O,
+        call: impl FnOnce(Pin<&mut F::ReceiverView<'v>>, &mut Context<'_>, I, O) -> Poll<Result<T, E>>,
+    ) -> Poll<Result<T, PoisonableError<E>>> {
+        self.checked(|inner| call(inner, cx, input, options))
     }
 }
 
-impl<F: ReadChunk> ReadChunk for PoisonableSource<F> {
-    type Chunk = F::Chunk;
-
-    fn poll_read_chunk<'visit>(
-        host: Pin<&mut Self::ReceiverView<'visit>>,
-        cx: &mut Context<'_>,
-        maximum: NonZeroUsize,
-    ) -> Poll<ChunkResult<Self>>
-    where
-        Self: 'visit,
-    {
-        let this = host.project();
-        if let Err(refusal) = this.state.check() {
-            return refused(refusal);
-        }
-        F::poll_read_chunk(this.inner, cx, maximum)
-            .map(|result| result.context(poisonable_error::HostSnafu))
-    }
-}
-
-impl<F: Skip> Skip for PoisonableSource<F> {
-    type Count = F::Count;
-
-    fn poll_skip<'visit, M>(
-        host: Pin<&mut Self::ReceiverView<'visit>>,
-        cx: &mut Context<'_>,
-        maximum: M,
-    ) -> Poll<Result<Option<Self::Count>, <Self as Read>::Error>>
-    where
-        Self: 'visit,
-        M: Min<Self::Count, Output = Self::Count> + Clone,
-    {
-        let this = host.project();
-        if let Err(refusal) = this.state.check() {
-            return refused(refusal);
-        }
-        F::poll_skip(this.inner, cx, maximum)
-            .map(|result| result.context(poisonable_error::HostSnafu))
-    }
-}
-
-impl<F: AtEnd> AtEnd for PoisonableSource<F> {
-    type RemainderError = PoisonableError<F::RemainderError>;
-
-    fn poll_at_end<'visit>(
-        host: Pin<&mut Self::ReceiverView<'visit>>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Result<bool, Self::RemainderError>>
-    where
-        Self: 'visit,
-    {
-        let this = host.project();
-        if let Err(refusal) = this.state.check() {
-            return refused(refusal);
-        }
-        F::poll_at_end(this.inner, cx).map(|result| result.context(poisonable_error::HostSnafu))
-    }
-}
-
-impl<F: ExactLen> ExactLen for PoisonableSource<F> {
-    type Length = F::Length;
-
-    fn poll_remaining_len<'visit>(
-        host: Pin<&mut Self::ReceiverView<'visit>>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Result<Self::Length, <Self as AtEnd>::RemainderError>>
-    where
-        Self: 'visit,
-    {
-        let this = host.project();
-        if let Err(refusal) = this.state.check() {
-            return refused(refusal);
-        }
-        F::poll_remaining_len(this.inner, cx)
-            .map(|result| result.context(poisonable_error::HostSnafu))
-    }
-}
+nitori_io::declare_capabilities!(for [F: ReceiverFamily] PoisonableSource<F>, inner F {
+    Read: with(forward) => PoisonableError<<F as Read>::Error>,
+    ReadChunk: with(forward),
+    Skip: with(forward),
+    AtEnd: with(query) => PoisonableError<<F as AtEnd>::RemainderError>,
+    ExactLen: with(query),
+    Write: with(write_with) => PoisonableError<<F as Write<__O>>::Error>,
+    WriteLent: with(forward),
+    Flush: with(query) => PoisonableError<<F as Flush>::Error>,
+    ReceiveItem: none,
+    SendItem: none,
+});

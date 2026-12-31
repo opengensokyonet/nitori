@@ -3,7 +3,7 @@ use super::TypeField;
 use core::ops::RangeInclusive;
 use nitori_hetero::{
     for_list_sum_shapes,
-    list::{FullList, List, List0, NonEmpty},
+    list::{FullList, List, List0},
     sum::{FullSum, Sum, Sum0},
 };
 use snafu::Snafu;
@@ -83,8 +83,11 @@ impl<K> ClaimedValues<K> {
     }
 }
 
-/// One contribution to a type registry. Its type must accept precisely
-/// the claimed raw values.
+/// One contribution to a type registry. Its field must accept precisely
+/// the claimed raw values. Implement this trait directly on the field
+/// with `type Type = Self` to keep a single declaration of those values.
+/// If a separate marker names the field, the field must also implement
+/// this trait for dispatch and the marker must forward its claims.
 pub trait TypePart<K: 'static> {
     /// The values recognized by this part.
     const CLAIMED: ClaimedValues<K>;
@@ -92,15 +95,82 @@ pub trait TypePart<K: 'static> {
     type Type: TypeField<Raw = K>;
 }
 
-/// A list of parts in dispatch order. Assert `CLAIMS_VALID` in a const
-/// context at the point of composition to reject ambiguous lists.
+/// A list of parts in dispatch order.
+///
+/// Reading [`Self::CLAIMED`] checks for overlaps between distinct parts at
+/// compile time. Merely naming a type alias does not evaluate constants.
+/// Dispatch through the resulting sum checks the fields' own declarations
+/// when either [`TypeField`] method is instantiated.
+///
+/// Two ranges sharing an endpoint conflict even if the parts are distinct.
+///
+/// ```compile_fail,E0080
+/// use nitori_hetero::List;
+/// use nitori_tlv::{ClaimedValues, TypeField, TypePart, TypeSet};
+/// struct Range<const LO: u8, const HI: u8>(u8);
+/// impl<const LO: u8, const HI: u8> TypeField for Range<LO, HI> {
+///     type Raw = u8;
+///     type Error = ();
+///     fn to_raw(&self) -> u8 { self.0 }
+///     fn try_from_raw(n: u8) -> Result<Self, ()> {
+///         (LO..=HI).contains(&n).then_some(Self(n)).ok_or(())
+///     }
+/// }
+/// impl<const LO: u8, const HI: u8> TypePart<u8> for Range<LO, HI> {
+///     type Type = Self;
+///     const CLAIMED: ClaimedValues<u8> = ClaimedValues::new(&[LO..=HI]);
+/// }
+/// type Parts = List![Range<1, 3>, Range<3, 5>];
+/// const _: ClaimedValues<u8> = Parts::CLAIMED;
+/// ```
+///
+/// Skipping the explicit composition check still rejects duplicates across
+/// a segment boundary, even when decoding an unrelated value.
+///
+/// ```compile_fail,E0080
+/// use nitori_hetero::List;
+/// use nitori_tlv::{ClaimedValues, TypeField, TypePart, TypeSet};
+/// struct Tag<const N: u8>;
+/// impl<const N: u8> TypeField for Tag<N> {
+///     type Raw = u8;
+///     type Error = ();
+///     fn to_raw(&self) -> u8 { N }
+///     fn try_from_raw(n: u8) -> Result<Self, ()> { (n == N).then_some(Self).ok_or(()) }
+/// }
+/// impl<const N: u8> TypePart<u8> for Tag<N> {
+///     type Type = Self;
+///     const CLAIMED: ClaimedValues<u8> = ClaimedValues::new(&[N..=N]);
+/// }
+/// type Parts = List![Tag<1>, Tag<2>, Tag<3>, Tag<4>, Tag<5>, Tag<6>, Tag<7>, Tag<1>];
+/// let _ = <Parts as TypeSet<u8>>::Type::try_from_raw(2);
+/// ```
+///
+/// Encoding a manually constructed sum checks the same invariant.
+///
+/// ```compile_fail,E0080
+/// use nitori_hetero::sum::Sum2;
+/// use nitori_tlv::{ClaimedValues, TypeField, TypePart};
+/// struct Tag;
+/// impl TypeField for Tag {
+///     type Raw = u8;
+///     type Error = ();
+///     fn to_raw(&self) -> u8 { 1 }
+///     fn try_from_raw(n: u8) -> Result<Self, ()> { (n == 1).then_some(Self).ok_or(()) }
+/// }
+/// impl TypePart<u8> for Tag {
+///     type Type = Self;
+///     const CLAIMED: ClaimedValues<u8> = ClaimedValues::new(&[1..=1]);
+/// }
+/// let _ = Sum2::<Tag, Tag>::V0(Tag).to_raw();
+/// ```
 pub trait TypeSet<K: Clone + 'static>: List {
     /// Union of all claims.
     const CLAIMED: ClaimedValues<K>;
-    /// Whether distinct parts claim disjoint sets.
+    /// Whether distinct parts claim disjoint sets. This query alone permits
+    /// inspecting a conflict without triggering the assertion.
     const CLAIMS_VALID: bool;
     /// The canonical `Sum![...]` in list order (`Sum0` when empty).
-    /// Nonempty lists implement [`TypeField`] directly; wrap in
+    /// Nonempty sums implement [`TypeField`] directly. Wrap the sum in
     /// [`ClosedType`] or [`OpenType`] when generic over possibly empty lists.
     type Type: Sum + TypeAlternatives<K>;
 }
@@ -151,45 +221,99 @@ impl<K, S: TypeField<Raw = K>> TypeAlternatives<K> for S {
     }
 }
 
+// The projected sum no longer carries the list of part markers. Apply the
+// same checks to both shapes so dispatch cannot skip the composition check.
+trait Claims<K: 'static> {
+    const UNION: ClaimedValues<K>;
+    const VALID: bool;
+}
+
+impl<K: 'static> Claims<K> for List0 {
+    const UNION: ClaimedValues<K> = ClaimedValues::NONE;
+    const VALID: bool = true;
+}
+
+impl<K: 'static> Claims<K> for Sum0 {
+    const UNION: ClaimedValues<K> = ClaimedValues::NONE;
+    const VALID: bool = true;
+}
+
+// The last entry is the union of all subsequent segments. Conflicts
+// within that union are checked once by the tail.
+const fn disjoint<K: const Ord>(claims: &[&ClaimedValues<K>]) -> bool {
+    let mut i = 0;
+    while i < claims.len() {
+        let mut j = i + 1;
+        while j < claims.len() {
+            if !claims[i].is_disjoint(claims[j]) {
+                return false;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    true
+}
+
+macro_rules! segment_claims {
+    (@join $rest:ident;) => { $rest::UNION };
+    (@join $rest:ident; $first:ident, $($item:ident,)*) => {
+        ClaimedValues::Join(&$first::CLAIMED, &segment_claims!(@join $rest; $($item,)*))
+    };
+    ($shape:ty; $rest:ident: $full:ident; $($part:ident),+) => {
+        impl<K: 'static + const Ord, $($part: TypePart<K>,)+ $rest: $full + Claims<K>>
+            Claims<K> for $shape
+        {
+            const UNION: ClaimedValues<K> = segment_claims!(@join $rest; $($part,)+);
+            const VALID: bool = $rest::VALID && disjoint(&[$(&$part::CLAIMED,)+ &$rest::UNION]);
+        }
+    };
+}
+
 macro_rules! parts {
     (empty $list:path, $sum:path) => {};
     (segment $l:ident::list::$list:ident, $s:ident::sum::$sum:ident;
      $rest:ident $tail:ident, $remaining:ident $next:ident;
-     ($first:ident $ft:ident $fv:ident $variant:ident $pos:literal)
-     $(($item:ident $ty:ident $value:ident $other:ident $index:literal))*) => {
-        impl<K: Clone + 'static + const Ord, $first: TypePart<K>, $($item,)*
-            $rest: FullList, Tail: TypeSet<K>> TypeSet<K>
-            for $l::list::$list<$first, $($item,)* $rest>
+     $(($item:ident $ty:ident $value:ident $variant:ident $index:literal))+) => {
+        segment_claims!($l::list::$list<$($item,)+ $rest>; $rest: FullList; $($item),+);
+        segment_claims!($s::sum::$sum<$($ty,)+ $remaining>; $remaining: FullSum; $($ty),+);
+
+        impl<K: Clone + 'static + const Ord, $($item,)+ $rest> TypeSet<K>
+            for $l::list::$list<$($item,)+ $rest>
         where
-            Self: NonEmpty<Tail = Tail>,
-            <Tail::Type as Sum>::Prepended<$first::Type>: TypeField<Raw = K>,
+            $($item: TypePart<K, Type: TypePart<K>>,)+
+            $rest: FullList + Claims<K> + TypeSet<K, Type: FullSum + Claims<K>>,
         {
-            const CLAIMED: ClaimedValues<K> = ClaimedValues::Join(&$first::CLAIMED, &Tail::CLAIMED);
-            const CLAIMS_VALID: bool = Tail::CLAIMS_VALID && $first::CLAIMED.is_disjoint(&Tail::CLAIMED);
-            type Type = <Tail::Type as Sum>::Prepended<$first::Type>;
+            const CLAIMED: ClaimedValues<K> = const {
+                assert!(<Self as TypeSet<K>>::CLAIMS_VALID, "overlapping TLV type claims");
+                <Self as Claims<K>>::UNION
+            };
+            const CLAIMS_VALID: bool = <Self as Claims<K>>::VALID;
+            type Type = $s::sum::$sum<$($item::Type,)+ $rest::Type>;
         }
 
-        impl<$ft: TypeField<Raw: Clone>, $($ty: TypeField<Raw = $ft::Raw>,)*
-            $remaining: FullSum + TypeAlternatives<$ft::Raw>>
-            TypeField for $s::sum::$sum<$ft, $($ty,)* $remaining> {
-            type Raw = $ft::Raw;
+        impl<K: Clone + 'static + const Ord, $($ty,)+ $remaining>
+            TypeField for $s::sum::$sum<$($ty,)+ $remaining>
+        where
+            $($ty: TypeField<Raw = K> + TypePart<K>,)+
+            $remaining: FullSum + TypeAlternatives<K> + Claims<K>,
+        {
+            type Raw = K;
             type Error = UnclaimedTypeError<Self::Raw>;
 
             fn to_raw(&self) -> Self::Raw {
+                const { assert!(<Self as Claims<K>>::VALID, "overlapping TLV type claims") };
                 match self {
-                    Self::$variant(v) => v.to_raw(),
-                    $(Self::$other(v) => v.to_raw(),)*
+                    $(Self::$variant($value) => $value.to_raw(),)+
                     Self::$next(rest) => rest.raw(),
                 }
             }
 
             fn try_from_raw(raw: Self::Raw) -> Result<Self, Self::Error> {
-                if let Ok(v) = $ft::try_from_raw(raw.clone()) {
-                    return Ok(Self::$variant(v));
-                }
-                $(if let Ok(v) = $ty::try_from_raw(raw.clone()) {
-                    return Ok(Self::$other(v));
-                })*
+                const { assert!(<Self as Claims<K>>::VALID, "overlapping TLV type claims") };
+                $(if let Ok($value) = $ty::try_from_raw(raw.clone()) {
+                    return Ok(Self::$variant($value));
+                })+
                 $remaining::find(raw.clone()).map(Self::$next).ok_or(UnclaimedTypeError { raw })
             }
         }

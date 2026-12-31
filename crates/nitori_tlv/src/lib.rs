@@ -61,6 +61,11 @@ macro_rules! unsigned_fields {
             type Length = Self;
             fn payload_len(&self) -> Self { *self }
         }
+        /// An uninterpreted unsigned field recognizes its entire domain.
+        impl TypePart<Self> for $n {
+            type Type = Self;
+            const CLAIMED: ClaimedValues<Self> = ClaimedValues::new(&[Self::MIN..=Self::MAX]);
+        }
         impl TypeField for $n {
             type Raw = Self;
             type Error = !;
@@ -81,4 +86,10 @@ impl<const N: usize> TypeField for [u8; N] {
     fn try_from_raw(raw: Self) -> Result<Self, !> {
         Ok(raw)
     }
+}
+
+/// An uninterpreted byte array recognizes every tag of its width.
+impl<const N: usize> TypePart<Self> for [u8; N] {
+    type Type = Self;
+    const CLAIMED: ClaimedValues<Self> = ClaimedValues::new(&[[0; N]..=[u8::MAX; N]]);
 }

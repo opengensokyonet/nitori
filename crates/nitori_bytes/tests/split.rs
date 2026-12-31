@@ -1,5 +1,55 @@
-use bytes::{Bytes, BytesMut};
-use nitori_bytes::{SplitTo, SplitToError};
+use bytes::{Buf, Bytes, BytesMut};
+use core::cell::Cell;
+use nitori_bytes::{SplitTo, SplitToError, read_array};
+
+#[test]
+fn read_array_handles_changing_chunk_boundaries() {
+    struct Alternating<'a> {
+        rest: &'a [u8],
+        calls: Cell<usize>,
+    }
+
+    impl Buf for Alternating<'_> {
+        fn remaining(&self) -> usize {
+            self.rest.len()
+        }
+
+        fn chunk(&self) -> &[u8] {
+            let call = self.calls.get();
+            self.calls.set(call + 1);
+            let width = if call.is_multiple_of(2) { 3 } else { 1 };
+            &self.rest[..width.min(self.remaining())]
+        }
+
+        fn advance(&mut self, count: usize) {
+            self.rest.advance(count);
+        }
+    }
+
+    let mut input = Alternating {
+        rest: b"abcdef!",
+        calls: Cell::new(0),
+    };
+    assert_eq!(read_array::<6>(&mut input).unwrap(), *b"abcdef");
+    assert_eq!(input.calls.get(), 3);
+    assert_eq!(input.rest, b"!");
+}
+
+#[test]
+fn short_reads_preserve_the_cursor_and_report_both_lengths() {
+    fn assert_value_error<T: Copy + Eq>() {}
+    assert_value_error::<SplitToError>();
+
+    let mut input = b"a".as_slice().chain(b"b".as_slice());
+    let error = read_array::<3>(&mut input).unwrap_err();
+    assert_eq!((error.at(), error.length()), (3, 2));
+    assert_eq!(read_array::<0>(&mut input), Ok([]));
+    assert_eq!(read_array(&mut input), Ok(*b"ab"));
+    assert!(!input.has_remaining());
+    assert_eq!(read_array::<0>(&mut input), Ok([]));
+    let empty = read_array::<1>(&mut input).unwrap_err();
+    assert_eq!((empty.at(), empty.length()), (1, 0));
+}
 
 fn pieces<P: SplitTo + AsRef<[u8]>>(mut buffer: P, lengths: &[usize]) -> (Vec<Vec<u8>>, Vec<u8>) {
     let mut out = Vec::new();

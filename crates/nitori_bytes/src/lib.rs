@@ -15,4 +15,4 @@ mod split;
 
 pub use as_buf::{AsBuf, BytesCursor};
 pub use join::Join;
-pub use split::{SplitTo, SplitToError};
+pub use split::{SplitTo, SplitToError, read_array};

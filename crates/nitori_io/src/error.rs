@@ -4,7 +4,7 @@ use snafu::Snafu;
 /// The source ended before the requested number of bytes was read.
 ///
 /// The completed count is always below the expected count.
-#[derive(Debug, Snafu)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Snafu)]
 #[snafu(visibility(pub(crate)))]
 #[snafu(display("read incomplete after {completed} of {expected} bytes"))]
 pub struct IncompleteError {
@@ -48,7 +48,7 @@ impl IncompleteError {
 
 /// The counts given to [`IncompleteError::new`] do not describe an incomplete
 /// read: the completed count is not below the expected count.
-#[derive(Debug, Snafu)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Snafu)]
 #[snafu(display("{completed} completed bytes are not below {expected} expected bytes"))]
 pub struct CompletedNotBelowExpectedError {
     expected: usize,
@@ -74,7 +74,7 @@ impl CompletedNotBelowExpectedError {
 ///
 /// Reported before any IO, so the available room is always below the required
 /// length.
-#[derive(Debug, Snafu)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Snafu)]
 #[snafu(visibility(pub(crate)))]
 #[snafu(display("destination capacity {available} is below required {required}"))]
 pub struct InsufficientCapacityError {
@@ -97,7 +97,7 @@ impl InsufficientCapacityError {
 }
 
 /// The destination filled up before the source was confirmed to be at its end.
-#[derive(Debug, Snafu)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Snafu)]
 #[snafu(visibility(pub(crate)))]
 #[snafu(display("destination full after {completed} bytes, before the end of the source"))]
 pub struct DestinationFullError {
@@ -109,7 +109,7 @@ pub struct DestinationFullError {
 ///
 /// The count is a `usize` for writes of one buffer; copies, which are not
 /// bounded by memory, count in `u64`.
-#[derive(Debug, Snafu)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Snafu)]
 #[snafu(visibility(pub(crate)))]
 #[snafu(display("write made no progress after {completed} bytes"))]
 pub struct WriteZeroError<C: core::fmt::Display = usize> {

@@ -6,7 +6,6 @@ use core::{
     fmt,
     marker::PhantomData,
     num::NonZeroUsize,
-    ops::SubAssign,
     pin::Pin,
     task::{Context, Poll, ready},
 };
@@ -263,56 +262,34 @@ where
     }
 }
 
-/// The smaller of the caller's maximum and the quota, as one maximum.
-#[derive(Clone)]
-struct BothMaxima<M, L>(M, L);
-
-impl<C, M: Min<C, Output = C>, L: Min<C, Output = C>> Min<C> for BothMaxima<M, L> {
-    type Output = C;
-
-    fn min(self, rhs: C) -> C {
-        Min::min(self.0, Min::min(self.1, rhs))
-    }
-}
-
-/// Skip up to the smaller of the caller's maximum and the read quota, using
-/// the inner source's count type. At the quota boundary, return EOF without
-/// polling the inner source.
+/// Limit each skip to the remaining quota. At the quota boundary, return
+/// EOF without polling the inner source. Otherwise even a zero maximum
+/// reaches the source.
 ///
 /// # Panics
 ///
 /// Panics if the inner source reports a count greater than the allowed maximum.
-impl<F: Skip, L> Skip for Limited<F, L>
-where
-    L: ByteLength + Min<F::Count, Output = F::Count> + SubAssign<<F::Count as Min<L>>::Output>,
-    F::Count: Min<L> + Clone + PartialOrd,
-{
-    type Count = F::Count;
-
-    fn poll_skip<'v, M: Min<F::Count, Output = F::Count> + Clone>(
+impl<F: Skip, L: ByteLength> Skip for Limited<F, L> {
+    fn poll_skip<'v>(
         host: Pin<&mut Self::ReceiverView<'v>>,
         cx: &mut Context<'_>,
-        maximum: M,
-    ) -> Poll<Result<Option<F::Count>, Self::Error>>
+        maximum: usize,
+    ) -> Poll<Result<Option<usize>, Self::Error>>
     where
         Self: 'v,
     {
         let view = host.project();
         let quota = &mut **view.quota;
-        let budget = quota.clone();
-        if budget.is_zero() {
+        let remaining = quota.limit(usize::MAX);
+        if remaining == 0 {
             return Poll::Ready(Ok(None));
         }
-        let allowed = BothMaxima(maximum, budget);
-        let skipped = ready!(F::poll_skip(view.io, cx, allowed.clone()))?;
-        if let Some(count) = &skipped {
-            assert!(
-                *count <= Min::min(allowed, count.clone()),
-                "skip exceeded the requested maximum"
-            );
-            // The returned count fits both maxima. The minimum preserves
-            // the count in the quota's subtraction type.
-            *quota -= Min::min(count.clone(), quota.clone());
+        let allowed = Ord::min(remaining, maximum);
+        let skipped = ready!(F::poll_skip(view.io, cx, allowed))?;
+        if let Some(count) = skipped {
+            assert!(count <= allowed, "skip exceeded the requested maximum");
+            assert!(allowed == 0 || count > 0, "skip made no progress");
+            quota.deduct(count);
         }
         Poll::Ready(Ok(skipped))
     }

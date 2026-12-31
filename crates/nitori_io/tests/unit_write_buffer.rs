@@ -7,7 +7,6 @@ use core::{
     pin::{Pin, pin},
     task::{Context, Poll, Waker},
 };
-use nitori_call::{Direct, Receiver};
 use nitori_io::{Flush, PollWriteExt as _, adapters::UnitWriteBuffer, prelude::*};
 use units::{Event, Units, UnitsError, run};
 
@@ -33,7 +32,7 @@ fn poll_write<const N: usize>(
 
 /// One flush poll.
 fn poll_flush<const N: usize>(buffer: Pin<&mut Buffer<'_, N>>) -> Poll<Result<(), UnitsError>> {
-    <Direct<Buffer<'_, N>> as Flush>::poll_flush(pin!(buffer.view()), &mut cx())
+    buffer.poll_flush(&mut cx())
 }
 
 /// Poll until ready, counting the polls that returned `Pending`.

@@ -9,7 +9,7 @@ use core::{
 };
 use nitori_call::{AccessPlan, ProvideAccess, Receiver, ReceiverAccess, call};
 use nitori_io::{
-    ChunkSegment, Combine, ExactLen, Infinite, Read, ReadChunk, ReadSegment, Skip,
+    ChunkSegment, Combine, ExactLen, Read, ReadChunk, ReadSegment, Skip,
     adapters::{MergedMetadata, Merging},
     prelude::*,
 };
@@ -89,20 +89,22 @@ impl ReadChunk for Received {
     }
 }
 impl Skip for Received {
-    type Count = usize;
-    fn poll_skip<'v, M: nitori_io::Min<usize, Output = usize> + Clone>(
+    fn poll_skip<'v>(
         host: Pin<&mut Self::ReceiverView<'v>>,
         _: &mut Context<'_>,
-        maximum: M,
+        maximum: usize,
     ) -> Poll<Result<Option<usize>, !>>
     where
         Self: 'v,
     {
         let this = host.get_pin_mut().get_mut();
+        if this.data.is_empty() {
+            return Poll::Ready(Ok(None));
+        }
         let count = maximum.min(this.data.len());
         this.data.advance(count);
         this.early = this.early.saturating_sub(count);
-        Poll::Ready(Ok((count > 0).then_some(count)))
+        Poll::Ready(Ok(Some(count)))
     }
 }
 impl AtEnd for Received {
@@ -171,7 +173,7 @@ async fn chunks_skip_and_length<F>(
 ) -> (Option<Bytes>, Option<usize>, usize, ZeroRtt)
 where
     F: ReadChunk<Metadata = ZeroRtt, Chunk = Bytes>
-        + Skip<Count = usize>
+        + Skip
         + ExactLen<Length = usize, RemainderError = !>,
     <F as Read>::Error: core::fmt::Debug,
 {
@@ -183,7 +185,7 @@ where
              metadata: (),
          }| chunk,
     );
-    let skipped = merging.skip(Infinite).await.unwrap();
+    let skipped = merging.skip(usize::MAX).await.unwrap();
     let Ok(left) = merging.remaining_len().await;
     (chunk, skipped, left, merging.into_parts().merged)
 }
@@ -198,14 +200,14 @@ fn chunks_merge_while_skips_and_lengths_pass_through() {
 }
 
 #[call(sync)]
-async fn skip_all<F: Skip<Metadata = ZeroRtt, Count = usize>>(
+async fn skip_all<F: Skip<Metadata = ZeroRtt>>(
     io: &mut impl ReceiverAccess<Family = F>,
 ) -> (Option<usize>, ZeroRtt)
 where
     <F as Read>::Error: core::fmt::Debug,
 {
     let mut merging = MergedMetadata::new(&mut *io, Default::default());
-    let skipped = merging.skip(Infinite).await.unwrap();
+    let skipped = merging.skip(usize::MAX).await.unwrap();
     (skipped, merging.into_parts().merged)
 }
 

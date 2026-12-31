@@ -131,6 +131,12 @@ can use `take_io`.
 value, `decode_to_end` to reject trailing bytes, or `finish` to skip to
 the boundary. The payload tracks interrupted values independently of its
 source. A premature EOF reports the positive number of missing bytes.
+Each skip is bounded by both the caller's `usize` maximum and the
+remaining payload length. Only the payload deducts the returned count.
+A borrowed `PayloadLimit` keeps its full width and can resume a cancelled
+`finish` without revisiting previously skipped bytes. If a transfer unwinds before
+the limit can account for it, even `finish` returns `PayloadError::Failed`
+to avoid skipping into the next payload.
 On write, `payload::encode_payload` limits the sink to the declared length
 and reports a `ShortPayloadError` if the encoder finishes early.
 
@@ -155,6 +161,32 @@ assert_eq!(input.sync_decode_unpin::<Option<[u8; 1]>>().unwrap(), Some(*b"x"));
 assert_eq!(input.sync_decode_unpin::<Option<[u8; 1]>>().unwrap(), None);
 ```
 
+## Observing byte transfers
+
+Use `progress::Progress::borrowing(io, &mut tracker)` on a receiver or
+access to observe one operation without allocating a whole-value identity.
+A `bool` records whether any bytes may have moved. Implement
+`progress::TrackProgress` for a protocol state to receive one notification
+per transfer. The callback can run during unwind and must never panic.
+
+Reads, chunk reads, skips, writes and loans arm a guard before entering
+the host. A zero skip, EOF, a rejected or empty loan, `Pending` and a
+normal error leave the tracker unchanged. A committed transfer or unwind
+calls `progressed`. Length queries and flushes pass through. The caller
+decides whether the operation can resume.
+
+```rust
+use nitori_codec::progress::Progress;
+use nitori_io::prelude::*;
+
+let mut moved = false;
+let mut input = b"abc".as_slice();
+Progress::borrowing(&mut input, &mut moved)
+    .sync_skip_exact_unpin(2u64).unwrap();
+assert!(moved);
+assert_eq!(input, b"c");
+```
+
 ## Values that must not stop midway
 
 A value can fail, or its future can be dropped, after it read or wrote
@@ -172,6 +204,15 @@ returned before the first byte, such as at the end of the source, leaves
 the resource as it was. A call that
 does not go through a `Whole` value belongs to no value; the calls of a
 non-`Whole` field inside a `Whole` value belong to the value around it.
+
+Wrap the receiver or access in `Poisonable::new(io)` to keep one
+`PoisonState` across values. Reads, skips, length queries, writes, loans
+and flushes all check this state before calling the host. Calls preserve
+metadata, chunks, write options and reports. `PoisonableError::Host`
+retains the inner failure and `PoisonableError::Refused` identifies an
+interrupted or unfinished value. An unwind during a forwarded poll
+interrupts the resource even outside `Whole`. A successful standalone
+write leaves the resource available for the next operation.
 
 The resource, such as the payload of a frame, does three things: it holds
 a `PoisonState`; its family implements `Poison`, whose one method gives
@@ -201,8 +242,8 @@ only the family, as in `F: Read + Poison` with
 
 `whole::Tracked<F>` implements the byte capabilities of `nitori_io`: a read, a
 skip or a write that gives something moved bytes (a skip that gives
-`Some(0)` does not), as does a loan whose bytes the sink kept; `AtEnd` and
-`ExactLen` move none. It does not receive or send items, which move no bytes
+`Some(0)` does not), as does a loan whose bytes the sink kept. Queries and
+flushes accept no new bytes of this value. It does not receive or send items, which move no bytes
 of a value. A crate that defines another capability implements it
 for `Tracked<F>` with `TrackedView::track`, which makes the call as the
 value's and records whether it moved bytes.

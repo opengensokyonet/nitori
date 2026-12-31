@@ -1,9 +1,9 @@
-//! Splitting a buffer into consecutive independent pieces without copying.
-use bytes::{Bytes, BytesMut};
+//! Taking a prefix as a fixed-size array or a piece of the source.
+use bytes::{Buf, Bytes, BytesMut};
 use snafu::{Snafu, ensure};
 
 /// Asked to cut more bytes off a buffer than it holds.
-#[derive(Debug, Snafu)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Snafu)]
 #[snafu(display("cannot cut {at} bytes off a buffer of {length} bytes"))]
 pub struct SplitToError {
     at: usize,
@@ -30,6 +30,17 @@ impl SplitToError {
     pub fn length(&self) -> usize {
         self.length
     }
+}
+
+/// Copy the first `N` bytes into an array and advance the cursor by `N`.
+///
+/// The bytes may span multiple chunks. If fewer than `N` bytes remain,
+/// return a [`SplitToError`] and leave the cursor unchanged.
+pub fn read_array<const N: usize>(src: &mut (impl Buf + ?Sized)) -> Result<[u8; N], SplitToError> {
+    SplitToError::check(N, src.remaining())?;
+    let mut bytes = [0; N];
+    src.copy_to_slice(&mut bytes);
+    Ok(bytes)
 }
 
 /// A buffer that can cut its first bytes off as a piece of their own.

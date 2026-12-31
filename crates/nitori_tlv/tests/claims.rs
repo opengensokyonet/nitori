@@ -67,6 +67,63 @@ fn sums_recognize_each_segment_and_preserve_unknowns() {
         <List![Tag<2>, Tag<1>] as TypeSet<u16>>::Type::try_from_raw(1).unwrap();
 }
 
+#[test]
+fn a_separate_marker_can_contribute_an_uninterpreted_field() {
+    struct Raw;
+    impl TypePart<u16> for Raw {
+        type Type = u16;
+        const CLAIMED: ClaimedValues<u16> = <u16 as TypePart<u16>>::CLAIMED;
+    }
+    type Fields = List![Empty, Raw];
+    for value in [0, 1, u16::MAX] {
+        assert!(Fields::CLAIMED.contains(value));
+        assert_eq!(decode_closed::<Fields>(value).unwrap().to_raw(), value);
+    }
+    type Bytes = List![[u8; 1]];
+    assert!(Bytes::CLAIMED.contains([255]));
+    assert_eq!(
+        <Bytes as TypeSet<[u8; 1]>>::Type::try_from_raw([42])
+            .unwrap()
+            .to_raw(),
+        [42]
+    );
+}
+
+#[test]
+fn two_full_segments_preserve_slots_and_dispatch_order() {
+    use nitori_hetero::sum::Sum7;
+
+    type Parts = List![
+        Tag<14>,
+        Tag<13>,
+        Tag<12>,
+        Tag<11>,
+        Tag<10>,
+        Tag<9>,
+        Tag<8>,
+        Tag<7>,
+        Tag<6>,
+        Tag<5>,
+        Tag<4>,
+        Tag<3>,
+        Tag<2>,
+        Tag<1>
+    ];
+    type Field = <Parts as TypeSet<u16>>::Type;
+    for raw in 1..=14 {
+        assert!(Parts::CLAIMED.contains(raw));
+        let field = Field::try_from_raw(raw).unwrap();
+        assert_eq!(field.to_raw(), raw);
+        assert_eq!(decode_open::<Parts>(raw), OpenType::Known(field));
+    }
+    assert_eq!(Field::try_from_raw(14), Ok(Sum7::V0(Tag::<14>)));
+    assert_eq!(Field::try_from_raw(8), Ok(Sum7::V6(Tag::<8>)));
+    assert_eq!(Field::try_from_raw(7), Ok(Sum7::Next(Sum7::V0(Tag::<7>))));
+    assert_eq!(Field::try_from_raw(1), Ok(Sum7::Next(Sum7::V6(Tag::<1>))));
+    assert_eq!(Field::try_from_raw(0), Err(UnclaimedTypeError { raw: 0 }));
+    assert_eq!(decode_open::<Parts>(0), OpenType::Unknown(0));
+}
+
 enum Empty {}
 impl TypeField for Empty {
     type Raw = u16;

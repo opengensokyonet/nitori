@@ -20,16 +20,20 @@ Rust).
     envelope.
 - **Bounded writes**: encodes header fields with their own options, limits the
   payload sink to the declared length, and returns `TlvOutput { header, payload }`.
-- **Compile-time type registries**: `TypePart`, `TypeSet`, and `ClaimedValues`
-  verify at compile time (`CLAIMS_VALID`) that composed type ranges do not
-  overlap, producing either `ClosedType` (rejecting unknown tags) or
-  `OpenType` (preserving unknown tags).
+- **Compile-time type registries** check that distinct parts claim disjoint
+  ranges. Use `ClosedType` to reject unknown tags or `OpenType` to keep them.
 
 ## Examples
 
 ### Compile-time non-overlapping type registries (`TypePart` / `TypeSet`)
 
-From `crates/nitori_tlv/tests/claims.rs`:
+Implement `TypePart` on each field so the canonical sum can check its own
+claims. If a separate marker contributes the field, forward the field's
+claims from the marker. Built-in unsigned fields and fixed byte arrays
+claim every value of their raw type. Reading `TypeSet::CLAIMED` rejects overlaps at
+compile time. Encoding or decoding the sum independently enforces the
+same rule, including across seven-slot segments. A type alias alone does
+not trigger evaluation. `CLAIMS_VALID` lets you inspect a candidate list.
 
 ```rust
 use nitori_hetero::List;
@@ -54,8 +58,7 @@ impl<const N: u16> TypePart<u16> for Tag<N> {
 }
 
 type Set = List![Tag<1>, Tag<2>, Tag<3>];
-// Compile-time guarantee that claimed value ranges do not overlap:
-const _: () = assert!(<Set as TypeSet<u16>>::CLAIMS_VALID);
+const _: ClaimedValues<u16> = Set::CLAIMED;
 const _: () = assert!(!<List![Tag<1>, Tag<1>] as TypeSet<u16>>::CLAIMS_VALID);
 
 type Closed = <Set as TypeSet<u16>>::Type;

@@ -8,7 +8,7 @@ use core::{
 };
 use nitori_call::{ReceiverAccess, call};
 use nitori_io::{
-    Infinite,
+    ByteLength, Infinite,
     adapters::{ReadLimit, ReadSkip},
     calls::{SkipExactError, SkipRemainder},
     prelude::*,
@@ -23,17 +23,84 @@ fn the_remainder_preserves_the_counts_value_traits() {
 #[test]
 fn skips_an_exact_count() {
     let mut input = &b"abcdef"[..];
-    assert!(input.sync_skip_exact_unpin(4).is_ok());
+    assert!(input.sync_skip_exact_unpin(4usize).is_ok());
     assert_eq!(input, b"ef");
     let mut input = Bytes::from_static(b"abc");
-    assert!(input.sync_skip_exact_unpin(3).is_ok());
+    assert!(input.sync_skip_exact_unpin(3u8).is_ok());
     assert!(input.is_empty());
+}
+
+/// A run of zeroes that can be longer than the address space.
+struct Zeroes {
+    remaining: u128,
+    requests: Vec<usize>,
+}
+nitori_call::family_receiver!(impl [] for Zeroes);
+
+impl Read for Zeroes {
+    type Metadata = ();
+    type Error = !;
+    fn poll_read<'v, B: BufMut + ?Sized>(
+        host: Pin<&mut Self::ReceiverView<'v>>,
+        _: &mut Context<'_>,
+        out: &mut B,
+    ) -> Poll<Result<Option<nitori_io::ReadSegment<()>>, !>>
+    where
+        Self: 'v,
+    {
+        let this = host.get_pin_mut().get_mut();
+        let count = this.remaining.limit(out.remaining_mut().min(1));
+        out.put_bytes(0, count);
+        this.remaining.deduct(count);
+        Poll::Ready(Ok(segment(count)))
+    }
+}
+
+impl Skip for Zeroes {
+    fn poll_skip<'v>(
+        host: Pin<&mut Self::ReceiverView<'v>>,
+        _: &mut Context<'_>,
+        maximum: usize,
+    ) -> Poll<Result<Option<usize>, !>>
+    where
+        Self: 'v,
+    {
+        let this = host.get_pin_mut().get_mut();
+        this.requests.push(maximum);
+        if this.remaining == 0 {
+            return Poll::Ready(Ok(None));
+        }
+        let count = this.remaining.limit(maximum);
+        this.remaining.deduct(count);
+        Poll::Ready(Ok(Some(count)))
+    }
+}
+
+#[test]
+fn wide_skips_use_native_steps_and_keep_the_full_remainder() {
+    let step = usize::MAX as u128;
+    let mut source = Zeroes {
+        remaining: 2 * step + 7,
+        requests: Vec::new(),
+    };
+    source.sync_skip_exact_unpin(step + 3).unwrap();
+    assert_eq!(source.requests, [usize::MAX, 3]);
+    assert_eq!(source.remaining, step + 4);
+
+    source.requests.clear();
+    source.sync_skip_to_end_unpin().unwrap();
+    assert_eq!(source.requests, [usize::MAX; 3]);
+    assert_eq!(source.remaining, 0);
+
+    let mut input = &b"abc"[..];
+    let error = input.sync_skip_exact_unpin(u128::MAX).unwrap_err();
+    assert_eq!(error.remaining(), &(u128::MAX - 3));
 }
 
 #[test]
 fn eof_reports_what_was_left_to_skip() {
     let mut input = &b"abc"[..];
-    let error = input.sync_skip_exact_unpin(5).unwrap_err();
+    let error = input.sync_skip_exact_unpin(5usize).unwrap_err();
     assert!(matches!(error, SkipExactError::Incomplete { ref remaining } if *remaining.get() == 2));
     assert_eq!(*error.remaining(), 2);
     assert!(error.host_error().is_none());
@@ -44,29 +111,29 @@ fn eof_reports_what_was_left_to_skip() {
 #[test]
 fn a_host_failure_reports_what_was_left_and_the_host_error() {
     let mut input = ReadSkip::new(ThenFail(b"ab"));
-    let error = input.sync_skip_exact_unpin(5).unwrap_err();
-    assert_eq!(*error.remaining(), 3);
+    let error = input.sync_skip_exact_unpin(u128::MAX).unwrap_err();
+    assert_eq!(*error.remaining(), u128::MAX - 2);
     assert_eq!(error.host_error(), Some(&Broken));
     assert!(matches!(
         error,
         SkipExactError::Receiver {
             source: Broken,
             remaining
-        } if *remaining.get() == 3
+        } if *remaining.get() == u128::MAX - 2
     ));
 }
 
 #[test]
 fn a_zero_count_completes_without_polling_the_source() {
     let mut input = ReadSkip::new(ThenFail(b""));
-    assert!(input.sync_skip_exact_unpin(0).is_ok());
+    assert!(input.sync_skip_exact_unpin(0usize).is_ok());
 }
 
 #[test]
 fn skips_many_polls_through_scratch_reads() {
     let bytes = [1; 20_000];
     let mut input = ReadSkip::new(&bytes[..]);
-    assert!(input.sync_skip_exact_unpin(19_999).is_ok());
+    assert!(input.sync_skip_exact_unpin(19_999usize).is_ok());
     assert_eq!(input.into_inner(), [1]);
 }
 
@@ -90,7 +157,7 @@ fn skipping_to_the_end_returns_the_host_error() {
 /// Skips `length` bytes within a budget of `budget` on the access, then the
 /// rest of the budget, and returns both results.
 #[call(sync)]
-async fn skip_in_frame<F: Skip<Count = usize>>(
+async fn skip_in_frame<F: Skip>(
     io: &mut impl ReceiverAccess<Family = F>,
     budget: u16,
     length: usize,
@@ -117,7 +184,7 @@ fn both_operations_run_inside_an_operation() {
 }
 
 #[test]
-fn skipping_to_the_end_offers_an_infinite_maximum() {
+fn skipping_to_the_end_accepts_an_infinite_quota() {
     let mut input = ReadLimit::new(&b"abc"[..], Infinite);
     assert!(input.sync_skip_to_end_unpin().is_ok());
     assert!(input.get_ref().is_empty());

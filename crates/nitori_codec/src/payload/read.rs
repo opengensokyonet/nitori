@@ -6,28 +6,27 @@ use core::{
     future::Future,
     marker::PhantomData,
     num::NonZeroUsize,
-    ops::SubAssign,
     pin::Pin,
-    task::{Context, Poll, ready},
+    task::{Context, Poll},
 };
 use nitori_call::{
     AccessMode, AccessOperation, AccessPlan, Lent, ProvideAccess, Receiver, ReceiverAccess,
     ReceiverFamily, ViewProjection, project_access,
 };
-use nitori_io::{
-    AtEnd, ByteLength, ChunkSegment, ExactLen, Infinite, Min, Read, ReadChunk, ReadSegment, Skip,
-    prelude::*,
-};
+use nitori_io::{AtEnd, ByteLength, ChunkSegment, ExactLen, Read, ReadSegment, Skip, prelude::*};
 use snafu::{ResultExt as _, Snafu};
 
 pin_project_lite::pin_project! {
     /// A region of a source with a declared byte length. Reads, chunk reads
     /// and skips stop at its boundary. Early EOF is [`PayloadError::Truncated`].
+    /// Skips spend one `usize` step at a time from the full [`ByteLength`] budget.
     /// [`ExactLen`] reports the declared remainder, even before it arrives.
     ///
     /// The region owns or borrows its [`PayloadLimit`]. Dropping it leaves
     /// the source at the last byte consumed. Use [`Self::finish`] to skip
     /// to the boundary, or [`Self::into_source`] after consuming it.
+    /// If the host poll or its accounting unwinds, the cursor is uncertain.
+    /// Further reads and attempts to finish return [`PayloadError::Failed`].
     #[must_use = "a payload not finished leaves its stream inside the payload"]
     #[derive(Debug)]
     pub struct BoundedPayload<S, L = usize, B = PayloadLimit<L>> {
@@ -201,10 +200,7 @@ pub struct Finish<'a, L = usize>(&'a mut PayloadLimit<L>);
 
 impl<S, L: ByteLength> AccessOperation<S> for Finish<'_, L>
 where
-    S: ReceiverAccess<Family: Skip<Count: Clone + PartialOrd + Min<L>>>,
-    L: SubAssign<<<S::Family as Skip>::Count as Min<L>>::Output>
-        + Min<<S::Family as Skip>::Count, Output = <S::Family as Skip>::Count>,
-    Infinite: Min<<S::Family as Skip>::Count, Output = <S::Family as Skip>::Count>,
+    S: ReceiverAccess<Family: Skip>,
 {
     type Output = Result<(), PayloadError<<S::Family as Read>::Error, L>>;
 
@@ -326,10 +322,7 @@ impl<L: ByteLength> PayloadLimit<L> {
         io: &mut S,
     ) -> Result<(), PayloadError<<S::Family as Read>::Error, L>>
     where
-        S: ReceiverAccess<Family: Skip<Count: Clone + PartialOrd + Min<L>>>,
-        L: SubAssign<<<S::Family as Skip>::Count as Min<L>>::Output>
-            + Min<<S::Family as Skip>::Count, Output = <S::Family as Skip>::Count>,
-        Infinite: Min<<S::Family as Skip>::Count, Output = <S::Family as Skip>::Count>,
+        S: ReceiverAccess<Family: Skip>,
     {
         self.forget_values();
         BoundedPayload::borrowing(io, self).skip_to_end().await
@@ -348,7 +341,7 @@ impl<L: ByteLength> PayloadLimit<L> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ReadState {
     Open,
-    /// A read failed with the stream's own error.
+    /// A read failed or unwound before accounting for its progress.
     Failed,
     /// A read found the stream ended inside the payload.
     Truncated,
@@ -374,24 +367,27 @@ impl<L: ByteLength> PayloadLimit<L> {
         if self.remaining.is_zero() {
             return Poll::Ready(Ok(None));
         }
-        match ready!(read()) {
-            Ok(Some(segment)) => {
+        // If the host or accounting unwinds, even finish cannot safely
+        // skip the recorded remainder without risking the next payload.
+        self.state = ReadState::Failed;
+        let result = match read() {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(Ok(Some(segment))) => {
                 spend(&mut self.remaining, &segment);
                 Poll::Ready(Ok(Some(segment)))
             }
-            Ok(None) if empty => Poll::Ready(Ok(None)),
-            Ok(None) => {
+            Poll::Ready(Ok(None)) if empty => Poll::Ready(Ok(None)),
+            Poll::Ready(Ok(None)) => {
                 self.state = ReadState::Truncated;
                 debug_assert!(!self.remaining.is_zero());
-                Poll::Ready(Err(PayloadError::Truncated {
+                return Poll::Ready(Err(PayloadError::Truncated {
                     missing: PayloadRemainder(self.remaining()),
-                }))
+                }));
             }
-            Err(source) => {
-                self.state = ReadState::Failed;
-                Poll::Ready(Err(PayloadError::Host { source }))
-            }
-        }
+            Poll::Ready(Err(source)) => return Poll::Ready(Err(PayloadError::Host { source })),
+        };
+        self.state = ReadState::Open;
+        result
     }
 }
 
@@ -553,22 +549,39 @@ impl<F: ReceiverFamily, L: ByteLength> ExactLen for PayloadSource<F, L> {
     }
 }
 
-impl<F: Read, L: ByteLength> Read for PayloadSource<F, L> {
-    type Error = PayloadError<F::Error, L>;
-    type Metadata = F::Metadata;
-    fn poll_read<'v, O: BufMut + ?Sized>(
-        host: Pin<&mut Self::ReceiverView<'v>>,
+// The payload owns both queries. They describe its declared length
+// independently of the parent's capabilities or advertised length.
+nitori_io::declare_capabilities!(for [F: ReceiverFamily, L: ByteLength] PayloadSource<F, L>, inner F {
+    Read: with(read_with) => PayloadError<<F as Read>::Error, L>,
+    ReadChunk: with(chunk_with),
+    Skip: with(skip_with),
+    AtEnd: own,
+    ExactLen: own,
+    Write: none,
+    WriteLent: none,
+    Flush: none,
+    ReceiveItem: none,
+    SendItem: none,
+});
+
+type SegmentPoll<T, E> = Poll<Result<Option<T>, E>>;
+
+impl<'v, F: ReceiverFamily, L: ByteLength> PayloadView<'v, F, L> {
+    fn read_with<O: BufMut + ?Sized, M, E>(
+        self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         destination: &mut O,
-    ) -> Poll<Result<Option<ReadSegment<F::Metadata>>, Self::Error>>
-    where
-        Self: 'v,
-    {
-        let view = host.project();
+        read: impl FnOnce(
+            Pin<&mut F::ReceiverView<'v>>,
+            &mut Context<'_>,
+            &mut bytes::buf::Limit<&mut O>,
+        ) -> SegmentPoll<ReadSegment<M>, E>,
+    ) -> SegmentPoll<ReadSegment<M>, PayloadError<E, L>> {
+        let view = self.project();
         let allowed = view.state.remaining.limit(destination.remaining_mut());
         view.state.poll(
             allowed == 0,
-            || F::poll_read(view.parent, cx, &mut destination.limit(allowed)),
+            || read(view.parent, cx, &mut destination.limit(allowed)),
             |budget, segment| {
                 let count = segment.count.get();
                 assert!(count <= allowed, "read exceeded the requested capacity");
@@ -576,24 +589,23 @@ impl<F: Read, L: ByteLength> Read for PayloadSource<F, L> {
             },
         )
     }
-}
 
-impl<F: ReadChunk, L: ByteLength> ReadChunk for PayloadSource<F, L> {
-    type Chunk = F::Chunk;
-    fn poll_read_chunk<'v>(
-        host: Pin<&mut Self::ReceiverView<'v>>,
+    fn chunk_with<C: Buf, M, E>(
+        self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         maximum: NonZeroUsize,
-    ) -> Poll<Result<Option<ChunkSegment<F::Chunk, <F as Read>::Metadata>>, Self::Error>>
-    where
-        Self: 'v,
-    {
-        let view = host.project();
+        read: impl FnOnce(
+            Pin<&mut F::ReceiverView<'v>>,
+            &mut Context<'_>,
+            NonZeroUsize,
+        ) -> SegmentPoll<ChunkSegment<C, M>, E>,
+    ) -> SegmentPoll<ChunkSegment<C, M>, PayloadError<E, L>> {
+        let view = self.project();
         let allowed = view.state.remaining.limit(maximum.get());
         view.state.poll(
             false,
             || {
-                F::poll_read_chunk(
+                read(
                     view.parent,
                     cx,
                     NonZeroUsize::new(allowed).unwrap_or(maximum),
@@ -606,63 +618,27 @@ impl<F: ReadChunk, L: ByteLength> ReadChunk for PayloadSource<F, L> {
             },
         )
     }
-}
 
-/// The smaller of a caller's maximum and the rest of the payload, as one
-/// maximum for the parent.
-#[derive(Clone)]
-struct PayloadMaximum<M, L>(M, L);
-
-impl<C, L, M: Min<C, Output = C>> Min<C> for PayloadMaximum<M, L>
-where
-    L: Min<C, Output = C>,
-{
-    type Output = C;
-    fn min(self, rhs: C) -> C {
-        Min::min(self.0, Min::min(self.1, rhs))
-    }
-}
-
-/// Skips within the payload, answering EOF at its end without polling the
-/// stream, as reads do; a stream that ends inside the payload is a
-/// truncated payload. Each skip is bounded by the rest of the payload, so the
-/// count, in the stream's own `Count`, fits it.
-///
-/// # Panics
-///
-/// Panics if the source reports more than either the caller's maximum
-/// or the remaining payload length.
-impl<F: Skip, L: ByteLength> Skip for PayloadSource<F, L>
-where
-    F::Count: Clone + PartialOrd + Min<L>,
-    L: SubAssign<<F::Count as Min<L>>::Output> + Min<F::Count, Output = F::Count>,
-{
-    type Count = F::Count;
-    fn poll_skip<'v, M: Min<F::Count, Output = F::Count> + Clone>(
-        host: Pin<&mut Self::ReceiverView<'v>>,
+    fn skip_with<E>(
+        self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        maximum: M,
-    ) -> Poll<Result<Option<F::Count>, Self::Error>>
-    where
-        Self: 'v,
-    {
-        let view = host.project();
-        let remaining = view.state.remaining();
-        let allowed = PayloadMaximum(maximum, remaining);
+        maximum: usize,
+        skip: impl FnOnce(
+            Pin<&mut F::ReceiverView<'v>>,
+            &mut Context<'_>,
+            usize,
+        ) -> SegmentPoll<usize, E>,
+    ) -> SegmentPoll<usize, PayloadError<E, L>> {
+        let view = self.project();
+        let allowed = view.state.remaining.limit(maximum);
         view.state.poll(
             false,
-            || {
-                let skipped = ready!(F::poll_skip(view.parent, cx, allowed.clone()))?;
-                if let Some(count) = &skipped {
-                    // Check in the source's count type before narrowing to L.
-                    assert!(
-                        *count <= Min::min(allowed, count.clone()),
-                        "skip exceeded the requested maximum"
-                    );
-                }
-                Poll::Ready(Ok(skipped))
+            || skip(view.parent, cx, allowed),
+            |budget, &count| {
+                assert!(count <= allowed, "skip exceeded the requested maximum");
+                assert!(allowed == 0 || count > 0, "skip made no progress");
+                budget.deduct(count);
             },
-            |budget, count| *budget -= Min::min(count.clone(), budget.clone()),
         )
     }
 }

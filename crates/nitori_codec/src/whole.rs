@@ -60,7 +60,7 @@
 //! Between two `Whole` values the resource is in line, so a structure whose
 //! fields are each `Whole` can stop between them; one that must not is
 //! itself `Whole`.
-use crate::{DecodeFrom, DecodeOn, EncodeInto, EncodeOn};
+use crate::{DecodeFrom, DecodeOn, EncodeInto, EncodeOn, progress::TransferView};
 use core::{
     future::{Future, poll_fn},
     marker::PhantomData,
@@ -72,7 +72,7 @@ use nitori_call::{
     ViewOperation, ViewProjection, project_access,
 };
 use nitori_io::{
-    KnownLen, LentOutcome, Min, Skip,
+    KnownLen,
     adapters::{
         Chunked, Limited, Merging, OptionsMapping, ReadChunkSkip, ReadSkip, Skippable, WriteLimited,
     },
@@ -181,10 +181,22 @@ impl PoisonState {
         }
     }
 
+    // The host cannot reach this state during the call. Restore the
+    // previous owner only when the call returns normally.
+    pub(crate) fn interrupt_on_unwind<T>(&mut self, call: impl FnOnce() -> T) -> T {
+        let previous = core::mem::replace(&mut self.standing, Standing::Interrupted);
+        let output = call();
+        self.standing = previous;
+        output
+    }
+
     /// A new identity, unique within this resource.
     fn allocate(&mut self) -> Owner {
         // One per outermost `Whole` value: it does not reach `u64::MAX`.
-        self.next += 1;
+        self.next = self
+            .next
+            .checked_add(1)
+            .expect("whole value identities exhausted");
         Owner(self.next)
     }
 
@@ -414,9 +426,7 @@ impl<A: ReceiverAccess> ProvideAccess for TrackedAccess<'_, A> {
 /// This crate implements the byte capabilities of `nitori_io` for it: a read, a
 /// read of a chunk or a write that gives something moved bytes, as does a
 /// skip that gives a nonzero count and a loan whose bytes the sink kept;
-/// `AtEnd` and `ExactLen` move none. [`Skip`] needs `F`'s count to compare
-/// with `usize`, as the integer counts do, so that the `Some(0)` a zero
-/// maximum gets is not taken for moved bytes. It does not receive or send
+/// queries and flushes accept no new bytes. It does not receive or send
 /// items: a value is decoded from and encoded to bytes, and an item moves none
 /// of them. A crate that defines another
 /// capability implements it for `Tracked<F>` with [`TrackedView::track`].
@@ -512,78 +522,6 @@ impl<'v, F: Poison> TrackedView<'v, F> {
         output
     }
 
-    /// Make a call on the view of `F`, recording that it moved bytes when
-    /// it gave something.
-    fn track_with<A, T, E>(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        argument: A,
-        call: impl FnOnce(
-            Pin<&mut F::ReceiverView<'v>>,
-            &mut Context<'_>,
-            A,
-        ) -> Poll<Result<Option<T>, E>>,
-    ) -> Poll<Result<Option<T>, E>> {
-        self.track(
-            |inner| call(inner, cx, argument),
-            |poll| matches!(poll, Poll::Ready(Ok(Some(_)))),
-        )
-    }
-
-    /// [`track_with`](Self::track_with) for a skip, where `Some(0)` (the
-    /// answer to a zero maximum) moved nothing.
-    fn track_skip_with<M, E>(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        maximum: M,
-        call: impl FnOnce(
-            Pin<&mut F::ReceiverView<'v>>,
-            &mut Context<'_>,
-            M,
-        ) -> Poll<Result<Option<F::Count>, E>>,
-    ) -> Poll<Result<Option<F::Count>, E>>
-    where
-        F: Skip<Count: Clone + Min<usize, Output = usize>>,
-    {
-        self.track(
-            |inner| call(inner, cx, maximum),
-            |poll| matches!(poll, Poll::Ready(Ok(Some(count))) if count.clone().min(1) != 0),
-        )
-    }
-
-    /// [`track_with`](Self::track_with) for a call with two arguments.
-    fn track_write_with<I, O, T, E>(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        input: I,
-        options: O,
-        call: impl FnOnce(
-            Pin<&mut F::ReceiverView<'v>>,
-            &mut Context<'_>,
-            I,
-            O,
-        ) -> Poll<Result<Option<T>, E>>,
-    ) -> Poll<Result<Option<T>, E>> {
-        self.track(
-            |inner| call(inner, cx, input, options),
-            |poll| matches!(poll, Poll::Ready(Ok(Some(_)))),
-        )
-    }
-
-    /// Make a loan on the view of `F`, recording that it moved bytes when
-    /// the sink kept some.
-    fn track_lent_with<W, R, T, A, E>(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        wanted: W,
-        call: impl FnOnce(Pin<&mut F::ReceiverView<'v>>, &mut Context<'_>, W) -> LentPoll<R, T, A, E>,
-    ) -> LentPoll<R, T, A, E> {
-        self.track(
-            |inner| call(inner, cx, wanted),
-            |poll| matches!(poll, Poll::Ready(Ok(Some(LentOutcome::Kept(_))))),
-        )
-    }
-
     /// Make a query on the view of `F`, which moves no bytes.
     fn track_query_with<T>(
         self: Pin<&mut Self>,
@@ -594,8 +532,17 @@ impl<'v, F: Poison> TrackedView<'v, F> {
     }
 }
 
-/// What a loan of [`WriteLent`](nitori_io::WriteLent) came to.
-type LentPoll<R, T, A, E> = Poll<Result<Option<LentOutcome<R, T, A>>, E>>;
+impl<'v, F: Poison> TransferView for TrackedView<'v, F> {
+    type Inner = F::ReceiverView<'v>;
+
+    fn transfer<T>(
+        self: Pin<&mut Self>,
+        call: impl FnOnce(Pin<&mut Self::Inner>) -> T,
+        moved: impl FnOnce(&T) -> bool,
+    ) -> T {
+        self.track(call, moved)
+    }
+}
 
 /// Builds the view of [`Tracked<F>`] from the view of `F`.
 struct TrackedProjection;
@@ -617,7 +564,7 @@ impl<F: ReceiverFamily> ViewProjection<F> for TrackedProjection {
 nitori_io::declare_capabilities!(for [F: Poison] Tracked<F>, inner F {
     Read: with(track_with),
     ReadChunk: with(track_with),
-    Skip: with(track_skip_with) where [F: Skip<Count: Clone + Min<usize, Output = usize>>],
+    Skip: with(track_skip_with),
     AtEnd: with(track_query_with),
     ExactLen: with(track_query_with),
     Write: with(track_write_with),
@@ -722,5 +669,21 @@ impl<T: KnownLen> KnownLen for Whole<T> {
     type Length = T::Length;
     fn known_len(&self) -> T::Length {
         self.0.known_len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PoisonState;
+
+    #[test]
+    #[should_panic(expected = "whole value identities exhausted")]
+    fn identities_never_wrap() {
+        let mut state = PoisonState {
+            next: u64::MAX - 1,
+            ..PoisonState::new()
+        };
+        assert_eq!(state.allocate().0, u64::MAX);
+        state.allocate();
     }
 }

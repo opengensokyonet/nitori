@@ -18,9 +18,9 @@ macro_rules! forward {
         $host.$h($cx, $($arg,)* $closure)
     };
 
-    (Read for [$($g:tt)*] $fam:ty, inner $F:ty , Metadata = $meta:ty, $how:ident $($h:ident)? $(, where [$($w:tt)*])?) => {
+    (Read for [$($g:tt)*] $fam:ty, inner $F:ty , Metadata = $meta:ty, $how:ident $($h:ident)? $(, Error = $error:ty)? $(, where [$($w:tt)*])?) => {
         impl<$($g)*> $crate::Read for $fam $(where $($w)*)? {
-            type Error = <$F as $crate::Read>::Error;
+            type Error = $crate::declare_capabilities!(@or [$($error)?] <$F as $crate::Read>::Error);
             type Metadata = $meta;
             fn poll_read<'__nitori_io_forward_view, __NitoriIoForwardOutput: $crate::__private::bytes::BufMut + ?Sized>(
                 host: ::core::pin::Pin<&mut Self::ReceiverView<'__nitori_io_forward_view>>,
@@ -53,24 +53,22 @@ macro_rules! forward {
     };
     (Skip for [$($g:tt)*] $fam:ty, inner $F:ty, $how:ident $($h:ident)? $(, where [$($w:tt)*])?) => {
         impl<$($g)*> $crate::Skip for $fam $(where $($w)*)? {
-            type Count = <$F as $crate::Skip>::Count;
-            fn poll_skip<'__nitori_io_forward_view, __NitoriIoForwardMaximum>(
+            fn poll_skip<'__nitori_io_forward_view>(
                 host: ::core::pin::Pin<&mut Self::ReceiverView<'__nitori_io_forward_view>>,
                 cx: &mut ::core::task::Context<'_>,
-                maximum: __NitoriIoForwardMaximum,
-            ) -> ::core::task::Poll<::core::result::Result<::core::option::Option<Self::Count>, <Self as $crate::Read>::Error>>
+                maximum: ::core::primitive::usize,
+            ) -> ::core::task::Poll<::core::result::Result<::core::option::Option<::core::primitive::usize>, <Self as $crate::Read>::Error>>
             where
                 Self: '__nitori_io_forward_view,
-                __NitoriIoForwardMaximum: $crate::Min<Self::Count, Output = Self::Count> + ::core::clone::Clone,
             {
                 $crate::forward!(@call $how $($h)?; host, cx, (maximum),
                     |io, cx, maximum| <$F as $crate::Skip>::poll_skip(io, cx, maximum))
             }
         }
     };
-    (AtEnd for [$($g:tt)*] $fam:ty, inner $F:ty, $how:ident $($h:ident)? $(, where [$($w:tt)*])?) => {
+    (AtEnd for [$($g:tt)*] $fam:ty, inner $F:ty, $how:ident $($h:ident)? $(, Error = $error:ty)? $(, where [$($w:tt)*])?) => {
         impl<$($g)*> $crate::AtEnd for $fam $(where $($w)*)? {
-            type RemainderError = <$F as $crate::AtEnd>::RemainderError;
+            type RemainderError = $crate::declare_capabilities!(@or [$($error)?] <$F as $crate::AtEnd>::RemainderError);
             fn poll_at_end<'__nitori_io_forward_view>(
                 host: ::core::pin::Pin<&mut Self::ReceiverView<'__nitori_io_forward_view>>,
                 cx: &mut ::core::task::Context<'_>,
@@ -98,9 +96,9 @@ macro_rules! forward {
             }
         }
     };
-    (Write<$O:ty> for [$($g:tt)*] $fam:ty, inner $F:ty, options $IO:ty, $how:ident $($h:ident)? $(, where [$($w:tt)*])?) => {
+    (Write<$O:ty> for [$($g:tt)*] $fam:ty, inner $F:ty, options $IO:ty, $how:ident $($h:ident)? $(, Error = $error:ty)? $(, where [$($w:tt)*])?) => {
         impl<$($g)*> $crate::Write<$O> for $fam $(where $($w)*)? {
-            type Error = <$F as $crate::Write<$IO>>::Error;
+            type Error = $crate::declare_capabilities!(@or [$($error)?] <$F as $crate::Write<$IO>>::Error);
             type Report = <$F as $crate::Write<$IO>>::Report;
             fn poll_write<'__nitori_io_forward_view, __NitoriIoForwardInput: $crate::__private::bytes::Buf + ?Sized>(
                 host: ::core::pin::Pin<&mut Self::ReceiverView<'__nitori_io_forward_view>>,
@@ -116,9 +114,9 @@ macro_rules! forward {
             }
         }
     };
-    (Flush for [$($g:tt)*] $fam:ty, inner $F:ty, $how:ident $($h:ident)? $(, where [$($w:tt)*])?) => {
+    (Flush for [$($g:tt)*] $fam:ty, inner $F:ty, $how:ident $($h:ident)? $(, Error = $error:ty)? $(, where [$($w:tt)*])?) => {
         impl<$($g)*> $crate::Flush for $fam $(where $($w)*)? {
-            type Error = <$F as $crate::Flush>::Error;
+            type Error = $crate::declare_capabilities!(@or [$($error)?] <$F as $crate::Flush>::Error);
             fn poll_flush<'__nitori_io_forward_view>(
                 host: ::core::pin::Pin<&mut Self::ReceiverView<'__nitori_io_forward_view>>,
                 cx: &mut ::core::task::Context<'_>,
@@ -206,6 +204,10 @@ macro_rules! forward {
 ///   view's method `helper`, as [`forward!`] does; the inner family gets the
 ///   capability as a bound, and `where [...]` adds others; `Read` and
 ///   `ReceiveItem` take `Metadata = ...` when it is not the inner family's;
+///   `Read`, `Write`, `AtEnd` and `Flush` accept `=> ErrorType` after the
+///   helper (and metadata, if supplied) when it maps the inner error.
+///   In a `Write` declaration, `__O` denotes the forwarded options type.
+///   Sub-capabilities inherit the mapped error from their parent.
 /// - `own`: the family implements it itself, by hand or with [`forward!`];
 /// - `none`: the family does not offer it.
 ///
@@ -294,17 +296,17 @@ macro_rules! declare_capabilities {
         $crate::declare_capabilities!(@declare [$($g)*] $fam, $cap);
         $crate::declare_capabilities!(@each [$($g)*] $fam, $F; $($($rest)*)?);
     };
-    (@each [$($g:tt)*] $fam:ty, $F:ty; Read: $how:ident $(($h:ident))? $(Metadata = $meta:ty)? $(where [$($w:tt)*])?$(, $($rest:tt)*)?) => {
+    (@each [$($g:tt)*] $fam:ty, $F:ty; Read: $how:ident $(($h:ident))? $(Metadata = $meta:ty)? $(=> $error:ty)? $(where [$($w:tt)*])?$(, $($rest:tt)*)?) => {
         $crate::declare_capabilities!(@declare [$($g)*] $fam, Read);
         $crate::forward!(Read for [$($g)*] $fam, inner $F,
             Metadata = $crate::declare_capabilities!(@or [$($meta)?] <$F as $crate::Read>::Metadata),
-            $how $($h)?, where [$F: $crate::Read, $($($w)*)?]);
+            $how $($h)? $(, Error = $error)?, where [$F: $crate::Read, $($($w)*)?]);
         $crate::declare_capabilities!(@each [$($g)*] $fam, $F; $($($rest)*)?);
     };
-    (@each [$($g:tt)*] $fam:ty, $F:ty; Write: $how:ident $(($h:ident))? $(where [$($w:tt)*])?$(, $($rest:tt)*)?) => {
+    (@each [$($g:tt)*] $fam:ty, $F:ty; Write: $how:ident $(($h:ident))? $(=> $error:ty)? $(where [$($w:tt)*])?$(, $($rest:tt)*)?) => {
         $crate::declare_capabilities!(@declare [$($g)*] $fam, Write);
         $crate::declare_capabilities!(@forward [] [$($g)*] Write<__O> $fam, inner $F, options __O,
-            $how $($h)?, where [$F: $crate::Write<__O>, $($($w)*)?]);
+            $how $($h)? $(, Error = $error)?, where [$F: $crate::Write<__O>, $($($w)*)?]);
         $crate::declare_capabilities!(@each [$($g)*] $fam, $F; $($($rest)*)?);
     };
     (@each [$($g:tt)*] $fam:ty, $F:ty; WriteLent: $how:ident $(($h:ident))? $(where [$($w:tt)*])?$(, $($rest:tt)*)?) => {
@@ -327,10 +329,10 @@ macro_rules! declare_capabilities {
         $crate::declare_capabilities!(@each [$($g)*] $fam, $F; $($($rest)*)?);
     };
     // The capabilities without parameters.
-    (@each [$($g:tt)*] $fam:ty, $F:ty; $cap:ident: $how:ident $(($h:ident))? $(where [$($w:tt)*])?$(, $($rest:tt)*)?) => {
+    (@each [$($g:tt)*] $fam:ty, $F:ty; $cap:ident: $how:ident $(($h:ident))? $(=> $error:ty)? $(where [$($w:tt)*])?$(, $($rest:tt)*)?) => {
         $crate::declare_capabilities!(@declare [$($g)*] $fam, $cap);
         $crate::forward!($cap for [$($g)*] $fam, inner $F,
-            $how $($h)?, where [$F: $crate::$cap, $($($w)*)?]);
+            $how $($h)? $(, Error = $error)?, where [$F: $crate::$cap, $($($w)*)?]);
         $crate::declare_capabilities!(@each [$($g)*] $fam, $F; $($($rest)*)?);
     };
     (@declare [$($g:tt)*] $fam:ty, $cap:ident) => {

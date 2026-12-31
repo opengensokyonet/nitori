@@ -79,7 +79,7 @@ pub mod prelude;
 /// buffer at this cursor would report normal EOF. An answer of `false`
 /// means a byte is available. A source can answer even while its exact
 /// remaining length is unknown, such as a QUIC stream before the peer sends FIN.
-#[nitori_call::capability]
+#[nitori_call::capability(sync)]
 pub trait AtEnd: nitori_call::ReceiverFamily {
     /// Why the source cannot tell what is left of it. A source that always
     /// knows uses `!`.
@@ -107,7 +107,7 @@ pub trait AtEnd: nitori_call::ReceiverFamily {
 /// such as seeking or appending data. A subsequent IO failure is still
 /// possible. This capability extends [`AtEnd`] and shares its error type.
 /// Length queries do not require [`Read`] or [`ReadChunk`].
-#[nitori_call::capability]
+#[nitori_call::capability(sync)]
 pub trait ExactLen: AtEnd {
     /// This source's representation of its exact remaining byte length.
     type Length;
@@ -171,11 +171,10 @@ pub trait ReadChunk: Read {
 
 /// Advance past bytes of the same stream as [`Read`] without delivering them.
 ///
-/// `maximum` bounds this poll. It is a finite count of any width or
-/// [`Infinite`]; the host takes `maximum.min(available)` as the number to
-/// skip, where `available` is what it can skip now, so the result has the
-/// source's own `Count` type. `Some(n)` reports the bytes this poll skipped,
-/// at most `maximum`; `None` means EOF. As with [`Read`], the reported count
+/// Each poll skips at most `maximum` bytes. Both the maximum and the
+/// skipped count are `usize`. Use [`calls::skip_exact`] for a wider length
+/// or [`calls::skip_to_end`] to skip until EOF. `Some(n)` reports the bytes
+/// this poll skipped. `None` means EOF. As with [`Read`], the reported count
 /// is exactly what the poll consumed, and `Pending` and `Err` consume
 /// nothing, so a count kept above this source (a budget, a payload's
 /// remainder) stays in step with it across cancellation. Register the waker
@@ -189,23 +188,17 @@ pub trait ReadChunk: Read {
 /// A source implements this when it can skip natively, without copying, such
 /// as a memory buffer advancing its cursor. There is no blanket
 /// implementation for readers. [`adapters::ReadSkip`] and
-/// [`adapters::ReadChunkSkip`] add this capability to readers. `Count` is chosen by the
-/// source and needs no arithmetic here; operations that add or compare counts
-/// state their own bounds, as [`calls::skip_exact`] does.
+/// [`adapters::ReadChunkSkip`] add this capability to readers.
 #[nitori_call::capability(sync)]
 pub trait Skip: Read {
-    /// This source's representation of a skipped byte count.
-    type Count;
-    // The bound `Clone` lets the generated operation offer the same maximum
-    // again after Pending.
-    fn poll_skip<'visit, M>(
+    /// Skip up to `maximum` bytes, registering the waker before returning `Pending`.
+    fn poll_skip<'visit>(
         host: Pin<&mut Self::ReceiverView<'visit>>,
         cx: &mut Context<'_>,
-        maximum: M,
-    ) -> Poll<Result<Option<Self::Count>, <Self as Read>::Error>>
+        maximum: usize,
+    ) -> Poll<Result<Option<usize>, <Self as Read>::Error>>
     where
-        Self: 'visit,
-        M: Min<Self::Count, Output = Self::Count> + Clone;
+        Self: 'visit;
 }
 
 /// Accept a prefix of a caller-selected buffer and advance its cursor,

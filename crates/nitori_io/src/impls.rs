@@ -3,7 +3,7 @@ use crate::{
     ChunkSegment, Filled, KnownLen, LentBuffer, LentOutcome, LentSegment, Read, ReadChunk,
     ReadSegment, Skip, VecSpareCapacity, Write, WriteLent, WriteSegment,
 };
-use alloc::{collections::VecDeque, vec::Vec};
+use alloc::{boxed::Box, collections::VecDeque, vec::Vec};
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use core::{
     num::NonZeroUsize,
@@ -55,26 +55,22 @@ macro_rules! memory_read {
 }
 memory_read!(&[u8], Bytes, BytesMut, VecDeque<u8>);
 /// Advance the buffer by at most `maximum` bytes, or report EOF.
-fn skip_buffer<B: Buf + ?Sized, M: crate::Min<usize, Output = usize>>(
-    source: &mut B,
-    maximum: M,
-) -> Option<usize> {
+fn skip_buffer<B: Buf + ?Sized>(source: &mut B, maximum: usize) -> Option<usize> {
     let available = source.remaining();
     if available == 0 {
         return None;
     }
-    let count = crate::Min::min(maximum, available);
+    let count = maximum.min(available);
     source.advance(count);
     Some(count)
 }
 macro_rules! memory_skip {
     ($($ty:ty),* $(,)?) => {$(
         impl Skip for Direct<$ty> {
-            type Count = usize;
-            fn poll_skip<'visit, M: crate::Min<usize, Output = usize> + Clone>(
+            fn poll_skip<'visit>(
                 host: Pin<&mut Self::ReceiverView<'visit>>,
                 _: &mut Context<'_>,
-                maximum: M,
+                maximum: usize,
             ) -> Poll<Result<Option<usize>, Self::Error>>
             where
                 Self: 'visit,
@@ -87,11 +83,10 @@ macro_rules! memory_skip {
 memory_skip!(&[u8], Bytes, BytesMut, VecDeque<u8>);
 #[cfg(feature = "std")]
 impl<T: AsRef<[u8]> + Unpin> Skip for Direct<Cursor<T>> {
-    type Count = usize;
-    fn poll_skip<'visit, M: crate::Min<usize, Output = usize> + Clone>(
+    fn poll_skip<'visit>(
         host: Pin<&mut Self::ReceiverView<'visit>>,
         _: &mut Context<'_>,
-        maximum: M,
+        maximum: usize,
     ) -> Poll<Result<Option<usize>, Self::Error>>
     where
         Self: 'visit,
@@ -379,74 +374,9 @@ impl WriteLent<()> for Direct<&mut [u8]> {
     }
 }
 
-macro_rules! memory_len {
-    ($($ty:ty),* $(,)?) => {$(
-        impl crate::AtEnd for Direct<$ty> {
-            type RemainderError = !;
-
-            fn poll_at_end<'v>(
-                host: Pin<&mut Self::ReceiverView<'v>>,
-                _: &mut Context<'_>,
-            ) -> Poll<Result<bool, !>>
-            where Self: 'v {
-                Poll::Ready(Ok(!host.get_pin_mut().has_remaining()))
-            }
-        }
-
-        impl crate::ExactLen for Direct<$ty> {
-            type Length = usize;
-
-            fn poll_remaining_len<'v>(
-                host: Pin<&mut Self::ReceiverView<'v>>,
-                _: &mut Context<'_>,
-            ) -> Poll<Result<usize, !>>
-            where Self: 'v {
-                Poll::Ready(Ok(host.get_pin_mut().remaining()))
-            }
-        }
-    )*};
-}
-memory_len!(BytesMut, VecDeque<u8>);
-
-/// The bytes the value holds now, at once: a vector's contents, the rest of
-/// a slice that writes from its front, or an array whole. Their reads, if
-/// any, and writes move the same length.
-macro_rules! content_len {
-    ($([$($g:tt)*] $ty:ty;)+) => {$(
-        impl<$($g)*> crate::AtEnd for Direct<$ty> {
-            type RemainderError = !;
-
-            fn poll_at_end<'v>(
-                host: Pin<&mut Self::ReceiverView<'v>>,
-                _: &mut Context<'_>,
-            ) -> Poll<Result<bool, !>>
-            where Self: 'v {
-                Poll::Ready(Ok(host.get_pin_mut().is_empty()))
-            }
-        }
-
-        impl<$($g)*> crate::ExactLen for Direct<$ty> {
-            type Length = usize;
-
-            fn poll_remaining_len<'v>(
-                host: Pin<&mut Self::ReceiverView<'v>>,
-                _: &mut Context<'_>,
-            ) -> Poll<Result<usize, !>>
-            where Self: 'v {
-                Poll::Ready(Ok(host.get_pin_mut().len()))
-            }
-        }
-    )+};
-}
-content_len! {
-    [] Vec<u8>;
-    [] &mut [u8];
-}
-
 #[cfg(feature = "std")]
 mod cursor_length {
     use super::*;
-    use alloc::boxed::Box;
 
     // Cursor::remaining consults AsRef on each call. Implement the length
     // promise for byte storage whose AsRef exposes a stable length.
@@ -498,7 +428,12 @@ macro_rules! known_len {
 known_len! {
     [const N: usize] [u8; N] => |_this| N;
     [] &[u8] => |this| this.len();
+    [] &mut [u8] => |this| this.len();
+    [] Box<[u8]> => |this| this.len();
+    [] Vec<u8> => |this| this.len();
+    [] VecDeque<u8> => |this| this.len();
     [] Bytes => |this| this.len();
+    [] BytesMut => |this| this.len();
 }
 
 // A direct view borrows the value at its current position. In particular,

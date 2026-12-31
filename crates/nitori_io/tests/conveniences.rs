@@ -16,6 +16,18 @@ use std::{
     task::{Context, Poll},
 };
 
+#[test]
+fn byte_count_errors_are_copyable_values() {
+    use nitori_io::error::*;
+    fn value<T: Copy + Eq>() {}
+    value::<IncompleteError>();
+    value::<CompletedNotBelowExpectedError>();
+    value::<InsufficientCapacityError>();
+    value::<DestinationFullError>();
+    value::<WriteZeroError>();
+    value::<WriteZeroError<u64>>();
+}
+
 /// A host that has failed: every request reports the failure, even an empty one.
 struct Closed;
 family_receiver!(impl [] for Closed);
