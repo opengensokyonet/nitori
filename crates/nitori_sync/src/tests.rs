@@ -17,7 +17,7 @@ fn every_wrapper_of_a_cell_reaches_the_same_state() {
     increment(&&cell);
     increment(&&mut cell);
     let mut exclusive = &mut cell;
-    <&mut RefCell<u32> as SharedState>::with_mut(&mut exclusive, |count| *count += 1);
+    <&mut RefCell<u32> as MutState>::with_mut(&mut exclusive, |count| *count += 1);
     assert_eq!(read(&cell), 4);
     let shared = Rc::new(cell);
     increment(&shared);
@@ -54,7 +54,7 @@ fn every_wrapper_of_a_mutex_reaches_the_same_state() {
 #[test]
 fn a_poisoned_mutex_is_taken_as_it_is() {
     let mut mutex = Mutex::new(1);
-    let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+    let result = panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
         mutex.with(|count| {
             *count = 2;
             panic!("poison it");
@@ -136,4 +136,65 @@ fn a_type_meets_every_requirement_within_its_bounds() {
     assert_local::<Arc<u32>>();
     assert_send::<Arc<u32>>();
     assert_sync::<Arc<u32>>();
+}
+
+#[test]
+fn mutable_handles_do_not_need_sharing() {
+    fn bump(mut state: impl MutState<State = u32>) {
+        state.with_mut(|n| *n += 1);
+    }
+    let mut state = Box::new(Exclusive::new(1));
+    bump(&mut state);
+    assert_eq!(state.into_inner(), 2);
+    assert_eq!(size_of::<Exclusive<u32>>(), size_of::<u32>());
+    let cell = Box::new(RefCell::new(0));
+    bump(&cell);
+    increment(&cell);
+    let rc = Rc::new(cell);
+    bump(rc.clone());
+    assert_eq!(read(&rc), 3);
+}
+
+mod queues;
+mod release;
+
+#[test]
+fn holders_preserve_metadata_and_count_only_live_owners() {
+    use core::cell::Cell;
+    let sole = holder::Sole::new(Cell::new(1));
+    assert!(sole.is_exclusive());
+    let local = IntoShared::<LocalShare>::into_shared(sole);
+    assert!(local.is_exclusive());
+    let other = local.clone();
+    other.data().set(2);
+    assert!(!local.is_exclusive());
+    assert!(!other.let_go());
+    assert!(local.is_exclusive());
+    assert_eq!(local.into_last().unwrap().get(), 2);
+
+    let atomic = IntoShared::<SendShare>::into_shared(holder::Sole::new(42));
+    let other = atomic.clone();
+    assert!(!other.is_exclusive());
+    drop(other);
+    assert!(atomic.is_exclusive());
+    assert_eq!(atomic.into_last(), Some(42));
+    assert!(holder::Sole::new(()).let_go());
+}
+
+#[test]
+fn exactly_one_concurrent_holder_gets_the_metadata() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    let shared = IntoShared::<SyncShare>::into_shared(holder::Sole::new(AtomicUsize::new(0)));
+    let holders = [shared.clone(), shared.clone(), shared];
+    let winners = holders
+        .map(|owner| {
+            std::thread::spawn(move || {
+                owner.data().fetch_add(1, Ordering::Relaxed);
+                owner.into_last().map(AtomicUsize::into_inner)
+            })
+        })
+        .into_iter()
+        .filter_map(|worker| worker.join().unwrap())
+        .collect::<alloc::vec::Vec<_>>();
+    assert_eq!(winners, [3]);
 }

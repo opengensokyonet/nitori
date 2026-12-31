@@ -1,71 +1,125 @@
 # nitori_sync
 
-State that several owners reach one operation at a time, without the
-library naming a lock, and the ways a handle can be shared. It is
-experimental and builds on stable Rust; the repository still pins a nightly
-toolchain for its other crates. It needs `alloc`, and the standard library
-only for its `std` feature.
+Small synchronization primitives for synchronous state changes and async
+waiters. The crate uses `alloc` and supports `no_std` with
+`default-features = false`. The default `std` feature adds mutex support
+and panic isolation on unwinding runtimes.
 
-A library that keeps a small table shared by many users, such as a store of
-session tickets that every connection of a client reads and fills, needs
-interior mutability, but which kind is the host's choice: a cell for one
-that stays on one thread, a mutex for one whose users are on several. This
-crate gives the two halves of that choice:
+## Choosing state access
 
-- `SharedState` runs one synchronous operation on the state, borrowed for as
-  long as the operation runs. `RefCell<T>` implements it, and, with the `std`
-  feature, `std::sync::Mutex<T>`; references, `Rc` and `Arc` forward it, so
-  `&RefCell<T>`, `&mut RefCell<T>`, `Rc<RefCell<T>>`, `&Mutex<T>`,
-  `Rc<Mutex<T>>` and `Arc<Mutex<T>>` all do. Through `&mut`, `with_mut`
-  reaches the state without a runtime check.
-- `Synchronization` is a family that the host chooses once: it names the
-  shared wrapper of every kind of state and builds one with `share`.
-  `RefCellSynchronization` wraps in `Rc<RefCell<T>>`; with the `std` feature,
-  `MutexSynchronization` wraps in `Arc<Mutex<T>>`.
+Use `MutState` for an operation that has a mutable handle. `Exclusive<T>`
+stores the state inline with the layout of `T`. Use `SharedState` for
+serialized access through a shared reference. Neither trait requires
+`Clone`. Import `MutState` for `with_mut` and `SharedState` for `with`.
 
 ```rust
-use nitori_sync::{RefCellSynchronization, SharedState, Synchronization};
+use nitori_sync::{Exclusive, MutState, RefCellSynchronization, SharedState, Synchronization};
 
-fn counter<Y: Synchronization>() -> Y::SharedState<u32> {
-    Y::share(0)
+fn increment(state: &mut impl MutState<State = u32>) {
+    state.with_mut(|n| *n += 1);
 }
 
-let shared = counter::<RefCellSynchronization>();
-let other = shared.clone();
-other.with(|count| *count += 1);
-assert_eq!(shared.with(|count| *count), 1);
+let mut owned = Exclusive::new(0);
+increment(&mut owned);
+let shared = RefCellSynchronization::share(owned.into_inner());
+increment(&mut shared.clone());
+assert_eq!(shared.with(|n| *n), 2);
 ```
 
-An operation must not borrow the same state again while it runs: a cell
-panics and a mutex deadlocks. Nothing waits for the state, so an operation
-never runs across an await. A mutex that a panic poisoned is taken as it is;
-an operation that must leave the state consistent when it panics does so
-itself.
+`&mut S` and `Box<S>` forward mutable access. `&S`, `Rc<S>` and `Arc<S>`
+need shared access even for `with_mut`. All five forward shared access.
+`RefCell<T>` and, with `std`, `Mutex<T>` bypass dynamic checks through
+an exclusive reference. A poisoned mutex yields its inner state.
 
-## Sharing a handle
+For new shared sub-states, a host chooses a `Synchronization` family.
+Its `SharedState<T>` is cloneable. `RefCellSynchronization` builds
+`Rc<RefCell<T>>`, and `MutexSynchronization` builds `Arc<Mutex<T>>`.
 
-How state is synchronized and how a handle is shared are separate choices: a
-handle whose state sits behind a mutex may still need clones on one thread
-only. A handle that starts out exclusive implements `IntoShared<R>` for each
-requirement `R` it supports, and turns into a handle that can be cloned:
+## Releasing work outside the borrow
 
-- `LocalShare`: the clones stay on one thread (`Clone`).
-- `SendShare`: each clone can move to another thread (`Clone + Send`).
-- `SyncShare`: the clones can also be referenced from several threads at once
-  (`Clone + Send + Sync`).
+Keep each borrow synchronous. Reentry can panic or deadlock. Clone the
+task waker before entry, move obsolete wakers into `Wakes::discard` and
+schedule notifications with `Wakes::wake`. A single `transact` runs
+`Later` callbacks in registration order, then wakes and releases in enqueue
+order after the borrow ends. Each callback is boxed. The first two waker
+actions fit inline and larger batches use a reusable vector. For a known
+broadcast size, create `Wakes::with_capacity` before borrowing the queue.
 
-`SatisfiesShare<R>` bounds the result: every type within the bounds of `R`
-has it and nothing else can, so an implementation that promises `SendShare`
-and returns an `Rc` does not compile. Each requirement is implemented on its
-own, so that a looser one does not pay for a stricter one.
-`Synchronization::DefaultShare` names the requirement that suits a family:
-`LocalShare` for `RefCellSynchronization` and `SyncShare` for
-`MutexSynchronization`. A host can choose another.
+With `std`, `unwinding::catch` catches an operation panic inside the borrow
+so it can resume outside the lock. `Steps` and `WakeBatch` isolate each
+action, finish the batch and resume the first panic. A panic already
+unwinding takes precedence. Without `std` panics propagate directly.
+Operations must maintain their own invariants on panic.
 
-There is no conversion back to an exclusive handle. `IsExclusive` answers
-whether a holder is, for now, the only one that can operate what it holds.
+For nested borrows, create a `HeldWakes` token outside the outermost borrow
+and pass its destination explicitly to inner operations.
 
-## Features
+```rust
+use core::cell::RefCell;
+use nitori_sync::{SharedState, WaitQueue, wakes::HeldWakes};
 
-- `std` (default): `SharedState` for `std::sync::Mutex` and the
-  `MutexSynchronization` family. Without it the crate is `no_std`.
+let inner = RefCell::new(WaitQueue::new());
+let outer = RefCell::new(());
+let mut held = HeldWakes::new();
+outer.with(|_| inner.with(|queue| queue.wake_all(held.wakes())));
+held.release();
+```
+
+## Waiting and writing
+
+`WaitQueue` selects the oldest waiter or broadcasts in FIFO order.
+Use `Wait::poll_if` to check a condition and register under one borrow.
+`TurnQueue` serializes messages. A cancelled writer passes its grant on
+even if it never ran after selection.
+
+```rust
+use core::{future::Future, pin::pin};
+use nitori_sync::{SharedState, Turn, TurnQueue};
+
+struct Writer {
+    turns: TurnQueue,
+}
+
+async fn send<S: SharedState<State = Writer>>(state: &S, write: impl Future<Output = ()>) {
+    let mut turn = pin!(Turn::new(state, |s| &mut s.turns));
+    if let Some(grant) = turn.as_mut().acquire().await {
+        write.await;
+        grant.finish();
+    }
+}
+```
+
+Queue heads are movable. Nodes live inside pinned operations, with no
+queue allocation. Enqueue and head selection take constant time. To
+defend against a projection returning another queue, cancellation and
+refresh can scan the list. Keep the same logical queue reachable through
+the projection and drop operations outside the state borrow. If a node
+cannot detach during destruction the process aborts to prevent dangling
+links. Call `close` with an outer wake destination to wake sleepers before
+teardown. Dropping the queue alone detaches nodes silently and leaves
+their wakers for the owning operations to release.
+
+## Counting ownership
+
+Keep a `holder::Sole<T>` token private to a newly issued handle. It starts
+inline and cannot be cloned. `IntoShared<LocalShare>` creates an
+`RcCounted<T>`. `SendShare` and `SyncShare` use `ArcCounted<T>` for
+thread-safe metadata. `SatisfiesShare<R>` enforces the corresponding
+`Clone`, `Clone + Send` or `Clone + Send + Sync` bound. The synchronization
+family suggests a requirement through `DefaultShare`.
+
+```rust
+use nitori_sync::{Holder, IntoShared, IsExclusive, LocalShare, holder::Sole};
+
+let owner = IntoShared::<LocalShare>::into_shared(Sole::new(7));
+let copy = owner.clone();
+assert!(!owner.is_exclusive());
+assert!(!copy.let_go());
+assert!(owner.is_exclusive());
+assert_eq!(owner.into_last(), Some(7));
+```
+
+Use `Holder::let_go` or `Holder::into_last` for every release so exactly
+one caller observes the last one. `IsExclusive` counts independent holders
+in this family. An adapter must also preserve the exclusivity of any
+underlying capability. Check again when taking ownership.

@@ -1,5 +1,10 @@
-#![cfg_attr(not(test), no_std)]
-#![forbid(unsafe_code)]
+#![no_std]
+#![deny(
+    unsafe_code,
+    unsafe_op_in_unsafe_fn,
+    clippy::undocumented_unsafe_blocks
+)]
+#![deny(missing_docs, rustdoc::broken_intra_doc_links)]
 #![doc = include_str!("../README.md")]
 #![warn(
     clippy::std_instead_of_core,
@@ -8,54 +13,88 @@
 )]
 
 extern crate alloc;
-#[cfg(all(feature = "std", not(test)))]
+#[cfg(any(feature = "std", test))]
 extern crate std;
 
-use alloc::{rc::Rc, sync::Arc};
+use alloc::{boxed::Box, rc::Rc, sync::Arc};
 use core::{cell::RefCell, fmt};
 
+pub mod holder;
+#[allow(unsafe_code)]
+mod intrusive;
 mod share;
+pub mod transact;
+pub mod unwinding;
+pub mod wakes;
 
+pub use holder::Holder;
+pub use intrusive::{Acquire, Granted, Turn, TurnQueue, Wait, WaitQueue};
 pub use share::{IntoShared, IsExclusive, LocalShare, SatisfiesShare, SendShare, SyncShare};
+pub use transact::transact;
 
-/// State that its owners borrow `&mut` for one synchronous operation at a
-/// time (`SharedState`).
-///
-/// An operation must not borrow the same state again while it runs.
-pub trait SharedState {
-    /// The state.
+/// Synchronous access through a mutable handle. No sharing or cloning is required.
+pub trait MutState {
+    /// The state borrowed by each operation.
     type State: ?Sized;
-    /// Runs `op` on the state, borrowed for as long as it runs.
+    /// Runs one operation, bypassing runtime checks when the handle owns the state.
+    fn with_mut<R>(&mut self, op: impl FnOnce(&mut Self::State) -> R) -> R;
+}
+
+/// Serializes synchronous changes through a shared reference.
+///
+/// Invoke the operation exactly once and release the borrow before returning.
+/// Do not borrow the same state recursively or retain a borrow across an await.
+pub trait SharedState: MutState {
+    /// Runs one operation with exclusive access to the state.
     fn with<R>(&self, op: impl FnOnce(&mut Self::State) -> R) -> R;
-    /// Runs `op` on the state through exclusive access, which needs no
-    /// runtime check where the wrapper can tell it is exclusive.
-    fn with_mut<R>(&mut self, op: impl FnOnce(&mut Self::State) -> R) -> R {
-        self.with(op)
+}
+
+/// Direct, unsynchronized access to an owned state through [`MutState`].
+///
+/// ```compile_fail,E0277
+/// use nitori_sync::{Exclusive, SharedState};
+/// fn shared(_: impl SharedState) {}
+/// shared(Exclusive::new(()));
+/// ```
+#[repr(transparent)]
+#[derive(Debug, Default)]
+pub struct Exclusive<T: ?Sized>(pub T);
+
+impl<T> Exclusive<T> {
+    /// Wraps the state without allocating.
+    pub const fn new(state: T) -> Self {
+        Self(state)
+    }
+
+    /// Returns the owned state.
+    pub fn into_inner(self) -> T {
+        self.0
     }
 }
 
-/// State on one thread: the borrow is the cell's, and a borrow while
-/// another runs panics.
-impl<T: ?Sized> SharedState for RefCell<T> {
+impl<T: ?Sized> MutState for Exclusive<T> {
     type State = T;
-    fn with<R>(&self, op: impl FnOnce(&mut T) -> R) -> R {
-        op(&mut self.borrow_mut())
+    fn with_mut<R>(&mut self, op: impl FnOnce(&mut T) -> R) -> R {
+        op(&mut self.0)
     }
+}
+
+impl<T: ?Sized> MutState for RefCell<T> {
+    type State = T;
     fn with_mut<R>(&mut self, op: impl FnOnce(&mut T) -> R) -> R {
         op(self.get_mut())
     }
 }
 
-/// State shared between threads: each operation holds the lock while it
-/// runs. A lock a panic poisoned is taken as it is.
-#[cfg(feature = "std")]
-impl<T: ?Sized> SharedState for std::sync::Mutex<T> {
-    type State = T;
+impl<T: ?Sized> SharedState for RefCell<T> {
     fn with<R>(&self, op: impl FnOnce(&mut T) -> R) -> R {
-        op(&mut self
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner))
+        op(&mut self.borrow_mut())
     }
+}
+
+#[cfg(feature = "std")]
+impl<T: ?Sized> MutState for std::sync::Mutex<T> {
+    type State = T;
     fn with_mut<R>(&mut self, op: impl FnOnce(&mut T) -> R) -> R {
         op(self
             .get_mut()
@@ -63,36 +102,38 @@ impl<T: ?Sized> SharedState for std::sync::Mutex<T> {
     }
 }
 
-impl<S: SharedState + ?Sized> SharedState for &S {
-    type State = S::State;
-    fn with<R>(&self, op: impl FnOnce(&mut S::State) -> R) -> R {
-        (**self).with(op)
+/// Recovers the state even if an earlier operation poisoned the lock.
+#[cfg(feature = "std")]
+impl<T: ?Sized> SharedState for std::sync::Mutex<T> {
+    fn with<R>(&self, op: impl FnOnce(&mut T) -> R) -> R {
+        op(&mut self
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 }
 
-impl<S: SharedState + ?Sized> SharedState for &mut S {
-    type State = S::State;
-    fn with<R>(&self, op: impl FnOnce(&mut S::State) -> R) -> R {
-        (**self).with(op)
-    }
-    fn with_mut<R>(&mut self, op: impl FnOnce(&mut S::State) -> R) -> R {
-        (**self).with_mut(op)
-    }
+macro_rules! forward_state {
+    ($wrapper:ty, $access:ident, $method:ident) => {
+        impl<S: $access + ?Sized> MutState for $wrapper {
+            type State = S::State;
+            fn with_mut<R>(&mut self, op: impl FnOnce(&mut S::State) -> R) -> R {
+                (**self).$method(op)
+            }
+        }
+
+        impl<S: SharedState + ?Sized> SharedState for $wrapper {
+            fn with<R>(&self, op: impl FnOnce(&mut S::State) -> R) -> R {
+                (**self).with(op)
+            }
+        }
+    };
 }
 
-impl<S: SharedState + ?Sized> SharedState for Rc<S> {
-    type State = S::State;
-    fn with<R>(&self, op: impl FnOnce(&mut S::State) -> R) -> R {
-        (**self).with(op)
-    }
-}
-
-impl<S: SharedState + ?Sized> SharedState for Arc<S> {
-    type State = S::State;
-    fn with<R>(&self, op: impl FnOnce(&mut S::State) -> R) -> R {
-        (**self).with(op)
-    }
-}
+forward_state!(&S, SharedState, with);
+forward_state!(Rc<S>, SharedState, with);
+forward_state!(Arc<S>, SharedState, with);
+forward_state!(&mut S, MutState, with_mut);
+forward_state!(Box<S>, MutState, with_mut);
 
 /// How state shared between the users of a library is synchronized: one
 /// family of wrappers (`Synchronization`), which the host chooses once.
