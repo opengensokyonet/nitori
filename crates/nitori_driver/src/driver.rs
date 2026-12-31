@@ -94,7 +94,8 @@ pub use edit::{
 };
 pub use ended::EndedNodes;
 pub use external::{
-    AuthorizeToken, AuthorizedCapability, AuthorizedNeed, ExternalAuthority, Lend, Lent, PublicNeed,
+    AuthorizeToken, AuthorizedCapability, AuthorizedNeed, AuthorizedProof, ExternalAuthority, Lend,
+    Lent, PublicNeed,
 };
 pub use named_operation::OperationSet;
 #[doc(hidden)]

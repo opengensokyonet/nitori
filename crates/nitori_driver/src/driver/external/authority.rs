@@ -441,6 +441,52 @@ pub trait PublicNeed: sealed::Sealed + AuthorizedNeed {
     fn public_proof() -> Self::Proof;
 }
 
+/// Single-use evidence that [`AuthorizedNeed::authorize`] succeeded for `N`.
+///
+/// Construct this before borrowing the host, then pass it to
+/// [`Transaction::lend_checked`](crate::host::Transaction::lend_checked) to
+/// avoid running capability proofs under the state lock.
+///
+/// The tuple field is private, so callers cannot skip authorization.
+///
+/// ```compile_fail,E0423
+/// use core::marker::PhantomData;
+/// use nitori_driver::driver::{AuthorizedNeed, AuthorizedProof};
+///
+/// fn forge<N: AuthorizedNeed>() -> AuthorizedProof<N> {
+///     AuthorizedProof(PhantomData)
+/// }
+/// ```
+///
+/// Evidence for one need cannot authorize a different need.
+///
+/// ```compile_fail,E0308
+/// use nitori_driver::driver::{AuthorizedNeed, AuthorizedProof};
+///
+/// fn accept<B: AuthorizedNeed>(_: AuthorizedProof<B>) {}
+///
+/// fn substitute<A: AuthorizedNeed, B: AuthorizedNeed>(proof: AuthorizedProof<A>) {
+///     accept::<B>(proof);
+/// }
+/// ```
+pub struct AuthorizedProof<N: AuthorizedNeed + ?Sized>(core::marker::PhantomData<fn(N) -> N>);
+
+impl<N: AuthorizedNeed> AuthorizedProof<N> {
+    /// Checks `proof` immediately, including all nested capability proofs.
+    /// A panic here propagates before any subsequent host transaction begins.
+    pub fn new(proof: N::Proof) -> Self {
+        N::authorize(proof);
+        Self(core::marker::PhantomData)
+    }
+}
+
+impl<N: PublicNeed> AuthorizedProof<N> {
+    /// Checks the public proof for `N`, including any nested capability proofs.
+    pub fn public() -> Self {
+        Self::new(N::public_proof())
+    }
+}
+
 /// Sealed token constructed only by `nitori_driver` while verifying `C`'s
 /// authority. Invariance in `C` prevents an implementation from forwarding
 /// its token to another capability's [`AuthorizedCapability::proof`].

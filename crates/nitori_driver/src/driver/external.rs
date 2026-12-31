@@ -19,7 +19,8 @@ mod tree;
 mod wrappers;
 
 pub use authority::{
-    AuthorizeToken, AuthorizedCapability, AuthorizedNeed, ExternalAuthority, PublicNeed,
+    AuthorizeToken, AuthorizedCapability, AuthorizedNeed, AuthorizedProof, ExternalAuthority,
+    PublicNeed,
 };
 
 use facts::*;

@@ -27,8 +27,8 @@ use nitori_sync::{
 use crate::{
     call::{Composition, CompositionResponder, Respond, RootOf},
     driver::{
-        AuthorizedNeed, DeferredDriver, Driver, Lend, Lent, OperateError, OperationSet,
-        OperationView, PublicNeed,
+        AuthorizedNeed, AuthorizedProof, DeferredDriver, Driver, Lend, Lent, OperateError,
+        OperationSet, OperationView, PublicNeed,
     },
     structure::{KeyAddress, NodeKind},
 };
@@ -251,10 +251,10 @@ impl<Q: Composition, P: DriverLifecycle<Q>> DriverHost<Q, P> {
     where
         Q: Lend<K, N>,
     {
-        N::authorize(proof);
+        let proof = AuthorizedProof::<N>::new(proof);
         let mut f = Some(f);
         Self::transact(state, |tx| {
-            tx.run(|d| d.lend::<K, N, R>(at, |v| f.take().expect("one loan")(v)))
+            tx.lend_checked(at, proof, |v| f.take().expect("one loan")(v))
         })
     }
 
@@ -328,7 +328,9 @@ impl<'a, Q: Composition, P: DriverLifecycle<Q>> Transaction<'_, 'a, Q, P> {
         self.run(|d| d.operate(at, f))
     }
 
-    /// Borrows public needs in this transaction.
+    /// Borrows public needs, evaluating nested capability proofs under the
+    /// borrow. Use [`AuthorizedProof::public`] beforehand and [`Self::lend_checked`]
+    /// here to keep those callbacks outside the borrow.
     pub fn lend_public<K: NodeKind, N: PublicNeed, R>(
         &mut self,
         at: &KeyAddress<RootOf<Q>, K>,
@@ -340,7 +342,9 @@ impl<'a, Q: Composition, P: DriverLifecycle<Q>> Transaction<'_, 'a, Q, P> {
         self.run(|d| d.lend_public::<K, N, R>(at, f))
     }
 
-    /// Checks authority and lends needs in this transaction.
+    /// Checks authority and lends needs under the state borrow. For proofs
+    /// that may reenter or panic, use [`AuthorizedProof::new`] before the
+    /// transaction and [`Self::lend_checked`] inside it.
     pub fn lend_authorized<K: NodeKind, N: AuthorizedNeed, R>(
         &mut self,
         at: &KeyAddress<RootOf<Q>, K>,
@@ -351,6 +355,21 @@ impl<'a, Q: Composition, P: DriverLifecycle<Q>> Transaction<'_, 'a, Q, P> {
         Q: Lend<K, N>,
     {
         self.run(|d| d.lend_authorized::<K, N, R>(at, proof, f))
+    }
+
+    /// Consumes a proof checked before the transaction and lends `N` without
+    /// running any authority callbacks. The proof is spent even if the host
+    /// has stopped or the address has no live node.
+    pub fn lend_checked<K: NodeKind, N: AuthorizedNeed, R>(
+        &mut self,
+        at: &KeyAddress<RootOf<Q>, K>,
+        _proof: AuthorizedProof<N>,
+        f: impl for<'v> FnOnce(Lent<'v, Q, K, N>) -> R,
+    ) -> Result<Option<R>, OperateError>
+    where
+        Q: Lend<K, N>,
+    {
+        self.run(|d| d.lend::<K, N, R>(at, f))
     }
 
     /// Runs a named batch as one driver entry.
@@ -402,6 +421,125 @@ impl<Q: Composition, P: DriverLifecycle<Q>> Drop for Transaction<'_, '_, Q, P> {
     }
 }
 
+/// A [`DriverClaim`] transaction that can poll and stop its own tree.
+///
+/// Use [`DriverClaim::transact_claim`] or [`DriverClaim::transact_claim_deferred`]
+/// to check protocol state, poll and inspect the outcome under one borrow.
+/// The underlying transaction stays private so callers cannot swap in a
+/// transaction from another host.
+///
+/// If polling is conditional, keep the task waker outside the closure until
+/// needed, or use [`Self::update`] to queue an unused waker for deferred release.
+///
+/// ```compile_fail,E0451
+/// use nitori_driver::{call::Composition, host::{ClaimTransaction, Transaction}};
+///
+/// fn forge<Q: Composition>(tx: &mut Transaction<'_, '_, Q, ()>) {
+///     let _ = ClaimTransaction { tx };
+/// }
+/// ```
+pub struct ClaimTransaction<'c, 'b, 'a, Q: Composition, P: DriverLifecycle<Q>> {
+    tx: &'c mut Transaction<'b, 'a, Q, P>,
+}
+
+impl<'a, Q: Composition, P: DriverLifecycle<Q>> ClaimTransaction<'_, '_, 'a, Q, P> {
+    /// Observes the host, including the outcome of a poll in this transaction.
+    pub fn host(&self) -> &DriverHost<Q, P> {
+        self.tx.host()
+    }
+
+    /// Updates protocol state and queues work for release after the borrow.
+    pub fn update<R>(&mut self, f: impl FnOnce(&mut P, &mut Deferred<'a, Q>) -> R) -> R {
+        self.tx.update(f)
+    }
+
+    /// Borrows the full operation view at a live address.
+    pub fn operate<K: NodeKind, R>(
+        &mut self,
+        at: &KeyAddress<RootOf<Q>, K>,
+        f: impl for<'v> FnOnce(Q::View<'v>) -> R,
+    ) -> Result<Option<R>, OperateError>
+    where
+        Q: OperationView<K>,
+    {
+        self.tx.operate(at, f)
+    }
+
+    /// Lends public needs, evaluating nested capability proofs under the borrow.
+    pub fn lend_public<K: NodeKind, N: PublicNeed, R>(
+        &mut self,
+        at: &KeyAddress<RootOf<Q>, K>,
+        f: impl for<'v> FnOnce(Lent<'v, Q, K, N>) -> R,
+    ) -> Result<Option<R>, OperateError>
+    where
+        Q: Lend<K, N>,
+    {
+        self.tx.lend_public::<K, N, R>(at, f)
+    }
+
+    /// Checks authority and lends needs under the borrow. Use [`Self::lend_checked`]
+    /// with a proof prepared beforehand to keep authorization outside the borrow.
+    pub fn lend_authorized<K: NodeKind, N: AuthorizedNeed, R>(
+        &mut self,
+        at: &KeyAddress<RootOf<Q>, K>,
+        proof: N::Proof,
+        f: impl for<'v> FnOnce(Lent<'v, Q, K, N>) -> R,
+    ) -> Result<Option<R>, OperateError>
+    where
+        Q: Lend<K, N>,
+    {
+        self.tx.lend_authorized::<K, N, R>(at, proof, f)
+    }
+
+    /// Consumes a prechecked proof as in [`Transaction::lend_checked`], without
+    /// repeating authorization under the state borrow.
+    pub fn lend_checked<K: NodeKind, N: AuthorizedNeed, R>(
+        &mut self,
+        at: &KeyAddress<RootOf<Q>, K>,
+        proof: AuthorizedProof<N>,
+        f: impl for<'v> FnOnce(Lent<'v, Q, K, N>) -> R,
+    ) -> Result<Option<R>, OperateError>
+    where
+        Q: Lend<K, N>,
+    {
+        self.tx.lend_checked(at, proof, f)
+    }
+
+    /// Runs a named batch as one driver entry.
+    pub fn with_named_operations<R>(
+        &mut self,
+        f: impl FnOnce(Q::Operations<'_>) -> R,
+    ) -> Result<R, OperateError>
+    where
+        Q: OperationSet,
+    {
+        self.tx.with_named_operations(f)
+    }
+
+    /// Polls with the composition's responder. Clone `task` before borrowing.
+    pub fn poll(&mut self, task: Waker) -> Poll<()> {
+        self.poll_with(task, &mut CompositionResponder)
+    }
+
+    /// Polls with a synchronous responder and publishes termination before
+    /// returning. Clone `task` before borrowing. If the host has stopped,
+    /// returns ready and queues the unused waker for release after the borrow.
+    pub fn poll_with(&mut self, task: Waker, responder: &mut impl Respond<Q>) -> Poll<()> {
+        self.tx.poll_with(task, responder)
+    }
+
+    /// Stops a live tree and publishes `reason` once. Destruction and
+    /// notifications wait for the transaction's deferred work to be released.
+    pub fn stop(&mut self, reason: Termination) {
+        self.tx.stop(reason);
+    }
+
+    /// Ends a live tree and publishes [`Termination::Ended`] before returning.
+    pub fn end(&mut self) {
+        self.tx.end();
+    }
+}
+
 /// The single owner of polling. Dropping a live claim ends the tree and
 /// publishes [`Termination::DriverDropped`]. A completed claim cannot restart.
 #[must_use = "poll this claim, dropping it tears down the live connection"]
@@ -445,6 +583,28 @@ where
     ) -> R {
         self.state
             .with_mut(|host| host.transact_deferred(deferred, f))
+    }
+
+    /// Runs operations and polls under one state borrow, releasing deferred
+    /// work after that borrow as in [`Self::transact`]. Prepare wakers and
+    /// [`AuthorizedProof`] values before entering the transaction.
+    pub fn transact_claim<'a, R>(
+        &mut self,
+        f: impl FnOnce(&mut ClaimTransaction<'_, '_, 'a, Q, P>) -> R,
+    ) -> R {
+        self.transact(|tx| f(&mut ClaimTransaction { tx }))
+    }
+
+    /// Runs operations and polls under one state borrow with caller-owned
+    /// cleanup. Prepare wakers, proofs and `deferred` before taking any guards.
+    /// Release the batch after all guards are gone. Unwinds propagate through
+    /// the guards as in [`Self::transact_deferred`].
+    pub fn transact_claim_deferred<'a, R>(
+        &mut self,
+        deferred: &mut Deferred<'a, Q>,
+        f: impl FnOnce(&mut ClaimTransaction<'_, '_, 'a, Q, P>) -> R,
+    ) -> R {
+        self.transact_deferred(deferred, |tx| f(&mut ClaimTransaction { tx }))
     }
 
     /// Polls with a caller-supplied synchronous responder. Clones the task
