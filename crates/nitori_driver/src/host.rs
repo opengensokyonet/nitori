@@ -17,7 +17,7 @@
 
 use core::{
     pin::Pin,
-    task::{Context, Poll},
+    task::{Context, Poll, Waker},
 };
 use nitori_sync::{
     MutState, SharedState,
@@ -70,8 +70,8 @@ pub struct DriverClaimedError;
 /// or any shared state wrapper. Claim once before handing out control handles.
 ///
 /// [`Self::transact`] groups operations and waiter updates under one borrow.
-/// All entry points release their cleanup after the borrow. Closures run
-/// synchronously and must transfer external effects into [`Deferred`].
+/// Use [`Self::transact_deferred`] to delay cleanup past an enclosing borrow.
+/// Closures run synchronously and must transfer external effects into [`Deferred`].
 #[must_use = "claim the host to drive its tree and publish termination"]
 pub struct DriverHost<Q: Composition, P: DriverLifecycle<Q>> {
     tree: Option<Driver<Q>>,
@@ -364,6 +364,19 @@ impl<'a, Q: Composition, P: DriverLifecycle<Q>> Transaction<'_, 'a, Q, P> {
         self.run(|d| d.with_named_operations(f))
     }
 
+    fn poll_with(&mut self, task: Waker, responder: &mut impl Respond<Q>) -> Poll<()> {
+        let mut task = Some(task);
+        let poll = self
+            .run(|driver| Ok(driver.poll_with(task.take().expect("one poll"), responder)))
+            .unwrap_or(Poll::Ready(()));
+        // A stopped host skips the entry. Retire even an unused waker outside
+        // the caller's outermost borrow.
+        if let Some(task) = task {
+            self.deferred.wakes().discard(task);
+        }
+        poll
+    }
+
     fn stop(&mut self, reason: Termination) {
         self.host.collect(self.deferred, Termination::Completed);
         if let Some(tree) = &mut self.host.tree {
@@ -422,14 +435,48 @@ where
         DriverHost::transact(&mut self.state, f)
     }
 
+    /// Runs a [host transaction](DriverHost::transact_deferred) with caller-owned
+    /// cleanup. Create `deferred` before taking any enclosing guards and release
+    /// it after all guards are gone. Unwinds propagate through the guards.
+    pub fn transact_deferred<'a, R>(
+        &mut self,
+        deferred: &mut Deferred<'a, Q>,
+        f: impl FnOnce(&mut Transaction<'_, 'a, Q, P>) -> R,
+    ) -> R {
+        self.state
+            .with_mut(|host| host.transact_deferred(deferred, f))
+    }
+
     /// Polls with a caller-supplied synchronous responder. Clones the task
     /// waker before borrowing and retires it outside the borrow.
     pub fn poll_with(&mut self, cx: &mut Context<'_>, responder: &mut impl Respond<Q>) -> Poll<()> {
-        let mut task = Some(cx.waker().clone());
-        self.transact(|tx| {
-            tx.run(|driver| Ok(driver.poll_with(task.take().expect("one poll"), responder)))
-                .unwrap_or(Poll::Ready(()))
-        })
+        let task = cx.waker().clone();
+        self.transact(|tx| tx.poll_with(task, responder))
+    }
+
+    /// Polls with a synchronous responder under an enclosing borrow. Clone
+    /// `task` and create `deferred` before borrowing. Release the batch after
+    /// leaving every borrow, as for [`Self::transact_deferred`].
+    pub fn poll_with_deferred(
+        &mut self,
+        task: Waker,
+        responder: &mut impl Respond<Q>,
+        deferred: &mut Deferred<'_, Q>,
+    ) -> Poll<()> {
+        self.transact_deferred(deferred, |tx| tx.poll_with(task, responder))
+    }
+
+    /// Like [`Self::poll_with_deferred`], using the composition's responder.
+    /// Clone `task` before taking any guards and release `deferred` after them.
+    pub fn poll_deferred(&mut self, task: Waker, deferred: &mut Deferred<'_, Q>) -> Poll<()> {
+        self.poll_with_deferred(task, &mut CompositionResponder, deferred)
+    }
+
+    /// Ends a live tree and publishes `reason` once. The tree and notifications
+    /// stay in `deferred` for release outside all guards. Dropping this claim
+    /// afterwards cannot end the tree again.
+    pub fn stop_deferred(&mut self, reason: Termination, deferred: &mut Deferred<'_, Q>) {
+        self.transact_deferred(deferred, |tx| tx.stop(reason));
     }
 }
 

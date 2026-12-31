@@ -96,14 +96,51 @@ The named callback is one entry for ended nodes. It returns
 The host releases [`host::Deferred`] after the borrow. Callbacks run first,
 then ended nodes, detached drivers, outer notifications and waiter actions.
 Use `hold_wakes` to transfer waiter actions to an enclosing `HeldWakes`.
-If a surrounding layer already holds a borrow, create the batch outside
-that borrow and use `transact_deferred`. Clone task wakers before entry
-and avoid reentry from protocol callbacks.
+
+When a lock or outer borrow protects a [`host::DriverClaim`], create the
+batch and clone the task waker before taking the guard. Use
+`poll_deferred` or `poll_with_deferred` for polling and
+`transact_deferred` for other operations. To stop a live claim under the
+guard, call `stop_deferred` before dropping it. This publishes the outcome
+immediately and leaves destruction and notifications in the batch.
+Release the batch after the last guard. Avoid reentry from protocol callbacks.
+
+```rust
+use core::{cell::RefCell, task::{Context, Poll}};
+use nitori_driver::{call::Composition, host::{Deferred, DriverClaim, DriverHost, DriverLifecycle}};
+use nitori_sync::MutState;
+
+fn poll_nested<Q, P, S>(
+    slot: &RefCell<DriverClaim<S, Q, P>>,
+    cx: &mut Context<'_>,
+) -> Poll<()>
+where
+    Q: Composition,
+    P: DriverLifecycle<Q>,
+    S: MutState<State = DriverHost<Q, P>>,
+{
+    let mut deferred = Deferred::new();
+    let task = cx.waker().clone();
+    let poll = slot.borrow_mut().poll_deferred(task, &mut deferred);
+    deferred.release();
+    poll
+}
+```
+
+An unwind through a deferred transaction propagates through the guards.
 With `std` and an unwinding runtime, independent cleanup steps run even
 after a panic. An operation panic takes precedence over cleanup failures,
 and cleanup during unwind suppresses secondary panics. Without `std` a
 panic can interrupt the sequence. Destructors inside one component or
 node must themselves tolerate unwinding.
+
+## Authorizing a capability
+
+Implement [`driver::AuthorizedCapability`] to offer a capability through
+`lend_public`. Its `proof` method takes a [`driver::AuthorizeToken<Self>`](driver::AuthorizeToken)
+and returns the proof for its needs. The driver supplies the token and
+checks the proof internally. Callers can borrow the assembled capability
+without receiving the proof for a separate `lend_authorized` call.
 
 ## Modules
 

@@ -11,71 +11,18 @@ use crate::{
 use super::{Driver, OperateError, expect_live_plan};
 
 mod authority;
+pub(crate) mod facts;
 mod fields;
 mod members;
 mod short;
 mod tree;
 mod wrappers;
 
-pub use authority::{AuthorizedCapability, AuthorizedNeed, ExternalAuthority, PublicNeed};
-
-pub use fields::{LocalField, VisibleField};
-pub use members::{Descendants, MemberCandidates, UniqueMember, lend_members, live};
-pub use short::{
-    ChildPath, Declared, DirectChild, NoReaction, ReactionAt, ReactionIndex, ReactionsAt,
+pub use authority::{
+    AuthorizeToken, AuthorizedCapability, AuthorizedNeed, ExternalAuthority, PublicNeed,
 };
-pub use tree::{
-    BranchMatch, MemberPath, NodeAt, PathRow, PathSlots, RowSlots, Slot, SlotAt, member_store,
-    member_store_ref,
-};
-pub use wrappers::{RequestFor, SelectAt};
 
-mod fact_sealed {
-    pub trait Sealed {}
-}
-
-/// Non-fundamental marker wrapping query parameters of `__private::lending`
-/// fact traits so RFC 2451 rejects foreign implementations for another
-/// crate's composition.
-pub struct Fact<T: ?Sized>(core::marker::PhantomData<fn() -> T>);
-
-impl<T: ?Sized> fact_sealed::Sealed for Fact<T> {}
-
-/// Sealed unpacker for a 1-parameter [`Fact`].
-pub trait Fact1: fact_sealed::Sealed {
-    /// The wrapped type parameter.
-    type First;
-}
-impl<A> Fact1 for Fact<A> {
-    type First = A;
-}
-
-/// Sealed unpacker for a 2-parameter [`Fact`].
-pub trait Fact2: fact_sealed::Sealed {
-    /// The first wrapped type parameter.
-    type First;
-    /// The second wrapped type parameter.
-    type Second;
-}
-impl<A, B> Fact2 for Fact<(A, B)> {
-    type First = A;
-    type Second = B;
-}
-
-/// Sealed unpacker for a 3-parameter [`Fact`].
-pub trait Fact3: fact_sealed::Sealed {
-    /// The first wrapped type parameter.
-    type First;
-    /// The second wrapped type parameter.
-    type Second;
-    /// The third wrapped type parameter.
-    type Third;
-}
-impl<A, B, C> Fact3 for Fact<(A, B, C)> {
-    type First = A;
-    type Second = B;
-    type Third = C;
-}
+use facts::*;
 
 /// The view lent for `N` at a node of kind `K` in composition `Q`.
 pub type Lent<'a, Q, K, N> = View<'a, N, <Q as Lend<K, N>>::Position>;
@@ -120,8 +67,14 @@ pub trait Lend<K: NodeKind, N: Need>: Composition {
     fn project(loan: Loan<'_, Self>) -> Lent<'_, Self, K, N>;
 }
 
-impl<Q: Composition, K: NodeKind, N: Project<Q, K>> Lend<K, N> for Q {
-    type Position = N::Position;
+impl<Q, K, N, P> Lend<K, N> for Q
+where
+    Q: Composition,
+    K: NodeKind,
+    N: Project<Q, K, Position = P>,
+    P: Pos,
+{
+    type Position = P;
 
     fn project(loan: Loan<'_, Q>) -> Lent<'_, Q, K, N> {
         N::project(loan)
@@ -240,14 +193,18 @@ impl<Q: Composition> Driver<Q> {
     }
 }
 
-/// The live lend point and the resources held for its loan.
-#[doc(hidden)]
-pub struct Loan<'a, Q: Composition> {
-    root: RootMut<'a, Q>,
-    context: &'a mut ContextOf<Q>,
-    address: Address<RootOf<Q>>,
-    route: Cow<'a, KeyRoute<RootOf<Q>>>,
+mod loan {
+    use super::{Address, Composition, ContextOf, Cow, KeyRoute, RootMut, RootOf};
+
+    /// The live lend point and the resources held for its loan.
+    pub struct Loan<'a, Q: Composition> {
+        pub(super) root: RootMut<'a, Q>,
+        pub(super) context: &'a mut ContextOf<Q>,
+        pub(super) address: Address<RootOf<Q>>,
+        pub(super) route: Cow<'a, KeyRoute<RootOf<Q>>>,
+    }
 }
+use loan::Loan;
 
 impl<Q: Composition> Loan<'_, Q> {
     fn reborrow(&mut self) -> Loan<'_, Q> {
@@ -276,7 +233,7 @@ impl<Q: Composition> Loan<'_, Q> {
 #[diagnostic::on_unimplemented(
     message = "this need form is not yet supported for external lending"
 )]
-pub trait Project<Q: Composition, K: NodeKind>: Need {
+pub(crate) trait Project<Q: Composition, K: NodeKind>: Need {
     type Position: Pos;
     fn project(loan: Loan<'_, Q>) -> View<'_, Self, Self::Position>;
 }

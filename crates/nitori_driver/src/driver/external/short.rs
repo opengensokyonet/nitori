@@ -35,7 +35,7 @@ impl<Q: Composition, P: Pos> BranchSource for Branches<Q, P> {
     }
 }
 
-pub trait BranchPlan<Q: Composition, K: NodeKind>: BranchList {
+pub(crate) trait BranchPlan<Q: Composition, K: NodeKind>: BranchList {
     type Position: Pos;
     const BINDINGS: &'static Self::Table<Self::Position, Branches<Q, EmptyPos>>;
 }

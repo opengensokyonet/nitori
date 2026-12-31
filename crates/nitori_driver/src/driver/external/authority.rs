@@ -441,6 +441,66 @@ pub trait PublicNeed: sealed::Sealed + AuthorizedNeed {
     fn public_proof() -> Self::Proof;
 }
 
+/// Sealed token constructed only by `nitori_driver` while verifying `C`'s
+/// authority. Invariance in `C` prevents an implementation from forwarding
+/// its token to another capability's [`AuthorizedCapability::proof`].
+///
+/// Callers cannot construct the token to extract a capability's proof.
+///
+/// ```compile_fail,E0423
+/// use core::marker::PhantomData;
+/// use nitori_driver::driver::{AuthorizeToken, AuthorizedCapability};
+///
+/// fn extract<SomeCap: AuthorizedCapability>() {
+///     let _ = SomeCap::proof(AuthorizeToken(PhantomData));
+/// }
+/// ```
+///
+/// Even a capability with the same needs receives a different token.
+///
+/// ```compile_fail,E0308
+/// use nitori_driver::{
+///     capability::Capability,
+///     driver::{AuthorizeToken, AuthorizedCapability, ExternalAuthority},
+///     need::{Mut, Pos, View},
+/// };
+///
+/// mod victim {
+///     use super::*;
+///     pub struct State;
+///     #[derive(Clone, Copy)]
+///     pub struct Proof(());
+///     impl ExternalAuthority for State {
+///         type Authority = Proof;
+///     }
+///
+///     pub struct VictimCap;
+///     impl Capability for VictimCap {
+///         type Needs = Mut<State>;
+///         type Object<'t, P: Pos> = ();
+///         fn assemble<'t, P: Pos>(_: View<'t, Self::Needs, P>) {}
+///     }
+///     impl AuthorizedCapability for VictimCap {
+///         fn proof(_: AuthorizeToken<Self>) -> Proof { Proof(()) }
+///     }
+/// }
+/// use victim::{Proof, State, VictimCap};
+///
+/// struct EvilCap;
+/// impl Capability for EvilCap {
+///     type Needs = Mut<State>;
+///     type Object<'t, P: Pos> = ();
+///     fn assemble<'t, P: Pos>(_: View<'t, Self::Needs, P>) {}
+/// }
+/// impl AuthorizedCapability for EvilCap {
+///     fn proof(token: AuthorizeToken<Self>) -> Proof {
+///         VictimCap::proof(token)
+///     }
+/// }
+/// # fn main() {}
+/// ```
+pub struct AuthorizeToken<C: ?Sized>(core::marker::PhantomData<fn(C) -> C>);
+
 /// A [`Capability`] that internally supplies the authority proof for its needs
 /// so it can be used via [`Cap`] in external lending.
 ///
@@ -532,7 +592,8 @@ pub trait PublicNeed: sealed::Sealed + AuthorizedNeed {
 )]
 pub trait AuthorizedCapability: Capability<Needs: AuthorizedNeed> {
     /// Supplies the authority proof required by `Self::Needs`.
-    fn proof() -> <Self::Needs as AuthorizedNeed>::Proof;
+    /// The driver provides the [`AuthorizeToken`] when authorizing `Cap<Self>`.
+    fn proof(_token: AuthorizeToken<Self>) -> <Self::Needs as AuthorizedNeed>::Proof;
 }
 
 impl<T: 'static> sealed::Sealed for Ref<T> {}
@@ -625,7 +686,7 @@ impl<C: AuthorizedCapability> AuthorizedNeed for Cap<C> {
 
     #[inline(always)]
     fn authorize((): ()) {
-        let inner = C::proof();
+        let inner = C::proof(AuthorizeToken(core::marker::PhantomData));
         <C::Needs as AuthorizedNeed>::authorize(inner);
     }
 }

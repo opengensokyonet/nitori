@@ -22,8 +22,8 @@ use nitori_driver::{
     component::{ArgsOf, Build, Component, Part, PartList},
     composition,
     driver::{
-        AuthorizedCapability, AuthorizedNeed, Driver, Edit, ExternalAuthority, HandlerFor, Lend,
-        OperateError,
+        AuthorizeToken, AuthorizedCapability, AuthorizedNeed, Driver, Edit, ExternalAuthority,
+        HandlerFor, Lend, OperateError,
     },
     export_needs,
     id::Numbered,
@@ -315,7 +315,7 @@ mod domain {
     }
 
     impl AuthorizedCapability for ValidCap {
-        fn proof() -> <Self::Needs as AuthorizedNeed>::Proof {
+        fn proof(_: AuthorizeToken<Self>) -> <Self::Needs as AuthorizedNeed>::Proof {
             list![Authority::grant(), ()]
         }
     }
@@ -335,7 +335,7 @@ mod domain {
     }
 
     impl AuthorizedCapability for OuterValidCap {
-        fn proof() -> <Self::Needs as AuthorizedNeed>::Proof {
+        fn proof(_: AuthorizeToken<Self>) -> <Self::Needs as AuthorizedNeed>::Proof {
             list![(), ()]
         }
     }
@@ -373,7 +373,7 @@ impl Capability for PanickingCap {
 }
 
 impl AuthorizedCapability for PanickingCap {
-    fn proof() -> <Self::Needs as AuthorizedNeed>::Proof {
+    fn proof(_: AuthorizeToken<Self>) -> <Self::Needs as AuthorizedNeed>::Proof {
         panic!("forged capability proof")
     }
 }
@@ -389,7 +389,7 @@ impl Capability for OuterPanickingCap {
 }
 
 impl AuthorizedCapability for OuterPanickingCap {
-    fn proof() -> <Self::Needs as AuthorizedNeed>::Proof {
+    fn proof(_: AuthorizeToken<Self>) -> <Self::Needs as AuthorizedNeed>::Proof {
         list![(), ()]
     }
 }

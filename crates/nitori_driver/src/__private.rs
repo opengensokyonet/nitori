@@ -12,7 +12,7 @@ pub use crate::driver::operation_capability::{distinct_points, reaction_checks};
 /// Facts and projections consumed by `composition!` for external lending.
 #[doc(hidden)]
 pub mod lending {
-    pub use crate::driver::external::{
+    pub use crate::driver::external::facts::{
         BranchMatch, ChildPath, Declared, Descendants, DirectChild, Fact, Fact1, Fact2, Fact3,
         LocalField, MemberCandidates, MemberPath, NoReaction, NodeAt, PathRow, PathSlots,
         ReactionAt, ReactionIndex, ReactionsAt, RequestFor, RowSlots, SelectAt, Slot, SlotAt,

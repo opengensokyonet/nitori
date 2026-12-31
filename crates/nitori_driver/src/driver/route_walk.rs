@@ -15,7 +15,7 @@ use core::marker::PhantomData;
 use nitori_hetero::list::{Concat, List, List0};
 
 #[doc(hidden)]
-pub use crate::driver::external::BranchMatch;
+pub use crate::driver::external::facts::BranchMatch;
 use crate::{
     call::__pack::FindInKids,
     driver::{ProjectionVec, WakerSource, child_key_step, expect_live_plan, waker_source},

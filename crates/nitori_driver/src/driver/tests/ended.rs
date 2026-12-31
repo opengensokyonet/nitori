@@ -11,6 +11,8 @@
 
 extern crate std;
 
+mod claim;
+
 use alloc::{format, string::String, vec, vec::Vec};
 use core::sync::atomic::Ordering;
 use std::panic::{AssertUnwindSafe, catch_unwind};
