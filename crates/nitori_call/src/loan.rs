@@ -4,7 +4,9 @@ use core::{fmt, marker::PhantomData, pin::Pin};
 
 /// A synchronous operation on a view. Its result cannot borrow the view.
 pub trait ViewOperation<F: ReceiverFamily> {
+    /// The result that leaves the scope of the borrowed view.
     type Output;
+    /// Run the operation on the pinned view.
     fn run<'parent>(self, view: Pin<&mut F::ReceiverView<'parent>>) -> Self::Output
     where
         F: 'parent;
@@ -114,6 +116,7 @@ impl<F: ReceiverFamily> fmt::Debug for ViewLoan<'_, F> {
     }
 }
 impl<'scope, F: ReceiverFamily + 'scope> ViewLoan<'scope, F> {
+    /// Borrow a pinned view for the scope of the loan.
     pub fn new<'parent: 'scope>(view: Pin<&'scope mut F::ReceiverView<'parent>>) -> Self
     where
         F: 'parent,
@@ -127,6 +130,7 @@ impl<'scope, F: ReceiverFamily + 'scope> ViewLoan<'scope, F> {
     pub(crate) fn into_raw(self) -> RawViewLoan<F> {
         self.raw
     }
+    /// Run an operation with exclusive access to the borrowed view.
     pub fn apply<A: ViewOperation<F>>(&mut self, operation: A) -> A::Output {
         // SAFETY: the lifetime marker keeps the original pinned loan alive,
         // and &mut self excludes every other use through this wrapper.
@@ -160,6 +164,7 @@ impl<'scope, F: ReceiverFamily + 'scope> ViewLoan<'scope, F> {
         // returned it pinned, and it is only pinned again.
         unsafe { Pin::new_unchecked(&mut *target) }
     }
+    /// Give the closure temporary access to the borrowed view.
     pub fn with<B, R>(&mut self, body: B) -> R
     where
         B: for<'access, 'parent> FnOnce(Access<'access, 'parent, F>) -> R,

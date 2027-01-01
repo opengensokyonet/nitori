@@ -57,7 +57,10 @@ pub enum SendError<E> {
     SendZero,
     /// The host failed before it accepted the item.
     #[snafu(display("the receiver failed while sending an item"))]
-    Receiver { source: E },
+    Receiver {
+        /// The original host error.
+        source: E,
+    },
 }
 
 impl<E> SendError<E> {

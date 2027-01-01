@@ -1,4 +1,5 @@
 //! Calls and lent calls over several receivers and wrapped accesses.
+#![allow(missing_docs)]
 #![feature(impl_trait_in_assoc_type, yield_expr)]
 use nitori_call::{
     AccessPlan, Call, CallPoll, Child, Direct, Lend, Lent, LentAccess, LentAccesses, LentCall,

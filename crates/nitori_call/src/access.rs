@@ -27,9 +27,11 @@ where
     }
 }
 impl<'a, 'h, F: ReceiverFamily + 'h> Access<'a, 'h, F> {
+    /// Wrap a pinned view for the duration of its borrow.
     pub fn new(view: Pin<&'a mut F::ReceiverView<'h>>) -> Self {
         Self { view }
     }
+    /// Recover the original pinned borrow of the view.
     pub fn into_pin(self) -> Pin<&'a mut F::ReceiverView<'h>> {
         self.view
     }
@@ -476,6 +478,7 @@ impl<F: ReceiverFamily> ProvideAccess for ReceiverSlot<'_, F> {
 pub trait ReceiverAccess:
     sealed::Sealed + ProvideAccess<AccessFamily = <Self as ReceiverAccess>::Family>
 {
+    /// The family whose views this access supplies.
     type Family: ReceiverFamily;
 
     /// Lend this poll's view to `visitor`, or give it a request for one.
@@ -575,6 +578,7 @@ pub struct ReceiverSlot<'s, F: ReceiverFamily> {
     cell: *const ViewCell<F>,
     brand: PhantomData<fn(&'s ()) -> &'s ()>,
 }
+#[cfg(feature = "std")]
 // SAFETY: a slot holds no view: it points into the cell of its call, which
 // lends a view only while the call is polled. The brand keeps the slot inside
 // the call's future, so between polls it moves only with the call, and a
@@ -583,7 +587,6 @@ pub struct ReceiverSlot<'s, F: ReceiverFamily> {
 // used through `&mut`, so one thread at a time uses the cell's request and
 // release state. The view itself is used only after checking that the
 // current thread lent it, which needs `std` to tell threads apart.
-#[cfg(feature = "std")]
 unsafe impl<F: ReceiverFamily> Send for ReceiverSlot<'_, F> {}
 // Without `std` a slot is not `Send`: the item below is ambiguous, and fails
 // to compile, if it is.

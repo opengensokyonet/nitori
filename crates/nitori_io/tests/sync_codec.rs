@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_io` (sync codec).
+
 #![feature(impl_trait_in_assoc_type, yield_expr)]
 use futures_core::Stream;
 use nitori_call::{CallExecutor, ReceiverAccess, call};

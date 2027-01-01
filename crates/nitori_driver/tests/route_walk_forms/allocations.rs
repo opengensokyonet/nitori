@@ -1,61 +1,13 @@
 //! The split of a keyed view into its own branch and the others borrows the
 //! members where they are.
 
-use std::{
-    alloc::{GlobalAlloc, Layout, System},
-    cell::Cell,
-};
-
 use nitori_driver::{need::OwnSplit, nitori_hetero::list_pat};
+use nitori_driver_allocations::{CountAllocations, without_allocations};
 
 use crate::*;
 
-struct CountAllocations;
-
-thread_local! {
-    static ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
-}
-
 #[global_allocator]
 static ALLOCATOR: CountAllocations = CountAllocations;
-
-fn count_allocation() {
-    let _ = ALLOCATIONS.try_with(|count| count.set(count.get().map(|n| n + 1)));
-}
-
-// The wrapper preserves the system allocator's allocation contracts.
-unsafe impl GlobalAlloc for CountAllocations {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count_allocation();
-        // SAFETY: the caller supplied the system allocator's required layout.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        count_allocation();
-        // SAFETY: the caller supplied the system allocator's required layout.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: all allocations and layouts are forwarded to the same allocator.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        count_allocation();
-        // SAFETY: the system allocator allocated the original block.
-        unsafe { System.realloc(ptr, layout, size) }
-    }
-}
-
-fn without_allocations<T>(f: impl FnOnce() -> T) -> T {
-    ALLOCATIONS.set(Some(0));
-    let output = f();
-    let allocations = ALLOCATIONS.replace(None);
-    assert_eq!(allocations, Some(0));
-    output
-}
 
 #[test]
 fn splitting_members_with_several_in_each_part_does_not_allocate() {

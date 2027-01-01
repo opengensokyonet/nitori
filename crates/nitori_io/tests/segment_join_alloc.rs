@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_io` (segment join alloc).
+
 #![feature(impl_trait_in_assoc_type)]
 //! `SegmentJoin` allocates nothing, with a slot of its own or a borrowed
 //! one. Alone in its binary, so that no other test allocates meanwhile.
@@ -17,6 +19,7 @@ struct Counting;
 
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
 
+#[allow(unsafe_code)]
 // SAFETY: forwards to the system allocator unchanged.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {

@@ -14,13 +14,10 @@
 //! - [`byte_quota`]: a count of bytes several holders share, bounded by a
 //!   capacity.
 #![no_std]
-#![deny(unsafe_code)]
 #![warn(
-    missing_docs,
     clippy::std_instead_of_core,
     clippy::std_instead_of_alloc,
-    clippy::alloc_instead_of_core,
-    clippy::undocumented_unsafe_blocks
+    clippy::alloc_instead_of_core
 )]
 
 extern crate alloc;

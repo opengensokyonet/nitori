@@ -1,6 +1,4 @@
-#![cfg_attr(not(test), no_std)]
-#![forbid(unsafe_code)]
-#![warn(missing_docs)]
+#![no_std]
 #![warn(
     clippy::std_instead_of_core,
     clippy::std_instead_of_alloc,
@@ -20,9 +18,9 @@
 //! }
 //! ```
 
-#[cfg(feature = "std")]
+#[cfg(any(feature = "std", test))]
 extern crate alloc;
-#[cfg(all(feature = "std", not(test)))]
+#[cfg(any(feature = "std", test))]
 extern crate std;
 
 use snafu::Snafu;
@@ -113,6 +111,8 @@ pub trait Runtime: Spawn {
 #[cfg(test)]
 #[test]
 fn join_errors_distinguish_cancellation_from_panic() {
+    use alloc::string::ToString;
+
     assert_eq!(
         TaskJoinError::Cancelled.to_string(),
         "task was cancelled or runtime shut down"

@@ -353,6 +353,7 @@ impl<'a> Fixed<'a> {
     }
 }
 family_receiver!(impl ['a] for Fixed<'a>);
+#[allow(unsafe_code)]
 impl Read for Fixed<'_> {
     type Error = !;
     type Metadata = ();

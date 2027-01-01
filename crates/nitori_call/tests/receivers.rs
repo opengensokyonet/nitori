@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_call` (receivers).
+
 #![feature(impl_trait_in_assoc_type)]
 mod support;
 

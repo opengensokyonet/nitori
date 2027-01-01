@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_call` (capability bounds).
+
 use nitori_call::{Direct, ReceiverFamily, capability};
 use std::{
     pin::Pin,

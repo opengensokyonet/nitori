@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_io` (lent outcome).
+
 #![feature(impl_trait_in_assoc_type)]
 //! What the sinks that lend make of a loan the fill broke: a buffer swapped
 //! for one of the fill's own, bytes put past the granted count, storage
@@ -90,6 +92,7 @@ mod bytes_mut {
     }
 
     #[test]
+    #[allow(unsafe_code)]
     fn a_fill_that_swaps_in_a_buffer_of_its_own_is_not_kept() {
         let mut sink = make(b"xy");
         let foreign = Box::into_raw(Box::new(BytesMut::new()));
@@ -318,6 +321,7 @@ mod vec {
 // A slice keeps what it can count from the slice it has left.
 
 #[test]
+#[allow(unsafe_code)]
 fn a_slice_is_not_advanced_by_a_fill_that_swaps_in_a_buffer_of_its_own() {
     let mut storage = [0; 6];
     let mut sink = &mut storage[..];

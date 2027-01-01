@@ -4,8 +4,6 @@
 //! call can then lend out part of the iterator for that borrow alone.
 //! Use [`FromIter`] when an ordinary [`Iterator`] already supplies the items.
 #![no_std]
-#![forbid(unsafe_code)]
-#![warn(missing_docs)]
 
 /// One step of an iterator that can lend out its own storage.
 ///

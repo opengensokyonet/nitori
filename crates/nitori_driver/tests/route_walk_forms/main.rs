@@ -5,6 +5,7 @@
 //! The tree is a `Conn` root with `Path` children, `Link` and `Stamp`
 //! children of paths, `Tail` children of links, and `Entry` children of the
 //! root; an entry is kept under the key of the link it belongs to. The test modules share it through the crate root.
+#![allow(missing_docs)]
 #![feature(impl_trait_in_assoc_type)]
 #![allow(dead_code, reason = "the test exercises selected generated views")]
 

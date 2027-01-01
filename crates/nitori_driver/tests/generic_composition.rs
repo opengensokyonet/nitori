@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_driver` (generic composition).
+
 #![feature(impl_trait_in_assoc_type)]
 
 use core::marker::PhantomData;

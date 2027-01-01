@@ -1,4 +1,5 @@
 //! Tuples of receivers and of accesses, at their largest and nested.
+#![allow(missing_docs)]
 #![feature(impl_trait_in_assoc_type)]
 use nitori_call::{
     Call, CallPoll, Constructed, Direct, Emitter, Guarded, LentAccess, LentAccesses, LentCall,

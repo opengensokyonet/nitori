@@ -3,8 +3,6 @@
 #![allow(dead_code, reason = "the test exercises selected generated views")]
 
 use std::{
-    alloc::{GlobalAlloc, Layout, System},
-    cell::Cell,
     future::Future,
     pin::Pin,
     sync::{
@@ -33,53 +31,10 @@ use nitori_driver::{
     request::{HandleRequest, NodeRequest, UndeliveredReason},
     structure::{AtMostOne, KeyAddress, NodeKind, SlotVec},
 };
-
-struct CountAllocations;
-
-thread_local! {
-    static ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
-}
+use nitori_driver_allocations::{CountAllocations, without_allocations};
 
 #[global_allocator]
 static ALLOCATOR: CountAllocations = CountAllocations;
-
-fn count_allocation() {
-    let _ = ALLOCATIONS.try_with(|count| count.set(count.get().map(|n| n + 1)));
-}
-
-// The wrapper preserves the system allocator's allocation contracts.
-unsafe impl GlobalAlloc for CountAllocations {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count_allocation();
-        // SAFETY: the caller supplied the system allocator's required layout.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        count_allocation();
-        // SAFETY: the caller supplied the system allocator's required layout.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: all allocations and layouts are forwarded to the same allocator.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        count_allocation();
-        // SAFETY: the system allocator allocated the original block.
-        unsafe { System.realloc(ptr, layout, size) }
-    }
-}
-
-fn without_allocations<T>(f: impl FnOnce() -> T) -> T {
-    ALLOCATIONS.set(Some(0));
-    let output = f();
-    let allocations = ALLOCATIONS.replace(None);
-    assert_eq!(allocations, Some(0));
-    output
-}
 
 #[derive(Numbered)]
 struct Root;

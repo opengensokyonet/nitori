@@ -155,13 +155,26 @@ where
 pub enum CopyChunksError<R, W> {
     /// The source failed.
     #[snafu(display("read failed after {completed} bytes were copied"))]
-    Read { source: R, completed: u64 },
+    Read {
+        /// The error returned by the reader.
+        source: R,
+        /// Bytes copied before the failure.
+        completed: u64,
+    },
     /// The sink failed.
     #[snafu(display("write failed after {completed} bytes were copied"))]
-    Write { source: W, completed: u64 },
+    Write {
+        /// The error returned by the writer.
+        source: W,
+        /// Bytes copied before the failure.
+        completed: u64,
+    },
     /// The sink accepted no byte of nonempty input.
     #[snafu(transparent)]
-    WriteZero { source: WriteZeroError<u64> },
+    WriteZero {
+        /// The write progress at the stalled segment.
+        source: WriteZeroError<u64>,
+    },
 }
 
 impl<R, W> CopyChunksError<R, W> {
@@ -334,17 +347,35 @@ where
 pub enum CopyIntoLentError<R, W, E> {
     /// The source failed.
     #[snafu(display("read failed after {completed} bytes were copied"))]
-    Read { source: R, completed: u64 },
+    Read {
+        /// The error returned by the reader.
+        source: R,
+        /// Bytes copied before the failure.
+        completed: u64,
+    },
     /// The sink failed.
     #[snafu(display("write failed after {completed} bytes were copied"))]
-    Write { source: W, completed: u64 },
+    Write {
+        /// The error returned by the writer.
+        source: W,
+        /// Bytes copied before the failure.
+        completed: u64,
+    },
     /// The source could not tell whether it had reached EOF.
     #[snafu(display("end-of-source query failed after {completed} bytes were copied"))]
-    AtEnd { source: E, completed: u64 },
+    AtEnd {
+        /// The error returned by the end-of-source query.
+        source: E,
+        /// Bytes copied before the failure.
+        completed: u64,
+    },
     /// The sink lent nothing while a byte was available, or kept nothing
     /// from a fill that reported bytes.
     #[snafu(transparent)]
-    WriteZero { source: WriteZeroError<u64> },
+    WriteZero {
+        /// The write progress at the stalled segment.
+        source: WriteZeroError<u64>,
+    },
 }
 
 impl<R, W, E> CopyIntoLentError<R, W, E> {
@@ -440,16 +471,32 @@ pub enum CopyBufferedError<R, W> {
     /// The buffer is empty, so nothing could be read; reported before any
     /// IO.
     #[snafu(transparent)]
-    InsufficientCapacity { source: InsufficientCapacityError },
+    InsufficientCapacity {
+        /// The required and available capacities.
+        source: InsufficientCapacityError,
+    },
     /// The source failed.
     #[snafu(display("read failed after {completed} bytes were copied"))]
-    Read { source: R, completed: u64 },
+    Read {
+        /// The error returned by the reader.
+        source: R,
+        /// Bytes copied before the failure.
+        completed: u64,
+    },
     /// The sink failed.
     #[snafu(display("write failed after {completed} bytes were copied"))]
-    Write { source: W, completed: u64 },
+    Write {
+        /// The error returned by the writer.
+        source: W,
+        /// Bytes copied before the failure.
+        completed: u64,
+    },
     /// The sink accepted no byte of nonempty input.
     #[snafu(transparent)]
-    WriteZero { source: WriteZeroError<u64> },
+    WriteZero {
+        /// The write progress at the stalled segment.
+        source: WriteZeroError<u64>,
+    },
 }
 
 impl<R, W> CopyBufferedError<R, W> {

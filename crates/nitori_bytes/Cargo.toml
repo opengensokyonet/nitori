@@ -11,3 +11,6 @@ description = "Independent read cursors, concatenation and splitting for byte se
 [dependencies]
 bytes.workspace = true
 snafu.workspace = true
+
+[lints]
+workspace = true

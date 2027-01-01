@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_call` (nested family).
+
 #![feature(impl_trait_in_assoc_type)]
 use nitori_call::{Direct, ReceiverAccess, ReceiverFamily, call, capability};
 use std::{

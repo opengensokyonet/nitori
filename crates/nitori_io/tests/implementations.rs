@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_io` (implementations).
+
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use nitori_io::{PollReadExt as _, PollWriteExt as _};
 use nitori_io::{Read, ReadChunk, Write, adapters::Chunked, bridge::Std};

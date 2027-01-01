@@ -342,6 +342,7 @@ dependencies = [
  "futures-util",
  "nitori_call",
  "nitori_clock",
+ "nitori_driver_allocations",
  "nitori_driver_lend_fixture",
  "nitori_driver_macros",
  "nitori_driver_twin_fixture",
@@ -350,6 +351,10 @@ dependencies = [
  "nitori_sync",
  "trybuild",
 ]
+
+[[package]]
+name = "nitori_driver_allocations"
+version = "0.0.0"
 
 [[package]]
 name = "nitori_driver_lend_fixture"

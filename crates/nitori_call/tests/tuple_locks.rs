@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_call` (tuple locks).
+
 #![cfg(any(feature = "tokio-sync", feature = "futures-lock"))]
 //! A tuple of locks whose operation asks one slot, then another: the
 //! acquisition left pending in the first slot is still advanced, so the

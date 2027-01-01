@@ -51,10 +51,20 @@ where
 #[derive(Debug, Snafu)]
 #[snafu(module(write_all_error), visibility(pub(crate)))]
 pub enum WriteAllError<E> {
+    /// The sink accepted no bytes from nonempty input.
     #[snafu(transparent)]
-    WriteZero { source: WriteZeroError },
+    WriteZero {
+        /// The write progress at the stalled segment.
+        source: WriteZeroError,
+    },
+    /// The sink failed while writing.
     #[snafu(display("write failed after {completed} bytes"))]
-    Receiver { source: E, completed: usize },
+    Receiver {
+        /// The original host error.
+        source: E,
+        /// Bytes accepted before the failure.
+        completed: usize,
+    },
 }
 
 impl<E> WriteAllError<E> {
@@ -96,10 +106,20 @@ where
 #[derive(Debug, Snafu)]
 #[snafu(module(write_array_error), visibility(pub(crate)))]
 pub enum WriteArrayError<E> {
+    /// The sink accepted no bytes from nonempty input.
     #[snafu(transparent)]
-    WriteZero { source: WriteZeroError },
+    WriteZero {
+        /// The write progress at the stalled segment.
+        source: WriteZeroError,
+    },
+    /// The sink failed while writing.
     #[snafu(display("write failed after {completed} bytes"))]
-    Receiver { source: E, completed: usize },
+    Receiver {
+        /// The original host error.
+        source: E,
+        /// Bytes accepted before the failure.
+        completed: usize,
+    },
 }
 
 impl<E> WriteArrayError<E> {
@@ -154,10 +174,20 @@ where
 #[derive(Debug, Snafu)]
 #[snafu(module(write_le_error), visibility(pub(crate)))]
 pub enum WriteLeError<E> {
+    /// The sink accepted no bytes from nonempty input.
     #[snafu(transparent)]
-    WriteZero { source: WriteZeroError },
+    WriteZero {
+        /// The write progress at the stalled segment.
+        source: WriteZeroError,
+    },
+    /// The sink failed while writing.
     #[snafu(display("write failed after {completed} bytes"))]
-    Receiver { source: E, completed: usize },
+    Receiver {
+        /// The original host error.
+        source: E,
+        /// Bytes accepted before the failure.
+        completed: usize,
+    },
 }
 
 impl<E> WriteLeError<E> {
@@ -212,10 +242,20 @@ where
 #[derive(Debug, Snafu)]
 #[snafu(module(write_be_error), visibility(pub(crate)))]
 pub enum WriteBeError<E> {
+    /// The sink accepted no bytes from nonempty input.
     #[snafu(transparent)]
-    WriteZero { source: WriteZeroError },
+    WriteZero {
+        /// The write progress at the stalled segment.
+        source: WriteZeroError,
+    },
+    /// The sink failed while writing.
     #[snafu(display("write failed after {completed} bytes"))]
-    Receiver { source: E, completed: usize },
+    Receiver {
+        /// The original host error.
+        source: E,
+        /// Bytes accepted before the failure.
+        completed: usize,
+    },
 }
 
 impl<E> WriteBeError<E> {

@@ -74,7 +74,9 @@ impl<L: PartList<L> + FindArgs<Other, L>> Build<Base, L, Leaf> for Reads {
     }
 }
 
+/// Resolves the test composition type from the part list.
 pub trait DriverComposition {
+    /// The concrete driver composition used in this test.
     type Composition: Composition<Clock = FakeClock, Priority = Level>;
 }
 
@@ -152,6 +154,7 @@ impl<L: PartList<L> + FindArgs<Other, L> + DriverComposition> Component<Base, L,
     }
 }
 
+/// Test component capturing the timer table waker across build and wake.
 #[derive(Numbered)]
 pub struct FlatReads {
     built_timer_waker: ComponentWaker,
@@ -209,6 +212,7 @@ impl<L: PartList<L> + DriverComposition> Component<Base, L, Leaf> for FlatReads 
 /// A family, and what the composition's list gives for `Other`.
 #[derive(Numbered)]
 pub struct Tally;
+/// Test contributor to [`Tally`] from `Other`.
 pub struct OtherTally;
 impl Contribute<Tally> for OtherTally {
     type Needs = List0;

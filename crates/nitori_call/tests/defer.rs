@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_call` (defer).
+
 #![feature(impl_trait_in_assoc_type)]
 mod support;
 
@@ -11,6 +13,7 @@ use std::{
 };
 use support::WakeCount;
 
+#[allow(unsafe_code)]
 fn panic_on_clone() -> Waker {
     static TABLE: RawWakerVTable =
         RawWakerVTable::new(|_| panic!("branch clone"), |_| {}, |_| {}, |_| {});

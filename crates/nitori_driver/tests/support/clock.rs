@@ -1,4 +1,4 @@
-// A deterministic time source for loans that explicitly request Clock.
+/// A deterministic time source for loans that explicitly request Clock.
 #[derive(Clone, Debug)]
 pub struct TestClock;
 

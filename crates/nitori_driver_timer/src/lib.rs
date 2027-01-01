@@ -100,7 +100,6 @@
 //! let _ = Pin::new(&mut driver).poll(&mut Context::from_waker(Waker::noop()));
 //! ```
 #![no_std]
-#![forbid(unsafe_code)]
 #![feature(impl_trait_in_assoc_type)]
 
 extern crate alloc;

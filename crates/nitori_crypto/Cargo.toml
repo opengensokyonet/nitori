@@ -12,3 +12,6 @@ description = "Cryptographic capability traits and TLS algorithm identifiers"
 smallvec.workspace = true
 snafu.workspace = true
 zeroize.workspace = true
+
+[lints]
+workspace = true

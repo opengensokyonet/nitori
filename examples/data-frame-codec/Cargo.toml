@@ -13,3 +13,7 @@ nitori_io.workspace = true
 
 [dev-dependencies]
 futures-core.workspace = true
+
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"

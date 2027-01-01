@@ -1,5 +1,4 @@
 #![no_std]
-#![forbid(unsafe_code)]
 #![warn(
     clippy::std_instead_of_core,
     clippy::std_instead_of_alloc,

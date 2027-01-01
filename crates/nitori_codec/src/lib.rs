@@ -1,10 +1,9 @@
 #![doc = include_str!("../README.md")]
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 #![feature(impl_trait_in_assoc_type, associated_type_defaults)]
-#![forbid(unsafe_code)]
 
 extern crate alloc;
-#[cfg(all(feature = "std", not(test)))]
+#[cfg(any(feature = "std", test))]
 extern crate std;
 
 use core::future::Future;

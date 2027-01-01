@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_io` (unit write buffer alloc).
+
 #![feature(impl_trait_in_assoc_type)]
 //! `UnitWriteBuffer` allocates nothing: its storage is given and its unit
 //! write runs in a slot it holds inline. Alone in its binary, so that no
@@ -17,6 +19,7 @@ struct Counting;
 
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
 
+#[allow(unsafe_code)]
 // SAFETY: forwards to the system allocator unchanged.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {

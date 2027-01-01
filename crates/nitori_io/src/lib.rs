@@ -1,6 +1,5 @@
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 #![feature(impl_trait_in_assoc_type, yield_expr)]
-#![deny(unsafe_code)]
 #![doc = include_str!("../README.md")]
 #![warn(
     clippy::std_instead_of_core,
@@ -9,7 +8,7 @@
 )]
 
 extern crate alloc;
-#[cfg(all(feature = "std", not(test)))]
+#[cfg(any(feature = "std", test))]
 extern crate std;
 
 use bytes::{Buf, BufMut};
@@ -135,11 +134,13 @@ pub trait ExactLen: AtEnd {
 /// no pointer into this temporary borrow.
 #[nitori_call::capability(sync)]
 pub trait Read: nitori_call::ReceiverFamily {
+    /// Failure reported by the source.
     type Error;
     /// The attributes shared by the bytes of one segment, such as whether
     /// they arrived in 0-RTT; `()` for a source whose bytes have none. An
     /// adapter that forwards a source names the source's metadata.
     type Metadata;
+    /// Try to append one segment to the destination.
     fn poll_read<'visit, Output: BufMut + ?Sized>(
         host: Pin<&mut Self::ReceiverView<'visit>>,
         cx: &mut Context<'_>,
@@ -159,7 +160,9 @@ pub trait Read: nitori_call::ReceiverFamily {
 /// defaults: use an explicit conversion helper when one path is not native.
 #[nitori_call::capability(sync)]
 pub trait ReadChunk: Read {
+    /// An owned buffer returned by the source.
     type Chunk: Buf;
+    /// Try to take one chunk of at most `maximum` bytes.
     fn poll_read_chunk<'visit>(
         host: Pin<&mut Self::ReceiverView<'visit>>,
         cx: &mut Context<'_>,
@@ -223,11 +226,13 @@ pub trait Skip: Read {
 /// and options borrows last only for this poll.
 #[nitori_call::capability(sync)]
 pub trait Write<O>: nitori_call::ReceiverFamily {
+    /// Failure reported by the sink.
     type Error;
     /// What one accepted segment produced, beyond its count; `()` for a
     /// sink that reports nothing. An adapter that forwards a sink names the
     /// sink's report.
     type Report;
+    /// Try to accept one segment from the input with the supplied options.
     fn poll_write<'visit, Input: Buf + ?Sized>(
         host: Pin<&mut Self::ReceiverView<'visit>>,
         cx: &mut Context<'_>,
@@ -256,7 +261,9 @@ pub trait Write<O>: nitori_call::ReceiverFamily {
 /// on here in the same way.
 #[nitori_call::capability(sync)]
 pub trait Flush: nitori_call::ReceiverFamily {
+    /// Failure reported while flushing.
     type Error;
+    /// Try to flush all previously accepted data.
     fn poll_flush<'visit>(
         host: Pin<&mut Self::ReceiverView<'visit>>,
         cx: &mut Context<'_>,
@@ -303,6 +310,7 @@ pub trait WriteLent<O>: Write<O> {
     /// The storage the sink lends, seen as a [`BufMut`], such as
     /// `&'l mut BytesMut` for the spare capacity at its end.
     type Buffer<'l>: BufMut;
+    /// Try to lend space for up to `wanted` bytes to the fill callback.
     fn poll_write_lent<'visit, T, A, Fill>(
         host: Pin<&mut Self::ReceiverView<'visit>>,
         cx: &mut Context<'_>,
@@ -345,6 +353,7 @@ pub trait ReceiveItem: nitori_call::ReceiverFamily {
     type Metadata;
     /// Why an item could not be received. A source that never fails uses `!`.
     type Error;
+    /// Try to receive one item with its metadata.
     #[allow(clippy::type_complexity)]
     fn poll_receive_item<'visit>(
         host: Pin<&mut Self::ReceiverView<'visit>>,
@@ -386,6 +395,7 @@ pub trait SendItem<Item, O>: nitori_call::ReceiverFamily {
     type Report;
     /// Why the item cannot be accepted. A sink that never fails uses `!`.
     type Error;
+    /// Try to send one complete item with the supplied options.
     #[allow(clippy::type_complexity)]
     fn poll_send_item<'visit>(
         host: Pin<&mut Self::ReceiverView<'visit>>,

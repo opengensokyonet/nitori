@@ -67,6 +67,7 @@ where
     A: Accesses,
     Op: for<'e> Start<'e, A>,
 {
+    /// Bind the child operation to its accesses without polling it.
     pub fn new(operation: Op, access: A) -> Self {
         Self {
             state: InPlace::new(State::Start((operation, access))),

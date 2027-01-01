@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_crypto_ring` (key exchange).
+
 use nitori_crypto::{CompleteError, KeyExchange, NamedGroup, ServerShareError, StartedExchange};
 use nitori_crypto_ring::RingBackend;
 

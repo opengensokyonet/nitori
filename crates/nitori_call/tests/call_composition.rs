@@ -1,4 +1,5 @@
 //! Run the calls of a source in order, without constructing the next one early.
+#![allow(missing_docs)]
 #![feature(impl_trait_in_assoc_type, yield_expr)]
 
 mod support;

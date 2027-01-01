@@ -1,6 +1,4 @@
-#![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
-#![warn(missing_docs)]
 
 use core::time::Duration;
 use std::time::Instant;

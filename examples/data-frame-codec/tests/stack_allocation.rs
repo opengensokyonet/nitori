@@ -1,4 +1,5 @@
 #![feature(impl_trait_in_assoc_type, yield_expr)]
+#![allow(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 use nitori_call::{Call, CallPoll, Direct, Lend, Receiver, ReceiverAccess, ReceiverFamily, call};
 use std::{

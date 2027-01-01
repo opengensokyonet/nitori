@@ -1,4 +1,5 @@
 //! Which parameters of `#[call]` are accesses, and accesses sharing a family.
+#![allow(missing_docs)]
 #![feature(impl_trait_in_assoc_type)]
 use nitori_call::{
     Call, CallPoll, Constructed, Direct, Lend, LentAccess, LentCall, Operation, Receiver,

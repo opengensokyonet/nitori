@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_bytes` (split).
+
 use bytes::{Buf, Bytes, BytesMut};
 use core::cell::Cell;
 use nitori_bytes::{SplitTo, SplitToError, read_array};

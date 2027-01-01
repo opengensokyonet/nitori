@@ -38,10 +38,16 @@ pub struct TlvOutput<R, O> {
 pub enum NewTlvError<E, C> {
     /// The payload did not report its length.
     #[snafu(display("could not measure payload"))]
-    Measure { source: E },
+    Measure {
+        /// The error querying the payload length.
+        source: E,
+    },
     /// The measured length cannot be encoded in this field.
     #[snafu(display("payload length does not fit the length field"))]
-    Length { source: C },
+    Length {
+        /// The length conversion error.
+        source: C,
+    },
 }
 
 impl<T, L, P> Tlv<T, L, P> {
@@ -174,10 +180,16 @@ where
 pub enum EncodeTlvError<H, E, L> {
     /// Either header field failed.
     #[snafu(display("could not write header"))]
-    Header { source: H },
+    Header {
+        /// The underlying header error.
+        source: H,
+    },
     /// The payload encoder failed or completed early.
     #[snafu(display("could not write declared payload"))]
-    Payload { source: EncodePayloadError<E, L> },
+    Payload {
+        /// The underlying payload error.
+        source: EncodePayloadError<E, L>,
+    },
 }
 
 impl<'x, S, T, L: PayloadLen, P, M, R, O, H, E> EncodeOn<&'x mut S> for Tlv<T, L, P, M>
@@ -215,10 +227,16 @@ where
 pub enum DecodeTlvError<H, E, L> {
     /// Either header field failed or the type was rejected.
     #[snafu(display("could not decode header"))]
-    Header { source: H },
+    Header {
+        /// The underlying header error.
+        source: H,
+    },
     /// The payload failed or left unread bytes.
     #[snafu(display("could not decode whole payload"))]
-    Payload { source: DecodeToEndError<E, L> },
+    Payload {
+        /// The underlying payload error.
+        source: DecodeToEndError<E, L>,
+    },
 }
 
 // Dispatch on the payload's mode. The header and the payload keep their

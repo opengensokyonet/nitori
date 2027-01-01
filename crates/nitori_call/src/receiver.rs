@@ -4,6 +4,7 @@ use core::{marker::PhantomData, pin::Pin};
 
 /// A resource, or a temporary view, with one canonical execution family.
 pub trait Receiver {
+    /// The family of views constructed by this receiver.
     type Family: ReceiverFamily;
     /// Construct a bounded view after resource access has been obtained.
     /// View construction may perform work; the resulting value need not be Self.
@@ -24,6 +25,7 @@ pub trait ReceiverFamily: Sized {
 
 /// A family whose views are pinned borrows of one resource type.
 pub struct Direct<T: ?Sized>(PhantomData<fn(&T)>);
+/// A pinned borrow of the resource in the `Direct<T>` family.
 #[derive(Debug)]
 pub struct DirectView<'visit, T: ?Sized>(pub Pin<&'visit mut T>);
 impl<T: ?Sized> ReceiverFamily for Direct<T> {

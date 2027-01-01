@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_io` (at end).
+
 #![feature(impl_trait_in_assoc_type)]
 //! End queries at the source cursor, through the capabilities and adapters.
 use bytes::{Bytes, BytesMut};

@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_io` (read access).
+
 #![cfg(any(feature = "tokio", feature = "futures"))]
 #![feature(impl_trait_in_assoc_type)]
 use bytes::BufMut;

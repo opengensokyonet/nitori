@@ -9,3 +9,6 @@ nitori_driver = { workspace = true, features = ["std"] }
 # The part crate under another name: the composition reaches it only through
 # this name, and its exported needs have to keep meaning what they mean there.
 renamed_part = { package = "nitori_driver_lend_fixture", path = "../lend_cross" }
+
+[lints.rust]
+unsafe_code = "forbid"

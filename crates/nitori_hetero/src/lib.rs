@@ -5,7 +5,6 @@
 //! and limits traversal to one trait step per segment for indexed access.
 
 #![no_std]
-#![forbid(unsafe_code)]
 
 mod error;
 pub use error::{ErrorSum, PartsError};

@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_bytes` (join).
+
 use bytes::Bytes;
 use nitori_bytes::Join;
 

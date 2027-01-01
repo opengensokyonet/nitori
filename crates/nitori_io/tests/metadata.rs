@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_io` (metadata).
+
 #![feature(impl_trait_in_assoc_type)]
 //! Metadata of read segments and reports of write segments: what the sources
 //! and sinks produce, and how the operations and adapters carry and merge it.

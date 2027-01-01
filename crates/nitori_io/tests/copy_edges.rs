@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_io` (copy edges).
+
 #![feature(impl_trait_in_assoc_type)]
 // The generated operations name both families' associated types.
 #![allow(clippy::type_complexity)]

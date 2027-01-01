@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_crypto_ring` (signatures).
+
 use core::{
     pin::pin,
     task::{Context, Poll, Waker},

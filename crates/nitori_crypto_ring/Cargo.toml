@@ -14,3 +14,6 @@ ring.workspace = true
 rustls-pki-types.workspace = true
 snafu.workspace = true
 zeroize.workspace = true
+
+[lints]
+workspace = true

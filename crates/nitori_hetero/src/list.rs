@@ -61,23 +61,31 @@ pub trait FullList: List + sealed::FullList {
 
 /// A list with a first element.
 pub trait NonEmpty: List {
+    /// The first element type.
     type Head;
+    /// The list type after removing the first element.
     type Tail: List;
 
+    /// Split the first element from the rest of the list.
     fn pop_head(self) -> HeadTail<Self::Head, Self::Tail>;
+    /// Reconstruct the list from its first element and tail.
     fn join_head(head: Self::Head, tail: Self::Tail) -> Self;
 }
 
 /// The elements of a nonempty list split at its first position.
 pub struct HeadTail<H, T> {
+    /// The first element.
     pub head: H,
+    /// The remaining elements in order.
     pub tail: T,
 }
 
 /// Appends one element to the end of a list.
 pub trait Append<T>: List {
+    /// The list with the additional element.
     type Output: List;
 
+    /// Place the value after the last element.
     fn append(self, value: T) -> Self::Output;
 }
 
@@ -90,8 +98,10 @@ pub trait Append<T>: List {
 /// assert_eq!(combined, list![1, true, 'x']);
 /// ```
 pub trait Concat<Rhs: List>: List {
+    /// The combined list type.
     type Output: List;
 
+    /// Place all elements of `rhs` after those of this list.
     fn concat(self, rhs: Rhs) -> Self::Output;
 }
 
@@ -117,15 +127,19 @@ where
 
 /// Shared references to the list's elements in their original positions.
 pub trait ToRef<'a>: List {
+    /// The list of shared references.
     type Output: List;
 
+    /// Borrow every element for the same lifetime.
     fn to_ref(&'a self) -> Self::Output;
 }
 
 /// Disjoint mutable references to the list's elements in their original positions.
 pub trait ToMut<'a>: List {
+    /// The list of mutable references.
     type Output: List;
 
+    /// Borrow every element mutably for the same lifetime.
     fn to_mut(&'a mut self) -> Self::Output;
 }
 

@@ -21,7 +21,9 @@ type ViewOf<'view, F> = <F as ReceiverFamily>::ReceiverView<'view>;
 /// A view acquired lazily for one poll. Ready is sticky until the scope is
 /// dropped or releases the view; Pending must arrange a wakeup.
 pub trait ReceiverScope<'view> {
+    /// The family of the view held by this scope.
     type Family: ReceiverFamily + 'view;
+    /// Borrow the current view, acquiring it first if necessary.
     fn poll_view(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -78,7 +80,9 @@ pub trait ReceiverScope<'view> {
 /// Releasing pays off for resources that others contend for, such as a lock,
 /// while the operation computes.
 pub trait ViewAcquisition<'view> {
+    /// The family of the views this source supplies.
     type Family: ReceiverFamily + 'view;
+    /// Try to acquire a view and return its release policy with it.
     fn poll_acquire(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -193,6 +197,7 @@ pin_project_lite::pin_project! {
     }
 }
 impl<'source, 'view, S: ?Sized, F: ReceiverFamily + 'view> AcquiredScope<'source, 'view, S, F> {
+    /// Create a scope that first acquires a view when asked for one.
     pub fn new(source: Pin<&'source mut S>) -> Self {
         Self { source, view: None }
     }
@@ -254,12 +259,14 @@ pub trait CallExecutor {
     /// [`Receivers`]. Bounding it here would keep the slots of a single
     /// family from being known in code generic over the executor.
     type Receivers;
+    /// A running operation that can be awaited or polled as a stream.
     type Execution<'a, Op>: Future<Output = Output<Self::Receivers, Op>>
         + Stream<Item = Event<Self::Receivers, Op>>
     where
         Self: 'a,
         Self::Receivers: Receivers,
         Op: RootOperation<Self::Receivers> + 'a;
+    /// Bind the operation to this executor for the duration of the borrow.
     fn execute<'a, Op>(self: Pin<&'a mut Self>, operation: Op) -> Self::Execution<'a, Op>
     where
         Self::Receivers: Receivers,
@@ -351,6 +358,7 @@ mod hosts {
                     // when every field is, so its fields are pinned with it;
                     // none is moved out.
                     let this = unsafe { self.get_unchecked_mut() };
+                    // SAFETY: each view borrows a distinct pinned tuple field.
                     $(let mut $view = pin!(unsafe { Pin::new_unchecked(&mut this.$index) }.view());)+
                     visitor.visit(($(Some(Lend::Fixed(ViewLoan::new($view.as_mut()))),)+))
                 }
@@ -407,6 +415,7 @@ where
         // SAFETY: the call is structurally pinned and never moved out; the
         // host is not pinned.
         let this = unsafe { self.get_unchecked_mut() };
+        // SAFETY: the call stays pinned independently of the host reference.
         (&mut this.host, unsafe {
             Pin::new_unchecked(&mut this.call)
         })
@@ -541,6 +550,7 @@ where
         // SAFETY: the acquisition, the lender and the call are structurally
         // pinned and never moved out.
         let this = unsafe { self.get_unchecked_mut() };
+        // SAFETY: each projection borrows a distinct field in place.
         unsafe {
             (
                 Pin::new_unchecked(this.acquisition.get_mut()),

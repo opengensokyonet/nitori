@@ -1,3 +1,6 @@
+//! Integration tests for `nitori_call` (macros).
+
+#![allow(missing_docs)]
 #![feature(impl_trait_in_assoc_type, type_alias_impl_trait, yield_expr)]
 use bytes::BufMut;
 use futures_core::Stream;

@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_io` (exact len).
+
 #![feature(impl_trait_in_assoc_type)]
 use bytes::{BufMut, Bytes, BytesMut};
 use core::{

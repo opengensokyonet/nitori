@@ -81,13 +81,24 @@ impl<T, L, M> TlvHeader<T, L, M> {
 pub enum ReadHeaderError<A, B, C, H> {
     /// Reading the type field failed.
     #[snafu(display("could not read type field"))]
-    Type { source: A },
+    Type {
+        /// The type field codec error.
+        source: A,
+    },
     /// Reading the length field failed.
     #[snafu(display("could not read length field"))]
-    Length { source: B },
+    Length {
+        /// The length field codec error.
+        source: B,
+    },
     /// Interpretation failed after reading the entire raw header.
     #[snafu(display("could not interpret type field"))]
-    InvalidType { source: C, header: H },
+    InvalidType {
+        /// The reason the raw type was rejected.
+        source: C,
+        /// The complete raw header, including the length.
+        header: H,
+    },
 }
 
 impl<A: core::fmt::Debug, B: core::fmt::Debug, C: core::fmt::Debug, H> core::fmt::Debug
@@ -137,10 +148,16 @@ where
 pub enum WriteHeaderError<A, B> {
     /// Writing the type failed.
     #[snafu(display("could not write type field"))]
-    Type { source: A },
+    Type {
+        /// The type field codec error.
+        source: A,
+    },
     /// Writing the length failed.
     #[snafu(display("could not write length field"))]
-    Length { source: B },
+    Length {
+        /// The length field codec error.
+        source: B,
+    },
 }
 
 impl<'x, S, T, L, M, R, A, B> EncodeOn<&'x mut S> for TlvHeader<T, L, M>

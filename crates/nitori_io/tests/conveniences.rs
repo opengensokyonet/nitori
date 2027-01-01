@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_io` (conveniences).
+
 #![feature(impl_trait_in_assoc_type, yield_expr)]
 #![allow(clippy::type_complexity)] // results paired with the remaining budget
 //! The prelude, the error aliases, the byte budgets, the endian writes, and

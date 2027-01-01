@@ -43,6 +43,7 @@ pub trait PollReadExt: Receiver
 where
     Self::Family: Read,
 {
+    /// Poll once for a segment to append to `out`.
     fn poll_read<B: BufMut + ?Sized>(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -50,6 +51,7 @@ where
     ) -> Poll<ReadResult<Self::Family>> {
         Self::Family::poll_read(core::pin::pin!(self.view()), cx, out)
     }
+    /// Poll once for an owned chunk of at most `maximum` bytes.
     fn poll_read_chunk(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -90,10 +92,12 @@ where
 }
 impl<H: Receiver + ?Sized> PollFlushExt for H where H::Family: Flush {}
 
+/// Poll writes on a receiver with options of type `O`.
 pub trait PollWriteExt<O>: Receiver
 where
     Self::Family: Write<O>,
 {
+    /// Poll once to write a segment from `input`.
     fn poll_write<B: Buf + ?Sized>(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -102,6 +106,7 @@ where
     ) -> Poll<WriteResult<Self::Family, O>> {
         Self::Family::poll_write(core::pin::pin!(self.view()), cx, input, options)
     }
+    /// Poll once to fill storage lent by the sink.
     fn poll_write_lent<T, A, Fill>(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,

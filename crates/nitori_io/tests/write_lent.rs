@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_io` (write lent).
+
 #![feature(impl_trait_in_assoc_type)]
 //! Lending a sink's storage: what each sink keeps, what a fill that gives up
 //! leaves behind, the lent buffer's own contract, and the forwarding

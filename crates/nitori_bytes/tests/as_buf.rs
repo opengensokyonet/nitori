@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_bytes` (as buf).
+
 use bytes::{Buf, Bytes, BytesMut};
 use nitori_bytes::{AsBuf, BytesCursor};
 

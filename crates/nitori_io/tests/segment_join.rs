@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_io` (segment join).
+
 #![feature(impl_trait_in_assoc_type)]
 //! Reading across segments through `SegmentJoin`, from a source that waits
 //! once before each byte and before EOF.

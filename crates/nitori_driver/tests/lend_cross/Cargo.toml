@@ -10,3 +10,6 @@ nitori_driver.workspace = true
 [features]
 default = ["std"]
 std = ["nitori_driver/std"]
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -9,10 +9,14 @@ use super::{List, List0, NonEmpty};
     label = "the requested position lies outside this list"
 )]
 pub trait At<I>: List {
+    /// The type at position `I`.
     type Item;
 
+    /// Borrow the element at `I`.
     fn at(&self) -> &Self::Item;
+    /// Borrow the element at `I` mutably.
     fn at_mut(&mut self) -> &mut Self::Item;
+    /// Consume the list and return the element at `I`.
     #[cfg(test)]
     fn into_at(self) -> Self::Item;
 }
@@ -28,9 +32,12 @@ pub trait At<I>: List {
     label = "no element matches the requested type and position"
 )]
 pub trait Lookup<T, I>: List {
+    /// Borrow the selected value of type `T`.
     fn get(&self) -> &T;
+    /// Borrow the selected value of type `T` mutably.
     fn get_mut(&mut self) -> &mut T;
 
+    /// Store `value` and return the previous element.
     fn replace(&mut self, value: T) -> T {
         mem::replace(self.get_mut(), value)
     }
@@ -58,14 +65,18 @@ pub(crate) trait Retype<T, I, U>: List {
     label = "no element matches the requested type and position"
 )]
 pub trait Pluck<T, I>: List {
+    /// The list left after removal.
     type Rest: List;
 
+    /// Separate the chosen element from the rest of the list.
     fn pluck(self) -> Removed<T, Self::Rest>;
 }
 
 /// An element and the list left after removing it.
 pub struct Removed<T, R> {
+    /// The removed element.
     pub value: T,
+    /// The remaining list.
     pub rest: R,
 }
 
@@ -104,14 +115,18 @@ pub struct Stop;
 /// let _: List0 = selection.rest;
 /// ```
 pub trait Sculpt<Target: List, Plan>: List {
+    /// The list of unselected elements.
     type Rest: List;
 
+    /// Partition the list according to the selection plan.
     fn sculpt(self) -> Selection<Target, Self::Rest>;
 }
 
 /// The selected elements and the elements left over.
 pub struct Selection<T, R> {
+    /// The requested elements in target order.
     pub selected: T,
+    /// The unselected elements in their original order.
     pub rest: R,
 }
 

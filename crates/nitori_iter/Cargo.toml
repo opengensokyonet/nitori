@@ -7,3 +7,6 @@ repository.workspace = true
 homepage.workspace = true
 publish.workspace = true
 description = "Iteration with items that can borrow from the iterator"
+
+[lints]
+workspace = true

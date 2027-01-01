@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_crypto_ring` (primitives).
+
 use nitori_crypto::{ExpandLength, Hash, HashAlgorithm, Hkdf, Hmac, Random, RunningHash};
 use nitori_crypto_ring::RingBackend;
 

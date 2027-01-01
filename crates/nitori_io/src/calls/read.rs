@@ -40,12 +40,26 @@ where
 #[derive(Debug, Snafu)]
 #[snafu(module(read_exact_error), visibility(pub(crate)))]
 pub enum ReadExactError<E> {
+    /// The destination cannot hold the requested bytes.
     #[snafu(transparent)]
-    InsufficientCapacity { source: InsufficientCapacityError },
+    InsufficientCapacity {
+        /// The required and available capacities.
+        source: InsufficientCapacityError,
+    },
+    /// The source ended before all requested bytes were read.
     #[snafu(transparent)]
-    Incomplete { source: IncompleteError },
+    Incomplete {
+        /// The requested length and progress at EOF.
+        source: IncompleteError,
+    },
+    /// The source failed while reading.
     #[snafu(display("read failed after {completed} bytes"))]
-    Receiver { source: E, completed: usize },
+    Receiver {
+        /// The original host error.
+        source: E,
+        /// Bytes read before the failure.
+        completed: usize,
+    },
 }
 
 impl<E> ReadExactError<E> {
@@ -170,10 +184,20 @@ pub struct ReadTotal<M> {
 #[derive(Debug, Snafu)]
 #[snafu(module(read_to_end_error), visibility(pub(crate)))]
 pub enum ReadToEndError<E> {
+    /// The destination filled before EOF could be confirmed.
     #[snafu(transparent)]
-    DestinationFull { source: DestinationFullError },
+    DestinationFull {
+        /// The progress when the destination filled.
+        source: DestinationFullError,
+    },
+    /// The source failed while reading.
     #[snafu(display("read failed after {completed} bytes"))]
-    Receiver { source: E, completed: usize },
+    Receiver {
+        /// The original host error.
+        source: E,
+        /// Bytes read before the failure.
+        completed: usize,
+    },
 }
 
 impl<E> ReadToEndError<E> {
@@ -225,7 +249,9 @@ where
 #[derive(Debug, Snafu)]
 #[snafu(display("read failed after {completed} bytes"), visibility(pub(crate)))]
 pub struct ReadChunksError<E> {
+    /// The error returned by the source.
     pub source: E,
+    /// Bytes yielded before the error.
     pub completed: usize,
 }
 
@@ -280,10 +306,20 @@ where
 #[derive(Debug, Snafu)]
 #[snafu(module(read_chunks_exact_error), visibility(pub(crate)))]
 pub enum ReadChunksExactError<E> {
+    /// The source ended before all requested bytes were read.
     #[snafu(transparent)]
-    Incomplete { source: IncompleteError },
+    Incomplete {
+        /// The requested length and progress at EOF.
+        source: IncompleteError,
+    },
+    /// The source failed while reading.
     #[snafu(display("read failed after {completed} bytes"))]
-    Receiver { source: E, completed: usize },
+    Receiver {
+        /// The original host error.
+        source: E,
+        /// Bytes read before the failure.
+        completed: usize,
+    },
 }
 
 impl<E> ReadChunksExactError<E> {
@@ -325,10 +361,20 @@ where
 #[derive(Debug, Snafu)]
 #[snafu(module(read_array_error), visibility(pub(crate)))]
 pub enum ReadArrayError<E> {
+    /// The source ended before all requested bytes were read.
     #[snafu(transparent)]
-    Incomplete { source: IncompleteError },
+    Incomplete {
+        /// The requested length and progress at EOF.
+        source: IncompleteError,
+    },
+    /// The source failed while reading.
     #[snafu(display("read failed after {completed} bytes"))]
-    Receiver { source: E, completed: usize },
+    Receiver {
+        /// The original host error.
+        source: E,
+        /// Bytes read before the failure.
+        completed: usize,
+    },
 }
 
 impl<E> ReadArrayError<E> {
@@ -373,10 +419,20 @@ where
 #[derive(Debug, Snafu)]
 #[snafu(module(read_le_error), visibility(pub(crate)))]
 pub enum ReadLeError<E> {
+    /// The source ended before all requested bytes were read.
     #[snafu(transparent)]
-    Incomplete { source: IncompleteError },
+    Incomplete {
+        /// The requested length and progress at EOF.
+        source: IncompleteError,
+    },
+    /// The source failed while reading.
     #[snafu(display("read failed after {completed} bytes"))]
-    Receiver { source: E, completed: usize },
+    Receiver {
+        /// The original host error.
+        source: E,
+        /// Bytes read before the failure.
+        completed: usize,
+    },
 }
 
 impl<E> ReadLeError<E> {
@@ -433,10 +489,20 @@ where
 #[derive(Debug, Snafu)]
 #[snafu(module(read_be_error), visibility(pub(crate)))]
 pub enum ReadBeError<E> {
+    /// The source ended before all requested bytes were read.
     #[snafu(transparent)]
-    Incomplete { source: IncompleteError },
+    Incomplete {
+        /// The requested length and progress at EOF.
+        source: IncompleteError,
+    },
+    /// The source failed while reading.
     #[snafu(display("read failed after {completed} bytes"))]
-    Receiver { source: E, completed: usize },
+    Receiver {
+        /// The original host error.
+        source: E,
+        /// Bytes read before the failure.
+        completed: usize,
+    },
 }
 
 impl<E> ReadBeError<E> {

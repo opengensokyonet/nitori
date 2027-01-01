@@ -34,13 +34,17 @@ use core::{
 /// Asynchronous locks whose acquisition returns `Pending` release previously
 /// acquired views at the end of the poll and have no such ordering constraint.
 pub trait Lock {
+    /// The data protected by this lock.
     type Value: ?Sized;
+    /// An exclusive borrow that releases the lock on drop.
     type Guard<'a>: DerefMut<Target = Self::Value> + Unpin
     where
         Self: 'a;
+    /// The future that waits for an exclusive guard.
     type Acquire<'a>: Future<Output = Self::Guard<'a>>
     where
         Self: 'a;
+    /// Request exclusive access to the protected value.
     fn acquire(&self) -> Self::Acquire<'_>;
 }
 
@@ -61,6 +65,7 @@ pub struct LockAcquisition<'lock, L: Lock + ?Sized> {
     pending: InPlace<Option<L::Acquire<'lock>>>,
 }
 impl<'lock, L: Lock + ?Sized> LockAcquisition<'lock, L> {
+    /// Use this lock as a source of views, acquiring it on demand.
     pub fn new(lock: &'lock L) -> Self {
         Self {
             lock,
@@ -71,6 +76,7 @@ impl<'lock, L: Lock + ?Sized> LockAcquisition<'lock, L> {
         // SAFETY: the pending acquisition is structurally pinned and never
         // moved out; the lock reference is not pinned.
         let this = unsafe { self.get_unchecked_mut() };
+        // SAFETY: the pending future stays in its pinned storage.
         (this.lock, unsafe {
             Pin::new_unchecked(this.pending.get_mut())
         })

@@ -7,3 +7,6 @@ repository.workspace = true
 homepage.workspace = true
 publish.workspace = true
 description = "Process-local identifiers that are never reused"
+
+[lints]
+workspace = true

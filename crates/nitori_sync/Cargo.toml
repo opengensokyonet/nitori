@@ -12,3 +12,14 @@ description = "Shared state and synchronization traits with host-selected lockin
 default = ["std"]
 # `SharedState` for `std::sync::Mutex` and the `MutexSynchronization` family.
 std = []
+
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "deny"
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

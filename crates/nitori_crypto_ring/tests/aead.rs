@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_crypto_ring` (aead).
+
 use nitori_crypto::{
     Aead, AeadAlgorithm, AeadKey, AeadOpenError, HeaderProtection, HeaderProtectionCipher,
 };

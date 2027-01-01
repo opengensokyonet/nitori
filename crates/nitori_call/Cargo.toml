@@ -42,3 +42,14 @@ nitori_io = { path = "../nitori_io", default-features = false }
 snafu.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 futures-util = { workspace = true, features = ["std"] }
+
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

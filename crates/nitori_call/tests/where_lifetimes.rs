@@ -1,3 +1,6 @@
+//! Integration tests for `nitori_call` (where lifetimes).
+
+#![allow(missing_docs)]
 #![feature(impl_trait_in_assoc_type, yield_expr)]
 use nitori_call::{ReceiverAccess, call};
 

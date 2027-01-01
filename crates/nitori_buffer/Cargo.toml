@@ -12,3 +12,14 @@ description = "Byte-bounded record queues, out-of-order reassembly, reusable rec
 bytes.workspace = true
 snafu.workspace = true
 nitori_bytes.workspace = true
+
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

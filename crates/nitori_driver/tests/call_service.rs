@@ -1,6 +1,5 @@
 //! Calls that borrow a responder keep their view until the last answer.
 #![feature(impl_trait_in_assoc_type)]
-#![forbid(unsafe_code)]
 
 use std::{
     cell::Cell,

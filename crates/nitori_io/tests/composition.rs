@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_io` (composition).
+
 #![feature(impl_trait_in_assoc_type, yield_expr)]
 #![allow(clippy::multiple_bound_locations)] // pin-project-lite generated projection bounds
 use bytes::BufMut;

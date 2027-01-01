@@ -7,3 +7,6 @@ repository.workspace = true
 homepage.workspace = true
 publish.workspace = true
 description = "Canonical heterogeneous lists and sums"
+
+[lints]
+workspace = true

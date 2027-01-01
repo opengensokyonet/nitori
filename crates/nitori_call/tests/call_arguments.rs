@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_call` (call arguments).
+
 #![feature(impl_trait_in_assoc_type)]
 use nitori_call::{ReceiverAccess, call};
 

@@ -6,3 +6,6 @@ publish = false
 
 [dependencies]
 nitori_driver.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"

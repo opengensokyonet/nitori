@@ -1,3 +1,5 @@
+//! Integration tests for `UniqueId` and `Identity`.
+
 use nitori_id::{Identity, UniqueId};
 use std::{
     any::TypeId,

@@ -21,3 +21,6 @@ snafu.workspace = true
 [dev-dependencies]
 nitori_crypto_ring.workspace = true
 ring.workspace = true
+
+[lints]
+workspace = true

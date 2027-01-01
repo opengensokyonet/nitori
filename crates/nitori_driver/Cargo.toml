@@ -7,8 +7,11 @@ repository.workspace = true
 homepage.workspace = true
 publish.workspace = true
 description = "Drive asynchronous calls and coordinate access to shared state within a connection"
-# Cross-crate tests use unpublished workspace fixtures.
+# These tests use unpublished workspace fixtures.
 exclude = [
+    "tests/allocations/**",
+    "tests/tree_needs.rs",
+    "tests/route_walk_forms/**",
     "tests/lend_cross/**",
     "tests/renamed_cross/**",
     "tests/twin_cross/**",
@@ -42,6 +45,10 @@ snafu.workspace = true
 
 [dev-dependencies]
 futures-util = { workspace = true, features = ["alloc"] }
+nitori_driver_allocations = { path = "tests/allocations" }
 nitori_driver_lend_fixture = { path = "tests/lend_cross", default-features = false }
 nitori_driver_twin_fixture = { path = "tests/twin_cross", default-features = false }
 trybuild.workspace = true
+
+[lints]
+workspace = true

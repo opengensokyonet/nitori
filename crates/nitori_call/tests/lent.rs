@@ -1,4 +1,5 @@
 //! Calls lent a view on every poll: only `.await` and `yield` end a step.
+#![allow(missing_docs)]
 #![feature(impl_trait_in_assoc_type, yield_expr)]
 use nitori_call::{
     AccessPlan, Direct, DirectView, Emitter, LentAccess, LentAccesses, LentCall, LentSlot,

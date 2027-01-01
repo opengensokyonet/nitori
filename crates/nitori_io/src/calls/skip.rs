@@ -73,12 +73,17 @@ impl<C: fmt::Display> fmt::Display for SkipRemainder<C> {
 pub enum SkipExactError<E, C> {
     /// The source reached EOF before the requested count was skipped.
     #[snafu(display("source ended with {remaining} bytes left to skip"))]
-    Incomplete { remaining: SkipRemainder<C> },
+    Incomplete {
+        /// Bytes still to skip at EOF.
+        remaining: SkipRemainder<C>,
+    },
     /// The host failed while skipping; `remaining` is the count still to be
     /// skipped when it did.
     #[snafu(display("skip failed with {remaining} bytes left"))]
     Receiver {
+        /// The error returned by the source.
         source: E,
+        /// Bytes still to skip when the source failed.
         remaining: SkipRemainder<C>,
     },
 }

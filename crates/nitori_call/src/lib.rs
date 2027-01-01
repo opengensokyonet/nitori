@@ -166,8 +166,7 @@
 //! impl<T: Send> SendCall for T {}
 //! Call::<Direct<Vec<u8>>, _>::new(Hold).require_send();
 //! ```
-#![cfg_attr(not(test), no_std)]
-#![deny(unsafe_op_in_unsafe_fn)]
+#![no_std]
 #![warn(
     clippy::std_instead_of_core,
     clippy::std_instead_of_alloc,
@@ -177,15 +176,17 @@
 #![cfg_attr(feature = "fn-operation", feature(async_fn_traits, unboxed_closures))]
 
 extern crate alloc;
-#[cfg(all(feature = "std", not(test)))]
+#[cfg(any(feature = "std", test))]
 extern crate std;
 
 #[macro_use]
 mod tuples;
 mod receiver;
 pub use receiver::{BorrowedReceiver, Direct, DirectView, Receiver, ReceiverFamily};
+#[allow(unsafe_code)]
 mod loan;
 pub use loan::{Lent, ViewLoan, ViewOperation};
+#[allow(unsafe_code)]
 mod access;
 pub use access::{
     Access, AccessPlan, AtHand, DirectAccess, Lentness, OnPoll, ProvideAccess, ReceiverAccess,
@@ -195,29 +196,35 @@ mod into_access;
 pub use into_access::IntoReceiverAccess;
 mod access_operation;
 pub use access_operation::{AccessMode, AccessOperation, OnAccess, OnReceiver};
+#[allow(unsafe_code)]
 mod lent;
 pub use lent::{LentAccess, LentAccesses, LentCall, LentSlot};
 mod compose;
 pub use compose::{ProjectionState, ViewProjection, project_access};
+#[allow(unsafe_code)]
 mod receivers;
 pub use receivers::{Accesses, Receivers};
+#[allow(unsafe_code)]
 mod call;
 pub use call::{Call, CallPoll, DynCall, Emitter, Lend, Operation, RootOperation, Start};
 mod call_slot;
 pub use call_slot::CallSlot;
 mod segmented;
 pub use segmented::Segmented;
+#[allow(unsafe_code)]
 mod child;
 pub use child::Child;
 #[cfg(feature = "fn-operation")]
 mod fn_operation;
 #[cfg(feature = "fn-operation")]
 pub use fn_operation::{FnOperation, fn_operation};
+#[allow(unsafe_code)]
 mod driver;
 pub use driver::{
     AcquiredScope, AcquisitionState, Acquisitions, BoundCall, CallExecutor, Constructed, Drive,
     ReceiverScope, ViewAcquisition, drive, drive_composed,
 };
+#[allow(unsafe_code)]
 mod lock;
 #[cfg(feature = "std")]
 pub use lock::StdMutexAcquire;

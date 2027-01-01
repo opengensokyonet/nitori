@@ -1,3 +1,4 @@
+//! Integration tests for `LendNext` and `FromIter`.
 #![no_std]
 
 use core::{iter::from_fn, slice::Iter};

@@ -5,9 +5,7 @@
     reason = "composition macros define opaque associated types"
 )]
 #![cfg_attr(test, feature(impl_trait_in_assoc_type), recursion_limit = "256")]
-#![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
-#![warn(missing_docs)]
 
 extern crate alloc;
 extern crate self as nitori_driver;

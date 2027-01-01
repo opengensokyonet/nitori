@@ -18,3 +18,6 @@ snafu.workspace = true
 [dev-dependencies]
 # Send receiver slots check the polling thread in the host-side call tests.
 nitori_call = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

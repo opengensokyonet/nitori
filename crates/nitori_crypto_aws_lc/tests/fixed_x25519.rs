@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_crypto_aws_lc` (fixed x25519).
+
 #![cfg(feature = "fixed-x25519")]
 
 use nitori_crypto::{KeyExchange, NamedGroup, StartedExchange};

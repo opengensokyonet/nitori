@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_io` (io).
+
 #![feature(impl_trait_in_assoc_type)]
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use futures_core::Stream;

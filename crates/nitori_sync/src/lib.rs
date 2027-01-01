@@ -1,10 +1,4 @@
 #![no_std]
-#![deny(
-    unsafe_code,
-    unsafe_op_in_unsafe_fn,
-    clippy::undocumented_unsafe_blocks
-)]
-#![deny(missing_docs, rustdoc::broken_intra_doc_links)]
 #![doc = include_str!("../README.md")]
 #![warn(
     clippy::std_instead_of_core,

@@ -26,3 +26,14 @@ snafu.workspace = true
 [dev-dependencies]
 futures-core.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
+
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_call` (call).
+
 #![feature(impl_trait_in_assoc_type)]
 mod support;
 
@@ -136,6 +138,7 @@ struct Connection<'a> {
 }
 
 #[test]
+#[allow(unsafe_code)]
 fn a_call_is_stored_beside_the_resource_it_uses() {
     let mut output = Vec::new();
     let mut connection = Box::pin(Connection {
@@ -145,6 +148,7 @@ fn a_call_is_stored_beside_the_resource_it_uses() {
     let mut poll_connection = || {
         // SAFETY: the reader stays pinned inside the pinned connection.
         let Connection { input, reader } = unsafe { connection.as_mut().get_unchecked_mut() };
+        // SAFETY: the borrow projects the pinned connection to its reader in place.
         let reader = unsafe { Pin::new_unchecked(reader) };
         let result = poll(reader, Pin::new(&mut *input));
         input.data.extend(*b"i");
@@ -805,6 +809,7 @@ fn branches_asking_on_different_polls_are_all_woken_when_a_view_is_lent() {
 
 /// Polls its future with a waker of its own, forwarding wakes, on every poll.
 struct Substitute<F>(F);
+#[allow(unsafe_code)]
 impl<F: Future> Future for Substitute<F> {
     type Output = F::Output;
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
@@ -865,6 +870,7 @@ fn a_wrapper_that_substitutes_the_waker_is_not_woken_by_requests() {
 /// Polls its future with a waker of its own, which forwards each wake from
 /// another thread.
 struct SubstituteAcrossThreads<F>(F);
+#[allow(unsafe_code)]
 impl<F: Future> Future for SubstituteAcrossThreads<F> {
     type Output = F::Output;
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {

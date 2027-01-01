@@ -1,4 +1,5 @@
 //! Borrow a shared ancestor exclusively in successive child visits.
+#![allow(missing_docs)]
 #![feature(impl_trait_in_assoc_type)]
 #![allow(dead_code, reason = "the test exercises selected generated views")]
 

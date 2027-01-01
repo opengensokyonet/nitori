@@ -1,0 +1,16 @@
+[package]
+name = "nitori_driver_allocations"
+version = "0.0.0"
+edition.workspace = true
+publish = false
+
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

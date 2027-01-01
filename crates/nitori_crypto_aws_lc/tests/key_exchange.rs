@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_crypto_aws_lc` (key exchange).
+
 use aws_lc_rs::{
     agreement::{self, PrivateKey, UnparsedPublicKey, X25519},
     kem::{Ciphertext, DecapsulationKey, EncapsulationKey, ML_KEM_768},

@@ -41,8 +41,14 @@ where
 pub enum DecodeOptionError<E, V> {
     /// The source could not tell whether it had ended.
     #[snafu(display("the source could not tell whether it had ended"))]
-    AtEnd { source: E },
+    AtEnd {
+        /// The error returned by the end-of-source query.
+        source: E,
+    },
     /// The source had not ended, and the value failed.
     #[snafu(display("the value failed"))]
-    Value { source: V },
+    Value {
+        /// The error decoding the present value.
+        source: V,
+    },
 }

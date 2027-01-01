@@ -66,3 +66,6 @@ nitori_runtime = { workspace = true, optional = true }
 nitori_runtime_tokio = { workspace = true, optional = true }
 nitori_sync = { workspace = true, optional = true }
 nitori_tlv = { workspace = true, optional = true }
+
+[lints]
+workspace = true

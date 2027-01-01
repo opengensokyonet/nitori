@@ -36,7 +36,9 @@ pub trait Operation<F: Receivers> {
 /// operation must accept every brand. A call is `Send` when the operation's
 /// future is.
 pub trait Start<'s, A: Accesses>: Operation<A::Families> {
+    /// The running operation, bound to this access and emitter.
     type Fut: Future<Output = <Self as Operation<A::Families>>::Output>;
+    /// Start the operation with its receiver access and emitter.
     fn start(
         self,
         access: A,
@@ -142,7 +144,9 @@ impl Emitter<'_, !> {
 #[derive(Debug, PartialEq, Eq)]
 #[must_use = "handle the result or the call may wait indefinitely for a view or release decision"]
 pub enum CallPoll<T> {
+    /// The poll produced a value.
     Ready(T),
+    /// The call is waiting for a wakeup.
     Pending,
     /// The call was polled without a view, and its operation asked for one
     /// in this poll or an earlier one that had none either. Nothing else
@@ -180,26 +184,31 @@ pub enum Lend<V> {
     Releasable(V),
 }
 impl<V> Lend<V> {
+    /// Take the view, discarding its release policy.
     pub fn into_inner(self) -> V {
         match self {
             Lend::Fixed(view) | Lend::Releasable(view) => view,
         }
     }
+    /// Whether the caller can take back the view at a release point.
     pub fn is_releasable(&self) -> bool {
         matches!(self, Lend::Releasable(_))
     }
+    /// Transform the view while keeping its release policy.
     pub fn map<U>(self, f: impl FnOnce(V) -> U) -> Lend<U> {
         match self {
             Lend::Fixed(view) => Lend::Fixed(f(view)),
             Lend::Releasable(view) => Lend::Releasable(f(view)),
         }
     }
+    /// Borrow the view mutably with the same release policy.
     pub fn as_mut(&mut self) -> Lend<&mut V> {
         match self {
             Lend::Fixed(view) => Lend::Fixed(view),
             Lend::Releasable(view) => Lend::Releasable(view),
         }
     }
+    /// Project the pinned lend to its pinned view, keeping the release policy.
     pub fn as_pin_mut(self: Pin<&mut Self>) -> Lend<Pin<&mut V>> {
         // SAFETY: the view is pinned whenever the lend is; it is never moved
         // out of a pinned lend.
@@ -721,17 +730,21 @@ pub(crate) struct Replay {
 /// The dyn-compatible interface of [`Call`], for storing calls of different
 /// types over the same receivers.
 pub trait DynCall<R: Receivers, Y, Out> {
+    /// Poll for the next yielded item or final value with the supplied views.
     fn poll_with_views(
         self: Pin<&mut Self>,
         lends: R::Lends<'_>,
         cx: &mut Context<'_>,
     ) -> CallPoll<ControlFlow<Out, Y>>;
+    /// Poll for the final value with the supplied views, discarding yielded items.
     fn poll_return_with_views(
         self: Pin<&mut Self>,
         lends: R::Lends<'_>,
         cx: &mut Context<'_>,
     ) -> CallPoll<Out>;
+    /// The slots still waiting for a view.
     fn views_needed(&self) -> R::Flags;
+    /// The slots offering to release their views on the next poll.
     fn views_offered(&self) -> R::Flags;
     /// Supply a requested view after dispatching any waiting branches.
     #[doc(hidden)]
@@ -746,6 +759,7 @@ pub trait DynCall<R: Receivers, Y, Out> {
         let view = core::task::ready!(scope.poll_view(cx));
         Poll::Ready(self.poll_with(Some(view), cx))
     }
+    /// Poll a single receiver for the next yielded item or final value.
     fn poll_with<'view>(
         self: Pin<&mut Self>,
         view: Option<Lend<Pin<&mut <R as ReceiverFamily>::ReceiverView<'view>>>>,
@@ -753,6 +767,7 @@ pub trait DynCall<R: Receivers, Y, Out> {
     ) -> CallPoll<ControlFlow<Out, Y>>
     where
         R: ReceiverFamily + 'view;
+    /// Poll a single receiver for the final value, discarding yielded items.
     fn poll_return_with<'view>(
         self: Pin<&mut Self>,
         view: Option<Lend<Pin<&mut <R as ReceiverFamily>::ReceiverView<'view>>>>,

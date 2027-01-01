@@ -55,6 +55,7 @@ pin_project_lite::pin_project! {
     }
 }
 impl<T> Chunked<T> {
+    /// Wrap a reader and bound the size of each chunk allocation.
     pub fn new(inner: T, chunk_capacity: NonZeroUsize) -> Self {
         Self {
             inner,
@@ -62,18 +63,23 @@ impl<T> Chunked<T> {
             storage: None,
         }
     }
+    /// Borrow the underlying receiver.
     pub fn get_ref(&self) -> &T {
         &self.inner
     }
+    /// Borrow the underlying receiver mutably.
     pub fn get_mut(&mut self) -> &mut T {
         &mut self.inner
     }
+    /// Project the pin to the underlying receiver.
     pub fn get_pin_mut(self: Pin<&mut Self>) -> Pin<&mut T> {
         self.project().inner
     }
+    /// Consume the adapter and return its receiver.
     pub fn into_inner(self) -> T {
         self.inner
     }
+    /// The maximum number of bytes requested for a new chunk.
     pub fn chunk_capacity(&self) -> NonZeroUsize {
         self.chunk_capacity
     }

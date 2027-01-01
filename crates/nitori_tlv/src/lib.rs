@@ -21,7 +21,6 @@
     clippy::std_instead_of_alloc,
     clippy::alloc_instead_of_core
 )]
-#![forbid(unsafe_code)]
 #![feature(impl_trait_in_assoc_type, const_trait_impl, const_cmp)]
 
 mod envelope;

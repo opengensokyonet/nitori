@@ -24,3 +24,6 @@ snafu.workspace = true
 # The tests of `Whole` run on `futures::lock::Mutex` as well.
 nitori_call = { workspace = true, features = ["bytes", "futures-lock"] }
 futures-util = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

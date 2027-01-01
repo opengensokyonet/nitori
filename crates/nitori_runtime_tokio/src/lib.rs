@@ -1,6 +1,3 @@
-#![forbid(unsafe_code)]
-#![warn(missing_docs)]
-
 //! Use an existing Tokio runtime for async tasks, blocking work and timers.
 //! Keep the runtime alive and drive it while work is outstanding. Enable
 //! its time driver before using timers.

@@ -1,4 +1,5 @@
 //! Integration coverage for `#[nitori_driver::reexport_declarations]`.
+#![allow(missing_docs)]
 #![feature(impl_trait_in_assoc_type)]
 #![allow(clippy::type_complexity)]
 

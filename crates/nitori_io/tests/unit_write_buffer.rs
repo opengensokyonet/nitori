@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_io` (unit write buffer).
+
 #![feature(impl_trait_in_assoc_type)]
 //! Buffering writes into units through `UnitWriteBuffer`, over a sink that
 //! writes a unit a step per poll.

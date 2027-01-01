@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_io` (bridges).
+
 #![cfg(any(feature = "tokio", feature = "futures"))]
 use bytes::{Buf, BufMut, Bytes};
 use nitori_call::CallExecutor;

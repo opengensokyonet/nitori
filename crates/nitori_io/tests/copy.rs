@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_io` (copy).
+
 #![feature(impl_trait_in_assoc_type)]
 //! The three copy operations: what they move, what they merge, how they end,
 //! and how they behave when a side waits, fills up or fails.

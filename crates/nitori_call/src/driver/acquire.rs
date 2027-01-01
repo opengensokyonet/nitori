@@ -134,6 +134,7 @@ pub struct Constructed<'h, R: ?Sized> {
     host: Pin<&'h mut R>,
 }
 impl<'h, R: Receiver + ?Sized> Constructed<'h, R> {
+    /// Use the pinned receiver to construct a fixed view on each lend.
     pub fn new(host: Pin<&'h mut R>) -> Self {
         Self { host }
     }
@@ -600,7 +601,9 @@ macro_rules! tuple_acquisitions {
                         Request::Retry(index) => index == $index,
                     };
                     if requested && !$source::holds(&held.$index)
-                        && !pending.slots().contains(&$index) && unsafe {
+                        && !pending.slots().contains(&$index)
+                        // SAFETY: both fields stay pinned in their respective tuples.
+                        && unsafe {
                             Pin::new_unchecked(&mut this.$index)
                                 .fill(Pin::new_unchecked(&mut held.$index), cx)
                         } {
@@ -615,6 +618,7 @@ macro_rules! tuple_acquisitions {
                     $(
                         if !needed.$index {
                             pending.remove($index);
+                            // SAFETY: the source stays in its pinned tuple slot.
                             unsafe { Pin::new_unchecked(&mut this.$index) }.idle(&held.$index, cx);
                         }
                     )+
@@ -631,6 +635,7 @@ macro_rules! tuple_acquisitions {
                 let (this, held) = unsafe { (self.get_unchecked_mut(), held.get_unchecked_mut()) };
                 $(
                     if offered.$index {
+                        // SAFETY: both fields stay in their pinned tuples.
                         unsafe {
                             Pin::new_unchecked(&mut this.$index)
                                 .answer(Pin::new_unchecked(&mut held.$index))
@@ -648,6 +653,7 @@ macro_rules! tuple_acquisitions {
             ) {
                 // SAFETY: as in `acquire`.
                 let (this, held) = unsafe { (self.get_unchecked_mut(), held.get_unchecked_mut()) };
+                // SAFETY: each source stays pinned in its own slot.
                 $(unsafe { Pin::new_unchecked(&mut this.$index) }.idle(&held.$index, cx);)+
             }
             fn lend<V: LendsVisitor<Self::Receivers>>(
@@ -661,7 +667,9 @@ macro_rules! tuple_acquisitions {
                 $(let mut $lender = AsAcquired;)+
                 Chain::lend(
                     ($(Part {
+                        // SAFETY: the source tuple pins this field.
                         source: unsafe { Pin::new_unchecked(&mut this.$index) },
+                        // SAFETY: the held tuple pins this field.
                         held: unsafe { Pin::new_unchecked(&mut held.$index) },
                         lender: Pin::new(&mut $lender),
                         view: PhantomData,
@@ -719,10 +727,13 @@ macro_rules! tuple_acquisitions {
                         &mut lender.get_unchecked_mut().state,
                     )
                 };
+                // SAFETY: each state stays pinned in its own tuple slot.
                 $(let mut $lender = WithState(unsafe { Pin::new_unchecked(&mut states.$index) });)+
                 Chain::lend(
                     ($(Part {
+                        // SAFETY: the source tuple pins this field.
                         source: unsafe { Pin::new_unchecked(&mut this.$index) },
+                        // SAFETY: the held tuple pins this field.
                         held: unsafe { Pin::new_unchecked(&mut held.$index) },
                         lender: Pin::new(&mut $lender),
                         view: PhantomData,

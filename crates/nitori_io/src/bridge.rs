@@ -51,15 +51,19 @@ pub struct Std<T> {
 // The synchronous inner value is not structurally pinned.
 impl<T> Unpin for Std<T> {}
 impl<T> Std<T> {
+    /// Wrap a synchronous I/O object.
     pub fn new(inner: T) -> Self {
         Self { inner }
     }
+    /// Borrow the underlying I/O object.
     pub fn get_ref(&self) -> &T {
         &self.inner
     }
+    /// Borrow the underlying I/O object mutably.
     pub fn get_mut(&mut self) -> &mut T {
         &mut self.inner
     }
+    /// Consume the adapter and return the underlying I/O object.
     pub fn into_inner(self) -> T {
         self.inner
     }
@@ -120,18 +124,23 @@ pin_project_lite::pin_project! {
 }
 #[cfg(feature = "tokio")]
 impl<T> Tokio<T> {
+    /// Wrap a Tokio I/O object.
     pub fn new(inner: T) -> Self {
         Self { inner }
     }
+    /// Borrow the underlying I/O object.
     pub fn get_ref(&self) -> &T {
         &self.inner
     }
+    /// Borrow the underlying I/O object mutably.
     pub fn get_mut(&mut self) -> &mut T {
         &mut self.inner
     }
+    /// Project the pin to the underlying I/O object.
     pub fn get_pin_mut(self: Pin<&mut Self>) -> Pin<&mut T> {
         self.project().inner
     }
+    /// Consume the adapter and return the underlying I/O object.
     pub fn into_inner(self) -> T {
         self.inner
     }
@@ -211,18 +220,23 @@ pin_project_lite::pin_project! {
 }
 #[cfg(feature = "futures")]
 impl<T> Futures<T> {
+    /// Wrap a futures I/O object.
     pub fn new(inner: T) -> Self {
         Self { inner }
     }
+    /// Borrow the underlying I/O object.
     pub fn get_ref(&self) -> &T {
         &self.inner
     }
+    /// Borrow the underlying I/O object mutably.
     pub fn get_mut(&mut self) -> &mut T {
         &mut self.inner
     }
+    /// Project the pin to the underlying I/O object.
     pub fn get_pin_mut(self: Pin<&mut Self>) -> Pin<&mut T> {
         self.project().inner
     }
+    /// Consume the adapter and return the underlying I/O object.
     pub fn into_inner(self) -> T {
         self.inner
     }
@@ -335,6 +349,7 @@ where
     A: nitori_call::ReceiverAccess<Family: Read<Metadata = M>>,
     M: crate::Combine,
 {
+    /// Start reading through this access with empty metadata.
     pub fn new(access: A) -> Self {
         Self {
             access,
@@ -344,9 +359,11 @@ where
 }
 #[cfg(any(feature = "tokio", feature = "futures"))]
 impl<A, M> ReadAccess<A, M> {
+    /// Borrow the underlying access.
     pub fn get_ref(&self) -> &A {
         &self.access
     }
+    /// Borrow the underlying access mutably.
     pub fn get_mut(&mut self) -> &mut A {
         &mut self.access
     }

@@ -1,3 +1,5 @@
+//! Integration tests for `nitori_crypto` (values).
+
 use nitori_crypto::{
     Digest, ExpandLength, HashAlgorithm, Issuer, KeyShare, NamedGroup, Secret, Signature,
     SignatureScheme, Supported,
