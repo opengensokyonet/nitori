@@ -6,7 +6,7 @@ libraries built around two core ideas: **poll-scoped resource borrowing**
 drivers** (`nitori_driver`), alongside byte buffers, codecs, TLV envelopes,
 cryptography, and runtime adapters. Version `0.1.0-alpha.3` is experimental;
 APIs may change between alpha releases. Use nightly Rust (tested with
-`nightly-2026-12-22`).
+`nightly-2027-01-02`).
 
 The facade enables `std` by default. This forwards standard library support
 to selected crates without enabling any modules or dependencies on its own.
