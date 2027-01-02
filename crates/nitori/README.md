@@ -4,7 +4,7 @@ Nitori is a `#![no_std]` suite of foundational Rust networking and systems
 libraries built around two core ideas: **poll-scoped resource borrowing**
 (`nitori_call` / `nitori_io`) and **compile-time-checked connection state
 drivers** (`nitori_driver`), alongside byte buffers, codecs, TLV envelopes,
-cryptography, and runtime adapters. Version `0.1.0-alpha.2` is experimental;
+cryptography, and runtime adapters. Version `0.1.0-alpha.3` is experimental;
 APIs may change between alpha releases. Use nightly Rust (tested with
 `nightly-2026-12-22`).
 
@@ -15,7 +15,7 @@ you need. This example selects three modules with standard library support.
 
 ```toml
 [dependencies]
-nitori = { version = "0.1.0-alpha.2", features = ["buffer", "io", "codec"] }
+nitori = { version = "0.1.0-alpha.3", features = ["buffer", "io", "codec"] }
 ```
 
 ## Core architecture

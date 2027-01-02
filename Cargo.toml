@@ -32,7 +32,7 @@ members = [
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 edition = "2024"
 license = "Apache-2.0 OR MIT"
 repository = "https://github.com/opengensokyonet/nitori"
@@ -53,27 +53,27 @@ futures-core = { version = "0.3.32", default-features = false }
 futures-io = "0.3.32"
 futures-sink = "0.3.32"
 futures-util = { version = "0.3.32", default-features = false }
-nitori_buffer = { path = "crates/nitori_buffer", version = "0.1.0-alpha.2" }
-nitori_bytes = { path = "crates/nitori_bytes", version = "0.1.0-alpha.2" }
-nitori_call = { path = "crates/nitori_call", version = "0.1.0-alpha.2", default-features = false }
-nitori_call_macros = { path = "crates/nitori_call_macros", version = "0.1.0-alpha.2" }
-nitori_clock = { path = "crates/nitori_clock", version = "0.1.0-alpha.2" }
-nitori_clock_tokio = { path = "crates/nitori_clock_tokio", version = "0.1.0-alpha.2" }
-nitori_codec = { path = "crates/nitori_codec", version = "0.1.0-alpha.2", default-features = false }
-nitori_crypto = { path = "crates/nitori_crypto", version = "0.1.0-alpha.2" }
-nitori_crypto_aws_lc = { path = "crates/nitori_crypto_aws_lc", version = "0.1.0-alpha.2", default-features = false }
-nitori_crypto_ring = { path = "crates/nitori_crypto_ring", version = "0.1.0-alpha.2" }
-nitori_driver = { path = "crates/nitori_driver", version = "0.1.0-alpha.2", default-features = false }
-nitori_driver_macros = { path = "crates/nitori_driver_macros", version = "0.1.0-alpha.2" }
-nitori_driver_timer = { path = "crates/nitori_driver_timer", version = "0.1.0-alpha.2", default-features = false }
-nitori_hetero = { path = "crates/nitori_hetero", version = "0.1.0-alpha.2" }
-nitori_id = { path = "crates/nitori_id", version = "0.1.0-alpha.2" }
-nitori_io = { path = "crates/nitori_io", version = "0.1.0-alpha.2", default-features = false }
-nitori_iter = { path = "crates/nitori_iter", version = "0.1.0-alpha.2" }
-nitori_runtime = { path = "crates/nitori_runtime", version = "0.1.0-alpha.2", default-features = false }
-nitori_runtime_tokio = { path = "crates/nitori_runtime_tokio", version = "0.1.0-alpha.2" }
-nitori_sync = { path = "crates/nitori_sync", version = "0.1.0-alpha.2", default-features = false }
-nitori_tlv = { path = "crates/nitori_tlv", version = "0.1.0-alpha.2" }
+nitori_buffer = { path = "crates/nitori_buffer", version = "0.1.0-alpha.3" }
+nitori_bytes = { path = "crates/nitori_bytes", version = "0.1.0-alpha.3" }
+nitori_call = { path = "crates/nitori_call", version = "0.1.0-alpha.3", default-features = false }
+nitori_call_macros = { path = "crates/nitori_call_macros", version = "0.1.0-alpha.3" }
+nitori_clock = { path = "crates/nitori_clock", version = "0.1.0-alpha.3" }
+nitori_clock_tokio = { path = "crates/nitori_clock_tokio", version = "0.1.0-alpha.3" }
+nitori_codec = { path = "crates/nitori_codec", version = "0.1.0-alpha.3", default-features = false }
+nitori_crypto = { path = "crates/nitori_crypto", version = "0.1.0-alpha.3" }
+nitori_crypto_aws_lc = { path = "crates/nitori_crypto_aws_lc", version = "0.1.0-alpha.3", default-features = false }
+nitori_crypto_ring = { path = "crates/nitori_crypto_ring", version = "0.1.0-alpha.3" }
+nitori_driver = { path = "crates/nitori_driver", version = "0.1.0-alpha.3", default-features = false }
+nitori_driver_macros = { path = "crates/nitori_driver_macros", version = "0.1.0-alpha.3" }
+nitori_driver_timer = { path = "crates/nitori_driver_timer", version = "0.1.0-alpha.3", default-features = false }
+nitori_hetero = { path = "crates/nitori_hetero", version = "0.1.0-alpha.3" }
+nitori_id = { path = "crates/nitori_id", version = "0.1.0-alpha.3" }
+nitori_io = { path = "crates/nitori_io", version = "0.1.0-alpha.3", default-features = false }
+nitori_iter = { path = "crates/nitori_iter", version = "0.1.0-alpha.3" }
+nitori_runtime = { path = "crates/nitori_runtime", version = "0.1.0-alpha.3", default-features = false }
+nitori_runtime_tokio = { path = "crates/nitori_runtime_tokio", version = "0.1.0-alpha.3" }
+nitori_sync = { path = "crates/nitori_sync", version = "0.1.0-alpha.3", default-features = false }
+nitori_tlv = { path = "crates/nitori_tlv", version = "0.1.0-alpha.3" }
 pin-project-lite = "0.2.17"
 proc-macro2 = "1.0.107"
 quote = "1.0.47"

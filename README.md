@@ -6,7 +6,7 @@ Source: [opengensokyonet/nitori](https://github.com/opengensokyonet/nitori).
 
 This repository contains the experimental `nitori_call` mechanism, `nitori_io` capabilities and operations for the IO of bytes and discrete items, `nitori_codec` the encoding and decoding of values on them, `nitori_tlv` for type-length-value envelopes, `nitori_crypto` cryptographic capabilities with ring and aws-lc-rs implementations, `nitori_driver` a driver for the state of one connection and its calls, `nitori_driver_timer` its timer component, `nitori_clock` a monotonic clock, `nitori_buffer` first-in first-out queues of byte records that copy them in instead of keeping the buffers they arrived in, reassembly of data written at any offset, blocks to read into again and again with a pool, and a byte quota, and a DATA frame codec prototype. The TLS 1.3 handshake package has moved to the kasen repository as `kasen_handshake`. The current APIs are experimental and are not stable production APIs.
 
-The [`nitori` crate](crates/nitori/README.md) re-exports selected libraries under one name. It has no default dependencies. Enable individual modules or use `core` for all 15 `no_std` modules.
+The [`nitori` crate](crates/nitori/README.md) re-exports selected libraries under one name. Its default feature is `std` (which adds no dependencies by itself and propagates `std` to enabled modules); use `default-features = false` with `core` for all 15 `no_std` modules.
 
 ## Core architecture
 
@@ -67,7 +67,7 @@ where
 }
 
 composition! {
-    impl for Walk: Conn, Still, Level;
+    impl for Walk: Conn, NoClock, Level;
     parts [Core, Audit];
     views {
         ConnView for Conn;
@@ -96,7 +96,7 @@ Each package documents itself in its own README or crate documentation. Dependen
 
 - [`crates/nitori_call`](crates/nitori_call/README.md): operations written as ordinary async functions that run on a resource their caller lends one poll at a time. `AccessOperation` runs the same operation on an existing access or in a call on a receiver. Depends on `nitori_call_macros`.
 - [`crates/nitori_call_macros`](crates/nitori_call_macros/README.md): the `#[call]` and `#[capability]` macros of `nitori_call` and the `MapIo` derive of `nitori_codec`.
-- [`crates/nitori_driver`](crates/nitori_driver/README.md): a driver for the state of one connection: the structure of nodes, the needs lent to calls and components, capabilities, reaction points, requests and their handlers, and the driver that runs the calls by priority; depends on `nitori_call`, `nitori_clock`, `nitori_hetero` and `nitori_driver_macros`.
+- [`crates/nitori_driver`](crates/nitori_driver/README.md): a driver for the state of one connection: the structure of nodes, the needs lent to calls and components, capabilities, reaction points, requests and their handlers, and the driver that runs the calls by priority; depends on `nitori_call`, `nitori_clock`, `nitori_hetero`, `nitori_sync` and `nitori_driver_macros`.
 - [`crates/nitori_driver_macros`](crates/nitori_driver_macros/README.md): `#[derive(Numbered)]`, `#[export_needs]`, `#[reexport_declarations]`, `part!`, and `composition!` for `nitori_driver`.
 - [`crates/nitori_iter`](crates/nitori_iter/README.md): lets an iterator lend an item for a single step and adapts ordinary iterators. It uses only `core`.
 - [`crates/nitori_hetero`](crates/nitori_hetero/README.md): canonical heterogeneous lists, sums and short indices, and transparent errors for sums, using only `core`.
@@ -116,7 +116,7 @@ Each package documents itself in its own README or crate documentation. Dependen
 
 ### Synchronization
 
-- [`crates/nitori_sync`](crates/nitori_sync/README.md): state shared one operation at a time, in a wrapper from a family the host chooses, and the ways a handle can be shared; no dependencies.
+- [`crates/nitori_sync`](crates/nitori_sync/README.md): state shared one operation at a time (`MutState`/`Exclusive`), deferred unwind/wake transactions (`transact`/`Holder`), intrusive wait queues (`WaitQueue`/`TurnQueue`), and handle-sharing abstractions; no dependencies.
 
 ### Identity
 
@@ -145,7 +145,7 @@ Each package documents itself in its own README or crate documentation. Dependen
 
 ## Development
 
-Install [rustup](https://rustup.rs/) and Python 3; `nitori_crypto_aws_lc` also needs a C compiler and CMake. The repository pins `nightly-2026-12-22` with rustfmt, Clippy and the `x86_64-unknown-none` target in `rust-toolchain.toml` (rustc 1.103.0-nightly, bd0fb336e). Run commands from the repository root so rustup selects this toolchain. Nightly language features are required. The libraries target crates.io. The benchmark, example and driver fixtures are workspace-only packages. `nitori_id`, `nitori_clock`, `nitori_crypto`, `nitori_call`, `nitori_driver`, `nitori_driver_timer`, `nitori_io`, `nitori_codec`, `nitori_tlv`, `nitori_sync`, `nitori_bytes` and `nitori_buffer` build without the standard library, with `alloc`; the parts of `nitori_call`, `nitori_io` and `nitori_sync` that need it are behind their default `std` feature, and `nitori_driver`'s default `std` feature turns on `nitori_call`'s, so that a driver can be `Send`; `nitori_driver_timer`'s turns on `nitori_driver`'s and `nitori_codec`'s those of `nitori_call` and `nitori_io`. `nitori_hetero`, `nitori_iter` and `nitori_runtime` build with `core` alone when default features are disabled. These crates are checked on `x86_64-unknown-none`, a target without the standard library that has 64-bit atomics, one package at a time, since a workspace build unifies the `std` features of all packages.
+Install [rustup](https://rustup.rs/) and Python 3; `nitori_crypto_aws_lc` also needs a C compiler and CMake. The repository pins `nightly-2026-12-22` with rustfmt, Clippy and the `x86_64-unknown-none` target in `rust-toolchain.toml` (rustc 1.103.0-nightly, bd0fb336e). Run commands from the repository root so rustup selects this toolchain. Nightly language features are required. The libraries target crates.io. The benchmark, example and driver fixtures are workspace-only packages. `nitori_id`, `nitori_clock`, `nitori_crypto`, `nitori_call`, `nitori_driver`, `nitori_driver_timer`, `nitori_io`, `nitori_codec`, `nitori_tlv`, `nitori_sync`, `nitori_bytes` and `nitori_buffer` build without the standard library, with `alloc`; the parts of `nitori_call`, `nitori_io` and `nitori_sync` that need it are behind their default `std` feature, and `nitori_driver`'s default `std` feature turns on `nitori_call/std`, `nitori_sync/std` and `snafu/std`, so that a driver can be `Send`; `nitori_driver_timer`'s turns on `nitori_driver/std` and `nitori_codec`'s turns on `nitori_call/std`, `nitori_io/std`, `bytes/std` and `snafu/std`. `nitori_hetero`, `nitori_iter` and `nitori_runtime` build with `core` alone when default features are disabled. These crates are checked on `x86_64-unknown-none`, a target without the standard library that has 64-bit atomics, one package at a time, since a workspace build unifies the `std` features of all packages.
 
 The workspace uses [`nitori_snafu`](https://github.com/opengensokyonet/snafu) from crates.io under the name `snafu`. Its conditional diagnostic trait implementations and decoupled error construction are required. Cargo fetches this source automatically; no sibling checkout is needed.
 
@@ -161,7 +161,7 @@ From the repository root:
 scripts/check.sh
 ```
 
-It checks locked dependency sources, formatting, Clippy on the workspace with default and all features, Clippy on `x86_64-unknown-none` without default features for every package whose `lib.rs` declares `no_std`, the tests and doctests of the workspace with default and all features, the `nitori_io` tests with `tokio` and with `futures`, the compiler boundary probes, and the examples. It runs every item even after a failure and exits 1 at the end if any failed. Cargo reads the usual environment variables, for example `CARGO_NET_OFFLINE=true`, `CARGO_BUILD_JOBS`, `RUST_TEST_THREADS` and `CARGO_TARGET_DIR`.
+It checks locked dependency sources, formatting, Clippy on the workspace with default and all features, `cargo doc` with `-D warnings` on default and all features, Clippy on `x86_64-unknown-none` without default features for every package whose `lib.rs` declares `no_std`, the tests and doctests of the workspace with default and all features, the `nitori_io` tests with `tokio` and with `futures`, the compiler boundary probes, and the examples. It runs every item even after a failure and exits 1 at the end if any failed. Cargo reads the usual environment variables, for example `CARGO_NET_OFFLINE=true`, `CARGO_BUILD_JOBS`, `RUST_TEST_THREADS` and `CARGO_TARGET_DIR`.
 
 To list the packages checked on `x86_64-unknown-none` and reproduce the check for `nitori_runtime` alone, run these commands from the repository root.
 
