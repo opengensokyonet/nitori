@@ -1,0 +1,19 @@
+[package]
+name = "nitori_clock_embassy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Monotonic clock and timer implementation for Embassy time drivers"
+
+[dependencies]
+nitori_clock.workspace = true
+embassy-time.workspace = true
+
+[dev-dependencies]
+embassy-time = { workspace = true, features = ["std", "generic-queue-8"] }
+
+[lints]
+workspace = true

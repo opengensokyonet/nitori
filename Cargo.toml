@@ -8,6 +8,9 @@ members = [
     "crates/nitori_call_macros",
     "crates/nitori_codec",
     "crates/nitori_clock",
+    "crates/nitori_clock_compio",
+    "crates/nitori_clock_embassy",
+    "crates/nitori_clock_smol",
     "crates/nitori_clock_tokio",
     "crates/nitori_crypto",
     "crates/nitori_crypto_aws_lc",
@@ -47,8 +50,11 @@ missing_docs = "warn"
 broken_intra_doc_links = "deny"
 
 [workspace.dependencies]
+async-io = "2.7.0"
 aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys"] }
 bytes = { version = "1.12.1", default-features = false }
+compio-runtime = "0.12.7"
+embassy-time = { version = "0.5.2", default-features = false }
 futures-core = { version = "0.3.32", default-features = false }
 futures-io = "0.3.32"
 futures-sink = "0.3.32"
@@ -75,6 +81,7 @@ nitori_runtime_tokio = { path = "crates/nitori_runtime_tokio", version = "0.1.0-
 nitori_sync = { path = "crates/nitori_sync", version = "0.1.0-alpha.3", default-features = false }
 nitori_tlv = { path = "crates/nitori_tlv", version = "0.1.0-alpha.3" }
 pin-project-lite = "0.2.17"
+portable-atomic = { version = "1.15.0", default-features = false }
 proc-macro2 = "1.0.107"
 quote = "1.0.47"
 ring = { version = "0.17.14", features = ["std"] }

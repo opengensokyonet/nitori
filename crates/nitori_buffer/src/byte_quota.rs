@@ -13,7 +13,11 @@
 //! knows whether a refusal is the end of the input.
 
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+#[cfg(target_has_atomic = "64")]
+use core::sync::atomic::AtomicU64;
+use core::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(not(target_has_atomic = "64"))]
+use portable_atomic::AtomicU64;
 
 /// The bytes held, in all the places a kind of data is held, bounded by a
 /// capacity.
@@ -90,9 +94,15 @@ impl ByteQuota {
 
     /// Counts one input the holder dropped because of this quota.
     pub fn count_refused(&self) {
+        let increment = |n: u64| n.checked_add(1);
+        #[cfg(target_has_atomic = "64")]
         let _ = self
             .refused
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1));
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, increment);
+        #[cfg(not(target_has_atomic = "64"))]
+        let _ = self
+            .refused
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, increment);
     }
 
     /// How many inputs were counted with [`count_refused`](Self::count_refused), capped at `u64::MAX`.

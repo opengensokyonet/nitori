@@ -8,5 +8,12 @@ homepage.workspace = true
 publish.workspace = true
 description = "Process-local identifiers that are never reused"
 
+[features]
+critical-section = ["portable-atomic/critical-section"]
+
+[target.'cfg(not(target_has_atomic = "64"))'.dependencies]
+# AtomicU64 on targets with narrower atomics requires the fallback.
+portable-atomic = { workspace = true, features = ["fallback"] }
+
 [lints]
 workspace = true

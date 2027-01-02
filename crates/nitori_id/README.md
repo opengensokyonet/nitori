@@ -28,6 +28,13 @@ assert_eq!(first, first.clone());
 assert_eq!(first.owner_type_id(), TypeId::of::<Connection>());
 ```
 
+## Atomic support
+
+The crate requires native byte atomics. On targets without native
+64-bit atomics it uses the `portable-atomic` fallback for 64-bit counters.
+Enable `critical-section` to forward `portable-atomic/critical-section`
+when the application supplies a critical-section implementation.
+
 ## Identity
 
 `UniqueId` values come from one counter for the whole process, shared by all

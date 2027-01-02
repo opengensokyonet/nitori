@@ -1,0 +1,16 @@
+[package]
+name = "nitori_clock_smol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Monotonic clock and timer implementation for smol and async-io"
+
+[dependencies]
+nitori_clock.workspace = true
+async-io.workspace = true
+
+[lints]
+workspace = true

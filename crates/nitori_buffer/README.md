@@ -15,6 +15,13 @@ Byte storage primitives for network protocols (`#![no_std]` with `alloc`,
 - **`byte_quota`** — shared atomic byte budget across multiple queues or
   connections (`ByteQuota`, `ByteCharge`).
 
+## Atomic support
+
+The crate requires native pointer-sized atomics. On targets without native
+64-bit atomics it uses the `portable-atomic` fallback for 64-bit counters.
+Enable `critical-section` to forward `portable-atomic/critical-section`
+when the application supplies a critical-section implementation.
+
 ## Out-of-order stream reassembly
 
 ```rust

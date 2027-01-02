@@ -13,6 +13,13 @@ bytes.workspace = true
 snafu.workspace = true
 nitori_bytes.workspace = true
 
+[features]
+critical-section = ["portable-atomic/critical-section"]
+
+[target.'cfg(not(target_has_atomic = "64"))'.dependencies]
+# AtomicU64 on targets with narrower atomics requires the fallback.
+portable-atomic = { workspace = true, features = ["fallback"] }
+
 [lints.rust]
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"

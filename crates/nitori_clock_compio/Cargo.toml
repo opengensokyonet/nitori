@@ -1,0 +1,20 @@
+[package]
+name = "nitori_clock_compio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Monotonic clock and timer implementation for Compio runtimes"
+
+[dependencies]
+nitori_clock.workspace = true
+compio-runtime = { workspace = true, features = ["time"] }
+
+# Select a Linux driver for tests without choosing one for applications.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+compio-driver = { version = "0.12.7", default-features = false, features = ["polling"] }
+
+[lints]
+workspace = true

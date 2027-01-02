@@ -120,11 +120,16 @@ Each package documents itself in its own README or crate documentation. Dependen
 
 ### Identity
 
-- [`crates/nitori_id`](crates/nitori_id/README.md): identities unique within a process and never reused; no dependencies.
+- [`crates/nitori_id`](crates/nitori_id/README.md): identities unique within a process and never reused.
+
+On targets without native 64-bit atomics, `nitori_id` and `nitori_buffer` use `portable-atomic`. Both expose a `critical-section` feature for applications that supply a critical-section implementation.
 
 ### Time
 
 - [`crates/nitori_clock`](crates/nitori_clock/README.md): a monotonic clock and its timer as a trait; no dependencies.
+- [`crates/nitori_clock_compio`](crates/nitori_clock_compio/README.md): a thread-local timer using `compio-runtime` that implements `nitori_clock`.
+- [`crates/nitori_clock_embassy`](crates/nitori_clock_embassy/README.md): implements `nitori_clock` using `embassy-time` without the standard library or `alloc`.
+- [`crates/nitori_clock_smol`](crates/nitori_clock_smol/README.md): implements `nitori_clock` for smol using `async-io`.
 - [`crates/nitori_clock_tokio`](crates/nitori_clock_tokio/README.md): the `nitori_clock` clock of a tokio runtime; depends on `nitori_clock` and tokio.
 
 ### Runtime
@@ -145,7 +150,7 @@ Each package documents itself in its own README or crate documentation. Dependen
 
 ## Development
 
-Install [rustup](https://rustup.rs/) and Python 3; `nitori_crypto_aws_lc` also needs a C compiler and CMake. The repository pins `nightly-2026-12-22` with rustfmt, Clippy and the `x86_64-unknown-none` target in `rust-toolchain.toml` (rustc 1.103.0-nightly, bd0fb336e). Run commands from the repository root so rustup selects this toolchain. Nightly language features are required. The libraries target crates.io. The benchmark, example and driver fixtures are workspace-only packages. `nitori_id`, `nitori_clock`, `nitori_crypto`, `nitori_call`, `nitori_driver`, `nitori_driver_timer`, `nitori_io`, `nitori_codec`, `nitori_tlv`, `nitori_sync`, `nitori_bytes` and `nitori_buffer` build without the standard library, with `alloc`; the parts of `nitori_call`, `nitori_io` and `nitori_sync` that need it are behind their default `std` feature, and `nitori_driver`'s default `std` feature turns on `nitori_call/std`, `nitori_sync/std` and `snafu/std`, so that a driver can be `Send`; `nitori_driver_timer`'s turns on `nitori_driver/std` and `nitori_codec`'s turns on `nitori_call/std`, `nitori_io/std`, `bytes/std` and `snafu/std`. `nitori_hetero`, `nitori_iter` and `nitori_runtime` build with `core` alone when default features are disabled. These crates are checked on `x86_64-unknown-none`, a target without the standard library that has 64-bit atomics, one package at a time, since a workspace build unifies the `std` features of all packages.
+Install [rustup](https://rustup.rs/) and Python 3; `nitori_crypto_aws_lc` also needs a C compiler and CMake. The repository pins `nightly-2026-12-22` with rustfmt, Clippy and the `x86_64-unknown-none` target in `rust-toolchain.toml` (rustc 1.103.0-nightly, bd0fb336e). Run commands from the repository root so rustup selects this toolchain. Nightly language features are required. The libraries target crates.io. The benchmark, example and driver fixtures are workspace-only packages. `nitori_id`, `nitori_clock`, `nitori_crypto`, `nitori_call`, `nitori_driver`, `nitori_driver_timer`, `nitori_io`, `nitori_codec`, `nitori_tlv`, `nitori_sync`, `nitori_bytes` and `nitori_buffer` build without the standard library, with `alloc`; the parts of `nitori_call`, `nitori_io` and `nitori_sync` that need it are behind their default `std` feature, and `nitori_driver`'s default `std` feature turns on `nitori_call/std`, `nitori_sync/std` and `snafu/std`, so that a driver can be `Send`; `nitori_driver_timer`'s turns on `nitori_driver/std` and `nitori_codec`'s turns on `nitori_call/std`, `nitori_io/std`, `bytes/std` and `snafu/std`. `nitori_hetero`, `nitori_iter`, `nitori_runtime` and `nitori_clock_embassy` build with `core` alone when default features are disabled. These crates are checked on `x86_64-unknown-none`, a target without the standard library that has 64-bit atomics, one package at a time, since a workspace build unifies the `std` features of all packages.
 
 The workspace uses [`nitori_snafu`](https://github.com/opengensokyonet/snafu) from crates.io under the name `snafu`. Its conditional diagnostic trait implementations and decoupled error construction are required. Cargo fetches this source automatically; no sibling checkout is needed.
 

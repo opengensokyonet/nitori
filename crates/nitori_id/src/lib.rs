@@ -11,11 +11,15 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+#[cfg(target_has_atomic = "64")]
+use core::sync::atomic::AtomicU64;
 use core::{
     any::TypeId,
     fmt,
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, Ordering},
 };
+#[cfg(not(target_has_atomic = "64"))]
+use portable_atomic::AtomicU64;
 
 /// A value that no other allocation in this process returns.
 ///
